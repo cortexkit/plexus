@@ -152,6 +152,16 @@ pub(super) fn spawn(
                 crate::fleet_guard::opened(&state)
                     .map_err(|error| ModuleError::Message(format!("shared permissions: {error}")))?;
 
+                // For the same reason: what a plugin mustn't have goes before its
+                // connection is registered below, and not only with the vault's
+                // first list, which can be late.
+                crate::catalog_consumer::activation::vault::take_off_borrowed_sign_ins(
+                    state.store(),
+                )
+                .map_err(|error| {
+                    ModuleError::Message(format!("plugin sign-ins: {error}"))
+                })?;
+
                 let discovery_started = Instant::now();
                 let principals = health_probe_principals(&state);
                 let discovery_elapsed = discovery_started.elapsed();

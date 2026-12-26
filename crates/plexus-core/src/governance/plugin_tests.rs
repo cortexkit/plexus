@@ -671,6 +671,7 @@ mod shared_allows {
             &action.unwrap().schema_hash,
             &hash,
             &marks,
+            false,
         )
         .unwrap();
         for call in [

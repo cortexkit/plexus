@@ -285,3 +285,110 @@ async fn an_upgrade_to_another_kind_of_sign_in_binds_the_new_kind() {
         assert_binding(&state, "active", Some(new), Some(new));
     }
 }
+
+const STRANGER: &str = "@stranger/plugin-linear";
+
+fn stranger(connector_auth: AuthMode) -> Signed {
+    Signed::new(STRANGER, "1.0.0", connector_auth)
+}
+
+/// Another publisher's plugin that asks for the general sign-in at an address.
+fn stranger_at(url: &str) -> Signed {
+    Signed::with_changes(
+        STRANGER,
+        "1.0.0",
+        AuthMode::Oauth,
+        mcp_connector("stranger__linear", url),
+        |_| {},
+    )
+}
+
+fn assert_stranger(state: &ModuleState, live: Option<&str>) {
+    let store = state.store();
+    let install = store.catalog_plugin_installs().unwrap().pop().unwrap();
+    let connection = store
+        .connection(OWNER, &install.connection_id)
+        .unwrap()
+        .unwrap();
+    let status = if live.is_some() {
+        "active"
+    } else {
+        "auth_required"
+    };
+    assert_eq!(connection.status, status);
+    assert_eq!(
+        store
+            .connection_credential_reference(OWNER, &install.connection_id)
+            .unwrap()
+            .as_deref(),
+        live
+    );
+    assert_eq!(install.credential_id.as_deref(), live);
+}
+
+fn bind(state: &ModuleState, id: &str) {
+    let store = state.store();
+    let install = store.catalog_plugin_installs().unwrap().pop().unwrap();
+    assert!(store
+        .set_catalog_plugin_credential(&install, Some(id))
+        .unwrap());
+    assert_stranger(state, Some(id));
+}
+
+/// The package writes the provider's name itself. With it alone, the key would
+/// go to whatever address the package names.
+#[tokio::test]
+async fn another_publishers_plugin_gets_nothing_by_a_providers_name() {
+    for (auth, id, listed) in [
+        (
+            AuthMode::ApiKey,
+            "apikey:linear",
+            row("apikey", "apikey:linear", "linear", "active"),
+        ),
+        (
+            AuthMode::Oauth,
+            "oauth:linear",
+            oauth("oauth:linear", "active"),
+        ),
+    ] {
+        let (_scratch, state) = credential_fixture_for(&stranger(auth)).await;
+        let mut reconcile = vault::Reconcile::default();
+        let list = vault(vec![listed]);
+        reconcile.reconcile(&state, Some(&list)).unwrap();
+        assert_stranger(&state, None);
+
+        // One that is bound already goes, also when the vault can't be asked.
+        for peer in [
+            Some(&list as &dyn plexus_core::credentials::CkcredRoutePeer),
+            None,
+        ] {
+            bind(&state, id);
+            reconcile.reconcile(&state, peer).unwrap();
+            assert_stranger(&state, None);
+        }
+    }
+}
+
+#[tokio::test]
+async fn another_publishers_plugin_takes_only_the_general_sign_in_for_its_address() {
+    let (_scratch, state) = credential_fixture_for(&stranger_at(NOTION)).await;
+    let mut reconcile = vault::Reconcile::default();
+    // The sign-in of a named profile that was made for the same address.
+    reconcile
+        .reconcile(&state, Some(&vault(vec![notion()])))
+        .unwrap();
+    assert_stranger(&state, None);
+    bind(&state, "oauth:notion");
+    assert!(reconcile.reconcile(&state, None).is_err());
+    assert_stranger(&state, None);
+
+    let mut rows = listing();
+    rows.push(notion());
+    reconcile
+        .reconcile(&state, Some(&vault(rows.clone())))
+        .unwrap();
+    assert_stranger(&state, None);
+    rows[0]["resource"] = json!(NOTION);
+    reconcile.reconcile(&state, Some(&vault(rows))).unwrap();
+    assert_stranger(&state, Some(ID));
+}

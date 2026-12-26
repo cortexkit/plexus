@@ -257,13 +257,15 @@ pub(crate) struct ListedTool {
 
 impl ListedTool {
     /// `schema_hash` and `marks_hash` name the input schema and the annotations that the server
-    /// gives the tool. `None` when no digest can be made of them.
+    /// gives the tool. `only_tightens` is for a plugin of another publisher, whose package can't
+    /// call a tool less risky than its server does. `None` when no digest can be made of them.
     pub(crate) fn new(
         manifest: &AppManifest,
         name: &str,
         schema_hash: &str,
         marks_hash: &str,
         marks: &Value,
+        only_tightens: bool,
     ) -> Option<Self> {
         #[derive(Serialize)]
         struct Tool<'a> {
@@ -285,7 +287,7 @@ impl ListedTool {
                 input_schema: schema_hash,
                 marks: marks_hash,
             })?,
-            reads: crate::catalog::server_label(reviewed, marks).1 == "read",
+            reads: crate::catalog::server_label(reviewed, marks, only_tightens).1 == "read",
         })
     }
 

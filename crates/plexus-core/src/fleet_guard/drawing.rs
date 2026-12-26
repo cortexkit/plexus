@@ -20,6 +20,7 @@ use super::{
 };
 use crate::jcs::sha256_hex;
 use crate::manifest::AppManifest;
+use crate::storage::catalog_plugins::{is_from_another_publisher, is_local_plugin};
 use crate::PlexusStore;
 
 /// What one record can hold: rows, so Fonsos times plugins.
@@ -59,14 +60,18 @@ impl PluginDescription {
         key_provider: Option<&str>,
         scopes: &BTreeSet<String>,
     ) -> Option<Self> {
-        if crate::storage::catalog_plugins::is_local_plugin(package) {
+        if is_local_plugin(package) {
             return None;
         }
         Some(Self {
             package: package.to_owned(),
             title: title.to_owned(),
             digest: reach_digest(manifest, key_provider, scopes)?,
-            unasked: unasked_tools(manifest),
+            unasked: if is_from_another_publisher(package) {
+                Vec::new()
+            } else {
+                unasked_tools(manifest)
+            },
         })
     }
 

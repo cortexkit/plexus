@@ -333,6 +333,13 @@ impl InstalledPlugin {
         })
     }
 
+    /// For a plugin of another publisher: what its package says about tools that act without
+    /// asking has no effect, so a permission mustn't name them.
+    pub(crate) fn asking_for_every_change(mut self) -> Self {
+        self.unasked.clear();
+        self
+    }
+
     pub(crate) fn with_tools(mut self, tools: BTreeMap<String, ListedTool>) -> Self {
         self.tools = tools;
         self

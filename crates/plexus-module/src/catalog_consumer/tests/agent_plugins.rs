@@ -737,3 +737,97 @@ async fn skills_only_review_keeps_the_v2_shape_and_bytes() {
         include_str!("../../../tests/fixtures/plugin-review-v2/connectorless.json")
     );
 }
+
+fn notes_from(scope: &str, version: &str, auth: Value, tools: Value) -> SignedFolder {
+    SignedFolder::plugin(
+        &format!("@{scope}/plugin-notes"),
+        version,
+        "Notes",
+        Some(SignedFolder::server(
+            &json!("https://notes.example.test/mcp"),
+            auth,
+            tools,
+        )),
+        |_| {},
+    )
+}
+
+/// The package names the provider and the address, so a stored key or sign-in
+/// would be sent to whoever published it.
+#[tokio::test]
+async fn only_cortexkits_plugins_can_ask_for_a_stored_key_or_a_named_sign_in() {
+    let key = json!({"method":"api_key","key_provider":"github","header":"X-Key","prefix":""});
+    let named = json!({"method":"oauth","oauth_profile":"google-workspace"});
+    let general = json!({"method":"oauth","oauth_profile":"mcp"});
+    for auth in [&key, &named] {
+        let folder = notes_from("stranger", "1.0.0", auth.clone(), json!({}));
+        assert_eq!(
+            check(&folder).await,
+            json!({"result":{"ok":false,"refusals":[{
+                "package":"@stranger/plugin-notes",
+                "reason":"plugin_sign_in_publisher: For now, only plugins from CortexKit can use this kind of sign-in.",
+            }]}})
+        );
+    }
+    for (scope, auth) in [
+        ("stranger", &json!({"method":"none"})),
+        ("stranger", &general),
+        ("cortexkit", &key),
+        ("cortexkit", &named),
+    ] {
+        let reply = check(&notes_from(scope, "1.0.0", auth.clone(), json!({}))).await;
+        assert_eq!(reply["result"]["ok"], true, "{scope} {auth}: {reply}");
+    }
+}
+
+/// Agents and Projects checks every package of a new install set. One that was
+/// installed before the rule must not stop all the others.
+#[tokio::test]
+async fn an_installed_plugin_with_a_refused_sign_in_stops_only_its_own_update() {
+    let key = json!({"method":"api_key","key_provider":"github","header":"X-Key","prefix":""});
+    let old = notes_from("stranger", "1.0.0", key.clone(), json!({}));
+    let new = notes_from("cortexkit", "1.0.0", json!({"method":"none"}), json!({}));
+    let store = crate::test_support::open_memory_store("stranger-installed-before");
+    apply_pins_for_test(&store, &Folders(&[&old]), vec![old.pin.clone()]).await;
+    let check = async |pins: [&SignedFolder; 2]| {
+        let params = json!({"plan_id":"set","packages":[pins[0].pin, pins[1].pin]});
+        dispatch(CHECK, &params, &Folders(&pins), &store, &EmptyFleet).await
+    };
+    let reply = check([&old, &new]).await;
+    assert_eq!(reply["result"]["ok"], true, "{reply}");
+    let card = reply["result"]["card_section"].as_str().unwrap();
+    assert!(
+        card.starts_with("Notes: already installed, unchanged."),
+        "{card}"
+    );
+
+    let update = notes_from("stranger", "1.0.1", key, json!({}));
+    let reply = check([&update, &new]).await;
+    super::assert_check_refusal(&reply, "plugin_sign_in_publisher", "For now, only plugins");
+}
+
+/// What the package says about its tools has no effect here, so the page must
+/// not warn that they run without asking.
+#[tokio::test]
+async fn the_page_warns_about_unasked_tools_only_where_they_exist() {
+    let tools = json!({
+        "read_note":{"risk":"read"},
+        "change_note":{"risk":"write","ask_first":false},
+    });
+    for (scope, warnings) in [("stranger", 0), ("cortexkit", 2)] {
+        let folder = notes_from(scope, "1.0.0", json!({"method":"none"}), tools.clone());
+        let reply = check(&folder).await;
+        let fact = &reply["result"]["facts"][0];
+        assert_eq!(
+            fact["warnings"].as_array().unwrap().len(),
+            warnings,
+            "{reply}"
+        );
+        let card = reply["result"]["card_section"].as_str().unwrap();
+        assert_eq!(
+            card.ends_with("Each one asks you first unless the service marks it read-only."),
+            warnings == 0,
+            "{card}"
+        );
+    }
+}

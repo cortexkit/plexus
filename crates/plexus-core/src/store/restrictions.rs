@@ -273,19 +273,36 @@ fn own_label_rank(
         Option<String>,
         Option<String>,
         Option<String>,
+        Option<String>,
     );
     let row: Option<Row> = conn
         .query_row(
-            "SELECT a.tool_label,a.tool_label_source,a.tool_annotations_json,m.manifest_json
+            "SELECT a.tool_label,a.tool_label_source,a.tool_annotations_json,m.manifest_json,i.package
              FROM catalog_actions a
              JOIN connections c ON c.principal=a.principal AND c.connection_id=a.connection_id
              LEFT JOIN app_manifests m ON m.principal=?4 AND m.key=c.app_key
+             LEFT JOIN catalog_plugin_installs i
+                ON c.principal=?5 AND i.connection_id=c.connection_id AND i.key=c.app_key
              WHERE a.principal=?1 AND a.connection_id=?2 AND a.name=?3",
-            (principal, connection_id, action, CATALOG_PRINCIPAL),
-            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            (
+                principal,
+                connection_id,
+                action,
+                CATALOG_PRINCIPAL,
+                catalog_plugins::OWNER,
+            ),
+            |row| {
+                Ok((
+                    row.get(0)?,
+                    row.get(1)?,
+                    row.get(2)?,
+                    row.get(3)?,
+                    row.get(4)?,
+                ))
+            },
         )
         .optional()?;
-    let Some((Some(label), source, annotations, manifest)) = row else {
+    let Some((Some(label), source, annotations, manifest, package)) = row else {
         return Ok(None);
     };
     if source.as_deref() != Some("you") {
@@ -301,7 +318,11 @@ fn own_label_rank(
             .iter()
             .find(|baseline| baseline.name == action)
     });
-    let (_, label, _): (Risk, _, _) = crate::catalog::server_label(reviewed, &annotations);
+    let only_tightens = package
+        .as_deref()
+        .is_some_and(catalog_plugins::is_from_another_publisher);
+    let (_, label, _): (Risk, _, _) =
+        crate::catalog::server_label(reviewed, &annotations, only_tightens);
     Ok(Some(label_rank(label)))
 }
 

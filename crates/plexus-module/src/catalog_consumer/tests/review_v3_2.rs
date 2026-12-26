@@ -13,7 +13,8 @@ use serde_json::{json, Value};
 use std::{fs, path::Path};
 
 const AGENT: &str = "agent_0000000000000001";
-const MAIL: &str = "@sample-labs/plugin-example-mail";
+/// A key or a named sign-in is only for plugins of CortexKit.
+const OWN_MAIL: &str = "@cortexkit/plugin-example-mail";
 
 fn mail_version(
     source: &SignedFolder,
@@ -39,18 +40,19 @@ fn remove(tool: &mut Value, members: &[&str]) {
 }
 
 async fn mail_update(old: &SignedFolder, next: &SignedFolder) -> Value {
+    let package = old.pin["name"].as_str().unwrap();
     let store = crate::test_support::open_memory_store("email-tools-review-update");
     apply_pins_for_test(&store, &Folders(&[old]), vec![old.pin.clone()]).await;
     store
         .grant_catalog_plugin_access(
             AGENT,
-            MAIL,
+            package,
             old.pin["manifest_sha256"].as_str().unwrap(),
             "first-review",
         )
         .unwrap();
     assert_eq!(
-        store.catalog_plugin_access_state(AGENT, MAIL).unwrap(),
+        store.catalog_plugin_access_state(AGENT, package).unwrap(),
         PluginAccessState::Granted
     );
     dispatch(
@@ -177,7 +179,7 @@ async fn recorded_update_replies_disclose_changes() {
 
     let same_provider = |version, auth| {
         let server = SignedFolder::server(&json!("https://mcp.example.com/mail"), auth, json!({}));
-        SignedFolder::plugin(MAIL, version, "Example Mail", Some(server), |_| {})
+        SignedFolder::plugin(OWN_MAIL, version, "Example Mail", Some(server), |_| {})
     };
     let oauth = same_provider(
         "0.9.0",
@@ -301,7 +303,7 @@ async fn agent_plugin_connectors_use_fixed_tier_and_defaults() {
         json!({"method":"api_key","key_provider":"example-mail","header":"X-API-Key","prefix":""}),
     ] {
         let server = SignedFolder::server(&json!("https://example.test/mcp"), auth, json!({}));
-        let folder = SignedFolder::plugin(MAIL, "1.0.0", "Example Mail", Some(server), |_| {});
+        let folder = SignedFolder::plugin(OWN_MAIL, "1.0.0", "Example Mail", Some(server), |_| {});
         let pin: Package = serde_json::from_value(folder.pin.clone()).unwrap();
         let reviewed = review_package(&pin, &Folders(&[&folder]), |_| Ok(false), None)
             .await

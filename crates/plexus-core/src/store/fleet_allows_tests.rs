@@ -74,7 +74,7 @@ fn marks(destructive: bool) -> Value {
 fn digest_of(manifest: &AppManifest, tool: &str) -> String {
     let marks = marks(false);
     let hash = crate::jcs::jcs_sha256(&marks).unwrap();
-    ListedTool::new(manifest, tool, SCHEMA, &hash, &marks)
+    ListedTool::new(manifest, tool, SCHEMA, &hash, &marks, false)
         .unwrap()
         .digest()
         .to_owned()
