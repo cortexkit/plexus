@@ -250,10 +250,12 @@ fn assert_moved_on(record: &str, reason: SkipReason, cooldown_ms: i64) -> Record
     );
     assert_eq!(recorded.cooldown(), Some(cooldown_ms), "{record} cooldown");
     let wire = refusal.to_wire().to_string();
-    assert!(
-        !wire.contains("detail\":{\"error") && !wire.contains("Tavily"),
-        "{record}: vendor text must not reach the caller: {wire}"
-    );
+    for words in ["exceeds", "missing or invalid API key", "support@"] {
+        assert!(
+            !wire.contains(words),
+            "{record}: vendor text must not reach the caller: {wire}"
+        );
+    }
     recorded
 }
 

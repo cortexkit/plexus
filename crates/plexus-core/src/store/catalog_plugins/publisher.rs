@@ -42,14 +42,20 @@ impl PlexusStore {
             return Ok(false);
         }
         self.inner.with_read(|conn| {
-            let package: Option<String> = conn
+            let foreign = conn
                 .query_row(
                     "SELECT package FROM catalog_plugin_installs WHERE connection_id=?1",
                     [connection_id],
-                    |row| row.get(0),
+                    |row| {
+                        // A name that can't be read vouches for nobody.
+                        Ok(row
+                            .get_ref(0)?
+                            .as_str()
+                            .map_or(true, is_from_another_publisher))
+                    },
                 )
                 .optional()?;
-            Ok(package.is_some_and(|package| is_from_another_publisher(&package)))
+            Ok(foreign.unwrap_or(false))
         })
     }
 

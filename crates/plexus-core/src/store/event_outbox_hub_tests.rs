@@ -575,7 +575,8 @@ fn an_event_that_waited_for_a_week_is_not_told_any_more() {
     let pending = store.pending_hub_events(10).unwrap();
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].event_key, keys[1]);
-    assert!(store.drain_event_outbox(10).unwrap().is_empty());
+    let notices = store.waiting_notices_after(10, 1, None).unwrap();
+    assert!(notices.is_empty(), "the old event gets no notice");
     // It doesn't keep its row for ever either: a published one can be pruned.
     let waiting: i64 = store
         .inner

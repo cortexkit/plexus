@@ -167,6 +167,26 @@ impl SelectorFixture {
     }
 }
 
+/// Give the test connection its one action, held for `hold` if there is a reason.
+fn store_read_item(store: &PlexusStore, hold: Option<&str>) {
+    store
+        .upsert_catalog_action(&plexus_core::CatalogActionInput {
+            principal: "direct".into(),
+            connection_id: TEST_CONNECTION.into(),
+            name: "read_item".into(),
+            title: None,
+            schema: json!({"type":"object"}),
+            schema_hash: "reviewed-hash".into(),
+            risk: "read".into(),
+            severity: "S1".into(),
+            ask_first: false,
+            status: hold.map_or("active", |_| "quarantined").into(),
+            quarantine_reason: hold.map(Into::into),
+            reconciliation: None,
+        })
+        .unwrap();
+}
+
 fn audit_failure_scenario(operation: &str) {
     for fail in [false, true] {
         let fixture = SelectorFixture::new();
@@ -179,6 +199,7 @@ fn audit_failure_scenario(operation: &str) {
                 json!({"grant_id": response["result"]["grant"]["grant_id"]})
             }
             "set_policy" => {
+                store_read_item(&fixture.store, None);
                 json!({"connection_id": TEST_CONNECTION, "action_selector": "read_item", "effect": "block"})
             }
             "remove_policy" => {
@@ -189,23 +210,7 @@ fn audit_failure_scenario(operation: &str) {
                 json!({"policy_id": policy.policy_id})
             }
             "repin_action" => {
-                fixture
-                    .store
-                    .upsert_catalog_action(&plexus_core::CatalogActionInput {
-                        principal: "direct".into(),
-                        connection_id: TEST_CONNECTION.into(),
-                        name: "read_item".into(),
-                        title: None,
-                        schema: json!({"type":"object"}),
-                        schema_hash: "reviewed-hash".into(),
-                        risk: "read".into(),
-                        severity: "S1".into(),
-                        ask_first: false,
-                        status: "quarantined".into(),
-                        quarantine_reason: Some("schema_changed".into()),
-                        reconciliation: None,
-                    })
-                    .unwrap();
+                store_read_item(&fixture.store, Some("schema_changed"));
                 json!({"connection_id": TEST_CONNECTION, "action": "read_item", "expected_schema_hash": "reviewed-hash"})
             }
             _ => panic!("unknown ceremony"),
@@ -685,6 +690,7 @@ fn null_grant_expiry_behaves_as_absent() {
 #[test]
 fn policy_expiry_keeps_its_integer_and_wrong_type_behavior() {
     let (state, store) = grant_test_state("policy-expiry");
+    store_read_item(&store, None);
     let policy_params = |expires_at: Value| {
         json!({
             "connection_id": TEST_CONNECTION,
