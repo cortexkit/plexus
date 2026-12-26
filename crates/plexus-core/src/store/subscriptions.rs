@@ -1665,7 +1665,8 @@ impl PlexusStore {
 
     /// Set the watch's start to `start` if it is later than `latest`, and its
     /// position to `cursor` if there is one. A watch of single items has a start
-    /// for each item as well, which goes to `now`.
+    /// for each item as well, which goes to `now`. `skips` says that something
+    /// before `now` may never be told because of this.
     pub(crate) fn move_watch_back(
         &self,
         watch: &TriggerSubscription,
@@ -1673,6 +1674,7 @@ impl PlexusStore {
         latest: i64,
         start: i64,
         now: i64,
+        skips: bool,
     ) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
             // Another computer's position arrived since the watch was read.
@@ -1680,7 +1682,7 @@ impl PlexusStore {
             if !fleet_watches::same_poll_revision(conn, &watch.subscription_id)? {
                 return Ok(());
             }
-            conn.execute(
+            let moved = conn.execute(
                 "UPDATE trigger_subscriptions
                  SET created_at_ms = iif(created_at_ms > ?3, ?4, created_at_ms),
                      cursor_state = coalesce(?5, cursor_state), generation = generation + 1
@@ -1698,6 +1700,19 @@ impl PlexusStore {
                  WHERE subscription_id = ?1 AND created_at_ms > ?2",
                 (&watch.subscription_id, latest, now),
             )?;
+            if moved != 0 && skips {
+                // Since when is unknown, because the watch's own times are wrong.
+                insert_gap_row(
+                    conn,
+                    &watch.principal,
+                    &watch.connection_id,
+                    &watch.subscription_id,
+                    now.saturating_sub(AUDIT_MILLIS_PER_DAY),
+                    now,
+                    "clock_ahead",
+                    now,
+                )?;
+            }
             Ok(())
         })
     }

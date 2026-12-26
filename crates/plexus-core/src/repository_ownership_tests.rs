@@ -895,6 +895,15 @@ fn watches_made_with_a_fast_clock_hear_what_happens_after_the_first_poll() {
             assert!((now..now + 600_000).contains(&time), "{row:?}");
         }
     }
+    // What happened before the first poll isn't told, and each watch says so once.
+    let gaps: Vec<(String, i64)> = store.sql_for_test(|conn| {
+        conn.prepare(
+            "SELECT gap_reason, gap_to_ms - gap_from_ms FROM trigger_events WHERE kind='gap'",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+    });
+    assert_eq!(gaps, vec![("clock_ahead".to_owned(), 86_400_000); 2]);
     *github.items.lock().unwrap() = vec![item(1, now + 300_000)];
     for row in &rows {
         assert_eq!(poll(row), 1, "{}", row.action);
