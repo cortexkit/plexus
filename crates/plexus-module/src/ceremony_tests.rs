@@ -11,7 +11,7 @@ const TEST_CONNECTION: &str = "conn-grant-expiry";
 async fn delete_unasked(state: &Arc<ModuleState>, params: &Value) -> Value {
     let bindings = RouteBindings::new();
     bindings
-        .insert(17, 3, subc_protocol::peer::Principal::Direct)
+        .insert(17, 3, subc_protocol::Principal::Direct)
         .unwrap();
     let route = operator_confirmation::ConfirmRoute {
         route: RouteFrameContext {
