@@ -1,0 +1,7 @@
+{
+  "error": {
+    "code": "public_check_pending",
+    "message": "could not confirm this watch's repository is still public; try again later",
+    "retryable": true
+  }
+}

@@ -201,7 +201,7 @@ pub(super) fn revoke_connection_on_conn(
 /// because every version of the program replays such a line from the journal
 /// beside the database. The creation time tells the connection from one that
 /// somebody makes later under the same id.
-const ENDED_CONNECTION: &str =
+pub(super) const ENDED_CONNECTION: &str =
     "'lg_ended-connection:' || c.created_at_ms || ':' || c.connection_id";
 
 /// What to record about a connection that a person revokes or deletes, so that
@@ -944,6 +944,7 @@ impl PlexusStore {
         let now = now_ms();
         self.inner.with_overview_write(|conn| {
             let revoked = revoke_connection_on_conn(conn, principal, connection_id, now)?;
+            super::web_search_auto::note_person_removal(conn, principal, connection_id, now)?;
             self.note_github_key_removal(conn, principal, connection_id, now)?;
             self.note_built_in_removal(conn, principal, connection_id)?;
             if revoked {
@@ -1021,6 +1022,7 @@ impl PlexusStore {
                 return Ok(refusal);
             }
             let revoked = revoke_connection_on_conn(conn, owner, connection_id, now)?;
+            super::web_search_auto::note_person_removal(conn, owner, connection_id, now)?;
             self.note_github_key_removal(conn, owner, connection_id, now)?;
             self.note_built_in_removal(conn, owner, connection_id)?;
             if revoked {
@@ -1150,6 +1152,7 @@ impl PlexusStore {
         if apply {
             self.note_github_key_removal(conn, principal, connection_id, now)?;
             self.note_built_in_removal(conn, principal, connection_id)?;
+            super::web_search_auto::note_person_removal(conn, principal, connection_id, now)?;
             self.note_connection_end(conn, principal, connection_id, true, now)?;
             self.delete_federated_connection_on_conn(conn, principal, connection_id, now)?;
             restrictions::record(

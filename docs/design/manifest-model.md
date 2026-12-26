@@ -183,42 +183,34 @@ while the new version has that filter.
 A stateless (2026-07-28) MCP server can pause a `tools/call` and ask for
 approval with a form elicitation (`resultType: "input_required"`). Nothing has
 run at that point. The person sees one card: Service Connections' own consent
-card, never the vendor's form. An `mcp_remote` manifest may
-declare the one approval form its server sends, under `transport`:
+card, never the vendor's form.
 
-```json
-"transport": {
-  "kind": "mcp_remote",
-  "url": "https://example.com/mcp/v1",
-  "approval_challenge": {"property": "approval_choice", "allow_once": "ALLOW_ONCE"}
-}
-```
-
-`approval_challenge` is closed: exactly `property` (the form field carrying the
-choice) and `allow_once` (the choice that allows this call once), each 1-64
-printable ASCII characters without spaces. Ingest refuses it on any other
-transport kind. Only a declaring connector advertises the
+Which form Service Connections may answer isn't part of a manifest or a package.
+It is a short reviewed list of exact server addresses with the name of the field
+and the choice that allows this call once (`McpRemoteConfig::approval_challenge`
+in `crates/plexus-core/src/mcp_remote.rs`): now Google's Gmail and Calendar
+servers at `/mcp/v1`. It is looked up when a call is made, so an update of
+Service Connections counts for plugins that are installed already, and it applies
+only to CortexKit's own plugins from the catalog. A server the person added by
+hand never gets it, whatever its address. Only such a connector advertises the
 `elicitation.form` client capability on its tool calls.
 
-For a signed catalog plugin, Service Connections adds this declaration itself
-from a short reviewed list of exact server addresses in
-`crates/plexus-module/src/catalog_consumer/agent_plugin.rs`, now Google's Gmail
-and Calendar servers at `/mcp/v1`; a server the person added by hand never gets
-it. There is no package member for it because only Google asks this way so far,
-and a new member would first have to go through every reader of the catalog.
+Older versions wrote the entry into the manifest of an installed plugin, as
+`approval_challenge` under `transport`. Ingest still takes that member, because
+those manifests are stored, but nothing reads it.
 
-Service Connections answers once with the declared `allow_once` value only when
-all of these hold: the connector declares `approval_challenge`; the person
+Service Connections answers once with the listed choice only when
+all of these hold: the server is on the list; the person
 consented to this exact dispatch, by approving its card for these arguments or
 through a live "Always allow" rule covering it; and the result holds exactly
 one input request, a form-mode `elicitation/create` whose `requestedSchema`
-asks only for the declared property as a string enum offering `allow_once`. The
+asks only for the listed field as a string enum offering that choice. The
 answer is a new `tools/call` with a new id, the same name and arguments,
 `inputResponses`, and the server's `requestState` echoed when present. It is a
 new outgoing leg through the same send gate.
 
 A call allowed by policy alone, usually a read, carries no consent. When the
-server answers such a call with exactly the declared request, governance makes
+server answers such a call with exactly the listed request, governance makes
 the call once more as one that asks first: the person gets the ordinary card
 for it, whose prompt ends by saying that the service asks for a confirmation,
 and the approved call carries the consent. An "Always allow" on that card is

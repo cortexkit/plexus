@@ -2,7 +2,41 @@
 
 use super::{append_audit_on_conn, now_ms, revoke_connection_on_conn, AuditRecord, PlexusStore};
 use cortexkit_store::StoreError;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
+
+const KEY_REJECTED_HEALTH: &str = r#"{"reason":"search_key_rejected"}"#;
+
+pub(crate) fn search_key_refused(connection: &super::ConnectionRecord) -> bool {
+    connection.status == "auth_required"
+        && connection.health_state["reason"] == "search_key_rejected"
+}
+
+pub(super) fn note_person_removal(
+    conn: &Connection,
+    principal: &str,
+    id: &str,
+    now: i64,
+) -> rusqlite::Result<()> {
+    let changed = conn.execute(
+        "UPDATE web_search_auto_connections SET ended_reason='person_removed',
+        revoked_at_ms=COALESCE(revoked_at_ms,?3) WHERE principal=?1 AND connection_id=?2
+        AND ended_reason IS NOT 'person_removed'",
+        (principal, id, now),
+    )?;
+    if changed != 0 {
+        let mut audit = AuditRecord::ceremony(
+            principal,
+            None,
+            Some(id),
+            "auto_person_revoked",
+            "read",
+            None,
+        );
+        audit.actor = "plexus".into();
+        append_audit_on_conn(conn, &audit, None, None, None, None)?;
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SearchKey {
@@ -18,6 +52,7 @@ pub struct AutoSearchConnection {
     pub connection_id: String,
     pub appended_at_ms: Option<i64>,
     pub revoked_at_ms: Option<i64>,
+    pub ended_reason: Option<String>,
 }
 
 impl PlexusStore {
@@ -28,7 +63,7 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             let mut statement = conn.prepare(
                 "SELECT provider, credential_id, incarnation, record_version, connection_id,
-                        appended_at_ms, revoked_at_ms
+                        appended_at_ms, revoked_at_ms, ended_reason
                  FROM web_search_auto_connections WHERE principal = ?1 ORDER BY provider, credential_id, incarnation, record_version",
             )?;
             let rows = statement.query_map([principal], |row| {
@@ -40,6 +75,7 @@ impl PlexusStore {
                             .map_err(|_| rusqlite::Error::IntegralValueOutOfRange(3, version))?,
                     },
                     connection_id: row.get(4)?, appended_at_ms: row.get(5)?, revoked_at_ms: row.get(6)?,
+                    ended_reason: row.get(7)?,
                 })
             })?.collect();
             rows
@@ -136,18 +172,84 @@ impl PlexusStore {
             let already_revoked = conn.query_row(
                 "SELECT status='revoked' FROM connections WHERE principal=?1 AND connection_id=?2",
                 params![principal, id], |row| row.get::<_, bool>(0),
-            ).optional()?.unwrap_or(true);
+            ).optional()?.unwrap_or(false);
             if key_removed { revoke_connection_on_conn(conn, principal, &id, now)?; }
+            let (operation, reason) = if key_removed && !already_revoked {
+                ("auto_key_removed", "key_removed")
+            } else {
+                ("auto_person_revoked", "person_removed")
+            };
             conn.execute(
-                "UPDATE web_search_auto_connections SET revoked_at_ms=?6
+                "UPDATE web_search_auto_connections SET revoked_at_ms=?6, ended_reason=?7
                  WHERE principal=?1 AND provider=?2 AND credential_id=?3 AND incarnation=?4 AND record_version=?5",
-                params![principal, key.provider, key.credential_id, key.incarnation, version, now],
+                 params![principal, key.provider, key.credential_id, key.incarnation, version, now, reason],
             )?;
-            let operation = if key_removed && !already_revoked { "auto_key_removed" } else { "auto_person_revoked" };
             let mut audit = AuditRecord::ceremony(principal, None, Some(&id), operation, "read", None);
             audit.actor = "plexus".into();
             append_audit_on_conn(conn, &audit, None, None, None, None)?;
             Ok(Some(id))
+        })
+    }
+
+    /// Recover only a surviving connection whose old revocation was known to be
+    /// automatic. A new revocation or a person's recorded removal is final.
+    pub fn restore_legacy_auto_search_connection(
+        &self,
+        principal: &str,
+        id: &str,
+    ) -> Result<bool, StoreError> {
+        use super::connections_store::ENDED_CONNECTION;
+        self.inner.with_overview_write(|conn| {
+            let changed = conn.execute(&format!("UPDATE connections AS c SET status=CASE WHEN EXISTS (
+                    SELECT 1 FROM web_search_auto_connections a WHERE a.principal=?1 AND a.connection_id=?2
+                    AND ended_reason='legacy_key_removed' AND appended_at_ms IS NOT NULL)
+                    THEN 'active' ELSE 'pending' END,
+                health_state='{{}}',generation=generation+1,updated_at_ms=?3
+                WHERE principal=?1 AND connection_id=?2 AND status='revoked'
+                AND EXISTS (SELECT 1 FROM web_search_auto_connections a WHERE a.principal=?1
+                    AND a.connection_id=?2 AND ended_reason='legacy_key_removed')
+                AND NOT EXISTS (SELECT 1 FROM label_grant_revocations r WHERE r.principal=?1
+                    AND r.grant_id={ENDED_CONNECTION})"), (principal,id,now_ms()))?;
+            if changed == 0 { return Ok(false); }
+            conn.execute("UPDATE web_search_auto_connections SET revoked_at_ms=NULL,ended_reason=NULL
+                WHERE principal=?1 AND connection_id=?2 AND ended_reason='legacy_key_removed'", (principal,id))?;
+            Ok(true)
+        })
+    }
+
+    /// Mark a refusal observed in the vault list, without treating it as removal.
+    /// An active key clears only the health state this observation set.
+    pub fn set_auto_search_key_refused(
+        &self,
+        principal: &str,
+        id: &str,
+        refused: bool,
+    ) -> Result<(), StoreError> {
+        let (status, health, condition) = if refused {
+            (
+                "auth_required",
+                KEY_REJECTED_HEALTH,
+                "status IN ('active','degraded')",
+            )
+        } else {
+            ("active", "{}", "status='auth_required' AND health_state=?6")
+        };
+        self.inner.with_overview_write(|conn| {
+            let sql = format!(
+                "UPDATE connections SET status=?3, health_state=?4,
+                generation=generation+1,updated_at_ms=?5 WHERE principal=?1 AND connection_id=?2
+                AND {condition} AND EXISTS (SELECT 1 FROM web_search_auto_connections a
+                    WHERE a.principal=?1 AND a.connection_id=?2 AND a.revoked_at_ms IS NULL)"
+            );
+            if refused {
+                conn.execute(&sql, (principal, id, status, health, now_ms()))?;
+            } else {
+                conn.execute(
+                    &sql,
+                    (principal, id, status, health, now_ms(), KEY_REJECTED_HEALTH),
+                )?;
+            }
+            Ok(())
         })
     }
 }

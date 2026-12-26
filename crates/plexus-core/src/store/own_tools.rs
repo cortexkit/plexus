@@ -12,12 +12,13 @@ use crate::github_watch::OWNER;
 /// Why a tool is held whose server changed it.
 pub(super) const TOOL_CHANGED: &str = "schema_changed_requires_review";
 
-/// A tool Plexus needs and can't use since its server changed it.
+/// A tool Plexus needs and can't use since its server changed or omitted it.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct HeldTool {
     pub app_key: String,
     pub connection_id: String,
     pub action: String,
+    pub missing: bool,
 }
 
 /// Whether Plexus made this connection by itself and still answers for it. One
@@ -39,7 +40,7 @@ pub(super) fn made_by_plexus(
 }
 
 /// Repin the watches of a tool to `schema_hash`, and resume the ones that only
-/// its change had stopped. A watch stopped for another reason stays stopped,
+/// its change or absence had stopped. A watch stopped for another reason stays stopped,
 /// with its cursor.
 pub(super) fn repin_watches(
     conn: &Connection,
@@ -52,19 +53,19 @@ pub(super) fn repin_watches(
         "UPDATE trigger_subscriptions
          SET schema_hash = ?1,
              status = CASE
-                 WHEN status = 'suspended' AND suspended_reason = 'schema_changed'
+                 WHEN status = 'suspended' AND suspended_reason IN ('schema_changed', 'disabled')
                      THEN 'active'
                  ELSE status
              END,
              suspended_reason = CASE
-                 WHEN status = 'suspended' AND suspended_reason = 'schema_changed'
+                 WHEN status = 'suspended' AND suspended_reason IN ('schema_changed', 'disabled')
                      THEN NULL
                  ELSE suspended_reason
              END,
              generation = generation + 1
          WHERE principal = ?2 AND connection_id = ?3 AND action = ?4
            AND (schema_hash IS NOT ?1
-                OR (status = 'suspended' AND suspended_reason = 'schema_changed'))",
+                 OR (status = 'suspended' AND suspended_reason IN ('schema_changed', 'disabled')))",
         (schema_hash, principal, connection_id, action),
     )
 }
@@ -129,15 +130,16 @@ pub(super) fn pin_shared_watch(conn: &Connection, subscription_id: &str) -> rusq
 }
 
 impl PlexusStore {
-    /// The tools Plexus can't use since their servers changed them, on the
+    /// The tools Plexus can't use since their servers changed or omitted them, on the
     /// connections it made by itself.
     pub fn held_own_tools(&self) -> Result<Vec<HeldTool>, StoreError> {
         let held: Vec<HeldTool> = self.inner.with_read(|conn| {
             let rows = conn
                 .prepare(
-                    "SELECT c.app_key, a.connection_id, a.name FROM catalog_actions a
+                    "SELECT c.app_key, a.connection_id, a.name, a.status='disabled' FROM catalog_actions a
                      JOIN connections c ON c.principal=a.principal AND c.connection_id=a.connection_id
-                     WHERE a.principal=?1 AND a.status='quarantined' AND a.quarantine_reason=?2
+                     WHERE a.principal=?1 AND (a.status='disabled'
+                       OR (a.status='quarantined' AND a.quarantine_reason=?2))
                        AND c.status IN ('active','degraded') ORDER BY 1,2,3",
                 )?
                 .query_map((OWNER, TOOL_CHANGED), |row| {
@@ -145,6 +147,7 @@ impl PlexusStore {
                         app_key: row.get(0)?,
                         connection_id: row.get(1)?,
                         action: row.get(2)?,
+                        missing: row.get(3)?,
                     })
                 })?
                 .collect::<rusqlite::Result<Vec<_>>>()?;

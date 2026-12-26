@@ -46,6 +46,7 @@ const CREDENTIAL: &str = "relay:github";
 const APPS_URL: &str = "wss://hooks.cortexkit.io/v1/relay/github-apps/ws";
 const APPS_CREDENTIAL: &str = "relay:github-apps";
 const CREDENTIAL_RECHECK: Duration = Duration::from_secs(300);
+const REJECTED_SIGN_IN_RETRY: Duration = Duration::from_secs(3600);
 /// Backstop for rechecking admission while on standby. A published admission
 /// change wakes the relay without waiting for this timer.
 const NOT_HOME_RECHECK: Duration = Duration::from_secs(30);
@@ -1429,7 +1430,7 @@ async fn run_connections(
     status: &Status,
     fleet: bool,
 ) {
-    let mut rejected: Option<(Zeroizing<Vec<u8>>, RejectionCause)> = None;
+    let mut rejected: Option<(Zeroizing<Vec<u8>>, RejectionCause, tokio::time::Instant)> = None;
     let mut failures = 0u32;
     let mut delay = Duration::ZERO;
     let mut credential_recheck = INITIAL_CREDENTIAL_RECHECK;
@@ -1502,21 +1503,24 @@ async fn run_connections(
         };
         if rejected
             .as_ref()
-            .is_some_and(|(old, _)| old.as_slice() == credential.payload())
+            .is_some_and(|(old, _, _)| old.as_slice() != credential.payload())
         {
-            status.transition(
-                source,
-                State::CredentialRejected,
-                Some(rejected.as_ref().unwrap().1),
-            );
-            delay = credential_recheck_delay(&mut credential_recheck);
-            continue;
+            rejected = None;
         }
-        rejected = None;
+        let retrying_rejection = rejected.is_some();
+        if let Some((_, cause, retry_at)) = &mut rejected {
+            status.transition(source, State::CredentialRejected, Some(*cause));
+            let now = tokio::time::Instant::now();
+            if now < *retry_at {
+                delay = credential_recheck_delay(&mut credential_recheck).min(*retry_at - now);
+                continue;
+            }
+            *retry_at = now + REJECTED_SIGN_IN_RETRY;
+        }
         credential_recheck = INITIAL_CREDENTIAL_RECHECK;
         // A periodic retry of a source the relay does not serve keeps that
         // state rather than flapping through `reconnecting` on every attempt.
-        if status.state(source) != State::SourceNotServed {
+        if !retrying_rejection && status.state(source) != State::SourceNotServed {
             status.transition(source, State::Reconnecting, None);
         }
         let failure = async {
@@ -1541,12 +1545,17 @@ async fn run_connections(
         .unwrap_or_else(|failure| failure);
         reset_failure_count(status.state(source), failure, &mut failures);
         if status.state(source) == State::Connected && failure != Failure::Superseded {
+            rejected = None;
             credential_recheck = INITIAL_CREDENTIAL_RECHECK;
         }
         match failure {
             Failure::Rejected(cause) => {
                 // Relay revocation is not a vendor token failure; never report it to the vault.
-                rejected = Some((Zeroizing::new(credential.payload().to_vec()), cause));
+                rejected = Some((
+                    Zeroizing::new(credential.payload().to_vec()),
+                    cause,
+                    tokio::time::Instant::now() + REJECTED_SIGN_IN_RETRY,
+                ));
                 if source == Source::Github {
                     status.app().sign_in_refused(credential.payload());
                 }
@@ -1575,7 +1584,9 @@ async fn run_connections(
                 delay = NOT_HOME_RECHECK;
             }
             Failure::Reconnecting | Failure::Unreachable(_) => {
-                status.transition(source, State::Reconnecting, None);
+                if rejected.is_none() {
+                    status.transition(source, State::Reconnecting, None);
+                }
                 status.source_problem(
                     source,
                     match failure {

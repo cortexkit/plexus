@@ -220,9 +220,9 @@ impl PlexusStore {
 
     /// Whether the project has lost this repository for good. Its folder on this
     /// computer decides that at once. `folder_here` says whether the project has
-    /// one here now. Another computer that is off, or whose list this one is
-    /// still waiting for, looks the same as one that removed its folder, so the
-    /// first such look only starts the clock.
+    /// one here now. Agents and Projects keeps the folders of an offline
+    /// computer, but a reset of its log can hide them temporarily. The first
+    /// missing observation of a remote folder only starts the clock.
     pub(crate) fn repository_is_gone(
         &self,
         repository: &str,

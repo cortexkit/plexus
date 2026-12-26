@@ -867,9 +867,54 @@ async fn joining_watch_ignores_activity_before_its_own_creation() {
         .await;
     assert_eq!(refusal["error"]["code"], "event_not_visible", "{refusal}");
     let allowed = f
-        .call(manifest::EVENTS_GET_TOOL, args, "flow-b", Some("agent-x"))
+        .call(
+            manifest::EVENTS_GET_TOOL,
+            args.clone(),
+            "flow-b",
+            Some("agent-x"),
+        )
         .await;
     assert!(allowed.get("result").is_some(), "{allowed}");
+
+    let db = rusqlite::Connection::open(f.scratch.as_ref() as &Path).unwrap();
+    db.execute(
+        "UPDATE github_outside_watches SET last_public_check_at_ms=?1",
+        [before_join - DAY],
+    )
+    .unwrap();
+    let pending = f
+        .call(
+            manifest::EVENTS_GET_TOOL,
+            args.clone(),
+            "flow-b",
+            Some("agent-x"),
+        )
+        .await;
+    let sample: Value = serde_json::from_str(include_str!(
+        "../tests/fixtures/events-get-v1/public-check-pending.json"
+    ))
+    .unwrap();
+    assert_eq!(pending["error"], sample["error"]);
+    let other = f
+        .call(
+            manifest::EVENTS_GET_TOOL,
+            args.clone(),
+            "flow-a",
+            Some("agent-x"),
+        )
+        .await;
+    assert_eq!(other["error"]["code"], "event_not_visible");
+    let mut unknown = args;
+    unknown["event_key"] = json!("0".repeat(64));
+    let absent = f
+        .call(
+            manifest::EVENTS_GET_TOOL,
+            unknown,
+            "flow-b",
+            Some("agent-x"),
+        )
+        .await;
+    assert_eq!(absent["error"]["code"], "event_not_visible");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1060,9 +1105,12 @@ async fn inconclusive_public_check_pauses_then_resumes() {
     let set_public_check = |when| {
         db.execute("UPDATE github_outside_watches SET last_public_check_at_ms=?1,last_public_attempt_at_ms=?1", [when]).unwrap()
     };
-    // The poll below reads the real clock, so the last attempt goes back instead.
-    let an_hour_passes = || {
-        db.execute("UPDATE github_outside_watches SET last_public_attempt_at_ms=last_public_attempt_at_ms-?1", [hour]).unwrap()
+    let set_public_attempt = |when| {
+        db.execute(
+            "UPDATE github_outside_watches SET last_public_attempt_at_ms=?1",
+            [when],
+        )
+        .unwrap()
     };
     set_public_check(now - 2 * hour);
     let housekeep = |at| {
@@ -1082,7 +1130,7 @@ async fn inconclusive_public_check_pauses_then_resumes() {
     assert_eq!(
         requests,
         f.mock.requests().len(),
-        "re-checks are at most hourly per repo"
+        "rechecks are at least 50 minutes apart per repo"
     );
     let sub = f
         .store
@@ -1111,8 +1159,13 @@ async fn inconclusive_public_check_pauses_then_resumes() {
         "",
         MockResponse::Success(json!({"issues":[]})),
     );
-    an_hour_passes();
+    // Housekeeping takes an explicit clock, while the poll reads the wall clock.
+    // Age the last attempt rather than date the new proof in the future.
+    set_public_attempt(now - 50 * 60 * 1000 + 1);
     housekeep(now);
+    assert_eq!(f.mock.requests().len(), requests);
+    housekeep(now + 1);
+    assert_eq!(f.mock.requests().len(), requests + 1);
     assert!(matches!(
         poller.poll_once(OWNER, &sub.subscription_id),
         plexus_core::PollCycle::Completed { .. }
@@ -1144,7 +1197,7 @@ async fn inconclusive_public_check_pauses_then_resumes() {
         "",
         MockResponse::Success(json!({"private":false,"id":101})),
     );
-    an_hour_passes();
+    set_public_attempt(now - 50 * 60 * 1000);
     housekeep(now);
     assert!(matches!(
         poller.poll_once(OWNER, &sub.subscription_id),

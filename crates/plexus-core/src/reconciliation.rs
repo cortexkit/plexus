@@ -121,7 +121,6 @@ where
 {
     /// Reconcile an `outcome_unknown` write against its declared read-back class.
     pub fn reconcile(&self, record: &OutcomeUnknownRecord) -> ReconcileResult {
-        let now = crate::storage::now_ms();
         let action = match self.store().catalog_action(
             &record.principal,
             &record.connection_id,
@@ -154,19 +153,6 @@ where
                 },
             );
         };
-
-        let elapsed_ms = now.saturating_sub(record.occurred_at_ms);
-        let timeout_ms = i64::try_from(class.timeout_s)
-            .unwrap_or(i64::MAX)
-            .saturating_mul(1_000);
-        if elapsed_ms >= timeout_ms {
-            return self.finish_reconcile(
-                record,
-                ReconcileResult::Ambiguous {
-                    reason: "timeout_exceeded".to_string(),
-                },
-            );
-        }
 
         if class.read_back_action == record.action {
             return self.finish_reconcile(
@@ -285,6 +271,19 @@ where
             &class.correlation_fields,
         );
         if let ReconcileResult::Retrying { reason } = &result {
+            // Going past the deadline while asleep does not rule out a decisive
+            // read-back. The timeout limits retries, not the first look.
+            let timeout_ms = i64::try_from(class.timeout_s)
+                .unwrap_or(i64::MAX)
+                .saturating_mul(1_000);
+            if crate::storage::now_ms().saturating_sub(record.occurred_at_ms) >= timeout_ms {
+                return self.finish_reconcile(
+                    record,
+                    ReconcileResult::Ambiguous {
+                        reason: "timeout_exceeded".into(),
+                    },
+                );
+            }
             // Settling now would delete the queued record after a single
             // failed read, although the vendor may answer on the next sweep.
             tracing::info!(

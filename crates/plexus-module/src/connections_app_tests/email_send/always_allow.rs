@@ -535,6 +535,33 @@ fn a_restart_between_the_answer_and_the_send_sends_once_and_keeps_one_rule() {
     assert_eq!(f.store().list_email_rules(OWNER, None).unwrap(), saved);
 }
 
+#[test]
+fn an_always_answer_stays_open_until_the_vault_can_verify_its_sender() {
+    let f = offering("always_exact");
+    let vault = f.vault.clone();
+    *f.cards.on_await.lock().unwrap() = Some(Box::new(move || {
+        vault.list_unavailable.store(true, Ordering::Relaxed);
+    }));
+    let refusal = send(&f, mail(TO, "Status")).unwrap_err();
+    assert_eq!(refusal.reason_code(), "credential_vault_locked");
+    assert!(!refusal.terminal());
+    assert_eq!(request_state(&f).0, "pending");
+    assert_eq!(f.count("email_rules"), 0);
+    assert!(f.transport.requests().is_empty());
+
+    let question = f.store().open_questions().unwrap().pop().unwrap();
+    assert!(f.engine().follow_question(&question).is_empty());
+    assert_eq!(request_state(&f).0, "pending");
+    f.vault.list_unavailable.store(false, Ordering::Relaxed);
+    assert!(f.engine().follow_question(&question).is_empty());
+    assert_eq!(request_state(&f).0, "approved");
+    assert_eq!(f.count("email_rules"), 1);
+    assert!(
+        f.transport.requests().is_empty(),
+        "nobody is waiting to send"
+    );
+}
+
 /// The filed card with three options, the two members of the answer that
 /// Plexus requires, and the saved rule as the Permissions page lists it.
 pub(super) async fn recording() -> Value {

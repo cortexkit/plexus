@@ -2205,7 +2205,7 @@ impl CredentialSource for ObservedCredentials {
     }
 }
 #[tokio::test]
-async fn rejected_credential_is_reread_with_backoff_and_only_new_bytes_reconnect() {
+async fn rejected_credential_is_reread_and_new_bytes_reconnect_before_the_hour() {
     let (_scratch, store, _) = fixture("relay-new-credential");
     let credentials = Arc::new(StubCredentialSource::with_default_success(
         b"rejected-bytes".to_vec(),
@@ -2294,6 +2294,59 @@ async fn rejected_credential_is_reread_with_backoff_and_only_new_bytes_reconnect
         tokio::time::Instant::now() - rejected_at < Duration::from_secs(300),
         "replacement credential must be picked up well before five minutes"
     );
+    drop(stop);
+    bounded(task).await.unwrap();
+}
+
+#[tokio::test]
+async fn rejected_unchanged_sign_in_is_retried_after_an_hour() {
+    let (_scratch, store, _) = fixture("relay-hourly-sign-in");
+    let credentials = Arc::new(StubCredentialSource::with_default_success(
+        b"cedar".to_vec(),
+    ));
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/v1/relay/github/ws", listener.local_addr().unwrap());
+    let status = Arc::new(Status::default());
+    let task_status = status.clone();
+    let (stop, rx) = mpsc::channel(1);
+    let task = tokio::spawn(async move {
+        run(
+            &url,
+            store,
+            credentials,
+            Arc::new(RoleLease::test_admitted()),
+            &task_status,
+            rx,
+        )
+        .await;
+    });
+    let (tcp, _) = bounded(listener.accept()).await.unwrap();
+    let mut socket =
+        tokio_tungstenite::accept_hdr_async(tcp, ExpectedAuthorization(b"Bearer cedar"))
+            .await
+            .unwrap();
+    tokio::time::pause();
+    socket
+        .send(Message::Close(Some(CloseFrame {
+            code: CloseCode::Library(4001),
+            reason: "revoked".into(),
+        })))
+        .await
+        .unwrap();
+    tokio::time::resume();
+    wait_state(&status, State::CredentialRejected).await;
+
+    tokio::time::pause();
+    tokio::time::advance(REJECTED_SIGN_IN_RETRY).await;
+    tokio::time::resume();
+    let (tcp, _) = bounded(listener.accept()).await.unwrap();
+    let mut socket =
+        tokio_tungstenite::accept_hdr_async(tcp, ExpectedAuthorization(b"Bearer cedar"))
+            .await
+            .unwrap();
+    assert_eq!(status.state(Source::Github), State::CredentialRejected);
+    socket.send(Message::Text(hello().into())).await.unwrap();
+    wait_state(&status, State::Connected).await;
     drop(stop);
     bounded(task).await.unwrap();
 }

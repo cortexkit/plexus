@@ -918,6 +918,12 @@ impl CatalogReconciler {
                     mcp_connection.config = McpRemoteConfig::new(endpoint.to_string())
                         .with_bindings(manifest.credential_bindings.clone())
                         .with_app_key(manifest.key.clone());
+                } else if self
+                    .store
+                    .is_cortexkit_catalog_connection(principal, connection_id, &manifest.key)
+                    .map_err(CatalogError::from)?
+                {
+                    mcp_connection.config.use_catalog_approval_policy();
                 }
                 self.register_checked(principal, connection_id, || {
                     self.transport.register_connection(mcp_connection.clone());
@@ -1277,9 +1283,9 @@ impl CatalogReconciler {
         //
         // The sweep below disables every previously-known action absent from
         // `discovered`, and disabling cascades: reservations are invalidated
-        // and every trigger subscription on the action is suspended, with no
-        // auto-resume. So an empty list would take a working connector apart
-        // and require an operator to rebuild it by hand, in response to what is
+        // and every trigger subscription on the action is suspended. Only watches
+        // of a tool that Plexus itself manages can resume automatically. An empty
+        // list would take a working connector apart in response to what is
         // far more likely a vendor blip, a partial outage, or a credential that
         // yields an empty view than a real removal of everything.
         //

@@ -168,10 +168,10 @@ impl McpRemoteTransport {
                 });
                 Err(McpCallError::ServerInputRequired(Box::new(Value::Null)))
             };
-        let Some(challenge) = config.approval_challenge.as_ref() else {
+        let Some(challenge) = config.approval_challenge() else {
             return refuse(Unanswerable::Undeclared, None);
         };
-        let key = match approval::answerable_key(result, challenge) {
+        let key = match approval::answerable_key(result, &challenge) {
             Ok(key) => key,
             Err(reason) => return refuse(reason, None),
         };
@@ -182,7 +182,7 @@ impl McpRemoteTransport {
             body,
             self.next_request_id.fetch_add(1, Ordering::Relaxed),
             key,
-            challenge,
+            &challenge,
             result,
         );
         tracing::info!(
@@ -287,10 +287,9 @@ impl McpRemoteTransport {
         input_schema: Option<&Value>,
     ) -> Result<RpcResponse, McpCallError> {
         add_metadata(&mut body);
-        // Only a connector whose reviewed manifest names the approval request
-        // it may answer tells the server it can take one. Servers must not ask
-        // a client that did not say so.
-        if config.approval_challenge.is_some() && body["method"] == "tools/call" {
+        // Only a connector whose approval question Plexus knows tells the
+        // server it can take one. Servers must not ask clients that didn't say so.
+        if body["method"] == "tools/call" && config.approval_challenge().is_some() {
             body["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"] =
                 json!({"elicitation": {"form": {}}});
         }

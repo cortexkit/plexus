@@ -52,6 +52,7 @@ const KEEP_ENDED_MS: i64 = 48 * HOUR_MS;
 /// times are shared, and the computer that asks GitHub can have a slightly
 /// different clock. A later time was written with a wrong one and says nothing.
 const CHECK_AHEAD_MS: i64 = 300_000;
+const RECHECK_AFTER_MS: i64 = 50 * 60 * 1000;
 
 /// Why the poll that a flow's watches share is retired while they're kept: the
 /// time of each of them is over.
@@ -433,7 +434,7 @@ impl PlexusStore {
             let rows = query.query_map(
                 (
                     now,
-                    now.saturating_sub(HOUR_MS),
+                    now.saturating_sub(RECHECK_AFTER_MS),
                     now.saturating_add(CHECK_AHEAD_MS),
                 ),
                 |r| r.get(0),
@@ -452,7 +453,7 @@ impl PlexusStore {
                 "SELECT MAX(last_public_attempt_at_ms),MAX(last_public_check_at_ms) FROM github_outside_watches WHERE repository=?1 AND expires_at_ms>?2",
                 (repository, now), |r| Ok((r.get(0)?, r.get(1)?)))?;
             let due = |at: &i64| {
-                *at <= now.saturating_sub(HOUR_MS) || *at > now.saturating_add(CHECK_AHEAD_MS)
+                *at <= now.saturating_sub(RECHECK_AFTER_MS) || *at > now.saturating_add(CHECK_AHEAD_MS)
             };
             let Some(attempt) = attempt.filter(due) else {
                 return Ok(None);

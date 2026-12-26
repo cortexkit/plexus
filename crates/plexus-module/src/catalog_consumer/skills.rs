@@ -31,7 +31,10 @@ pub(super) async fn index(
         } else {
             match blobs::read_member(package, file, FILE_LIMIT, peer).await {
                 Ok(bytes) => frontmatter(&bytes),
-                Err(_) => Err(PluginSkillProblem::SkillFileUnverified),
+                Err(error) if error.code == "sha_mismatch" => {
+                    Err(PluginSkillProblem::SkillFileDigestMismatch)
+                }
+                Err(error) => return Err(error),
             }
         };
         let (name, description, title) = match metadata {
@@ -169,5 +172,48 @@ pub(crate) struct FixturePeer(
 impl blobs::CatalogPeer for FixturePeer {
     async fn call(&self, method: &'static str, params: Value) -> Result<Value, Refusal> {
         (self.0)(method, params)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::{engine::general_purpose::STANDARD, Engine as _};
+    use serde_json::json;
+
+    #[tokio::test]
+    async fn an_unreadable_skill_waits_but_a_digest_mismatch_is_a_real_gap() {
+        let path = "skills/cedar/SKILL.md";
+        let text = b"---\nname: cedar\ndescription: A sample skill\n---\n";
+        let package = Package {
+            name: "@cortexkit/plugin-cedar".into(),
+            kind: "plugin".into(),
+            version: json!("1.0.0"),
+            manifest_sha256: "1".repeat(64),
+            archive_sha256: "2".repeat(64),
+        };
+        let mut manifest = json!({"files":[{"path":path,"sha256":plexus_core::jcs::sha256_hex(text),"bytes":text.len()}]});
+        let unavailable = FixturePeer(Box::new(|_, _| {
+            Err(Refusal::new("catalog_read_failed", "try later"))
+        }));
+        assert_eq!(
+            index(&package, &manifest, None, &unavailable)
+                .await
+                .unwrap_err()
+                .code,
+            "catalog_read_failed"
+        );
+        let available = FixturePeer(Box::new(move |_, _| {
+            Ok(json!({"bytes":STANDARD.encode(text),"offset":0,"total":text.len()}))
+        }));
+        assert!(
+            matches!(index(&package, &manifest, None, &available).await.unwrap(),
+            PluginSkillIndex::Ready { skills, unavailable } if skills.contains_key(path) && unavailable.is_empty())
+        );
+        manifest["files"][0]["sha256"] = json!("3".repeat(64));
+        assert!(
+            matches!(index(&package, &manifest, None, &available).await.unwrap(),
+            PluginSkillIndex::Ready { skills, unavailable } if skills.is_empty() && unavailable[path].code() == "skill_file_unverified")
+        );
     }
 }

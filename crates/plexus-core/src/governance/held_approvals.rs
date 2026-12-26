@@ -959,10 +959,23 @@ where
                     && request
                         .rule_offer
                         .as_ref()
-                        .is_some_and(|offer| offer.email_rule().is_some()))
-                // Sign-ins that can't be read leave the sender unverified, which
-                // refuses the answer.
-                .then(|| self.credential_source.email_sign_ins().unwrap_or_default());
+                        .is_some_and(|offer| offer.email_rule().is_some()));
+                let email_rule_sign_ins = if email_rule_sign_ins {
+                    match self.credential_source.email_sign_ins() {
+                        Ok(sign_ins) => Some(sign_ins),
+                        Err(error @ CredentialError::Transient(_)) => {
+                            // The answer isn't recorded yet. Let the background
+                            // pass retry when the vault can verify the sender.
+                            if matches!(self.caller, Caller::Waits) {
+                                self.note_detached(&request);
+                            }
+                            return Err(dispatch::email_sign_ins_denial(error));
+                        }
+                        Err(_) => Some(Vec::new()),
+                    }
+                } else {
+                    None
+                };
                 let containers = grant_containers(&record);
                 let computers = self.persons_computers.as_ref();
                 let book = computers.and_then(|computers| computers.key_book());

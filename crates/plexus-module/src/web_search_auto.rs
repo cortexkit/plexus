@@ -76,12 +76,18 @@ fn charge_metadata(row: &Value) -> Result<VaultChargeMetadata, ()> {
     })
 }
 
-fn active_keys(reply: &Value) -> Result<BTreeMap<SearchKey, VaultChargeMetadata>, ()> {
+#[derive(Default)]
+struct ListedSearchKeys {
+    active: BTreeMap<SearchKey, VaultChargeMetadata>,
+    present: BTreeMap<SearchKey, bool>,
+}
+
+fn listed_search_keys(reply: &Value) -> Result<ListedSearchKeys, ()> {
     let rows = reply
         .pointer("/result/credentials")
         .and_then(Value::as_array)
         .ok_or(())?;
-    let mut keys = BTreeMap::new();
+    let mut keys = ListedSearchKeys::default();
     for row in rows {
         // Presence distinguishes an older vault from an unmapped service.
         // A current vault can legitimately return a null provider.
@@ -98,7 +104,7 @@ fn active_keys(reply: &Value) -> Result<BTreeMap<SearchKey, VaultChargeMetadata>
         else {
             continue;
         };
-        if row["state"] != "active"
+        if row["state"] == "retired"
             || !row["categories"]
                 .as_array()
                 .is_some_and(|categories| categories.iter().any(|category| category == CATEGORY))
@@ -113,15 +119,17 @@ fn active_keys(reply: &Value) -> Result<BTreeMap<SearchKey, VaultChargeMetadata>
             .as_u64()
             .filter(|version| *version > 0 && *version <= i64::MAX as u64)
             .ok_or(())?;
-        keys.insert(
-            SearchKey {
-                provider: provider.name.into(),
-                credential_id: id.into(),
-                incarnation: incarnation.into(),
-                record_version: version,
-            },
-            charge_metadata(row)?,
-        );
+        let key = SearchKey {
+            provider: provider.name.into(),
+            credential_id: id.into(),
+            incarnation: incarnation.into(),
+            record_version: version,
+        };
+        keys.present
+            .insert(key.clone(), row["state"] == "needs_reauth");
+        if row["state"] == "active" {
+            keys.active.insert(key, charge_metadata(row)?);
+        }
     }
     Ok(keys)
 }
@@ -265,8 +273,8 @@ impl Reconciler {
             }
         }
         self.apps.reconcile(state, reply, app_clock);
-        let active = match active_keys(reply) {
-            Ok(active) => active,
+        let ListedSearchKeys { active, present } = match listed_search_keys(reply) {
+            Ok(keys) => keys,
             Err(()) => {
                 // An unsupported listing cannot confirm that any key is still plan-covered.
                 state.runtime.web_search.replace_vault_charge_metadata([]);
@@ -290,6 +298,17 @@ impl Reconciler {
         let recorded = store.auto_search_connections(OWNER)?;
         for row in &recorded {
             if row.revoked_at_ms.is_some() {
+                if complete
+                    && active.contains_key(&row.key)
+                    && row.ended_reason.as_deref() == Some("legacy_key_removed")
+                    && store.restore_legacy_auto_search_connection(OWNER, &row.connection_id)?
+                {
+                    state
+                        .runtime
+                        .reconciler
+                        .register_connection_transport(OWNER, &row.connection_id, None)
+                        .map_err(|error| cortexkit_store::StoreError::Backend(error.to_string()))?;
+                }
                 continue;
             }
             let connection = store.connection(OWNER, &row.connection_id)?;
@@ -297,7 +316,7 @@ impl Reconciler {
                 .as_ref()
                 .is_some_and(|connection| connection.status == "revoked")
                 || (connection.is_none() && row.appended_at_ms.is_some());
-            let removed = complete && !active.contains_key(&row.key);
+            let removed = complete && !present.contains_key(&row.key);
             if removed || person_revoked {
                 if let Some(id) = store.revoke_auto_search_connection(
                     OWNER,
@@ -306,6 +325,14 @@ impl Reconciler {
                 )? {
                     state.runtime.mcp_transport.unregister_connection(&id);
                     state.runtime.rest_transport.unregister_connection(&id);
+                }
+            } else if let Some(connection) = &connection {
+                // Nearly always the state is right already, and then nothing has
+                // to wait for the writer.
+                let refused = present.get(&row.key) == Some(&true);
+                let waits = connection.status == "auth_required";
+                if refused != waits && (refused || active.contains_key(&row.key)) {
+                    store.set_auto_search_key_refused(OWNER, &row.connection_id, refused)?;
                 }
             }
         }

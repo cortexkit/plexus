@@ -200,10 +200,11 @@ pub struct McpRemoteConfig {
     /// stay below vendor keep-alive timeouts. Not the entry eviction timeout;
     /// that is `idle_timeout`.
     pub pooled_connection_idle_limit: Duration,
-    /// The reviewed manifest's declaration of the vendor approval request this
-    /// connection may answer for a consented call. `None` for every server
-    /// that did not declare one; see `manifest::ApprovalChallenge`.
+    /// An explicit challenge for a directly constructed transport fixture.
+    /// Runtime registrations use the Catalog policy instead.
+    #[cfg(any(test, feature = "test-support"))]
     pub approval_challenge: Option<crate::manifest::ApprovalChallenge>,
+    cortexkit_catalog_approval: bool,
     /// Set where the tools come from the server: which of their errors reach
     /// the caller in the service's own words.
     pub tool_error_words: Option<ToolErrorWords>,
@@ -220,7 +221,9 @@ impl McpRemoteConfig {
             request_timeout: DEFAULT_REQUEST_TIMEOUT,
             idle_timeout: DEFAULT_IDLE_TIMEOUT,
             pooled_connection_idle_limit: POOLED_CONNECTION_IDLE_LIMIT,
+            #[cfg(any(test, feature = "test-support"))]
             approval_challenge: None,
+            cortexkit_catalog_approval: false,
             tool_error_words: None,
         }
     }
@@ -240,9 +243,34 @@ impl McpRemoteConfig {
             .with_bindings(manifest.credential_bindings.clone())
             .with_app_key(manifest.key.clone());
         config.error_signals = crate::error_signals::from_manifest(manifest);
-        config.approval_challenge = manifest.transport.approval_challenge.clone();
         config.tool_error_words = ToolErrorWords::of(manifest);
         config
+    }
+
+    pub(crate) fn use_catalog_approval_policy(&mut self) {
+        self.cortexkit_catalog_approval = true;
+    }
+
+    fn approval_challenge(&self) -> Option<crate::manifest::ApprovalChallenge> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(challenge) = &self.approval_challenge {
+            return Some(challenge.clone());
+        }
+        // The entire reviewed address must match. See Google's MCP elicitation
+        // guide: Contacts is absent because that server does not ask.
+        if self.cortexkit_catalog_approval
+            && matches!(
+                self.endpoint.as_str(),
+                "https://gmailmcp.googleapis.com/mcp/v1"
+                    | "https://calendarmcp.googleapis.com/mcp/v1"
+            )
+        {
+            return Some(crate::manifest::ApprovalChallenge {
+                property: "approval_choice".into(),
+                allow_once: "ALLOW_ONCE".into(),
+            });
+        }
+        None
     }
 }
 
@@ -266,7 +294,10 @@ impl fmt::Debug for McpRemoteConfig {
                 "pooled_connection_idle_limit",
                 &self.pooled_connection_idle_limit,
             )
-            .field("approval_challenge", &self.approval_challenge)
+            .field(
+                "cortexkit_catalog_approval",
+                &self.cortexkit_catalog_approval,
+            )
             .field("tool_error_words", &self.tool_error_words)
             .finish()
     }
@@ -788,6 +819,14 @@ impl McpRemoteTransport {
                 reset_session(&mut state);
             }
         }
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn approval_challenge_for_test(
+        &self,
+        connection_id: &str,
+    ) -> Option<crate::manifest::ApprovalChallenge> {
+        self.config_for(connection_id).approval_challenge()
     }
 
     fn config_for(&self, connection_id: &str) -> McpRemoteConfig {

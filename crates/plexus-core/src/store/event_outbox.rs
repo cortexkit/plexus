@@ -7,6 +7,9 @@
 
 use super::*;
 
+#[path = "event_outbox_publish_retry.rs"]
+mod publish_retry;
+
 const EVENT_BODY_FLOOR_MS: i64 = 7 * AUDIT_MILLIS_PER_DAY;
 const QUOTA_WINDOW_MS: i64 = 3_600_000;
 // Ordered timestamp polling can widen its lookback to one hour. Retention
@@ -180,6 +183,11 @@ pub enum EventLookupOutcome {
     /// existing event would make the caller look the projects up, and the
     /// response time would tell the two apart.
     ProjectsNeeded,
+    /// The flow has a matching watch but GitHub's last public answer is stale.
+    PublicCheckPending {
+        repo: String,
+        event_name: String,
+    },
 }
 
 /// Module callers must first check an accepted route binding for the call's
@@ -490,12 +498,11 @@ pub(super) fn agent_sees<'a>(
     })
 }
 
-const OUTSIDE_FLOW_EVENT_VISIBILITY_SQL: &str = "SELECT EXISTS(
-    SELECT 1 FROM github_outside_watches w JOIN trigger_subscriptions s ON s.subscription_id=w.subscription_id
+const OUTSIDE_FLOW_EVENT_VISIBILITY_SQL: &str = "SELECT COUNT(*)>0, COALESCE(MAX(
+    w.last_public_check_at_ms>?5 AND w.last_public_check_at_ms<=?4+300000),0)
+    FROM github_outside_watches w JOIN trigger_subscriptions s ON s.subscription_id=w.subscription_id
     JOIN event_outbox o ON o.event_key=?1 JOIN trigger_events e ON e.event_id=o.event_id
-    WHERE w.flow_id=?2 AND w.agent_id=?3 AND w.expires_at_ms>?4 AND w.last_public_check_at_ms>?5
-      -- A check that far ahead was dated by a wrong clock and says nothing.
-      AND w.last_public_check_at_ms<=?4+300000
+    WHERE w.flow_id=?2 AND w.agent_id=?3 AND w.expires_at_ms>?4
       AND s.status='active' AND w.repository=lower(o.repo) AND w.repo_id=o.repo_id
       AND e.activity_at_ms>w.created_at_ms
       AND CASE o.event_name
@@ -504,7 +511,7 @@ const OUTSIDE_FLOW_EVENT_VISIBILITY_SQL: &str = "SELECT EXISTS(
              o.hub_item_number,json_extract(o.envelope_v2,'$.number'), CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.number') END)
          WHEN 'github_pr_changed' THEN w.kind='pull_request' AND w.number=COALESCE(
              o.hub_item_number,json_extract(o.envelope_v2,'$.number'), CASE WHEN json_valid(e.payload) THEN json_extract(e.payload,'$.number') END)
-        ELSE 0 END)";
+        ELSE 0 END";
 
 fn canonical_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<CanonicalEvent> {
     let body: String = row.get::<_, Option<String>>(11)?.unwrap_or_default();
@@ -614,15 +621,21 @@ impl PlexusStore {
             // Returning early would make missing keys faster than invisible ones,
             // revealing which events exist through response time.
             let (repo, owner, connection, subscription, project, event_name, others) = metadata.clone().unwrap_or_default();
+            let mut public_check_pending = false;
             let visible = match reader {
                 EventReader::Agent { agent_id } => bot_covers(conn, &repo, agent_id)?,
                 EventReader::AgentFlow { agent_id, flow_id, projects } => {
                     let bot_bound = bot_covers(conn, &repo, agent_id)?;
-                    let watching = conn.query_row(OUTSIDE_FLOW_EVENT_VISIBILITY_SQL,
-                        (key, flow_id, agent_id, now, now.saturating_sub(crate::github_watch::HOUR_MS)), |r| r.get::<_, bool>(0))?;
+                    let (matching_watch, fresh): (bool, bool) = conn.query_row(OUTSIDE_FLOW_EVENT_VISIBILITY_SQL,
+                        (key, flow_id, agent_id, now, now.saturating_sub(crate::github_watch::HOUR_MS)),
+                        |r| Ok((r.get(0)?, r.get(1)?)))?;
+                    public_check_pending = matching_watch && !fresh;
                     let others = watch_projects::from_column(project.as_deref(), others);
-                    match agent_sees(bot_bound || watching, project.iter().chain(&others), projects) {
+                    match agent_sees(bot_bound || fresh, project.iter().chain(&others), projects) {
                         Some(visible) => visible,
+                        // Outside watch events have no project of their own. If
+                        // there is no project to check, only the public proof is missing.
+                        None if public_check_pending && project.is_none() && others.is_empty() => false,
                         None => return Ok(EventLookupOutcome::ProjectsNeeded),
                     }
                 }
@@ -648,12 +661,15 @@ impl PlexusStore {
             if metadata.is_none() {
                 return Ok(EventLookupOutcome::NotFound);
             }
-            if !visible {
+            if !visible && !public_check_pending {
                 return Ok(EventLookupOutcome::NotVisible);
             }
             let event = conn.query_row(&format!("{CANONICAL_SELECT} WHERE o.event_key = ?1"), [key], canonical_row)?;
             if !event.body_omitted(version) && ((version!=2 && event.digest.is_empty()) || (version==2 && (event.envelope_v2.is_none() || event.digest_v2.is_none()))) {
                 return Ok(EventLookupOutcome::NotVisible);
+            }
+            if !visible {
+                return Ok(EventLookupOutcome::PublicCheckPending { repo, event_name });
             }
             Ok(EventLookupOutcome::Found(Box::new(event)))
         })
@@ -1459,6 +1475,44 @@ mod tests {
                 Ok(())
             })
             .unwrap();
+    }
+
+    #[test]
+    fn recent_publish_refusals_can_be_retried_but_invalid_and_older_notices_cannot() {
+        for (reason, age, retries) in [
+            ("publish_refused", EVENT_BODY_FLOOR_MS, true),
+            ("publish_refused", EVENT_BODY_FLOOR_MS + 1, false),
+            ("notice_invalid", 0, false),
+        ] {
+            let store = store();
+            old_row(&store, "ci_runs", 0, None);
+            let event = store.pending_hub_events(1).unwrap().pop().unwrap();
+            store.consume_hub_event(&event).unwrap();
+            let now = now_ms();
+            store.sql_for_test(|conn| {
+                conn.execute("UPDATE event_outbox SET created_at_ms=?1", [now - age])
+            });
+            store
+                .mark_outbox_unpublishable(KEY, OutboxVersion::V1, reason, now)
+                .unwrap();
+            assert!(store
+                .drain_event_outbox_version_after(10, 1, None)
+                .unwrap()
+                .is_empty());
+            store.retry_recent_refused_notices(now).unwrap();
+            assert_eq!(
+                store.unpublishable_outbox_count().unwrap(),
+                u64::from(!retries),
+                "{reason} at {age}"
+            );
+            assert_eq!(
+                !store
+                    .drain_event_outbox_version_after(10, 1, None)
+                    .unwrap()
+                    .is_empty(),
+                retries
+            );
+        }
     }
 
     #[test]

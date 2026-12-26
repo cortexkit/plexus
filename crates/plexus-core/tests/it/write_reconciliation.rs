@@ -401,7 +401,7 @@ fn fresh_record_runs_on_next_tick_and_confirms() {
 }
 
 #[test]
-fn over_age_record_timeout_exceeded_without_read_back() {
+fn over_age_record_gets_a_read_back_but_does_not_retry_it() {
     let f = fixture(true);
     dispatch(&f, "direct", MockResponse::OutcomeUnknown);
     db(&f).execute("UPDATE pending_write_reconciliations SET record_json=json_set(record_json,'$.occurred_at_ms',?1)", [plexus_core::storage::now_ms() - 121_000]).unwrap();
@@ -410,7 +410,16 @@ fn over_age_record_timeout_exceeded_without_read_back() {
         status(&f),
         ("ambiguous".into(), Some("timeout_exceeded".into()))
     );
-    assert_settled(&f, "ambiguous", 1);
+    assert_settled(&f, "ambiguous", 2);
+
+    let f = fixture(true);
+    dispatch(&f, "direct", MockResponse::OutcomeUnknown);
+    db(&f).execute("UPDATE pending_write_reconciliations SET record_json=json_set(record_json,'$.occurred_at_ms',?1)", [plexus_core::storage::now_ms() - 121_000]).unwrap();
+    f.engine
+        .transport()
+        .set_response(MockResponse::Success(json!({"title":"unique"})));
+    tick(&f);
+    assert_settled(&f, "confirmed", 2);
 }
 
 #[test]

@@ -2324,6 +2324,21 @@ ALTER TABLE built_in_connections ADD COLUMN finished INTEGER NOT NULL DEFAULT 0 
         version: 121,
         statements: include_str!("migrations/several_projects.sql"),
     },
+    // Older versions revoked refused search keys. Mark only known automatic
+    // removals for recovery; an unexplained old revocation stays in force.
+    Migration {
+        version: 122,
+        statements: "
+ALTER TABLE web_search_auto_connections ADD COLUMN ended_reason TEXT;
+UPDATE web_search_auto_connections AS a SET ended_reason = COALESCE((
+    SELECT CASE action WHEN 'auto_key_removed' THEN 'legacy_key_removed' ELSE 'person_removed' END
+    FROM audit_journal j WHERE j.principal=a.principal AND j.connection_id=a.connection_id
+      AND j.ts>=a.revoked_at_ms AND j.actor='plexus'
+      AND j.action IN ('auto_key_removed','auto_person_revoked')
+    ORDER BY j.journal_id DESC LIMIT 1), 'unknown')
+WHERE a.revoked_at_ms IS NOT NULL;
+",
+    },
 ];
 
 const OPEN_QUESTIONS: &str = include_str!("migrations/open_questions.sql");

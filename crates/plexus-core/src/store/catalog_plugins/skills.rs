@@ -12,6 +12,12 @@ pub enum PluginSkillIndex {
     Unverified,
 }
 
+// Older inventories used the same gap for unreadable files and digest mismatches.
+const NEEDS_BACKFILL: &str = "(skill_inventory_json IS NULL
+    OR json_extract(skill_inventory_json, '$.status')='unverified'
+    OR EXISTS (SELECT 1 FROM json_each(skill_inventory_json, '$.unavailable')
+               WHERE value='skill_file_unverified'))";
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginSkill {
     pub name: String,
@@ -31,14 +37,16 @@ pub struct PluginSkillFile {
 #[serde(rename_all = "snake_case")]
 pub enum PluginSkillProblem {
     SkillMetadataInvalid,
+    /// An older inventory did not distinguish a failed read from a bad digest.
     SkillFileUnverified,
+    SkillFileDigestMismatch,
 }
 
 impl PluginSkillProblem {
     pub fn code(self) -> &'static str {
         match self {
             Self::SkillMetadataInvalid => "skill_metadata_invalid",
-            Self::SkillFileUnverified => "skill_file_unverified",
+            Self::SkillFileUnverified | Self::SkillFileDigestMismatch => "skill_file_unverified",
         }
     }
 }
@@ -122,8 +130,7 @@ impl PlexusStore {
         self.inner.with_read(|conn| {
             let mut query = conn.prepare(&format!(
                 "SELECT {INSTALL_COLUMNS} FROM catalog_plugin_installs
-                 WHERE package NOT GLOB '@local/*' AND
-                    (skill_inventory_json IS NULL OR json_extract(skill_inventory_json, '$.status')='unverified')
+                  WHERE package NOT GLOB '@local/*' AND {NEEDS_BACKFILL}
                  ORDER BY package"
             ))?;
             let rows = query.query_map([], map_install)?;
@@ -139,17 +146,29 @@ impl PlexusStore {
         self.plugin_write(false, |conn| {
             let json = encode_json(index)?;
             let changed = conn.execute(
-                "UPDATE catalog_plugin_installs SET skill_inventory_json=?1
+                &format!(
+                    "UPDATE catalog_plugin_installs SET skill_inventory_json=?1
                  WHERE package=?2 AND version=?3 AND manifest_sha256=?4 AND archive_sha256=?5
                     AND skill_inventory_json IS NOT ?1
-                    AND (skill_inventory_json IS NULL OR json_extract(skill_inventory_json, '$.status')='unverified')",
-                params![json, install.package, install.version, install.manifest_sha256, install.archive_sha256],
+                     AND {NEEDS_BACKFILL}
+                     AND (?6 OR skill_inventory_json IS NULL)"
+                ),
+                params![
+                    json,
+                    install.package,
+                    install.version,
+                    install.manifest_sha256,
+                    install.archive_sha256,
+                    matches!(index, PluginSkillIndex::Ready { .. })
+                ],
             )?;
             if changed == 0 {
                 return Ok(BTreeSet::new());
             }
             Ok(current_pairs(conn, [&install.package], now_ms())?
-                .into_keys().map(|(_, agent)| agent).collect())
+                .into_keys()
+                .map(|(_, agent)| agent)
+                .collect())
         })
     }
 }

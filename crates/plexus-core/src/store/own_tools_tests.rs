@@ -33,8 +33,17 @@ fn open(db: &Scratch) -> Arc<PlexusStore> {
 
 /// One look at GitHub's tools, with `list_issues` having `issues` as its schema.
 fn discover(store: &Arc<PlexusStore>, connection_id: &str, issues: &Value) {
+    discover_with_tools(store, connection_id, issues, &TOOLS);
+}
+
+fn discover_with_tools(
+    store: &Arc<PlexusStore>,
+    connection_id: &str,
+    issues: &Value,
+    names: &[&str],
+) {
     let manifest = manifest(include_str!("../../../../catalog/github.jsonc"));
-    let tools: Vec<_> = TOOLS
+    let tools: Vec<_> = names
         .iter()
         .map(|name| {
             let schema = match *name {
@@ -111,12 +120,39 @@ fn tool(store: &PlexusStore, connection_id: &str) -> CatalogAction {
         .unwrap()
 }
 
-fn held() -> HeldTool {
+fn held(missing: bool) -> HeldTool {
     HeldTool {
         app_key: "github".into(),
         connection_id: ISSUES.into(),
         action: "list_issues".into(),
+        missing,
     }
+}
+
+#[test]
+fn a_missing_own_tool_is_held_until_it_returns() {
+    let db = Scratch::database("own-tool-omitted");
+    let (store, id) = with_key(&db);
+    let schema = github_schema("list_issues");
+    let pin = watch(&store, &id).schema_hash;
+
+    for _ in 0..2 {
+        discover_with_tools(&store, ISSUES, &schema, &TOOLS[1..]);
+        assert_eq!(tool(&store, ISSUES).status, "disabled");
+        assert_eq!(
+            watch(&store, &id).suspended_reason.as_deref(),
+            Some("disabled")
+        );
+        assert_eq!(store.held_own_tools().unwrap(), [held(true)]);
+    }
+
+    discover(&store, ISSUES, &schema);
+    let resumed = watch(&store, &id);
+    assert_eq!(resumed.status, "active");
+    assert_eq!(resumed.suspended_reason, None);
+    assert_eq!(resumed.cursor_state["watermark_ms"], 7);
+    assert_eq!(resumed.schema_hash, pin);
+    assert!(store.held_own_tools().unwrap().is_empty());
 }
 
 #[test]
@@ -164,7 +200,7 @@ fn a_change_that_plexus_cannot_meet_is_held_and_named_until_it_can() {
     let stopped = watch(&store, &id);
     assert_eq!(stopped.status, "suspended");
     assert_eq!(stopped.suspended_reason.as_deref(), Some("schema_changed"));
-    assert_eq!(store.held_own_tools().unwrap(), [held()]);
+    assert_eq!(store.held_own_tools().unwrap(), [held(false)]);
 
     // GitHub no longer requires the argument. A later Plexus that sends it would
     // lift the hold the same way.

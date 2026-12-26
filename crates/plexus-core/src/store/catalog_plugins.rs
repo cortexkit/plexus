@@ -285,6 +285,25 @@ pub fn preserves_plugin_authority(
 }
 
 impl PlexusStore {
+    pub(crate) fn is_cortexkit_catalog_connection(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        key: &str,
+    ) -> Result<bool, StoreError> {
+        if principal != OWNER {
+            return Ok(false);
+        }
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM catalog_plugin_installs
+                WHERE connection_id=?1 AND key=?2 AND package GLOB '@cortexkit/plugin-*')",
+                (connection_id, key),
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub(crate) fn is_catalog_plugin_connection(
         &self,
         principal: &str,
