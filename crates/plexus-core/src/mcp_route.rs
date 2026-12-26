@@ -274,9 +274,20 @@ pub const EXPECT_DIGEST_CAPABILITY: &str = "mcp-expect-digest/v1";
 pub enum ExpectDigestSupport {
     Supported,
     Unsupported,
-    /// No catalog read has succeeded yet, so it is not known whether the
-    /// adapter would check the digest. Local calls are not sent.
+    /// No catalog read has succeeded yet, or the adapter isn't running, so it
+    /// is not known whether it would check the digest. Local calls are not sent.
     Unknown,
+}
+
+/// What one read of the daemon's catalog says about a capability of the adapter.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CapabilityAnswer {
+    Advertised,
+    /// The adapter runs and doesn't have it: an older one.
+    NotAdvertised,
+    /// The adapter isn't running, or is only starting. That says nothing about
+    /// what it will have, so it is not an older one.
+    NotThere,
 }
 
 /// When the adapter's capabilities were last asked for, and what is known.
@@ -284,7 +295,8 @@ pub enum ExpectDigestSupport {
 /// process, `expect_digest` keeps being sent: a later failed or older
 /// catalog read never drops the check. A read, successful or not, is reused
 /// for [`CAPABILITY_CACHE`], so requests in that window never wait on the
-/// catalog again.
+/// catalog again. Only [`CapabilityAnswer::NotThere`] is not: the adapter can
+/// be there a moment later, so the next request asks again.
 #[derive(Debug, Default)]
 pub struct CapabilityCache {
     state: Mutex<CapabilityState>,
@@ -293,18 +305,19 @@ pub struct CapabilityCache {
 #[derive(Debug, Default)]
 struct CapabilityState {
     asked_at: Option<std::time::Instant>,
-    last_answer: Option<bool>,
+    /// The adapter that was seen last runs without the capability.
+    older: bool,
     ever_advertised: bool,
 }
 
 impl CapabilityCache {
     /// The current answer, asking `read` (the catalog) when the last ask is
-    /// older than [`CAPABILITY_CACHE`]. `read` returns whether the adapter
-    /// advertises the capability, or `None` when the catalog can't be read.
+    /// older than [`CAPABILITY_CACHE`]. `read` returns what the catalog says, or
+    /// `None` when it can't be read.
     pub fn support(
         &self,
         now: std::time::Instant,
-        read: impl FnOnce() -> Option<bool>,
+        read: impl FnOnce() -> Option<CapabilityAnswer>,
     ) -> ExpectDigestSupport {
         let Ok(mut state) = self.state.lock() else {
             return ExpectDigestSupport::Unknown;
@@ -314,18 +327,24 @@ impl CapabilityCache {
             .is_none_or(|asked| now.saturating_duration_since(asked) >= CAPABILITY_CACHE)
         {
             state.asked_at = Some(now);
-            if let Some(advertised) = read() {
-                state.last_answer = Some(advertised);
-                state.ever_advertised |= advertised;
+            match read() {
+                Some(CapabilityAnswer::Advertised) => state.ever_advertised = true,
+                Some(CapabilityAnswer::NotAdvertised) => state.older = true,
+                Some(CapabilityAnswer::NotThere) if !state.ever_advertised => {
+                    // The one that starts next can be a newer one.
+                    state.older = false;
+                    state.asked_at = None;
+                }
+                Some(CapabilityAnswer::NotThere) | None => {}
             }
         }
         if state.ever_advertised {
             return ExpectDigestSupport::Supported;
         }
-        match state.last_answer {
-            Some(_) => ExpectDigestSupport::Unsupported,
-            None => ExpectDigestSupport::Unknown,
+        if state.older {
+            return ExpectDigestSupport::Unsupported;
         }
+        ExpectDigestSupport::Unknown
     }
 }
 
@@ -1038,16 +1057,23 @@ pub struct SubcMcpRoutePeer {
 /// adapter upgrade is picked up within this time.
 const CAPABILITY_CACHE: std::time::Duration = std::time::Duration::from_secs(60);
 
-/// Whether the daemon catalog lists `module_id` as present and advertising
-/// `capability`.
-fn catalog_advertises(modules: &[CatalogEntry], module_id: &str, capability: &str) -> bool {
-    modules.iter().any(|entry| {
-        entry.is_present()
-            && entry.module_id == module_id
-            && entry.capabilities.as_ref().is_some_and(|capabilities| {
-                capabilities.provides.iter().any(|cap| cap == capability)
-            })
-    })
+/// What the daemon catalog says about `capability` of `module_id`. Only a
+/// running module can lack one: a starting one may still be listed with what the
+/// version before it declared.
+fn catalog_answer(modules: &[CatalogEntry], module_id: &str, capability: &str) -> CapabilityAnswer {
+    let present = |entry: &&CatalogEntry| entry.is_present() && entry.module_id == module_id;
+    let Some(entry) = modules.iter().find(present) else {
+        return CapabilityAnswer::NotThere;
+    };
+    let advertised = entry
+        .capabilities
+        .as_ref()
+        .is_some_and(|capabilities| capabilities.provides.iter().any(|cap| cap == capability));
+    match (advertised, entry.is_running()) {
+        (true, _) => CapabilityAnswer::Advertised,
+        (false, true) => CapabilityAnswer::NotAdvertised,
+        (false, false) => CapabilityAnswer::NotThere,
+    }
 }
 
 impl Drop for SubcMcpRoutePeer {
@@ -1154,7 +1180,7 @@ impl McpRoutePeer for SubcMcpRoutePeer {
                 .await
                 .map_err(|_| McpRouteError::NotSent)?
                 .map_err(|_| McpRouteError::NotSent)?;
-                Ok(catalog_advertises(
+                Ok(catalog_answer(
                     &list.modules,
                     &module_id,
                     EXPECT_DIGEST_CAPABILITY,
