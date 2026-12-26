@@ -128,14 +128,24 @@ pub struct InvokeAuditRows {
 /// connection filter, ?3 Fonso filter, ?4 exclusive upper `journal_id`, ?5
 /// catalog principal, ?6 row count, then one per entry of `INVOKE_GATES`.
 ///
-/// A connection filter is an equality of its own rather than `?2 IS NULL OR`,
-/// so that each form walks its own index backwards and stops at the page's
-/// last row (`idx_audit_decisions`, `idx_audit_connection_decisions`).
-fn invoke_audit_sql(one_connection: bool) -> String {
+/// A filter is an equality of its own rather than `?2 IS NULL OR`, so that each
+/// form walks its own index backwards and stops at the page's last row
+/// (`idx_audit_decisions`, `idx_audit_connection_decisions`,
+/// `idx_audit_agent_decisions`). With both filters the Fonso's index is named,
+/// because one Fonso has far fewer decisions than a connection that is polled.
+fn invoke_audit_sql(one_connection: bool, one_agent: bool) -> String {
     let connection = if one_connection {
         "d.connection_id=?2"
     } else {
         "?2 IS NULL"
+    };
+    let (index, agent) = if one_agent {
+        (
+            "INDEXED BY idx_audit_agent_decisions",
+            "d.agent_id=?3 AND d.peer_fingerprint IS NULL AND d.pairing_id IS NULL",
+        )
+    } else {
+        ("", "?3 IS NULL")
     };
     let gates = (7..7 + INVOKE_GATES.len())
         .map(|index| format!("?{index}"))
@@ -168,7 +178,7 @@ fn invoke_audit_sql(one_connection: bool) -> String {
                       AND sent.gate='dispatch' AND sent.outcome IS NOT NULL
                       AND sent.request_id=d.request_id
                     ORDER BY sent.journal_id LIMIT 1) END), m.manifest_json
-         FROM audit_journal d
+         FROM audit_journal d {index}
          LEFT JOIN action_requests held ON held.principal=d.principal AND held.request_id=d.held_request_id
          LEFT JOIN federated_card_records card ON card.owner_principal=d.principal AND card.id=d.held_request_id
          LEFT JOIN target_rules rule ON rule.owner=d.principal AND rule.rule_id=d.rule_id
@@ -176,7 +186,7 @@ fn invoke_audit_sql(one_connection: bool) -> String {
          LEFT JOIN app_manifests m ON m.principal=?5 AND m.key=c.app_key
          LEFT JOIN catalog_actions a ON a.principal=d.principal AND a.connection_id=d.connection_id AND a.name=d.action
          WHERE d.principal=?1 AND {connection}
-           AND (?3 IS NULL OR (d.agent_id=?3 AND d.peer_fingerprint IS NULL AND d.pairing_id IS NULL))
+           AND {agent}
            AND d.journal_id < ?4 AND d.outcome IS NULL
            AND d.gate IN ({gates})
          ORDER BY d.journal_id DESC LIMIT ?6"
@@ -191,7 +201,10 @@ impl PlexusStore {
     ) -> Result<InvokeAuditRows, StoreError> {
         let limit = filter.limit.unwrap_or(50).clamp(1, 100);
         let mut candidates: Vec<_> = self.inner.with_read(|conn| {
-            let mut query = conn.prepare(&invoke_audit_sql(filter.connection_id.is_some()))?;
+            let mut query = conn.prepare(&invoke_audit_sql(
+                filter.connection_id.is_some(),
+                filter.agent_id.is_some(),
+            ))?;
             let before = filter.cursor.unwrap_or(i64::MAX);
             let count = (limit + 1) as i64;
             let params: [&dyn rusqlite::ToSql; 6] = [
