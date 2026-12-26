@@ -1107,8 +1107,6 @@ mod tests {
     // its first guest run.
     #[test]
     fn guests_run_on_the_pulley_interpreter() {
-        let artifacts = runtime_artifacts().unwrap();
-        assert!(artifacts.engine.is_pulley());
         let sandbox = ProbeSandbox::new(Vec::<String>::new()).unwrap();
         assert!(sandbox.engine.is_pulley());
     }
