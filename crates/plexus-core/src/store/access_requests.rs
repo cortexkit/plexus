@@ -165,6 +165,7 @@ pub struct AccessAsker {
 pub struct AccessRequest {
     pub connection_id: String,
     pub request_id: String,
+    pub created_at_ms: i64,
     pub credential_id: String,
     pub resource: String,
     pub signed_in_at_ms: Option<i64>,
@@ -213,6 +214,7 @@ pub struct AccessCardClosing {
 pub struct UnansweredFiling {
     pub request_id: String,
     pub connection_id: String,
+    pub request_created_at_ms: Option<i64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -365,7 +367,7 @@ fn requests_on_conn(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec
         .prepare(
             "SELECT connection_id, request_id, credential_id, resource, signed_in_at_ms, missing,
                 challenged, signed_in_without, card_id, revision, sent_revision,
-                wanted, wanted_signed_in_at_ms, listed_without, filing IS NOT NULL
+                wanted, wanted_signed_in_at_ms, listed_without, filing IS NOT NULL, created_at_ms
              FROM access_requests WHERE principal=?1 AND (?2 IS NULL OR ?2 IN (connection_id, request_id))
              ORDER BY connection_id",
         )?
@@ -373,6 +375,7 @@ fn requests_on_conn(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec
             Ok(AccessRequest {
                 connection_id: row.get(0)?,
                 request_id: row.get(1)?,
+                created_at_ms: row.get(15)?,
                 credential_id: row.get(2)?,
                 resource: row.get(3)?,
                 signed_in_at_ms: row.get(4)?,
@@ -849,13 +852,14 @@ impl PlexusStore {
     pub fn unanswered_filings(&self) -> Result<Vec<UnansweredFiling>, StoreError> {
         self.inner.with_read(|conn| {
             conn.prepare(
-                "SELECT request_id, connection_id FROM access_unanswered_filings
+                "SELECT request_id, connection_id, request_created_at_ms FROM access_unanswered_filings
                  ORDER BY created_at_ms, request_id",
             )?
             .query_map([], |row| {
                 Ok(UnansweredFiling {
                     request_id: row.get(0)?,
                     connection_id: row.get(1)?,
+                    request_created_at_ms: row.get(2)?,
                 })
             })?
             .collect()

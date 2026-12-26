@@ -508,6 +508,7 @@ where
         &self,
         request: ActionRequestRecord,
     ) -> Result<DispatchOutcome, Denial> {
+        self.check_recorded_card(&request)?;
         let card = approving_card(&request);
         let (principal, request_id) = (request.principal.clone(), request.request_id.clone());
         let decider = request

@@ -4,7 +4,7 @@
     "asked_by": {
       "agent_id": "agent-cedar"
     },
-    "dedup_key": "access:access-0000000000000000",
+    "dedup_key": "access:connection:plugin-cortexkit__google_gmail",
     "default": "not_now",
     "facts": [
       {
@@ -43,7 +43,8 @@
     ],
     "prompt": "Cedar wants to use “Send message” in Gmail. Your Google sign-in doesn't allow that yet. You decide on Google's own page, and only there a permission is added.",
     "scope": {
-      "connection_id": "plugin-cortexkit__google_gmail"
+      "connection_id": "plugin-cortexkit__google_gmail",
+      "request_id": "access-0000000000000000"
     },
     "sign_in": {
       "id": "oauth:google-workspace",

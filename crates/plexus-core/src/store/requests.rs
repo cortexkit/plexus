@@ -1135,6 +1135,34 @@ impl PlexusStore {
         })
     }
 
+    /// Close a restored request whose own card already records its execution.
+    pub(crate) fn recover_consumed_approval(
+        &self,
+        request: &ActionRequestRecord,
+        card_id: &str,
+        completed: bool,
+    ) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                "UPDATE action_requests SET status='consumed',scope_outcome=NULL,settled_outcome=?5
+                 WHERE principal=?1 AND request_id=?2 AND elicitation_id=?3 AND args_hash=?4
+                 AND status IN ('pending','approved')",
+                rusqlite::params![
+                    request.principal,
+                    request.request_id,
+                    card_id,
+                    request.args_hash,
+                    if completed {
+                        "completed"
+                    } else {
+                        WITHDRAW_OUTCOME_UNKNOWN
+                    }
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
     pub fn decide_action_request(
         &self,
         principal: &str,

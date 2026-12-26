@@ -121,6 +121,9 @@ impl Desk {
                 record["answered_choice_id"] = json!(choice);
                 record["answered_at_ms"] = json!(card.answered_at);
             }
+            if let Some(execution) = &card.execution {
+                record["execution"] = json!(execution);
+            }
             record
         })
     }
@@ -482,6 +485,53 @@ fn the_same_call_shares_one_question_and_one_yes() {
         assert!(was_sent(&settled[0].result), "{:?}", settled[0].result);
         assert_eq!(reason(&settled[1].result), "approval_consumed");
         assert_eq!(rig.sent(), 1, "{second}");
+    }
+}
+
+#[test]
+fn a_restored_program_does_not_send_a_used_card_again() {
+    for execution in ["executed", "outcome_unknown"] {
+        let rig = rig(&[OWN_CARDS]);
+        let card = pending(rig.program("program", "k1", "Milk"));
+        rig.desk.answer(&card, OPTION_APPROVE);
+        rig.desk
+            .with(&card, |card| card.execution = Some(execution.into()));
+
+        let result = rig.look();
+        assert_eq!(result.len(), 1);
+        assert_eq!(reason(&result[0].result), "approval_consumed");
+        assert_eq!(rig.rows()[0].status, "consumed");
+        assert_eq!(rig.sent(), 0);
+        assert_eq!(rig.desk.card(&card).execution.as_deref(), Some(execution));
+    }
+}
+
+#[test]
+fn retrying_a_waiting_approval_requires_reading_its_card() {
+    for execution in [Some("executed"), None] {
+        let rig = rig(&[OWN_CARDS]);
+        let card = pending(rig.chat("chat", "Milk"));
+        rig.desk.answer(&card, OPTION_APPROVE);
+        rig.look();
+        assert_eq!(rig.rows()[0].status, "approved");
+        later(
+            &rig,
+            "UPDATE action_requests SET scope_outcome='approved_waiting'",
+        );
+        rig.desk
+            .with(&card, |card| card.execution = execution.map(str::to_owned));
+
+        rig.desk.away.store(true, Ordering::SeqCst);
+        assert_eq!(rig.engine.retry_waiting_approvals(10), 1);
+        assert_eq!(rig.rows()[0].status, "approved");
+        assert_eq!(rig.sent(), 0);
+
+        rig.desk.away.store(false, Ordering::SeqCst);
+        later(&rig, "UPDATE action_requests SET scope_checked_at_ms=0");
+        assert_eq!(rig.engine.retry_waiting_approvals(10), 1);
+        assert_eq!(rig.rows()[0].status, "consumed");
+        assert_eq!(rig.sent(), usize::from(execution.is_none()));
+        assert_eq!(rig.desk.card(&card).execution.as_deref(), Some("executed"));
     }
 }
 

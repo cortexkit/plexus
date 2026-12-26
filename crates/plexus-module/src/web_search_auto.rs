@@ -346,6 +346,10 @@ impl Reconciler {
                 self.retries.remove(key);
                 continue;
             }
+            if store.auto_search_key_removed(OWNER, key)? {
+                self.retries.remove(key);
+                continue;
+            }
             if !notice
                 && self
                     .retries

@@ -1,6 +1,9 @@
 //! Durable vault-key consent and the connection made for each key.
 
-use super::{append_audit_on_conn, now_ms, revoke_connection_on_conn, AuditRecord, PlexusStore};
+use super::{
+    append_audit_on_conn, now_ms, revoke_connection_on_conn, AuditRecord, PlexusStore, SqliteStore,
+};
+use crate::label_journal::Narrowing;
 use cortexkit_store::StoreError;
 use rusqlite::{params, Connection, OptionalExtension};
 
@@ -11,31 +14,101 @@ pub(crate) fn search_key_refused(connection: &super::ConnectionRecord) -> bool {
         && connection.health_state["reason"] == "search_key_rejected"
 }
 
-pub(super) fn note_person_removal(
-    conn: &Connection,
-    principal: &str,
-    id: &str,
-    now: i64,
-) -> rusqlite::Result<()> {
-    let changed = conn.execute(
-        "UPDATE web_search_auto_connections SET ended_reason='person_removed',
+// A tombstone for a grant that never existed, like the GitHub key's marker.
+const REMOVED_SEARCH_KEY: &str = "lg_search-key:";
+
+fn removal_id(provider: &str, incarnation: &str) -> String {
+    format!("{REMOVED_SEARCH_KEY}{provider}:{incarnation}")
+}
+
+pub(super) fn restore_removed_search_keys(store: &SqliteStore) -> Result<(), StoreError> {
+    let restored = store.with_read(|conn| {
+        conn.prepare(&format!(
+            "SELECT DISTINCT a.principal,a.connection_id FROM web_search_auto_connections a
+             JOIN label_grant_revocations r ON r.principal=a.principal
+                AND r.grant_id='{REMOVED_SEARCH_KEY}' || a.provider || ':' || a.incarnation
+             WHERE a.ended_reason IS NOT 'person_removed'"
+        ))?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()
+    })?;
+    if restored.is_empty() {
+        return Ok(());
+    }
+    let now = now_ms();
+    store.with_conn_fenced(|conn| {
+        for (principal, id) in restored {
+            revoke_connection_on_conn(conn, &principal, &id, now)?;
+            conn.execute(
+                "UPDATE web_search_auto_connections SET ended_reason='person_removed',
+                 revoked_at_ms=COALESCE(revoked_at_ms,?3) WHERE principal=?1 AND connection_id=?2",
+                (&principal, &id, now),
+            )?;
+        }
+        Ok(())
+    })
+}
+
+impl PlexusStore {
+    pub(super) fn note_search_key_removal(
+        &self,
+        conn: &Connection,
+        principal: &str,
+        id: &str,
+        now: i64,
+    ) -> rusqlite::Result<()> {
+        let keys = conn
+            .prepare(
+                "SELECT DISTINCT provider,incarnation FROM web_search_auto_connections
+         WHERE principal=?1 AND connection_id=?2 AND ended_reason IS NOT 'person_removed'",
+            )?
+            .query_map((principal, id), |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        let changed = conn.execute(
+            "UPDATE web_search_auto_connections SET ended_reason='person_removed',
         revoked_at_ms=COALESCE(revoked_at_ms,?3) WHERE principal=?1 AND connection_id=?2
         AND ended_reason IS NOT 'person_removed'",
-        (principal, id, now),
-    )?;
-    if changed != 0 {
-        let mut audit = AuditRecord::ceremony(
-            principal,
-            None,
-            Some(id),
-            "auto_person_revoked",
-            "read",
-            None,
-        );
-        audit.actor = "plexus".into();
-        append_audit_on_conn(conn, &audit, None, None, None, None)?;
+            (principal, id, now),
+        )?;
+        if changed != 0 {
+            let mut audit = AuditRecord::ceremony(
+                principal,
+                None,
+                Some(id),
+                "auto_person_revoked",
+                "read",
+                None,
+            );
+            audit.actor = "plexus".into();
+            append_audit_on_conn(conn, &audit, None, None, None, None)?;
+        }
+        for (provider, incarnation) in keys {
+            self.journal_label_narrowing(
+                conn,
+                &Narrowing::RevokeGrant {
+                    principal: principal.into(),
+                    grant_id: removal_id(&provider, &incarnation),
+                    at_ms: now,
+                },
+            )?;
+        }
+        Ok(())
     }
-    Ok(())
+
+    pub fn auto_search_key_removed(
+        &self,
+        principal: &str,
+        key: &SearchKey,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM label_grant_revocations WHERE principal=?1 AND grant_id=?2)",
+            (principal, removal_id(&key.provider, &key.incarnation)), |row| row.get(0),
+        ))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

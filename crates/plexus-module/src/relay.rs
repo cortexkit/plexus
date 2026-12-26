@@ -149,6 +149,7 @@ impl Source {
 struct SourceSnapshot {
     state: State,
     last_event_at: Option<String>,
+    unacknowledged_event: bool,
     superseded: bool,
     connected_since: Option<Instant>,
     stream_id: Option<String>,
@@ -163,6 +164,7 @@ impl Default for SourceSnapshot {
         Self {
             state: State::NoCredential,
             last_event_at: None,
+            unacknowledged_event: false,
             superseded: false,
             connected_since: None,
             stream_id: None,
@@ -409,7 +411,27 @@ impl Status {
         }
     }
     fn event(&self, source: Source, received: String) {
-        self.0.lock().unwrap().source_mut(source).last_event_at = Some(received);
+        let mut status = self.0.lock().unwrap();
+        let current = status.source_mut(source);
+        current.last_event_at = Some(received);
+        current.unacknowledged_event = false;
+    }
+    fn receiving_event(&self, source: Source) {
+        self.0
+            .lock()
+            .unwrap()
+            .source_mut(source)
+            .unacknowledged_event = true;
+    }
+    fn reset_connection_backoff(&self, source: Source, failure: Failure, failures: &mut u32) {
+        let status = self.0.lock().unwrap();
+        let current = status.source(source);
+        reset_failure_count(
+            current.state,
+            failure,
+            current.unacknowledged_event,
+            failures,
+        );
     }
     #[cfg(test)]
     fn reset_clock(&self, reason: &'static str) {
@@ -467,6 +489,7 @@ impl Status {
             }
         }
         let current = status.source_mut(source);
+        current.unacknowledged_event = false;
         let changed = current.state != State::Connected;
         current.connected_since = if changed {
             Some(now)
@@ -885,8 +908,15 @@ fn credential_failure_state(error: &plexus_core::CredentialError) -> State {
     }
 }
 
-fn reset_failure_count(state: State, failure: Failure, failures: &mut u32) {
-    if state == State::Connected && failure != Failure::Superseded {
+fn reset_failure_count(
+    state: State,
+    failure: Failure,
+    unacknowledged_event: bool,
+    failures: &mut u32,
+) {
+    // A successful hello alone cannot clear the backoff for a webhook that
+    // keeps breaking the connection before we can acknowledge it.
+    if state == State::Connected && failure != Failure::Superseded && !unacknowledged_event {
         *failures = 0;
     }
 }
@@ -1118,6 +1148,7 @@ async fn consume_source<S: AsyncRead + AsyncWrite + Unpin>(
                     WireFrame::Event(mut event) if stream.is_some() => {
                         let (seq, overflow, received, event_type) = event.fields();
                         let list_changed = event.changes_app_repositories();
+                        status.receiving_event(source);
                         if seq != next {
                             return protocol_error(&mut socket).await;
                         }
@@ -1543,7 +1574,7 @@ async fn run_connections(
         }
         .await
         .unwrap_or_else(|failure| failure);
-        reset_failure_count(status.state(source), failure, &mut failures);
+        status.reset_connection_backoff(source, failure, &mut failures);
         if status.state(source) == State::Connected && failure != Failure::Superseded {
             rejected = None;
             credential_recheck = INITIAL_CREDENTIAL_RECHECK;

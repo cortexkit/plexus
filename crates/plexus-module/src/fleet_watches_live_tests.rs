@@ -169,8 +169,16 @@ async fn event_stream(js: &jetstream::Context) -> stream::Stream {
 /// `ck hub move` copies nothing, and the new hub counts its revisions from one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn watching_goes_on_after_the_hub_moved() {
+    watching_goes_on_after_the_bucket_was_recreated("bb").await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn watching_goes_on_after_the_bucket_rewound_on_the_same_hub() {
+    watching_goes_on_after_the_bucket_was_recreated("aa").await;
+}
+
+async fn watching_goes_on_after_the_bucket_was_recreated(hub_id: &str) {
     const OLD: &str = "aa";
-    const NEW: &str = "bb";
     let _serial = LIVE.lock().await;
     let scratch = Scratch::directory("fleet-moved-hub-nats");
     let rig = BusFixture::start(scratch.join("nats")).await;
@@ -185,7 +193,7 @@ async fn watching_goes_on_after_the_hub_moved() {
         .watch(
             ensure("outside/repo", 7, start + 9 * DAY),
             "flow",
-            Some("agent"),
+            Some("Cedar"),
         )
         .await;
     assert_eq!(reply["result"]["watch"], "outside", "{reply}");
@@ -208,10 +216,11 @@ async fn watching_goes_on_after_the_hub_moved() {
         );
     };
     // The old hub's revisions run far ahead of what a new one starts with.
-    let filler = b"{}".as_slice();
+    let definition = old_bucket.entry(&key).await.unwrap().unwrap().value;
     for _ in 0..20 {
-        old_bucket.put("filler", filler.into()).await.unwrap();
+        old_bucket.put(&key, definition.clone()).await.unwrap();
     }
+    drop(mirror(&js, &box_id(53), &a.store).await.unwrap());
     changed(1_000);
     let polled = |at: i64| {
         let out = run_polls(&a, true, at);
@@ -226,6 +235,15 @@ async fn watching_goes_on_after_the_hub_moved() {
     drain(&old_bucket, &a.store, &holder).await.unwrap();
     let left = old_bucket.entry(&key).await.unwrap().unwrap();
     assert!(left.revision > 20);
+    let checkpoint = watch().cursor_state;
+    drop(mirror(&js, &box_id(53), &a.store).await.unwrap());
+    assert!(a.store.pending_fleet_watch_edits(1).unwrap().is_empty());
+    assert_eq!(publish_pending(&js, &a.store).await.unwrap(), 0);
+    assert_eq!(watch().cursor_state, checkpoint);
+    if hub_id == OLD {
+        enter_hub(&b.store, OLD).await.unwrap();
+        drop(mirror(&js, &box_id(54), &b.store).await.unwrap());
+    }
 
     js.delete_key_value(BUCKET).await.unwrap();
     js.delete_stream(hub_plexus_events_stream().stream.name)
@@ -233,11 +251,28 @@ async fn watching_goes_on_after_the_hub_moved() {
         .unwrap();
     let new_bucket = bucket(&js).await;
     event_stream(&js).await;
-    enter_hub(&a.store, NEW).await.unwrap();
+    enter_hub(&a.store, hub_id).await.unwrap();
     let _mirror = mirror(&js, &box_id(51), &a.store).await.unwrap();
     drain(&new_bucket, &a.store, &holder).await.unwrap();
     let moved = new_bucket.entry(&key).await.unwrap().unwrap();
     assert!(moved.revision < left.revision);
+    assert_eq!(watch().cursor_state, checkpoint);
+    if hub_id == OLD {
+        drop(mirror(&js, &box_id(54), &b.store).await.unwrap());
+        drain(&new_bucket, &b.store, &holder).await.unwrap();
+        assert_eq!(
+            new_bucket.entry(&key).await.unwrap().unwrap().revision,
+            moved.revision
+        );
+        assert_eq!(
+            b.store
+                .subscription(OWNER, &watch().subscription_id)
+                .unwrap()
+                .unwrap()
+                .cursor_state,
+            checkpoint
+        );
+    }
 
     // The event that no computer had fetched from the old hub.
     assert_eq!(publish_pending(&js, &a.store).await.unwrap(), 1);

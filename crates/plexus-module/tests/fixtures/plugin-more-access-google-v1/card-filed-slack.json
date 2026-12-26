@@ -4,7 +4,7 @@
     "asked_by": {
       "agent_id": "agent-cedar"
     },
-    "dedup_key": "access:access-0000000000000000",
+    "dedup_key": "access:connection:plugin-cortexkit__slack",
     "default": "not_now",
     "facts": [
       {
@@ -39,7 +39,8 @@
     ],
     "prompt": "Cedar wants to use “Send message” in Slack. Your Slack sign-in doesn't allow that yet. You decide on Slack's own page, and only there a permission is added.",
     "scope": {
-      "connection_id": "plugin-cortexkit__slack"
+      "connection_id": "plugin-cortexkit__slack",
+      "request_id": "access-0000000000000000"
     },
     "sign_in": {
       "id": "oauth:slack:team",

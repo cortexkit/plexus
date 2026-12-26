@@ -124,6 +124,181 @@ fn a_revoked_connection_is_revoked_again_after_a_restore() {
 }
 
 #[test]
+fn restored_limits_use_the_latest_journal_entries_without_widening_the_store() {
+    use serde_json::json;
+
+    let mut computer = Computer::new();
+    let manifest = crate::manifest::ingest_value(json!({
+        "schema_version":1,"key":"mock","name":"Fixture","description":"Storage regression fixture",
+        "reuse_path":"mcp_direct","reuse_rationale":"tests","tier":"S1","availability":"ga",
+        "transport":{"kind":"mcp_remote","url":"https://example.invalid/mcp"},"auth":{"mode":"api_key"},
+        "credential_bindings":[{"ref_role":"api_key","placement":"header","key":"Authorization","prefix":"Bearer ","required":true}],
+        "resource_filters":{"required":[],"optional":["owner","repo"],"write_enabling":[]},
+        "actions_baseline":[{"name":"read","risk":"read"},{"name":"write","risk":"write"}],
+        "defaults":{"ask_first_risk":["write"],"rate_limit":{"calls_per_min":30}}
+    })).unwrap();
+    computer
+        .store()
+        .upsert_manifest(CATALOG_PRINCIPAL, &manifest)
+        .unwrap();
+    computer
+        .store()
+        .insert_grant(&GrantInput {
+            grant_id: "configure-mine".into(),
+            principal: OWNER.into(),
+            connection_id: "mine".into(),
+            grantee_principal: OWNER.into(),
+            risk_ceiling: "write".into(),
+            action_selectors: vec!["*".into()],
+            authority_kind: "connection_admin".into(),
+            expires_at: None,
+        })
+        .unwrap();
+    let configure = |computer: &Computer, values: serde_json::Value| {
+        let configured = computer
+            .store()
+            .configure_connection_filters_if_admin(OWNER, "mine", OWNER, &json!({"values":values}))
+            .unwrap();
+        assert!(
+            matches!(configured, ConfigureOutcome::Configured(_)),
+            "{configured:?}"
+        );
+    };
+    configure(
+        &computer,
+        json!({"owner":["cedar", "birch"],"repo":"first"}),
+    );
+    computer
+        .store()
+        .set_web_search_allowance("exa", 50)
+        .unwrap();
+    computer
+        .store()
+        .set_web_search_allowance("tavily", 4)
+        .unwrap();
+    let backup = computer.back_up();
+
+    configure(&computer, json!({"owner":["birch"]}));
+    configure(&computer, json!({"owner":["cedar"]}));
+    computer
+        .store()
+        .set_web_search_allowance("exa", 10)
+        .unwrap();
+    computer
+        .store()
+        .set_web_search_allowance("exa", 20)
+        .unwrap();
+    computer
+        .store()
+        .clear_web_search_allowance("tavily")
+        .unwrap();
+    let live = computer.status("mine");
+    computer.start();
+    assert_eq!(
+        computer.status("mine"),
+        live,
+        "a healthy start doesn't write filters"
+    );
+    assert_eq!(
+        computer.store().web_search_allowance("tavily").unwrap(),
+        None
+    );
+
+    computer.restore(&backup);
+    let filters = computer
+        .store()
+        .connection(OWNER, "mine")
+        .unwrap()
+        .unwrap()
+        .resource_filters;
+    assert_eq!(filters["values"], json!({"owner":["cedar"],"repo":"first"}));
+    assert_eq!(
+        computer.store().web_search_allowance("exa").unwrap(),
+        Some(20)
+    );
+    assert_eq!(
+        computer.store().web_search_allowance("tavily").unwrap(),
+        Some(4)
+    );
+    let restored = computer.status("mine");
+    computer.start();
+    assert_eq!(
+        computer.status("mine"),
+        restored,
+        "don't replay an already restored limit again"
+    );
+}
+
+#[test]
+fn a_limit_that_cannot_be_journaled_does_not_commit() {
+    let computer = Computer::new();
+    computer
+        .store()
+        .set_web_search_allowance("exa", 12)
+        .unwrap();
+    let path = computer.scratch.join(limits_journal::NAME);
+    std::fs::remove_file(&path).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    assert!(computer.store().set_web_search_allowance("exa", 1).is_err());
+    assert_eq!(
+        computer.store().web_search_allowance("exa").unwrap(),
+        Some(12)
+    );
+    assert!(check_revocation_journals(computer.scratch.path())
+        .iter()
+        .any(|issue| issue.path == path));
+    let descriptor = plexus_store_descriptor(computer.scratch.join("store.db").to_str().unwrap());
+    assert!(PlexusStore::open(&descriptor).is_err());
+}
+
+#[test]
+fn a_person_removed_search_key_is_remembered_even_if_its_connection_was_lost() {
+    let mut computer = Computer::new();
+    let before_key = computer.back_up().with_file_name("before-key.db");
+    std::fs::copy(computer.scratch.join("backup.db"), &before_key).unwrap();
+    let key = web_search_auto::SearchKey {
+        provider: "exa".into(),
+        credential_id: "apikey:exa".into(),
+        incarnation: "cedar".into(),
+        record_version: 1,
+    };
+    computer.connect("search-key");
+    computer
+        .store()
+        .remember_auto_search_connection(OWNER, &key, "search-key")
+        .unwrap();
+    let with_key = computer.back_up();
+    assert!(computer
+        .store()
+        .revoke_connection(OWNER, "search-key")
+        .unwrap());
+    computer.restore(&with_key);
+    assert_eq!(computer.status("search-key").0, "revoked");
+    computer.restore(&before_key);
+    assert!(computer
+        .store()
+        .auto_search_connections(OWNER)
+        .unwrap()
+        .is_empty());
+    let reissued = web_search_auto::SearchKey {
+        record_version: 2,
+        ..key.clone()
+    };
+    assert!(computer
+        .store()
+        .auto_search_key_removed(OWNER, &reissued)
+        .unwrap());
+    let new = web_search_auto::SearchKey {
+        incarnation: "birch".into(),
+        ..key
+    };
+    assert!(!computer
+        .store()
+        .auto_search_key_removed(OWNER, &new)
+        .unwrap());
+}
+
+#[test]
 fn a_deleted_connection_comes_back_revoked_and_one_made_again_stays() {
     let mut computer = Computer::new();
     let backup = computer.back_up();

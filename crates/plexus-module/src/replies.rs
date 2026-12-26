@@ -394,6 +394,7 @@ pub(super) fn with_event_get_retryable(mut reply: Value) -> Value {
             Some(
                 "flow_audience_unavailable"
                     | "agent_projects_unavailable"
+                    | "event_not_yet_available"
                     | "public_check_pending"
                     | "store_failure"
                     | "resource_exhausted"

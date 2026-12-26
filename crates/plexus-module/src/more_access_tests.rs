@@ -390,6 +390,13 @@ impl ElicitationRoute for Approvals {
                 }
                 return Ok(json!({"elicitation_id": card["elicitation_id"]}));
             }
+            if let Some(old) = desk
+                .cards
+                .iter_mut()
+                .find(|card| card["state"] == "pending" && card["dedup_key"] == params["dedup_key"])
+            {
+                old["state"] = json!("withdrawn");
+            }
             let mut card = sample("consent-sign-in-v1", "filed.json")["requester_get"]["reply"]
                 ["result"]
                 .clone();
@@ -398,6 +405,7 @@ impl ElicitationRoute for Approvals {
             }
             let id = format!("el_{}", desk.cards.len() + 1);
             card["elicitation_id"] = json!(id);
+            card["created_at_ms"] = json!(plexus_core::now_ms());
             desk.cards.push(card);
             if std::mem::take(&mut desk.loses_answer) {
                 return Err(ElicitationCallError::OutcomeUnknown);
@@ -834,7 +842,6 @@ fn stable(mut value: Value) -> Value {
             for (name, member) in members.iter_mut() {
                 *member = match name.as_str() {
                     "request_id" => json!("access-0000000000000000"),
-                    "dedup_key" => json!("access:access-0000000000000000"),
                     "grant_instance" => json!("0000000000000000"),
                     "reservation_id" => json!("reservation-example"),
                     "asked_at_ms" => json!(1_798_045_000_000_i64),
@@ -962,7 +969,11 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
     let requests = rig.state.store().access_requests().unwrap();
     assert_eq!(
         card["params"]["dedup_key"],
-        format!("access:{}", requests[0].request_id)
+        format!("access:connection:{CONNECTION}")
+    );
+    assert_eq!(
+        card["params"]["scope"]["request_id"],
+        requests[0].request_id
     );
     assert_eq!(
         card["params"]["sign_in"],
@@ -1114,6 +1125,35 @@ async fn an_open_card_whose_filing_reply_was_lost_is_followed() {
     let scopes = &rig.approvals.cards()[0]["sign_in"]["scopes"];
     assert!(scopes.to_string().contains("dns:read"), "{scopes}");
     assert_eq!(rig.overview_row()["needs_access"]["card_id"], "el_1");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_lost_from_the_store_leaves_only_one_open_sign_in_card() {
+    for answered in [false, true] {
+        let mut rig = Rig::new("more_access_added");
+        rig.needs("execute", &["workers:write"]);
+        rig.refused(CEDAR, EXECUTE).await;
+        rig.pass(false, 0).await;
+        let first = rig.state.store().access_requests().unwrap().remove(0);
+        if answered {
+            rig.approvals.answer(0, "dont_ask");
+        }
+
+        // The restored store predates the request; Approvals kept its card.
+        let db = rusqlite::Connection::open(rig._scratch.path()).unwrap();
+        db.execute_batch("PRAGMA foreign_keys=ON; DELETE FROM access_requests;")
+            .unwrap();
+        rig.restart();
+        rig.refused(BIRCH, EXECUTE).await;
+        rig.pass(false, 0).await;
+
+        let second = rig.state.store().access_requests().unwrap().remove(0);
+        let old = if answered { "answered" } else { "withdrawn" };
+        assert_eq!(rig.approvals.states(), [old, "pending"]);
+        assert_ne!(first.request_id, second.request_id);
+        assert_eq!(second.card_id.as_deref(), Some("el_2"));
+        assert_eq!(rig.overview_row()["ask_for_access"], true);
+    }
 }
 
 /// The last Fonso that asked loses the plugin while nobody here knows the

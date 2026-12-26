@@ -15,6 +15,11 @@ const STORED_BODY_V1: &str = "CASE WHEN o.digest_v1='' THEN NULL
     WHEN typeof(COALESCE(o.body_v1,e.payload))='text'
       THEN COALESCE(o.body_v1,e.payload) END";
 
+const EVENT_COLUMNS: &str = "o.event_key,o.event_name,o.repo_id,o.change,o.repo,o.project,
+    o.other_projects,o.pr,o.branch,o.conclusion,o.agent,o.digest_v1,o.envelope_v2,o.digest_v2,
+    e.principal,e.connection_id,e.subscription_id,e.vendor_event_id,e.payload_hash,
+    e.observed_at_ms,e.activity_at_ms,e.item_kind,e.actor_logins,e.actor_unknown_reason";
+
 /// How long the hub's copy of an event may take to come back before the event is
 /// sent again. A restored store can wait for a copy that this computer took
 /// long ago: the hub remembers that, and doesn't deliver it twice.
@@ -67,6 +72,12 @@ pub struct HubEvent {
 pub enum HubConsumeOutcome {
     Committed,
     InvalidIdentity,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HubEventReplay {
+    pub next: u64,
+    pub through: u64,
 }
 
 impl HubEvent {
@@ -179,7 +190,106 @@ fn address_locally(
     })
 }
 
+fn finish_hub_return(
+    conn: &Connection,
+    identity: &KeyedEventIdentity<'_>,
+    unpublished: bool,
+) -> rusqlite::Result<()> {
+    // The binding can have changed since insertion, but a notice already sent
+    // keeps the bytes it was sent with.
+    let local = if unpublished {
+        let (body_v1, body_v2) = conn.query_row(
+            &format!(
+                "SELECT {STORED_BODY_V1},o.envelope_v2 FROM event_outbox o
+                      LEFT JOIN trigger_events e ON e.event_id=o.event_id WHERE o.event_key=?1"
+            ),
+            [identity.event_key],
+            |r| {
+                Ok((
+                    r.get::<_, Option<String>>(0)?,
+                    r.get::<_, Option<String>>(1)?,
+                ))
+            },
+        )?;
+        address_locally(conn, identity, body_v1.as_deref(), body_v2.as_deref())?
+    } else {
+        LocalAddress::default()
+    };
+    conn.execute(
+        "UPDATE event_outbox SET hub_phase=2, agent=COALESCE(?2,agent),
+            envelope_v2=COALESCE(?3,envelope_v2), digest_v2=COALESCE(?4,digest_v2)
+         WHERE event_key=?1",
+        params![
+            identity.event_key,
+            local.agent,
+            local.body_v2,
+            local.digest_v2
+        ],
+    )?;
+    Ok(())
+}
+
 impl PlexusStore {
+    /// Record the comparison before starting live delivery: live messages can
+    /// advance the local sequence while a replay is still filling an older gap.
+    pub fn prepare_hub_event_replay(
+        &self,
+        ack_floor: u64,
+        stream_last: u64,
+    ) -> Result<Option<HubEventReplay>, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            let current = conn.query_row(
+                "SELECT consumed_sequence,replay_next,replay_through FROM hub_event_progress WHERE id=1",
+                [],
+                |row| Ok((row.get::<_, u64>(0)?, row.get::<_, Option<u64>>(1)?, row.get::<_, Option<u64>>(2)?)),
+            ).optional()?;
+            let ack_floor = ack_floor.min(stream_last);
+            let (last, next, through) = match current {
+                Some((last, next, through)) if last <= stream_last && through.is_none_or(|through| through <= stream_last) => (last, next, through),
+                // There is no baseline on upgrade or when the stream sequence
+                // itself starts over. The durable consumer still owns delivery.
+                _ => (ack_floor, None, None),
+            };
+            let replay = if last < ack_floor {
+                Some(HubEventReplay { next: next.unwrap_or(last + 1), through: through.unwrap_or(0).max(ack_floor) })
+            } else {
+                next.zip(through).map(|(next, through)| HubEventReplay { next, through })
+            };
+            conn.execute(
+                "INSERT INTO hub_event_progress VALUES(1,?1,?2,?3)
+                 ON CONFLICT(id) DO UPDATE SET consumed_sequence=excluded.consumed_sequence,
+                    replay_next=excluded.replay_next,replay_through=excluded.replay_through",
+                params![last, replay.map(|r| r.next), replay.map(|r| r.through)],
+            )?;
+            Ok(replay)
+        })
+    }
+
+    /// Advance only once every event through `through` was checked. A crash
+    /// before this write can replay the page again without sending notices.
+    pub fn advance_hub_event_replay(
+        &self,
+        replay: HubEventReplay,
+        through: u64,
+    ) -> Result<Option<HubEventReplay>, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            let next = if through >= replay.through {
+                None
+            } else {
+                Some(HubEventReplay {
+                    next: through + 1,
+                    ..replay
+                })
+            };
+            conn.execute(
+                "UPDATE hub_event_progress SET consumed_sequence=max(consumed_sequence,?1),
+                    replay_next=?2,replay_through=?3 WHERE id=1",
+                params![through, next.map(|r| r.next), next.map(|r| r.through)],
+            )?;
+            Ok(next)
+        })
+    }
+
     pub async fn hub_events_committed(&self) {
         self.hub_events_ready.notified().await;
     }
@@ -187,22 +297,28 @@ impl PlexusStore {
     /// Read the original frozen snapshot, not the current repository binding.
     pub fn pending_hub_events(&self, limit: u32) -> Result<Vec<HubEvent>, StoreError> {
         self.inner.with_read(|conn| {
-            let mut query = conn.prepare(
-                &format!("SELECT o.event_key,o.event_name,o.repo_id,o.change,o.repo,o.project,o.other_projects,o.pr,
-                        o.branch,o.conclusion,o.agent,o.digest_v1,o.envelope_v2,o.digest_v2,
-                        {STORED_BODY_V1} AS body_v1,
-                        e.principal,e.connection_id,e.subscription_id,e.vendor_event_id,e.payload_hash,
-                        e.observed_at_ms,e.activity_at_ms,e.item_kind,e.actor_logins,e.actor_unknown_reason
+            let mut query = conn.prepare(&format!(
+                "SELECT {EVENT_COLUMNS}, {STORED_BODY_V1} AS body_v1
                  FROM event_outbox o JOIN trigger_events e ON e.event_id=o.event_id
-                 WHERE o.hub_phase=0 ORDER BY o.created_at_ms,o.event_key LIMIT ?1"),
-            )?;
+                 WHERE o.hub_phase=0 ORDER BY o.created_at_ms,o.event_key LIMIT ?1"
+            ))?;
             let rows = query.query_map([limit], pending_event)?;
             rows.collect()
         })
     }
 
     pub fn mark_hub_published(&self, keys: &[String]) -> Result<(), StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        self.mark_hub_publish_acks(keys, &[])
+    }
+
+    /// A duplicate acknowledgement does not add a delivery to the stream. The
+    /// frozen local copy can finish the outbox entry without waiting for one.
+    pub fn mark_hub_publish_acks(
+        &self,
+        keys: &[String],
+        duplicates: &[String],
+    ) -> Result<(), StoreError> {
+        let changed = self.inner.with_conn_fenced(|conn| {
             let now = crate::now_ms();
             let mut stamp = conn.prepare(
                 "UPDATE event_outbox SET hub_phase=1,hub_sent_at_ms=?2
@@ -211,8 +327,27 @@ impl PlexusStore {
             for key in keys {
                 stamp.execute((key, now))?;
             }
-            Ok(())
-        })
+            let mut changed = false;
+            for key in duplicates {
+                let event = conn.query_row(
+                    &format!("SELECT {EVENT_COLUMNS}, {STORED_BODY_V1} AS body_v1,
+                                    o.published_at_ms IS NULL AND o.published_v2_at_ms IS NULL AS unpublished
+                              FROM event_outbox o JOIN trigger_events e ON e.event_id=o.event_id
+                              WHERE o.event_key=?1 AND o.hub_phase=0"),
+                    [key],
+                    |row| Ok((pending_event(row)?, row.get::<_, bool>("unpublished")?)),
+                ).optional()?;
+                if let Some((event, unpublished)) = event {
+                    finish_hub_return(conn, &event.identity(), unpublished)?;
+                    changed = true;
+                }
+            }
+            Ok(changed)
+        })?;
+        if changed {
+            self.outbox_ready.notify_one();
+        }
+        Ok(())
     }
 
     /// Queue the events again that the hub took and that didn't come back.
@@ -275,10 +410,42 @@ impl PlexusStore {
     /// this computer's own Fonsos. Only acknowledge a stored delivery after
     /// `Committed`; invalid identities never enter SQLite.
     pub fn consume_hub_event(&self, event: &HubEvent) -> Result<HubConsumeOutcome, StoreError> {
+        self.store_hub_event(event, None, None)
+    }
+
+    pub fn consume_hub_event_at(
+        &self,
+        event: &HubEvent,
+        sequence: u64,
+    ) -> Result<HubConsumeOutcome, StoreError> {
+        self.store_hub_event(event, Some(sequence), None)
+    }
+
+    pub fn restore_hub_event(
+        &self,
+        event: &HubEvent,
+        published_at_ms: i64,
+    ) -> Result<HubConsumeOutcome, StoreError> {
+        self.store_hub_event(event, None, Some(published_at_ms))
+    }
+
+    fn store_hub_event(
+        &self,
+        event: &HubEvent,
+        sequence: Option<u64>,
+        already_announced_at: Option<i64>,
+    ) -> Result<HubConsumeOutcome, StoreError> {
         if event_outbox::validate_identity(&event.identity()).is_err() {
             return Ok(HubConsumeOutcome::InvalidIdentity);
         }
         let changed = self.inner.with_conn_fenced(|conn| {
+            if let Some(sequence) = sequence {
+                conn.execute(
+                    "INSERT INTO hub_event_progress(id,consumed_sequence) VALUES(1,?1)
+                     ON CONFLICT(id) DO UPDATE SET consumed_sequence=max(consumed_sequence,excluded.consumed_sequence)",
+                    [sequence],
+                )?;
+            }
             let known: Option<(i64, bool)> = conn.query_row(
                 "SELECT hub_phase, published_at_ms IS NULL AND published_v2_at_ms IS NULL
                  FROM event_outbox WHERE event_key=?1",
@@ -287,28 +454,10 @@ impl PlexusStore {
             if let Some((phase, unpublished)) = known {
                 // The watcher already has the bytes. Its consumer can arrive
                 // before the publisher has stamped the hub acknowledgement.
-                if phase == 2 {
+                if phase == 2 || already_announced_at.is_some() {
                     return Ok(false);
                 }
-                // The binding can have changed since the row was inserted. A
-                // notice that already went out keeps the bytes it was sent with.
-                let local = if unpublished {
-                    let (body_v1, body_v2) = conn.query_row(
-                        &format!("SELECT {STORED_BODY_V1},o.envelope_v2 FROM event_outbox o
-                            LEFT JOIN trigger_events e ON e.event_id=o.event_id WHERE o.event_key=?1"),
-                        [&event.event_key],
-                        |r| Ok((r.get::<_, Option<String>>(0)?, r.get::<_, Option<String>>(1)?)),
-                    )?;
-                    address_locally(conn, &event.identity(), body_v1.as_deref(), body_v2.as_deref())?
-                } else {
-                    LocalAddress::default()
-                };
-                conn.execute(
-                    "UPDATE event_outbox SET hub_phase=2, agent=COALESCE(?2,agent),
-                        envelope_v2=COALESCE(?3,envelope_v2), digest_v2=COALESCE(?4,digest_v2)
-                     WHERE event_key=?1",
-                    params![event.event_key,local.agent,local.body_v2,local.digest_v2],
-                )?;
+                finish_hub_return(conn, &event.identity(), unpublished)?;
                 return Ok(true);
             }
             let id = new_id("event");
@@ -337,8 +486,9 @@ impl PlexusStore {
             conn.execute(
                 "INSERT INTO event_outbox (event_key,event_id,event_name,repo_id,change,repo,project,pr,
                     branch,conclusion,created_at_ms,envelope_v2,digest_v2,body_v1,digest_v1,agent,
-                    hub_phase,hub_omitted_bodies,hub_item_number,from_hub,other_projects)
-                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL,?14,?15,2,?16,?17,1,?18)",
+                    hub_phase,hub_omitted_bodies,hub_item_number,from_hub,other_projects,
+                    published_at_ms,published_v2_at_ms)
+                 VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,NULL,?14,?15,2,?16,?17,1,?18,?19,?19)",
                 params![event.event_key,id,event.event_name,event.repo_id,event.change,h.repo,h.project,h.pr,
                     h.branch,h.conclusion,now,
                     local.body_v2.as_ref().or(event.body_v2.as_ref()),
@@ -346,11 +496,11 @@ impl PlexusStore {
                     // The text is this event's payload just above, so it isn't stored again.
                     event.digest_v1,
                     local.agent.as_ref().or(event.agent.as_ref()),event.omitted_bodies,event.item_number,
-                    watch_projects::to_column(&h.other_projects)],
+                    watch_projects::to_column(&h.other_projects),already_announced_at],
             )?;
             Ok(true)
         })?;
-        if changed {
+        if changed && already_announced_at.is_none() {
             self.outbox_ready.notify_one();
         }
         Ok(HubConsumeOutcome::Committed)
