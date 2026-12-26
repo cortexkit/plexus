@@ -160,15 +160,16 @@ Each received GitHub event and its hub stream sequence are committed together. O
 
 ## Restoring a backup
 
-The offline restore command takes the live store's writer lease without opening
-its database. It copies portable files from the backup catalog, migrates and
-replays journals in the copy, and puts pending work to rest before placement.
-The undo record and the old files survive an interrupted exchange. On the same
-computer, today's revocation journals stay in force; on another computer,
-restored key associations are reconciled on the first vault listing without
-issuing new permissions. The command does not start the module.
-Events that have not been announced are announced after startup unless they
-are older than seven days.
+`ck-plexus restore` brings a backup back while the module is stopped; core calls it when a lost computer
+comes back, and it works by hand, too. It takes the live store's writer lease without opening the database.
+The portable files of the backup catalog are copied beside the live ones. In the copy the migrations are
+applied, the journals are replayed and everything that waited is put to rest, so that nothing asks, sends or
+acts by itself afterwards. Only then do the files change places. The old ones go to an undo folder with a
+record of each move, and a restore that was cut off is taken back or finished by the next call. On the same
+computer the journals of today stay in force. The vault gives a key that comes back a new incarnation, so
+each known key has a mark (`restored_keys`): the first list of the vault that has the key takes the new one
+over, and a connection that the person removed stays removed. Events that weren't announced yet are announced
+after the start unless they are older than seven days.
 
 ## Code map
 

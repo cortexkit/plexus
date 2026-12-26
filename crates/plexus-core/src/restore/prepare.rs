@@ -125,10 +125,7 @@ pub(super) fn prepare(
         }
         if has_live {
             let today = ready.join(".today");
-            let mut out = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&today)?;
+            let mut out = create_private(&today)?;
             here_unreadable |= salvage_journal(&live, name, &mut out, work)?;
             out.sync_all()?;
             drop(out);
@@ -172,19 +169,23 @@ fn copy_file(from: &Path, to: &Path, work: &Work) -> io::Result<()> {
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let mut options = fs::OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.mode(0o600);
-        }
         // Let the runner see work even while a large database is being copied.
-        let mut out = options.open(to)?;
+        let mut out = create_private(to)?;
         copy_bytes(&mut fs::File::open(from)?, &mut out, work)?;
         out.sync_all()?;
     }
     Ok(())
+}
+
+fn create_private(path: &Path) -> io::Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
 }
 
 fn copy_bytes(from: &mut impl Read, to: &mut impl Write, work: &Work) -> io::Result<()> {

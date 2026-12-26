@@ -248,6 +248,15 @@ fn restore_same_computer_keeps_live_revocations_and_repairs_each_tail() {
             fs::read(f.data.join(name)).unwrap(),
             [first.as_slice(), b"\n", second, b"\n"].concat()
         );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(f.data.join(name))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
         assert_eq!(fs::read(&f.backup.sources[name]).unwrap(), backup);
         assert!(matches!(f.undo(0), Ok(Outcome::Undone)));
         assert_eq!(fs::read(f.data.join(name)).unwrap(), here);

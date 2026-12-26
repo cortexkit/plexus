@@ -28,6 +28,16 @@ MODULE_PAGE = "module-plexus.md"
 # schema would start a program that can't open the store.
 STORE = "store.db"
 MIGRATIONS_SOURCE = "crates/plexus-core/src/store/migrations.rs"
+# How core brings our data back when a lost computer returns: it calls `ck-plexus
+# restore` after Agents and Projects, whose list says which plugins are installed.
+# With an empty list our plugins would be removed. `catalog_dir` is a folder of one
+# computer, so the new one keeps its own.
+RESTORE = {
+    "how": "command",
+    "after": ["entorhinal"],
+    "copies": True,
+    "keep_settings": ["/catalog_dir"],
+}
 # On macOS the shared macos-module-app action packs ck-plexus inside this app bundle.
 MACOS_APP = "Service Connections.app"
 MACOS_APP_PROGRAM = f"{MACOS_APP}/Contents/MacOS/ck-plexus"
@@ -348,6 +358,7 @@ def assemble(args):
         "binaries": {binary: {"reports": args.revision} for binary in BINARIES},
         "stores": {STORE: store_schema(args.revision)},
         "requires_core": floor,
+        "restore": RESTORE,
     }
     (args.output / "release-manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(f"Verified {len(archives)} binary ZIPs and sidecars; prepared {len(list(args.output.iterdir()))} files in {args.output}")

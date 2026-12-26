@@ -249,6 +249,12 @@ class ReleaseAssetsTests(Scratch):
                     "binaries": {binary: {"reports": revision} for binary in BINARIES},
                     "stores": {"store.db": 9},
                     "requires_core": floor,
+                    "restore": {
+                        "how": "command",
+                        "after": ["entorhinal"],
+                        "copies": True,
+                        "keep_settings": ["/catalog_dir"],
+                    },
                 }
                 self.assertEqual(json.loads((output / "release-manifest.json").read_text()), manifest)
 

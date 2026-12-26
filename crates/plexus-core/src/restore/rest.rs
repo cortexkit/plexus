@@ -178,9 +178,9 @@ fn counts(conn: &Connection, changing_group: bool, another_computer: bool) -> Co
                (SELECT count(*) FROM target_rules WHERE revoked_at_ms IS NULL
                  AND NOT (?2 AND holder_kind='paired' AND effect='allow')) +
                (SELECT count(*) FROM email_rules WHERE revoked_at_ms IS NULL) +
-                (SELECT count(*) FROM policies p WHERE (p.expires_at IS NULL OR p.expires_at > ?3)
-                  AND NOT (p.effect='allow' AND EXISTS (SELECT 1 FROM github_app_handle b
-                            WHERE b.connection_id=p.connection_id AND b.connection_principal=p.principal))) +
+               (SELECT count(*) FROM policies p WHERE (p.expires_at IS NULL OR p.expires_at > ?3)
+                 AND NOT (p.effect='allow' AND EXISTS (SELECT 1 FROM github_app_handle b
+                     WHERE b.connection_id=p.connection_id AND b.connection_principal=p.principal))) +
                (SELECT count(DISTINCT deny_id) FROM fleet_denies) +
                (SELECT count(*) FROM (SELECT DISTINCT package, agent_id, action, account, resource_kind, resource_key
                   FROM fleet_allows WHERE NOT ?1)) +
@@ -256,56 +256,65 @@ fn rest(
     backup: &Backup,
     here: &Inspected,
 ) -> rusqlite::Result<(Counts, Vec<String>)> {
-    // The audit row commits with the cleanup, not with the file exchange.
     let now = now_ms();
+    // Nobody waits for these answers any more: the calls and programs are gone.
     conn.execute(
         "UPDATE action_requests SET status='expired', scope_outcome='restored',
-                    settled_outcome='restored', settled_at_ms=?1, card_caller='detached'
-              WHERE status IN ('pending','approved')",
+             settled_outcome='restored', settled_at_ms=?1, card_caller='detached'
+         WHERE status IN ('pending','approved')",
         [now],
     )?;
     conn.execute_batch(
-            "DELETE FROM held_program_calls;
-             DELETE FROM late_results;
-             DELETE FROM web_search_card_wait;
-             DELETE FROM cards_to_close;
-             DELETE FROM access_request_askers;
-             DELETE FROM access_requests;
-             DELETE FROM access_card_closings;
-             DELETE FROM access_unanswered_filings;
-             DELETE FROM access_notices;
-             DELETE FROM connector_home_generation;
-             INSERT OR IGNORE INTO restored_keys SELECT credential_id FROM web_search_auto_connections;
-             INSERT OR IGNORE INTO restored_keys SELECT credential_id FROM github_key_setups;",
-        )?;
+        "DELETE FROM held_program_calls;
+         DELETE FROM late_results;
+         DELETE FROM web_search_card_wait;
+         DELETE FROM cards_to_close;
+         DELETE FROM access_request_askers;
+         DELETE FROM access_requests;
+         DELETE FROM access_card_closings;
+         DELETE FROM access_unanswered_filings;
+         DELETE FROM access_notices;",
+    )?;
+    // The same computer can have lost its data folder, too. Then its vault lists
+    // each key under a new incarnation, and its group counts leases from the start.
+    conn.execute_batch(
+        "DELETE FROM connector_home_generation;
+         INSERT OR IGNORE INTO restored_keys
+             SELECT credential_id FROM web_search_auto_connections;
+         INSERT OR IGNORE INTO restored_keys SELECT credential_id FROM github_key_setups;",
+    )?;
     let mut email_allows_dropped = 0i64;
     if !backup.this_computer {
         conn.execute_batch(
             "DELETE FROM federated_rows WHERE effect='allow';
-                 DELETE FROM federated_card_records WHERE state='pending';
-                 DELETE FROM target_rules WHERE holder_kind='paired' AND effect='allow';",
+             DELETE FROM federated_card_records WHERE state='pending';
+             DELETE FROM target_rules WHERE holder_kind='paired' AND effect='allow';",
         )?;
         if !same_group(conn, here.group.as_deref()) {
+            // A rule for email needs the vault to say which sign-in has the address,
+            // and there is no vault here. So these end, and the Fonso asks again.
             email_allows_dropped = conn.query_row(
-                    "SELECT count(*) FROM (SELECT DISTINCT package,agent_id,action,account,resource_kind,resource_key
-                      FROM fleet_allows WHERE account IS NOT NULL)",
-                    [],
-                    |r| r.get(0),
-                )?;
+                "SELECT count(*) FROM (
+                     SELECT DISTINCT package,agent_id,action,account,resource_kind,resource_key
+                     FROM fleet_allows WHERE account IS NOT NULL)",
+                [],
+                |r| r.get(0),
+            )?;
             let rules = crate::fleet_guard::PluginRules::new(
                 catalog_plugins::described_plugins_on_conn(conn)?,
             );
             store.keep_after_move_on_conn(conn, &rules, fleet_guard::FleetMoment::at(now))?;
             fleet_allows::end_on_conn(conn)?;
+            // What a person forbade goes on counting, and the new group hears it again.
             conn.execute_batch(
                 "DELETE FROM fleet_guard;
-                     DELETE FROM fleet_keep_records;
-                     DELETE FROM fleet_keep_cards;
-                     DELETE FROM fleet_keep;
-                     DELETE FROM fleet_keep_groups;
-                     DELETE FROM fleet_revoke_requests;
-                     DELETE FROM fleet_deny_origins;
-                     UPDATE fleet_denies SET restored=1;",
+                 DELETE FROM fleet_keep_records;
+                 DELETE FROM fleet_keep_cards;
+                 DELETE FROM fleet_keep;
+                 DELETE FROM fleet_keep_groups;
+                 DELETE FROM fleet_revoke_requests;
+                 DELETE FROM fleet_deny_origins;
+                 UPDATE fleet_denies SET restored=1;",
             )?;
         } else {
             conn.execute("UPDATE fleet_guard SET machine_id=NULL", [])?;
