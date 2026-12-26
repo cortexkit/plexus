@@ -164,8 +164,8 @@ async fn a_stop_between_two_notices_sends_both_again() {
     assert!(!outbox_has_pending(&store).await.unwrap());
 }
 
-/// The bus refuses one project's notice. The event stays waiting, and the ones
-/// after it go out.
+/// The bus refuses one project's notice. The event stays waiting, and later
+/// events go out.
 #[tokio::test]
 async fn a_refused_notice_of_one_project_keeps_only_its_event_waiting() {
     let (scratch, store) = one_event("notices-refused", Some(r#"["p2"]"#));

@@ -1860,8 +1860,8 @@ mod tests {
             // must not be taken for the project's own watches.
             conn.execute("UPDATE trigger_subscriptions SET outside_github_watch=1
                 WHERE subscription_id IN ('0-item','0-flow')", [])?;
-            // The issue watch has several projects. The CI watch still has only
-            // the label, as between two steps of a pass.
+            // The issue watch has several projects. The CI watch doesn't have
+            // them yet: the ownership pass copies them there last.
             conn.execute("UPDATE trigger_subscriptions
                 SET project_source='entorhinal', other_projects='[\"second-project\"]'
                 WHERE subscription_id='9-own'", [])?;
