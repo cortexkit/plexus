@@ -318,6 +318,9 @@ impl Schedule {
         // Events may wait for the match after a takeover, also when the list
         // is the same as before.
         let taken_over = self.listed_since != listed_since;
+        if matching {
+            self.resume.projects_changed();
+        }
         if matching || changed || taken_over || self.next_match <= now {
             self.match_projects(state, now);
         }

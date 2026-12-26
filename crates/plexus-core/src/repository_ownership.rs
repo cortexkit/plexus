@@ -1,7 +1,8 @@
 //! Keep GitHub watches and their project labels aligned with repository
 //! ownership reported by the entorhinal project registry.
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 use cortexkit_project_identity::{
     EnumerateParams, EnumerateReply, Outcome, Project, Request, ResolveRemoteParams,
@@ -18,6 +19,9 @@ use crate::storage::{PlexusStore, WatchConsent};
 pub const RECONCILE_INTERVAL_MS: i64 = 3_600_000;
 /// How long after a pass that ran out of time the next one goes on.
 const CONTINUE_AFTER_MS: i64 = 60_000;
+/// How long the answers of a round of several passes count. Normally a message
+/// says when the projects changed, but it can get lost.
+const ROUND_MAX_MS: i64 = 30 * 60_000;
 pub const OWNERSHIP_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The connections that automatic watches poll. The ones that only read who
@@ -162,9 +166,16 @@ impl Stopped {
         }
     }
 
-    /// The stop after the repository `at`, if `elapsed` is the whole budget.
-    fn when_out_of_time(elapsed: std::time::Duration, at: (String, String)) -> Option<Self> {
-        (elapsed >= PASS_BUDGET).then_some(Self {
+    /// The stop after the repository `at`, if the registry was asked about it
+    /// and `elapsed` is the whole budget. An answer that was there already ends
+    /// no pass, so each pass gets on by at least one new answer.
+    fn when_out_of_time(
+        projects: &mut Projects,
+        elapsed: std::time::Duration,
+        at: (String, String),
+    ) -> Option<Self> {
+        let asked = std::mem::take(&mut projects.asked);
+        (asked && elapsed >= PASS_BUDGET).then_some(Self {
             reason: StopReason::OutOfTime,
             at: Some(at),
         })
@@ -210,15 +221,37 @@ impl OwnershipThrottle {
 /// after it in the fixed order, forever. So the next pass goes on just after it.
 ///
 /// A pass that ran out of time got all its answers, so there is no reason to
-/// wait an hour with the rest.
+/// wait an hour with the rest. The next one knows these answers and asks only
+/// about the other repositories. Otherwise a computer with so many that one
+/// pass can't ask about all of them would never get through.
 #[derive(Default)]
-pub struct OwnershipResume(Mutex<Progress>);
+pub struct OwnershipResume {
+    progress: Mutex<Progress>,
+    projects_changed: AtomicBool,
+}
 
 impl OwnershipResume {
+    /// The projects or their folders are different now, so the next pass asks
+    /// about every repository again.
+    pub fn projects_changed(&self) {
+        self.projects_changed.store(true, Ordering::Release);
+    }
+
+    fn begin(&self) -> MutexGuard<'_, Progress> {
+        let mut progress = self
+            .progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if self.projects_changed.swap(false, Ordering::AcqRel) {
+            progress.forget_answers();
+        }
+        progress
+    }
+
     /// Whether the last pass ran out of time and it is time to go on.
     pub(crate) fn due(&self, now_ms: i64) -> bool {
         // While another pass runs, there is nothing to start.
-        self.0.try_lock().is_ok_and(|progress| {
+        self.progress.try_lock().is_ok_and(|progress| {
             progress
                 .out_of_time_at_ms
                 .is_some_and(|at| now_ms.saturating_sub(at) >= CONTINUE_AFTER_MS)
@@ -245,9 +278,45 @@ struct Progress {
     claimed_after: Option<(String, String)>,
     /// When the last pass began, if it ran out of time.
     out_of_time_at_ms: Option<i64>,
+    /// What the registry said in a round of several passes. Such a round begins
+    /// with a pass that runs out of time and ends with one that gets through.
+    answers: Answers,
+    /// When the first pass of this round began.
+    round_since_ms: Option<i64>,
 }
 
 impl Progress {
+    fn forget_answers(&mut self) {
+        self.answers.clear();
+        self.round_since_ms = None;
+    }
+
+    /// The answers that a pass at `now_ms` needn't ask for.
+    fn take_answers(&mut self, now_ms: i64) -> Answers {
+        let counts = self
+            .round_since_ms
+            .is_some_and(|since| (0..=ROUND_MAX_MS).contains(&now_ms.saturating_sub(since)));
+        if !counts {
+            self.forget_answers();
+        }
+        std::mem::take(&mut self.answers)
+    }
+
+    /// Keep the answers of a pass that began at `now_ms`, if its round goes on.
+    /// One without an answer ends no round, but it doesn't begin one either:
+    /// then nothing says that asking again would take too long.
+    fn keep_answers(&mut self, answers: Answers, stopped: Option<&Stopped>, now_ms: i64) {
+        let goes_on = stopped.is_some_and(|stopped| {
+            stopped.reason == StopReason::OutOfTime || self.round_since_ms.is_some()
+        });
+        if goes_on {
+            self.answers = answers;
+            self.round_since_ms.get_or_insert(now_ms);
+        } else {
+            self.forget_answers();
+        }
+    }
+
     /// Go through both lists, each from its place on. `run` goes through one of
     /// them and says where it stopped.
     ///
@@ -315,7 +384,7 @@ fn reconcile_with_budget(
     watches.extend(store.key_made_ci_watches()?);
     let mut pass = Pass {
         store,
-        projects: Projects::new(registry),
+        projects: Projects::new(registry, progress.take_answers(now_ms)),
         now_ms,
         elapsed,
         hand: watches
@@ -329,6 +398,7 @@ fn reconcile_with_budget(
         Phase::Watched => pass.update_watches(&watches, after),
         Phase::Claimed => pass.watch_claimed(after),
     })?;
+    progress.keep_answers(pass.projects.into_answers(), stopped.as_ref(), now_ms);
     let mut report = pass.report;
     report.stopped = stopped;
     report.unconfirmed_hand.sort();
@@ -452,7 +522,8 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
                     )? as usize;
                 }
             }
-            let stopped = Stopped::when_out_of_time((self.elapsed)(), (owner, repo));
+            let stopped =
+                Stopped::when_out_of_time(&mut self.projects, (self.elapsed)(), (owner, repo));
             if stopped.is_some() {
                 return Ok(stopped);
             }
@@ -506,7 +577,8 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
                 }
                 Ownership::Unconfirmed => {}
             }
-            let stopped = Stopped::when_out_of_time((self.elapsed)(), (owner, repo));
+            let stopped =
+                Stopped::when_out_of_time(&mut self.projects, (self.elapsed)(), (owner, repo));
             if stopped.is_some() {
                 return Ok(stopped);
             }
@@ -619,6 +691,10 @@ fn sole_owner(
     }
 }
 
+/// Whose each repository is, by its lowercase `(owner, name)`, and whether only
+/// another computer has a checkout of it.
+type Answers = BTreeMap<(String, String), (RemoteResolution, bool)>;
+
 /// The registry's answers during one pass. It is asked about each repository at
 /// most once. Its project list is read at most once, too, and only when
 /// something depends on it.
@@ -626,17 +702,32 @@ struct Projects<'a> {
     registry: &'a dyn RepositoryRegistry,
     listed: Option<Option<EnumerateReply>>,
     claimed: Option<BTreeMap<(String, String), BTreeSet<String>>>,
-    resolved: BTreeMap<(String, String), (RemoteResolution, bool)>,
+    resolved: Answers,
+    /// The registry was asked about a repository since the budget was looked at.
+    asked: bool,
 }
 
 impl<'a> Projects<'a> {
-    fn new(registry: &'a dyn RepositoryRegistry) -> Self {
+    /// `known` are answers that needn't be asked for again.
+    fn new(registry: &'a dyn RepositoryRegistry, known: Answers) -> Self {
         Self {
             registry,
             listed: None,
             claimed: None,
-            resolved: BTreeMap::new(),
+            resolved: known,
+            asked: false,
         }
+    }
+
+    /// The answers that another pass may use. Without the project list they
+    /// say nothing about other computers, so then there are none.
+    fn into_answers(self) -> Answers {
+        let mut answers = self.resolved;
+        if matches!(self.listed, Some(None)) {
+            answers.clear();
+        }
+        answers.retain(|_, (resolution, _)| *resolution != RemoteResolution::Unavailable);
+        answers
     }
 
     fn listed(&mut self) -> Option<&EnumerateReply> {
@@ -669,6 +760,7 @@ impl<'a> Projects<'a> {
         if let Some(known) = self.resolved.get(&name) {
             return known.clone();
         }
+        self.asked = true;
         let answer = self.ask(owner, repo);
         self.resolved.insert(name, answer.clone());
         answer
@@ -915,10 +1007,7 @@ fn run_with_budget(
     resume: &OwnershipResume,
     elapsed: impl Fn() -> std::time::Duration,
 ) {
-    let mut progress = resume
-        .0
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut progress = resume.begin();
     let result = reconcile_with_budget(store, registry, now_ms, &mut progress, elapsed);
     progress.out_of_time_at_ms = result
         .as_ref()
@@ -1117,7 +1206,10 @@ mod resume_tests {
 
         run_and_report(&store, &registry, 1_000, &resume);
         assert_eq!(*registry.calls.lock().unwrap(), [key("a")]);
-        assert_eq!(resume.0.lock().unwrap().watched_after, Some(key("a")));
+        assert_eq!(
+            resume.progress.lock().unwrap().watched_after,
+            Some(key("a"))
+        );
 
         run_and_report(&store, &registry, 2_000, &resume);
         assert_eq!(
@@ -1134,7 +1226,7 @@ mod resume_tests {
         // starts from the beginning again.
         let answered = Registry::default();
         run_and_report(&store, &answered, 3_000, &resume);
-        assert_eq!(resume.0.lock().unwrap().watched_after, None);
+        assert_eq!(resume.progress.lock().unwrap().watched_after, None);
         assert_eq!(
             *answered.calls.lock().unwrap(),
             [key("b"), key("c"), key("a")]
