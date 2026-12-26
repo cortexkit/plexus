@@ -581,6 +581,10 @@ impl VaultRefusal {
 /// Narrow route seam used by the vault credential adapter. Production code can implement
 /// it with a subc route client; tests use a route-peer mock rather than mocking
 /// the credential source itself.
+/// What a vault declares that takes up to 1,000 names in one
+/// `manifest.propose_bindings`.
+const LONG_BINDING_LISTS: &str = "bot-binding-proposals-1000/v1";
+
 pub trait CkcredRoutePeer: Send + Sync {
     fn call(
         &self,
@@ -653,6 +657,13 @@ pub trait CkcredRoutePeer: Send + Sync {
     }
 
     fn supports_policy_token_action(&self) -> bool {
+        false
+    }
+
+    /// Whether the vault takes up to 1,000 names in one
+    /// `manifest.propose_bindings`. Also false when nobody can tell, because a
+    /// vault without long lists refuses one with more than 64 names.
+    fn takes_long_binding_lists(&self) -> bool {
         false
     }
 
@@ -1265,6 +1276,27 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
     ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
         self.call_policy_token(policy_token::params(identity, kind, resource), binding)
             .map_err(CredentialFailure::after_vault_read)
+    }
+
+    fn takes_long_binding_lists(&self) -> bool {
+        let subc_protocol::RouteTarget::ManagementSurface { module_id } = self.target.clone()
+        else {
+            return false;
+        };
+        let Some(runtime) = self.runtime.as_ref() else {
+            return false;
+        };
+        let consumer = std::sync::Arc::clone(&self.consumer);
+        run_on(runtime, async move {
+            let entry = consumer.catalog_snapshot(Some(&module_id));
+            let list = tokio::time::timeout(std::time::Duration::from_secs(2), entry)
+                .await
+                .map_err(|_| CkcredRouteError::NotSent)?
+                .map_err(|_| CkcredRouteError::NotSent)?;
+            policy_token::catalog_declares(&list.modules, &module_id, LONG_BINDING_LISTS)
+                .ok_or(CkcredRouteError::NotSent)
+        })
+        .unwrap_or(false)
     }
 
     fn manifest_call(

@@ -34,10 +34,15 @@ fn only_a_transport_failure_that_can_pass_is_asked_again_soon() {
 struct Vault {
     calls: Mutex<Vec<(String, Value)>>,
     list: one_card::ListVault,
+    long_lists: std::sync::atomic::AtomicBool,
     /// The answer to `manifest.propose_groups`. A vault without one is old.
     groups: Mutex<Option<Result<Value, CkcredRouteError>>>,
 }
 impl CkcredRoutePeer for Vault {
+    fn takes_long_binding_lists(&self) -> bool {
+        self.long_lists.load(Ordering::SeqCst)
+    }
+
     fn call(&self, method: &str, params: Value) -> Result<Value, CkcredRouteError> {
         self.calls
             .lock()

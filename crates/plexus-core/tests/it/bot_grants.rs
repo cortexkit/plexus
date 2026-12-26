@@ -210,56 +210,67 @@ fn a_refused_approval_proof_reads_as_a_missing_approval() {
     assert_eq!(failure.error, PolicyTokenFailure::ApprovalRequired);
 }
 
+/// The samples of `folder`, whose checksum list has `file`.
+fn recorded_by_the_vault(folder: &str, file: &str) -> Vec<Value> {
+    let folder = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/vault-wire")
+        .join(folder);
+    let bytes = fs::read(folder.join(file)).unwrap();
+    assert_eq!(
+        fs::read_to_string(folder.join("SHA256SUMS")).unwrap(),
+        format!("{:x}  {file}\n", Sha256::digest(&bytes))
+    );
+    serde_json::from_slice(&bytes).unwrap()
+}
+
+/// What we read in one reply of `manifest.propose_bindings`: the open card's
+/// id, then one answer per repository.
+fn read_bindings_reply(sample: &Value) -> String {
+    let requested: Vec<String> = sample["request"]["params"]["repos"]
+        .as_array()
+        .map(|names| {
+            names
+                .iter()
+                .map(|name| name.as_str().unwrap().to_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    match BindingsProposal::decode(sample["body"].clone(), &requested) {
+        Ok(proposal) => {
+            let card = match &proposal.card {
+                None => "none",
+                Some(card) => card.card_id.as_deref().unwrap_or("not filed yet"),
+            };
+            let answers = proposal.repositories.iter().map(|answer| match answer {
+                RepositoryAnswer::Pending => "pending",
+                RepositoryAnswer::AlreadyBound => "already_bound",
+                RepositoryAnswer::Declined => "declined",
+                RepositoryAnswer::Refused { code, .. } => code,
+            });
+            std::iter::once(card)
+                .chain(answers)
+                .collect::<Vec<_>>()
+                .join(" ")
+        }
+        Err(Failure::Domain(refusal)) => format!("{} {}", refusal.class, refusal.code),
+        Err(Failure::Transport(code)) => format!("not answered: {code}"),
+        Err(failure) => format!("{failure:?}"),
+    }
+}
+
 /// Every reply the vault recorded for `manifest.propose_bindings`, in the
 /// order of its samples: the open card's id, and one answer per repository.
 #[test]
 fn recorded_replies_about_a_bots_repositories_are_read_as_the_vault_means_them() {
-    let folder = Path::new(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/vault-wire/propose-bindings-v1"
-    ));
-    let bytes = fs::read(folder.join("samples.json")).unwrap();
-    assert_eq!(
-        fs::read_to_string(folder.join("SHA256SUMS")).unwrap(),
-        format!("{:x}  samples.json\n", Sha256::digest(&bytes))
-    );
-    let samples: Vec<Value> = serde_json::from_slice(&bytes).unwrap();
-
-    let read = |sample: &Value| {
-        let requested: Vec<String> = sample["request"]["params"]["repos"]
-            .as_array()
-            .map(|names| {
-                names
-                    .iter()
-                    .map(|name| name.as_str().unwrap().to_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
-        match BindingsProposal::decode(sample["body"].clone(), &requested) {
-            Ok(proposal) => {
-                let card = match &proposal.card {
-                    None => "none",
-                    Some(card) => card.card_id.as_deref().unwrap_or("not filed yet"),
-                };
-                let answers = proposal.repositories.iter().map(|answer| match answer {
-                    RepositoryAnswer::Pending => "pending",
-                    RepositoryAnswer::AlreadyBound => "already_bound",
-                    RepositoryAnswer::Declined => "declined",
-                    RepositoryAnswer::Refused { code, .. } => code,
-                });
-                std::iter::once(card)
-                    .chain(answers)
-                    .collect::<Vec<_>>()
-                    .join(" ")
-            }
-            Err(Failure::Domain(refusal)) => format!("{} {}", refusal.class, refusal.code),
-            Err(Failure::Transport(code)) => format!("not answered: {code}"),
-            Err(failure) => format!("{failure:?}"),
-        }
-    };
+    let samples = recorded_by_the_vault("propose-bindings-v1", "samples.json");
     let found: Vec<_> = samples
         .iter()
-        .map(|sample| (sample["case"].as_str().unwrap(), read(sample)))
+        .map(|sample| {
+            (
+                sample["case"].as_str().unwrap(),
+                read_bindings_reply(sample),
+            )
+        })
         .collect();
     let expected = [
         ("empty-list-without-a-card", "none"),
@@ -295,6 +306,17 @@ fn recorded_replies_about_a_bots_repositories_are_read_as_the_vault_means_them()
             .collect::<Vec<_>>(),
         expected
     );
+}
+
+/// A vault with long lists answers about each name, also about those that wait
+/// for the next card.
+#[test]
+fn recorded_replies_about_more_repositories_than_one_card_holds_are_read_as_the_vault_means_them() {
+    let samples = recorded_by_the_vault("propose-bindings-1000-v1", "cases.json");
+    let found: Vec<_> = samples.iter().map(read_bindings_reply).collect();
+    let all_wait = format!("card-1{}", " pending".repeat(66));
+    let two_wait = format!("card-2{}{}", " declined".repeat(64), " pending".repeat(2));
+    assert_eq!(found, [all_wait, two_wait]);
 }
 
 /// The same for `manifest.propose_groups`, the vault's one card about new

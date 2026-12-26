@@ -461,6 +461,25 @@ fn at_most_sixty_four_are_asked_for_with_the_fonsos_own_first() {
 }
 
 #[test]
+fn a_vault_with_long_lists_hears_of_every_repository_with_the_fonsos_own_first() {
+    let mut f = grants_mode();
+    f.vault.long_lists.store(true, Ordering::SeqCst);
+    let many = names(1_100);
+    f.registry.place(Some("own"));
+    f.registry.projects(&[("own", &["octo-owner/repo-099"])]);
+    f.listed(InstallationRepositories::selected(many[..100].to_vec()));
+    f.discover();
+    let mut expected = vec![many[99].clone()];
+    expected.extend_from_slice(&many[..99]);
+    assert_eq!(f.lists()[0], expected);
+    assert_eq!(f.records().len(), 100);
+
+    f.listed(InstallationRepositories::selected(many));
+    f.discover();
+    assert_eq!(f.lists()[1].len(), 1_000);
+}
+
+#[test]
 fn a_list_that_fits_needs_no_projects() {
     let mut f = grants_mode();
     f.listed(InstallationRepositories::selected(names(64)));

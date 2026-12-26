@@ -22,16 +22,19 @@ pub(super) fn include_action(params: &mut Value, binding: Option<&ActionBinding>
     }
 }
 
-fn catalog_supports_action(modules: &[CatalogEntry], module_id: &str) -> Option<bool> {
+/// Whether the running `module_id` declares `capability`, or `None` if the list
+/// doesn't have it running.
+pub(super) fn catalog_declares(
+    modules: &[CatalogEntry],
+    module_id: &str,
+    capability: &str,
+) -> Option<bool> {
     modules
         .iter()
         .find(|entry| entry.is_present() && entry.module_id == module_id)
         .map(|entry| {
             entry.capabilities.as_ref().is_some_and(|capabilities| {
-                capabilities
-                    .provides
-                    .iter()
-                    .any(|cap| cap == ACTION_CAPABILITY)
+                capabilities.provides.iter().any(|cap| cap == capability)
             })
         })
 }
@@ -235,7 +238,7 @@ impl SubcCkcredRoutePeer {
                     .await
                     .ok()
                     .and_then(Result::ok)
-                    .and_then(|list| catalog_supports_action(&list.modules, module_id))
+                    .and_then(|list| catalog_declares(&list.modules, module_id, ACTION_CAPABILITY))
                     .ok_or(super::CkcredRouteError::NotSent)?
             } else {
                 false
@@ -364,27 +367,33 @@ mod tests {
             {"module_id":"other-module", "roles":[], "control_ops":[], "state":"running", "capabilities":{"provides":[ACTION_CAPABILITY]}}
         ]))
         .unwrap();
-        assert_eq!(catalog_supports_action(&catalog, "claustrum"), None);
-        assert_eq!(catalog_supports_action(&[], "claustrum"), None);
+        assert_eq!(
+            catalog_declares(&catalog, "claustrum", ACTION_CAPABILITY),
+            None
+        );
+        assert_eq!(catalog_declares(&[], "claustrum", ACTION_CAPABILITY), None);
         let mut catalog = catalog;
         catalog[0].state = Some(subc_client_rs::CatalogState::Running);
         let mut wire = plain.clone();
         include_action(
             &mut wire,
             Some(&binding),
-            catalog_supports_action(&catalog, "claustrum").unwrap(),
+            catalog_declares(&catalog, "claustrum", ACTION_CAPABILITY).unwrap(),
         );
         let mut expected = sample["params"].clone();
         expected.as_object_mut().unwrap().remove("policy_version");
         assert_eq!(wire, expected);
 
         catalog[0].capabilities = None;
-        assert_eq!(catalog_supports_action(&catalog, "claustrum"), Some(false));
+        assert_eq!(
+            catalog_declares(&catalog, "claustrum", ACTION_CAPABILITY),
+            Some(false)
+        );
         let mut wire = plain.clone();
         include_action(
             &mut wire,
             Some(&binding),
-            catalog_supports_action(&catalog, "claustrum").unwrap(),
+            catalog_declares(&catalog, "claustrum", ACTION_CAPABILITY).unwrap(),
         );
         assert_eq!(wire, plain);
     }

@@ -22,8 +22,12 @@ use wire::{BindingsProposal, Failure, GroupsProposal, GroupsStatus, RepositoryAn
 
 pub const DISCOVERY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
-/// The most repositories the vault takes for one card.
-const MAX_ASKED: usize = 64;
+/// The most repositories on one card.
+const ON_ONE_CARD: usize = 64;
+
+/// The most names that a vault with long lists takes. It asks for those that
+/// don't fit on the card with the next one.
+const ON_A_LONG_LIST: usize = 1_000;
 
 #[derive(Default)]
 pub struct Progress {
@@ -367,21 +371,28 @@ impl DiscoveryPass<'_> {
                 unbound.insert(repository);
             }
         }
-        let own = if unbound.is_empty() || (!every && unbound.len() <= MAX_ASKED) {
-            // Nothing is left to choose from, or everything fits on the list.
+        let own = if unbound.is_empty() || (!every && unbound.len() <= ON_ONE_CARD) {
+            // Nothing is left to choose from, or everything fits on the card.
             Some(BTreeSet::new())
         } else {
             self.own_repositories(&handle.agent_id, &unbound, projects)
         };
-        let requested = match own {
-            Some(own) if every => own.into_iter().take(MAX_ASKED).collect(),
+        let mut requested: Vec<String> = match own {
+            Some(own) if every => own.into_iter().collect(),
             None if every => return Ok(None),
             own => {
                 let own = own.unwrap_or_default();
                 let others = unbound.difference(&own).cloned();
-                own.iter().cloned().chain(others).take(MAX_ASKED).collect()
+                own.iter().cloned().chain(others).collect()
             }
         };
+        if requested.len() > ON_ONE_CARD {
+            requested.truncate(if self.vault.takes_long_binding_lists() {
+                ON_A_LONG_LIST
+            } else {
+                ON_ONE_CARD
+            });
+        }
         Ok(Some(requested))
     }
 
