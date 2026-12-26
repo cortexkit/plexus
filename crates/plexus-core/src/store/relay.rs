@@ -793,11 +793,18 @@ impl PlexusStore {
                         Stub::Oversized => "oversized",
                         _ => "rate_limited",
                     };
+                    let polls = polls_that_announce(event).filter(|_| source == GITHUB_SOURCE);
+                    let named = repository(&event.body).map(|(_, id)| id);
+                    // A gap is recorded on the repository's watch. Without one
+                    // nobody would hear that something is missing.
+                    if let (false, Some(_), Some(id)) = (app_watches_current, polls, named) {
+                        if github_app::watch_of(conn, id)?.is_none() {
+                            left_open = true;
+                            return Err(protocol_error());
+                        }
+                    }
                     due_watches += reread(conn, event)?;
-                    if let Some(polls) =
-                        polls_that_announce(event).filter(|_| source == GITHUB_SOURCE)
-                    {
-                        let named = repository(&event.body).map(|(_, id)| id);
+                    if let Some(polls) = polls {
                         github_app::mark_gap(conn, named, polls, received)?;
                     }
                 }
@@ -850,6 +857,7 @@ impl PlexusStore {
                         conn,
                         event,
                         source == GITHUB_SOURCE,
+                        app_watches_current,
                         received,
                         &self.ci_runs,
                         &mut due_watches,
@@ -1294,10 +1302,12 @@ fn late_ci_delivery(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn admit<I>(
     conn: &rusqlite::Connection,
     event: &Event<I>,
     through_the_app: bool,
+    app_watches_current: bool,
     received: i64,
     ci_runs: &CiRunCache,
     due_watches: &mut usize,
@@ -1378,7 +1388,10 @@ fn admit<I>(
             })?
             .collect::<rusqlite::Result<Vec<bool>>>()?;
         *due_watches += queued.len();
-        if queued.contains(&true) || (app_watch.is_none() && !queued.is_empty()) {
+        // The flow's watch is enough only if it's certain that no project wants
+        // the comment.
+        let only_for_flows = app_watch.is_none() && app_watches_current && !queued.is_empty();
+        if queued.contains(&true) || only_for_flows {
             return Ok(Err(DropReason::PrCommentReread));
         }
         if app_watch.is_none() {
