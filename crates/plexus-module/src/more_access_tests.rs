@@ -12,7 +12,9 @@ use crate::test_http::FixedRequestServer;
 use plexus_core::consent_card::sign_in::{
     ASKED_BY_CAPABILITY, CAPABILITY, HOSTED_CAPABILITY, NOTICES_CAPABILITY,
 };
-use plexus_core::consent_card::{ElicitationRoute, CONSENT_GET, CONSENT_REQUEST, CONSENT_WITHDRAW};
+use plexus_core::consent_card::{
+    ElicitationRoute, CONSENT_GET, CONSENT_REQUEST, CONSENT_WITHDRAW, GET_BY_KEY_CAPABILITY,
+};
 use plexus_core::credentials::{CkcredRouteError, CkcredRoutePeer};
 use plexus_core::mcp_remote::McpRemoteTransport;
 use plexus_core::storage::access_requests::DECLINED_FOR_MS;
@@ -51,6 +53,7 @@ const DECLARED: &[&str] = &[
     EVERYDAY,
     TARGET_ID,
     NOTICES_CAPABILITY,
+    GET_BY_KEY_CAPABILITY,
 ];
 
 fn fixtures(folder: &str) -> PathBuf {
@@ -227,6 +230,8 @@ fn filing_refusal(filing: &Value) -> Option<String> {
 struct Desk {
     capabilities: BTreeSet<&'static str>,
     away: bool,
+    /// Take the next filing, but let its answer get lost.
+    loses_answer: bool,
     cards: Vec<Value>,
     calls: Vec<(String, Value)>,
 }
@@ -244,6 +249,10 @@ impl Approvals {
 
     fn away(&self, away: bool) {
         self.0.lock().unwrap().away = away;
+    }
+
+    fn lose_the_next_answer(&self) {
+        self.0.lock().unwrap().loses_answer = true;
     }
 
     fn answer(&self, card: usize, choice: &str) {
@@ -377,7 +386,18 @@ impl ElicitationRoute for Approvals {
             let id = format!("el_{}", desk.cards.len() + 1);
             card["elicitation_id"] = json!(id);
             desk.cards.push(card);
+            if std::mem::take(&mut desk.loses_answer) {
+                return Err(ElicitationCallError::OutcomeUnknown);
+            }
             return Ok(json!({"elicitation_id": id}));
+        }
+        if let Some(key) = params.get("dedup_key") {
+            assert_eq!(operation, CONSENT_GET);
+            let mut newest_first = desk.cards.iter().rev();
+            return match newest_first.find(|card| card["dedup_key"] == *key) {
+                Some(card) => Ok(card.clone()),
+                None => refuse("elicitation_not_owner", "not the requester of this card"),
+            };
         }
         let id = params["elicitation_id"].clone();
         let Some(card) = desk
@@ -775,6 +795,7 @@ fn stable(mut value: Value) -> Value {
             for (name, member) in members.iter_mut() {
                 *member = match name.as_str() {
                     "request_id" => json!("access-0000000000000000"),
+                    "dedup_key" => json!("access:access-0000000000000000"),
                     "grant_instance" => json!("0000000000000000"),
                     "reservation_id" => json!("reservation-example"),
                     "asked_at_ms" => json!(1_798_045_000_000_i64),
@@ -899,9 +920,10 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
         card["params"]["target"],
         json!({"kind": "service", "label": "Cloudflare", "id": "@cortexkit/plugin-cloudflare"})
     );
+    let requests = rig.state.store().access_requests().unwrap();
     assert_eq!(
         card["params"]["dedup_key"],
-        "access:plugin-cortexkit__cloudflare"
+        format!("access:{}", requests[0].request_id)
     );
     assert_eq!(
         card["params"]["sign_in"],
@@ -1008,6 +1030,75 @@ async fn a_restart_between_any_two_steps_loses_and_repeats_nothing() {
     assert_eq!(rig.approvals.states(), ["withdrawn"]);
     assert_eq!(rig.approvals.calls(CONSENT_WITHDRAW).len(), 1);
     assert_eq!(rig.published().len(), 1);
+}
+
+/// Approvals has the card, but its answer never came here, and the person
+/// answered while this program was away.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_answer_on_a_card_whose_filing_reply_was_lost_counts() {
+    for (choice, card) in [("dont_ask", "off"), ("not_now", "declined")] {
+        let mut rig = Rig::new("more_access_added");
+        rig.needs("execute", &["workers:write"]);
+        rig.refused(CEDAR, EXECUTE).await;
+        rig.approvals.lose_the_next_answer();
+        rig.pass(false, 0).await;
+        assert_eq!(rig.approvals.states(), ["pending"], "{choice}");
+        assert_eq!(rig.overview_row().get("needs_access"), None, "{choice}");
+
+        rig.approvals.answer(0, choice);
+        rig.restart();
+        rig.pass(false, 0).await;
+        assert_eq!(
+            rig.approvals.states(),
+            ["answered"],
+            "{choice}: no new card"
+        );
+        assert_eq!(rig.published()[0]["cause"], "access_declined", "{choice}");
+        assert_eq!(rig.refused(CEDAR, EXECUTE).await, card);
+        rig.pass(true, 0).await;
+        assert_eq!(rig.approvals.calls(CONSENT_REQUEST).len(), 1, "{choice}");
+    }
+}
+
+/// The open card is found again and changed in place, not filed a second time.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_card_whose_filing_reply_was_lost_is_followed() {
+    let mut rig = Rig::new("more_access_added");
+    rig.needs("execute", &["workers:write"]);
+    rig.needs("search", &["dns:read"]);
+    rig.refused(CEDAR, EXECUTE).await;
+    rig.approvals.lose_the_next_answer();
+    rig.pass(false, 0).await;
+    rig.refused(BIRCH, SEARCH).await;
+    rig.pass(false, 600_000).await;
+    assert_eq!(rig.approvals.states(), ["pending"]);
+    let scopes = &rig.approvals.cards()[0]["sign_in"]["scopes"];
+    assert!(scopes.to_string().contains("dns:read"), "{scopes}");
+    assert_eq!(rig.overview_row()["needs_access"]["card_id"], "el_1");
+}
+
+/// The last Fonso that asked loses the plugin while nobody here knows the
+/// card's id. The person must not be left with a card for nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_whose_filing_reply_was_lost_is_closed_with_its_request() {
+    let mut rig = Rig::new("more_access_added");
+    rig.needs("execute", &["workers:write"]);
+    rig.refused(CEDAR, EXECUTE).await;
+    rig.approvals.lose_the_next_answer();
+    rig.pass(false, 0).await;
+    rig.state
+        .store()
+        .revoke_catalog_plugin_access(CEDAR, PACKAGE, "reserved:prefrontal")
+        .unwrap();
+    assert!(rig.state.store().access_requests().unwrap().is_empty());
+
+    rig.approvals.away(true);
+    assert!(rig.pass(false, 0).await.is_some(), "still to be looked for");
+    rig.approvals.away(false);
+    rig.restart();
+    rig.pass(false, 0).await;
+    assert_eq!(rig.approvals.states(), ["withdrawn"]);
+    assert_eq!(rig.pass(true, 0).await, None, "nothing is left to do");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

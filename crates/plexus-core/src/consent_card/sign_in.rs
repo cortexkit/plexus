@@ -226,6 +226,12 @@ fn hosted_parts(
     }
 }
 
+/// The key of a request's card. Each request has its own, so that a card found by it can't be
+/// that of an earlier request for the same connection, which the person has answered already.
+fn dedup_key(request_id: &str) -> String {
+    format!("access:{request_id}")
+}
+
 /// The filing for an open request. Filing it again changes the open card.
 /// `names_asker` says that Approvals can show which Fonso asked.
 pub fn request_body(
@@ -250,7 +256,7 @@ pub fn request_body(
     }
     let mut body = json!({
         "kind": "consent",
-        "dedup_key": format!("access:{}", request.connection_id),
+        "dedup_key": dedup_key(&request.request_id),
         // Approvals wants to know what a card is about, and replaces the open
         // card when this changes. So only the connection stands here.
         "scope": {"connection_id": request.connection_id},
@@ -438,6 +444,35 @@ impl ConsentCards {
             .ok_or(ElicitationCallError::Transport)
     }
 
+    /// The card of a request whose filing got no answer, whatever became of it. None when
+    /// Approvals has none, or can't look for one.
+    pub fn find_sign_in_card(
+        &self,
+        request_id: &str,
+    ) -> Result<Option<String>, ElicitationCallError> {
+        let approvals = self.approvals_now();
+        if !approvals.provides(CAPABILITY) && !approvals.provides(HOSTED_CAPABILITY) {
+            // A restarting Approvals declares nothing for a moment.
+            return Err(ElicitationCallError::NotSent);
+        }
+        if !approvals.provides(GET_BY_KEY_CAPABILITY) {
+            return Ok(None);
+        }
+        let params = json!({"dedup_key": dedup_key(request_id)});
+        match self
+            .route
+            .call_unscoped(CONSENT_GET, params, CONTROL_RPC_TIMEOUT)
+        {
+            Ok(record) => record["elicitation_id"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(|id| Some(id.to_owned()))
+                .ok_or(ElicitationCallError::Transport),
+            Err(error) if card_unknown(&error) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+
     pub fn sign_in_card(&self, card_id: &str) -> Result<SignInCardState, ElicitationCallError> {
         self.sign_in_call(CONSENT_GET, json!({"elicitation_id": card_id}), card_id)
     }
@@ -497,6 +532,7 @@ mod tests {
             card_id: None,
             revision: 1,
             sent_revision: 0,
+            unanswered_filing: false,
             askers: askers
                 .iter()
                 .map(|(agent, tool)| AccessAsker {

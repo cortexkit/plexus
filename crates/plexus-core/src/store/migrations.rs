@@ -2212,6 +2212,29 @@ DROP INDEX idx_trigger_events_delivery;
 DROP INDEX idx_trigger_events_unacked;
 ",
     },
+    // A card for more access whose filing got no answer. `filing` is what the card says, written
+    // before it is sent and taken away with Approvals' answer. While it is there the card can be
+    // open, or answered, under an id that nobody here knows. A request that ends meanwhile leaves
+    // such a card in `access_unanswered_filings`, whatever deletes it, also an older version.
+    Migration {
+        version: 115,
+        statements: "
+ALTER TABLE access_requests ADD COLUMN filing TEXT;
+-- No foreign key: the card still has to be found and closed after its connection is gone.
+CREATE TABLE access_unanswered_filings (
+    request_id TEXT PRIMARY KEY NOT NULL,
+    connection_id TEXT NOT NULL,
+    created_at_ms INTEGER NOT NULL
+);
+CREATE TRIGGER access_request_deleted_while_filing AFTER DELETE ON access_requests
+WHEN OLD.filing IS NOT NULL
+BEGIN
+    INSERT INTO access_unanswered_filings(request_id, connection_id, created_at_ms)
+    VALUES (OLD.request_id, OLD.connection_id, unixepoch() * 1000)
+    ON CONFLICT DO NOTHING;
+END;
+",
+    },
 ];
 
 const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

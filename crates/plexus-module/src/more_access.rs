@@ -613,12 +613,12 @@ impl Follow {
         now: i64,
     ) -> Result<bool, cortexkit_store::StoreError> {
         let store = state.store();
-        let closings = store.access_card_closings()?;
-        let requests = store.access_requests()?;
         let Some(cards) = cards(state) else {
             return Ok(false);
         };
-        let mut open = false;
+        let mut open = self.find_unanswered(store, cards, now)?;
+        let closings = store.access_card_closings()?;
+        let requests = store.access_requests()?;
         for closing in closings {
             if !self.retries.due(&closing.card_id, now) {
                 open = true;
@@ -642,6 +642,35 @@ impl Follow {
         for request in requests {
             open = true;
             self.follow_card(state, cards, &request, read, now)?;
+        }
+        Ok(open)
+    }
+
+    /// A request ended while its card was on the way: find out whether there is
+    /// one to close. Whether some are still to be looked for.
+    fn find_unanswered(
+        &mut self,
+        store: &PlexusStore,
+        cards: &ConsentCards,
+        now: i64,
+    ) -> Result<bool, cortexkit_store::StoreError> {
+        let mut open = false;
+        for filing in store.unanswered_filings()? {
+            let key = filing.request_id.as_str();
+            if !self.retries.due(key, now) {
+                open = true;
+                continue;
+            }
+            match cards.find_sign_in_card(key) {
+                Ok(card_id) => {
+                    self.retries.remove(key);
+                    store.unanswered_filing_looked_up(&filing, card_id.as_deref(), now)?;
+                }
+                Err(error) => {
+                    open = true;
+                    self.failed(key, "find", &error, now);
+                }
+            }
         }
         Ok(open)
     }
@@ -696,6 +725,30 @@ impl Follow {
         if !cards.supports_sign_in(&request.credential_id) {
             // A restarting Approvals declares nothing for a moment.
             self.retries.wait(key, now);
+            return Ok(());
+        }
+        if request.unanswered_filing && request.card_id.is_none() {
+            // The card of the earlier filing can be there, and even answered.
+            match cards.find_sign_in_card(&request.request_id) {
+                Ok(Some(card_id)) => {
+                    store.access_card_found(request, &card_id, now)?;
+                    let requests = store.access_requests()?;
+                    let found = requests
+                        .iter()
+                        .find(|found| found.request_id == request.request_id);
+                    return match found {
+                        Some(found) => self.follow_card(state, cards, found, true, now),
+                        None => Ok(()),
+                    };
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.failed(key, "find", &error, now);
+                    return Ok(());
+                }
+            }
+        }
+        if !store.access_card_filing(request)? {
             return Ok(());
         }
         match cards.file_sign_in(store, request) {

@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::{
     ConsentCards, ElicitationCallError, CONSENT_GET, CONSENT_REQUEST, CONSENT_WITHDRAW,
-    CONTROL_RPC_TIMEOUT, MAX_EXPIRES_IN_MS, OPTION_APPROVE,
+    CONTROL_RPC_TIMEOUT, GET_BY_KEY_CAPABILITY, MAX_EXPIRES_IN_MS, OPTION_APPROVE,
 };
 use crate::storage::fleet_guard::{KeepAnswer, KeepDraft};
 
@@ -20,7 +20,7 @@ const CAPABILITIES: [&str; 5] = [
     "grant-card-alternatives/v1",
     "grant-card-batch/v1",
     "consent-app-features/v1",
-    "consent-get-by-key/v1",
+    GET_BY_KEY_CAPABILITY,
 ];
 const NAMES_CAPABILITY: &str = "grant-subject-names/v1";
 const APP_FEATURES: &str = "consent.app_features";

@@ -185,6 +185,9 @@ pub struct AccessRequest {
     /// said when Approvals last confirmed it, zero before that.
     pub revision: i64,
     pub sent_revision: i64,
+    /// The card was sent, and Approvals' answer never came. It can be there
+    /// under an id that isn't known here.
+    pub unanswered_filing: bool,
     /// Those who asked, in the order in which they did.
     pub askers: Vec<AccessAsker>,
     pub service: String,
@@ -203,6 +206,13 @@ pub struct AccessCardClosing {
     pub card_id: String,
     pub connection_id: String,
     pub reason: Option<String>,
+}
+
+/// A request that ended while its card was on the way to Approvals.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnansweredFiling {
+    pub request_id: String,
+    pub connection_id: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -355,7 +365,7 @@ fn requests_on_conn(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec
         .prepare(
             "SELECT connection_id, request_id, credential_id, resource, signed_in_at_ms, missing,
                 challenged, signed_in_without, card_id, revision, sent_revision,
-                wanted, wanted_signed_in_at_ms, listed_without
+                wanted, wanted_signed_in_at_ms, listed_without, filing IS NOT NULL
              FROM access_requests WHERE principal=?1 AND (?2 IS NULL OR ?2 IN (connection_id, request_id))
              ORDER BY connection_id",
         )?
@@ -375,6 +385,7 @@ fn requests_on_conn(conn: &Connection, id: Option<&str>) -> rusqlite::Result<Vec
                 card_id: row.get(8)?,
                 revision: row.get(9)?,
                 sent_revision: row.get(10)?,
+                unanswered_filing: row.get(14)?,
                 askers: Vec::new(),
                 service: String::new(),
                 bound_credential_id: None,
@@ -584,7 +595,7 @@ fn end_on_conn(
     match (card, &request.card_id) {
         (CardEnd::Settled, _) => {
             conn.execute(
-                "UPDATE access_requests SET card_id=NULL WHERE request_id=?1",
+                "UPDATE access_requests SET card_id=NULL, filing=NULL WHERE request_id=?1",
                 [&request.request_id],
             )?;
         }
@@ -748,6 +759,82 @@ impl PlexusStore {
         })
     }
 
+    /// The card for `request` is about to be sent. Written first, so that a card
+    /// whose answer gets lost is looked for and never filed twice. `false` when
+    /// the request has ended.
+    pub fn access_card_filing(&self, request: &AccessRequest) -> Result<bool, StoreError> {
+        let filing = serde_json::json!({
+            "revision": request.revision,
+            "missing": request.missing,
+            "wanted": request.wanted.keys().collect::<Vec<_>>(),
+        });
+        self.inner.with_conn_fenced(|conn| {
+            Ok(conn.execute(
+                "UPDATE access_requests SET filing=?2 WHERE request_id=?1",
+                (&request.request_id, filing.to_string()),
+            )? != 0)
+        })
+    }
+
+    /// Approvals has the card of an earlier filing whose answer never came. It
+    /// says what was sent then, so a "Not now" on it counts for just that.
+    pub fn access_card_found(
+        &self,
+        request: &AccessRequest,
+        card_id: &str,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        self.inner.with_overview_write(|conn| {
+            let kept = conn.execute(
+                "UPDATE access_requests SET card_id=?2, sent_revision=filing->>'$.revision',
+                     sent_missing=filing->'$.missing', sent_wanted=filing->'$.wanted', filing=NULL
+                 WHERE request_id=?1 AND filing IS NOT NULL",
+                (&request.request_id, card_id),
+            )?;
+            if kept == 0 {
+                close_on_conn(conn, card_id, &request.connection_id, None, now)?;
+            }
+            Ok(())
+        })
+    }
+
+    /// The requests that ended before the answer to their filing came.
+    pub fn unanswered_filings(&self) -> Result<Vec<UnansweredFiling>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare(
+                "SELECT request_id, connection_id FROM access_unanswered_filings
+                 ORDER BY created_at_ms, request_id",
+            )?
+            .query_map([], |row| {
+                Ok(UnansweredFiling {
+                    request_id: row.get(0)?,
+                    connection_id: row.get(1)?,
+                })
+            })?
+            .collect()
+        })
+    }
+
+    /// Approvals was asked for the card of such a request. The one that it has
+    /// is closed like any other.
+    pub fn unanswered_filing_looked_up(
+        &self,
+        filing: &UnansweredFiling,
+        card_id: Option<&str>,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                "DELETE FROM access_unanswered_filings WHERE request_id=?1",
+                [&filing.request_id],
+            )?;
+            if let Some(card_id) = card_id {
+                close_on_conn(conn, card_id, &filing.connection_id, None, now)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Approvals shows `sent` on this card. If the request ended meanwhile, the
     /// card has nobody to answer to any more and is closed.
     pub fn access_card_sent(
@@ -759,7 +846,7 @@ impl PlexusStore {
         self.inner.with_overview_write(|conn| {
             let kept = conn.execute(
                 "UPDATE access_requests SET card_id=?2, sent_revision=?3, sent_missing=?4,
-                     sent_wanted=?5 WHERE request_id=?1",
+                     sent_wanted=?5, filing=NULL WHERE request_id=?1",
                 params![
                     sent.request_id,
                     card_id,
@@ -770,6 +857,10 @@ impl PlexusStore {
             )?;
             if kept == 0 {
                 close_on_conn(conn, card_id, &sent.connection_id, None, now)?;
+                conn.execute(
+                    "DELETE FROM access_unanswered_filings WHERE request_id=?1",
+                    [&sent.request_id],
+                )?;
             } else if let Some(replaced) = sent.card_id.as_deref().filter(|id| *id != card_id) {
                 close_on_conn(conn, replaced, &sent.connection_id, None, now)?;
             }

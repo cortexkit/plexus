@@ -39,6 +39,8 @@ const CARD_CHECK_TIMEOUT: Duration = Duration::from_secs(1);
 /// The longest `target.id` that Approvals takes.
 const TARGET_ID_BYTES: usize = 214;
 pub const CONSENT_GET: &str = "consent.get";
+/// What Approvals declares once `consent.get` can find a card by the key that it was filed with.
+pub const GET_BY_KEY_CAPABILITY: &str = "consent-get-by-key/v1";
 pub const CONSENT_AWAIT: &str = "consent.await";
 pub const CONSENT_DETACH: &str = "consent.detach";
 pub const CONSENT_WITHDRAW: &str = "consent.withdraw";
