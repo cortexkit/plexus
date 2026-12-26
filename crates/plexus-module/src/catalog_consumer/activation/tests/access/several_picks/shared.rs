@@ -499,6 +499,23 @@ async fn a_later_permission_outlives_an_older_question() {
     assert!(rig.removals().is_empty());
 }
 
+/// Catches a Fonso that keeps a plugin although the person left it unticked, because its
+/// permission is dated a little ahead of this computer's clock.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_permission_from_the_future_doesnt_outlive_the_question() {
+    let rig = rig("shared-ahead");
+    let alpha = plugin(ALPHA, "1.0.0");
+    let reply = check(&rig, &[&alpha]).await;
+    let mut grant = grant_of(&reply).clone();
+    let ahead = now_ms() + 240_000;
+    grant["issued_at_ms"] = json!(ahead);
+    grant["deliver_until_ms"] = json!(ahead + 1_000_000);
+    rig.deliver(&signed(&grant, &[GRACE])[0]);
+    activate(&rig, "one", &[&alpha], &status(&reply, &[ADA], &[])).await;
+    assert!(!rig.may_use(GRACE, ALPHA));
+    assert_eq!(rig.removals(), [json!([HERE])]);
+}
+
 /// The replies for the apps and for Agents and Projects. See the README beside them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shared_install_samples_are_recorded() {

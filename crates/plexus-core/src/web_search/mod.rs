@@ -660,9 +660,12 @@ impl WebSearchService {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(connection_id)
             .copied();
-        until.map_or(0, |until| {
-            u64::try_from(until.saturating_sub((self.clock)())).unwrap_or(0)
-        })
+        let now = (self.clock)();
+        until
+            .filter(|until| !chain::cooldown_over(*until, now))
+            .map_or(0, |until| {
+                u64::try_from(until.saturating_sub(now)).unwrap_or(0)
+            })
     }
 
     /// Run one search for `caller` with the tool's closed argument schema.

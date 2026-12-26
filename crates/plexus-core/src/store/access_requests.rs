@@ -1159,6 +1159,12 @@ fn declined_on_conn(conn: &Connection, ask: &AccessAsk<'_>, now: i64) -> rusqlit
         "DELETE FROM access_declines WHERE declined_at_ms<=?1",
         [now - DECLINED_FOR_MS],
     )?;
+    // A time later than now was written with a wrong clock. The person did say
+    // no, so it counts for a day from now.
+    conn.execute(
+        "UPDATE access_declines SET declined_at_ms=?1 WHERE declined_at_ms>?1",
+        [now],
+    )?;
     let declined = |kind: &str| -> rusqlite::Result<Names> {
         conn.prepare(
             "SELECT name FROM access_declines WHERE principal=?1 AND connection_id=?2 AND kind=?3",

@@ -674,6 +674,37 @@ fn a_watch_that_failed_too_often_is_named_and_looked_at_every_hour() {
     assert!(named().is_empty());
 }
 
+/// Catches watches that stay stopped a day longer, because they failed while the
+/// clock was a day ahead.
+#[test]
+fn a_watch_that_failed_in_the_future_gets_another_look_at_once() {
+    let ahead = now_ms() + 86_400_000;
+    for refused in [false, true] {
+        let db = Scratch::database("github-key-failed-ahead");
+        let store = set_up(&db);
+        pass(&store, &owned("owner", "repo"));
+        let issues = store
+            .list_subscriptions(OWNER, Some(ISSUES), None)
+            .unwrap()
+            .pop()
+            .unwrap()
+            .subscription_id;
+        store.record_poll_attempt(OWNER, &issues, ahead).unwrap();
+        store
+            .suspend(OWNER, &issues, CIRCUIT_BREAKER_SUSPENSION_REASON)
+            .unwrap();
+        if refused {
+            store
+                .record_repo_id_resolution("owner/repo", None, ahead)
+                .unwrap();
+            store.record_repo_refused("owner/repo", ahead).unwrap();
+        }
+        store.retry_stopped_watches(now_ms()).unwrap();
+        let watch = store.subscription(OWNER, &issues).unwrap().unwrap();
+        assert_eq!(watch.status, "active", "refused: {refused}");
+    }
+}
+
 /// One more look is for the key's own watches that GitHub's refusals stopped,
 /// an hour after the last one.
 #[test]

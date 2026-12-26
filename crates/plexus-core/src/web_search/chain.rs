@@ -4,6 +4,7 @@
 use super::card_wait::{ReviewedDispatch, StoredSearch};
 use super::routing::{self, RouteRef, RoutingPeer};
 use super::*;
+use crate::clock::is_due;
 use crate::governance::{DispatchOutcome, Reservation};
 use crate::storage::web_search_store::{
     WebSearchAllowanceAdmission, WebSearchAllowanceReservation,
@@ -21,6 +22,11 @@ pub const WEB_SEARCH_CHAIN_DEADLINE: Duration = Duration::from_secs(120);
 /// One vault read (30 s), vendor request (30 s), and maximum throttle wait (5 s).
 pub const WEB_SEARCH_ATTEMPT_BOUND: Duration = Duration::from_secs(65);
 const DESCRIBE_RETRY_MS: i64 = 5_000;
+
+/// Whether the pause of a connection that ends at `until` is over.
+pub(super) fn cooldown_over(until: i64, now: i64) -> bool {
+    is_due(until, outcome::LONGEST_COOLDOWN_MS as i64, now)
+}
 
 #[derive(Default)]
 pub(super) struct RoutingDescribe {
@@ -250,7 +256,7 @@ impl WebSearchService {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(&connection.connection_id)
-            .is_some_and(|until| *until > now_ms)
+            .is_some_and(|until| !cooldown_over(*until, now_ms))
         {
             return Err(SkipReason::Cooldown);
         }
@@ -260,7 +266,8 @@ impl WebSearchService {
     /// Skip this connection for a while after a failure. A longer pause that
     /// already runs stays, with its reason.
     fn pause(&self, connection_id: &str, reason: SkipReason, cooldown_ms: u64) {
-        let until = (self.clock)().saturating_add(cooldown_ms as i64);
+        let now = (self.clock)();
+        let until = now.saturating_add(cooldown_ms as i64);
         let mut cooldowns = self
             .chain_cooldowns
             .lock()
@@ -268,7 +275,7 @@ impl WebSearchService {
         let paused_until = cooldowns
             .entry(connection_id.to_owned())
             .or_insert(i64::MIN);
-        if until < *paused_until {
+        if until < *paused_until && !cooldown_over(*paused_until, now) {
             return;
         }
         *paused_until = until;
@@ -409,10 +416,17 @@ impl WebSearchService {
         let (remaining, stale) = loop {
             let now = (self.clock)();
             let stale = state.cached.map(|(_, facts)| facts);
-            if let Some((_, facts)) = state.cached.filter(|(until, _)| *until > now) {
+            if let Some((_, facts)) = state
+                .cached
+                .filter(|(until, _)| !is_due(*until, routing::DESCRIBE_TTL_MS, now))
+            {
                 return Ok(facts);
             }
-            if let Some((_, why)) = state.failed.as_ref().filter(|(until, _)| *until > now) {
+            if let Some((_, why)) = state
+                .failed
+                .as_ref()
+                .filter(|(until, _)| !is_due(*until, DESCRIBE_RETRY_MS, now))
+            {
                 return stale.ok_or_else(|| why.clone());
             }
             let remaining = deadline.saturating_duration_since(Instant::now());
@@ -1288,7 +1302,7 @@ impl WebSearchService {
                     matches!(skip.reason, SkipReason::Unavailable | SkipReason::Cooldown)
                 })
                 .filter_map(|skip| problems.get(&skip.provider))
-                .find(|(_, until)| *until > now)
+                .find(|(_, until)| !cooldown_over(*until, now))
                 .map(|(problem, _)| *problem)
         };
         match problem {

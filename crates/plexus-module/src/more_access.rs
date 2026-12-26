@@ -28,6 +28,7 @@ use super::*;
 use crate::card_retries::Retries;
 use crate::catalog_consumer::activation;
 use crate::plugin_unlisted_tools::{unlisted_tools, UnlistedTool};
+use plexus_core::clock::wait_is_over;
 use plexus_core::consent_card::sign_in::{
     card_accepts, hosted_card_accepts, listed_scopes, listed_words, SignInCardState,
 };
@@ -656,7 +657,7 @@ impl Follow {
         let read = read
             || self
                 .read_at
-                .is_none_or(|at| now.saturating_sub(at) >= CARD_CHECK.as_millis() as i64);
+                .is_none_or(|at| wait_is_over(at, CARD_CHECK.as_millis() as i64, now));
         if read {
             self.read_at = Some(now);
         }

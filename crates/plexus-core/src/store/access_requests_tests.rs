@@ -215,6 +215,23 @@ fn not_now_holds_for_a_day_and_only_for_what_the_card_named() {
     assert_eq!(ask(&store, "ada", &["a"], 100 + DAY), AccessAnswer::Asked);
 }
 
+/// Catches a "Not now" from a clock that was a day ahead that holds for two days.
+#[test]
+fn not_now_from_the_future_holds_for_a_day_from_now() {
+    let (_scratch, store) = store("access-not-now-ahead");
+    ask(&store, "ada", &["a"], 1);
+    let request = file(&store, "el_1");
+    store
+        .access_declined(&request.request_id, false, 100 + DAY)
+        .unwrap();
+    assert_eq!(ask(&store, "ada", &["a"], 100), AccessAnswer::Declined);
+    assert_eq!(
+        ask(&store, "ada", &["a"], 100 + DAY - 1),
+        AccessAnswer::Declined
+    );
+    assert_eq!(ask(&store, "ada", &["a"], 100 + DAY), AccessAnswer::Asked);
+}
+
 #[test]
 fn dont_ask_again_holds_until_the_switch_is_on() {
     let (_scratch, store) = store("access-off");

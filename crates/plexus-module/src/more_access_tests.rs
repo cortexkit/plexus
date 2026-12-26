@@ -1188,6 +1188,18 @@ async fn not_now_and_dont_ask_again_keep_new_cards_away() {
     assert_eq!(rig.approvals.states(), ["answered", "answered", "pending"]);
 }
 
+/// Catches an answer that nobody reads for a day after the clock was a day ahead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_open_card_is_read_after_a_clock_that_was_ahead() {
+    let mut rig = Rig::new("more_access_added");
+    rig.needs("execute", &["workers:write"]);
+    rig.refused(CEDAR, EXECUTE).await;
+    rig.pass(false, 86_400_000).await;
+    rig.approvals.answer(0, "not_now");
+    rig.pass(false, 0).await;
+    assert_eq!(rig.state.store().access_requests().unwrap(), []);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn not_now_ends_after_a_day() {
     let mut rig = Rig::new("more_access_added");

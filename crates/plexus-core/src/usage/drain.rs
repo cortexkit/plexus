@@ -12,8 +12,10 @@ use crate::storage::PlexusStore;
 const TIMEOUT: Duration = Duration::from_millis(300);
 const BATCH: u32 = 8;
 
+const LONGEST_RETRY_MS: u64 = 60_000;
+
 fn retry_ms(failures: u32) -> u64 {
-    crate::backoff::doubling_ms(1_000, failures, 6, 60_000)
+    crate::backoff::doubling_ms(1_000, failures, 6, LONGEST_RETRY_MS)
 }
 
 trait Peer: Send + Sync {
@@ -130,6 +132,8 @@ impl UsageDrain {
     }
 
     fn pass(&mut self, now_ms: &impl Fn() -> i64) -> Result<Option<Duration>, StoreError> {
+        self.store
+            .hasten_misdated_usage(LONGEST_RETRY_MS as i64, now_ms())?;
         let rows = self.store.pending_usage(BATCH)?;
         let Some(first) = rows.first() else {
             self.unreachable_failures = 0;

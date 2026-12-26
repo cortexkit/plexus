@@ -81,6 +81,32 @@ impl PlexusStore {
         })
     }
 
+    /// Send at once what waits for longer than any retry does: its time was set
+    /// with a wrong clock.
+    pub(crate) fn hasten_misdated_usage(
+        &self,
+        longest_retry_ms: i64,
+        now: i64,
+    ) -> Result<(), StoreError> {
+        let latest = now.saturating_add(longest_retry_ms);
+        let any = self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM usage_outbox WHERE next_attempt_at_ms>?1)",
+                [latest],
+                |row| row.get::<_, bool>(0),
+            )
+        })?;
+        if any {
+            self.inner.with_conn_fenced(|conn| {
+                conn.execute(
+                    "UPDATE usage_outbox SET next_attempt_at_ms=?2 WHERE next_attempt_at_ms>?1",
+                    (latest, now),
+                )
+            })?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn reschedule_usage(
         &self,
         row: &Pending,

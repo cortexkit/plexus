@@ -8,10 +8,11 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use cortexkit_store::StoreError;
+use plexus_core::clock::is_due;
 use plexus_core::storage::github_key_auto::{GithubKey, CREDENTIAL_ID};
 use serde_json::Value;
 
-use crate::web_search_auto::{lists_category, retry_delay_ms};
+use crate::web_search_auto::{lists_category, retry_delay_ms, retry_due};
 use crate::{composite_admin, ModuleState};
 
 const OWNER: &str = "direct";
@@ -88,11 +89,11 @@ pub(crate) struct Reconciler {
 impl Reconciler {
     /// Whether to read the vault's list again.
     pub(crate) fn due(&self, now: i64) -> bool {
-        self.retry.is_some_and(|(next, _)| next <= now)
+        self.retry.is_some_and(|(next, _)| retry_due(next, now))
     }
 
     pub(crate) fn follow_up_due(&self, now: i64) -> bool {
-        self.next_follow_up <= now
+        is_due(self.next_follow_up, FOLLOW_UP_MS, now)
     }
 
     /// `notice` says that the vault reported a change, which ends any wait.

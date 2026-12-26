@@ -13,6 +13,7 @@ use cortexkit_store::StoreError;
 use serde_json::json;
 use serde_json::Value;
 
+use crate::clock::wait_is_over;
 use crate::github_identity::PrefrontalRoutePeer;
 use crate::storage::github_app::FormerNames;
 use crate::storage::{PlexusStore, WatchConsent};
@@ -20,12 +21,6 @@ use crate::storage::{PlexusStore, WatchConsent};
 pub const RECONCILE_INTERVAL_MS: i64 = 3_600_000;
 /// How long after a pass that ran out of time the next one goes on.
 const CONTINUE_AFTER_MS: i64 = 60_000;
-
-/// Whether `wait_ms` have passed since `at`. A time that lies in the future was
-/// written while the clock was wrong, and counts as long ago.
-fn has_passed(at: i64, wait_ms: i64, now_ms: i64) -> bool {
-    !(0..wait_ms).contains(&now_ms.saturating_sub(at))
-}
 
 /// How long the answers of a round of several passes count. Normally a message
 /// says when the projects changed, but it can get lost.
@@ -211,7 +206,7 @@ impl OwnershipThrottle {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         if last.is_some_and(|(at, seen)| {
-            replaced <= seen && !has_passed(at, RECONCILE_INTERVAL_MS, now_ms)
+            replaced <= seen && !wait_is_over(at, RECONCILE_INTERVAL_MS, now_ms)
         }) {
             return false;
         }
@@ -262,7 +257,7 @@ impl OwnershipResume {
         self.progress.try_lock().is_ok_and(|progress| {
             progress
                 .out_of_time_at_ms
-                .is_some_and(|at| has_passed(at, CONTINUE_AFTER_MS, now_ms))
+                .is_some_and(|at| wait_is_over(at, CONTINUE_AFTER_MS, now_ms))
         })
     }
 }
@@ -315,7 +310,7 @@ impl Progress {
     fn take_answers(&mut self, now_ms: i64) -> Answers {
         let counts = self
             .round_since_ms
-            .is_some_and(|since| !has_passed(since, ROUND_MAX_MS, now_ms));
+            .is_some_and(|since| !wait_is_over(since, ROUND_MAX_MS, now_ms));
         if !counts {
             self.forget_answers();
         }

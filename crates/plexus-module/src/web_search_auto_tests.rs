@@ -929,6 +929,20 @@ impl CkcredRoutePeer for RefusingVault {
     }
 }
 
+/// Catches a list that isn't read again for a day after the clock was a day
+/// ahead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_list_that_failed_in_the_future_is_asked_again_at_once() {
+    let state = fixture(false);
+    let vault = RefusingVault {
+        allowed: false.into(),
+    };
+    let mut reconciler = Reconciler::default();
+    reconciler.list_and_reconcile(&state, &vault, 86_400_000, true);
+    assert!(!reconciler.due(86_400_000));
+    assert!(reconciler.due(0));
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_list_is_asked_again_without_a_notice_or_a_restart() {
     let state = fixture(false);

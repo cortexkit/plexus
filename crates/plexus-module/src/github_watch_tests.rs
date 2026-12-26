@@ -1148,6 +1148,48 @@ async fn inconclusive_public_check_pauses_then_resumes() {
     assert_eq!(status(), "retired", "its own time is over");
 }
 
+/// Catches a repository that became private and is still read for a flow,
+/// because the last answer that said public was dated a day ahead.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_public_check_from_the_future_is_made_again() {
+    let f = Fixture::new();
+    let now = plexus_core::now_ms();
+    let made = f
+        .watch(
+            ensure("outside/repo", 7, now + 2 * DAY),
+            "flow-a",
+            Some("agent-x"),
+        )
+        .await;
+    assert_eq!(made["result"]["watch"], "outside", "{made}");
+    let db = rusqlite::Connection::open(f.scratch.as_ref() as &Path).unwrap();
+    db.execute(
+        "UPDATE github_outside_watches SET last_public_check_at_ms=?1,last_public_attempt_at_ms=?1",
+        [now + DAY],
+    )
+    .unwrap();
+    let id = f
+        .store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .pop()
+        .unwrap()
+        .subscription_id;
+    let poller = plexus_core::Poller::new(f.runtime.runtime.engine.clone());
+    assert!(matches!(
+        poller.poll_once(OWNER, &id),
+        plexus_core::PollCycle::NotEligible { .. }
+    ));
+    f.mock.set_response_for_method(
+        "get_repository",
+        "",
+        MockResponse::Success(json!({"private":true,"id":101})),
+    );
+    plexus_core::github_watch::housekeeping_at_for_test(&f.runtime.runtime.engine, now).unwrap();
+    let watch = f.store.subscription(OWNER, &id).unwrap().unwrap();
+    assert_eq!(watch.status, "retired");
+}
+
 /// Catches a flow that waits forever for an event, because its watch was
 /// deleted while the clock was a day ahead.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

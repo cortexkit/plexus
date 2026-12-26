@@ -41,6 +41,7 @@ pub(crate) mod bounded;
 // One copy of the diagnostic-child helpers for every in-crate test module.
 // The integration test binaries include the same file through their own path.
 pub mod catalog;
+pub mod clock;
 pub mod code_search;
 pub mod connect_problem;
 pub mod consent_card;

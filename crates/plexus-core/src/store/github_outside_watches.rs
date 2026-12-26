@@ -48,6 +48,11 @@ pub(super) use polled_by_ordinary_watch;
 /// hasn't come yet, and the flow won't ask for its watch again.
 const KEEP_ENDED_MS: i64 = 48 * HOUR_MS;
 
+/// How far ahead of this computer's clock the time of a public check may be. The
+/// times are shared, and the computer that asks GitHub can have a slightly
+/// different clock. A later time was written with a wrong one and says nothing.
+const CHECK_AHEAD_MS: i64 = 300_000;
+
 /// Why the poll that a flow's watches share is retired while they're kept: the
 /// time of each of them is over.
 const ENDED: &str = "flow_watch_ended";
@@ -98,7 +103,9 @@ pub(super) fn outside_watch_poll_on_conn(
         });
         let expiry: i64 = row.get(1)?;
         let checked: i64 = row.get(2)?;
-        if expiry > now && checked > now.saturating_sub(HOUR_MS) {
+        let checked_lately =
+            now.saturating_sub(HOUR_MS) < checked && checked <= now.saturating_add(CHECK_AHEAD_MS);
+        if expiry > now && checked_lately {
             let repo_id = row.get(3)?;
             if poll.repo_id.is_some_and(|prior| prior != repo_id) {
                 // Two computers can check opposite sides of a name transfer.
@@ -419,9 +426,18 @@ impl PlexusStore {
             let mut query = conn.prepare(
                 "SELECT repository FROM github_outside_watches
                 WHERE expires_at_ms>?1 GROUP BY repository HAVING MAX(last_public_attempt_at_ms)<=?2
+                    -- A time that far ahead was written with a wrong clock.
+                    OR MAX(last_public_attempt_at_ms)>?3
                 ORDER BY MAX(last_public_attempt_at_ms), repository",
             )?;
-            let rows = query.query_map((now, now.saturating_sub(HOUR_MS)), |r| r.get(0))?;
+            let rows = query.query_map(
+                (
+                    now,
+                    now.saturating_sub(HOUR_MS),
+                    now.saturating_add(CHECK_AHEAD_MS),
+                ),
+                |r| r.get(0),
+            )?;
             rows.collect()
         })
     }
@@ -435,7 +451,10 @@ impl PlexusStore {
             let (attempt, check): (Option<i64>, Option<i64>) = conn.query_row(
                 "SELECT MAX(last_public_attempt_at_ms),MAX(last_public_check_at_ms) FROM github_outside_watches WHERE repository=?1 AND expires_at_ms>?2",
                 (repository, now), |r| Ok((r.get(0)?, r.get(1)?)))?;
-            let Some(attempt) = attempt.filter(|at| *at <= now.saturating_sub(HOUR_MS)) else {
+            let due = |at: &i64| {
+                *at <= now.saturating_sub(HOUR_MS) || *at > now.saturating_add(CHECK_AHEAD_MS)
+            };
+            let Some(attempt) = attempt.filter(due) else {
                 return Ok(None);
             };
             conn.execute("UPDATE github_outside_watches SET last_public_attempt_at_ms=?2 WHERE repository=?1", (repository, now))?;

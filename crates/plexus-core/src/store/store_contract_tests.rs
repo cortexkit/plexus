@@ -1141,6 +1141,30 @@ fn retention_uses_settlement_boundaries_and_keeps_live_requests() {
         "GitHub receipt retention belongs to its lease-aware sweeper, not audit pruning"
     );
 }
+/// Catches a write that is read back a day late after the clock was a day ahead.
+#[test]
+fn a_reconciliation_that_was_planned_in_the_future_is_due() {
+    let store = fixture();
+    let now = now_ms();
+    let record = crate::reconciliation::OutcomeUnknownRecord {
+        request_id: "unknown".into(),
+        principal: "owner".into(),
+        acting_principal: "caller".into(),
+        actor: "caller".into(),
+        connection_id: "connection".into(),
+        action: "write".into(),
+        args: json!({}),
+        occurred_at_ms: now,
+        acting_agent: None,
+    };
+    store.enqueue_write_reconciliation(&record, None).unwrap();
+    store
+        .backoff_write_reconciliation(&record, now + 86_400_000)
+        .unwrap();
+    let due = store.pending_write_reconciliations_at(now, 8).unwrap();
+    assert_eq!(due.len(), 1);
+}
+
 #[test]
 fn reconciliation_backoff_grows_from_five_seconds_to_sixty() {
     let store = fixture();

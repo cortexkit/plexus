@@ -478,13 +478,17 @@ impl PlexusStore {
         let due = format!(
             "SELECT r.repo, s.subscription_id FROM github_repo_id_cache r
              JOIN trigger_subscriptions s ON {WATCHED_REPOSITORY}=r.repo
-             WHERE {REFUSED_WATCH} AND r.refused_at_ms<=?2
+             WHERE {REFUSED_WATCH}
+               -- A time later than now was written with a wrong clock.
+               AND (r.refused_at_ms<=?2 OR r.refused_at_ms>?3)
              ORDER BY s.action IN ('list_workflow_runs','get_latest_release') DESC,
                  s.subscription_id DESC"
         );
         let failed = format!(
             "SELECT s.subscription_id FROM trigger_subscriptions s
-             WHERE {STOPPED_WATCH} AND COALESCE(s.last_polled_at_ms,0)<=?2
+             WHERE {STOPPED_WATCH}
+               -- A time later than now was written with a wrong clock.
+               AND (COALESCE(s.last_polled_at_ms,0)<=?2 OR s.last_polled_at_ms>?3)
                AND (s.outside_github_watch=1 OR NOT EXISTS (SELECT 1 FROM github_repo_id_cache r
                    WHERE r.repo={WATCHED_REPOSITORY} AND r.refused_at_ms IS NOT NULL))"
         );
@@ -493,13 +497,13 @@ impl PlexusStore {
             // The last one of a repository wins.
             let refused = conn
                 .prepare(&due)?
-                .query_map((CIRCUIT_BREAKER_SUSPENSION_REASON, before), |row| {
+                .query_map((CIRCUIT_BREAKER_SUSPENSION_REASON, before, now), |row| {
                     Ok((row.get(0)?, row.get(1)?))
                 })?
                 .collect::<rusqlite::Result<std::collections::BTreeMap<String, String>>>()?;
             let failed = conn
                 .prepare(&failed)?
-                .query_map((CIRCUIT_BREAKER_SUSPENSION_REASON, before), |row| {
+                .query_map((CIRCUIT_BREAKER_SUSPENSION_REASON, before, now), |row| {
                     row.get(0)
                 })?
                 .collect::<rusqlite::Result<Vec<String>>>()?;

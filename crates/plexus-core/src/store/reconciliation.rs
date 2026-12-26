@@ -2,7 +2,9 @@
 
 use super::*;
 
-const DUE_PENDING: &str = "next_attempt_at_ms<=:now";
+/// No try is put off for longer than a minute, so a later time was set with a
+/// wrong clock.
+const DUE_PENDING: &str = "(next_attempt_at_ms<=:now OR next_attempt_at_ms>:now+60000)";
 const EXPIRED_RESULTS: &str = "status!='pending' AND updated_at_ms < :cutoff";
 
 impl PlexusStore {

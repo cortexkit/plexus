@@ -9,6 +9,11 @@ pub(super) const CREDENTIAL_COOLDOWN_MS: u64 = 60_000;
 pub(super) const THROTTLED_COOLDOWN_MS: u64 = 60_000;
 pub(super) const QUOTA_COOLDOWN_MS: u64 = 3_600_000;
 pub(super) const MAX_THROTTLED_COOLDOWN_MS: u64 = 3_600_000;
+/// No failure pauses a connection for longer.
+pub(super) const LONGEST_COOLDOWN_MS: u64 = 3_600_000;
+const _: () = assert!(
+    QUOTA_COOLDOWN_MS <= LONGEST_COOLDOWN_MS && MAX_THROTTLED_COOLDOWN_MS <= LONGEST_COOLDOWN_MS
+);
 
 pub(super) enum Classified {
     Serve(Vec<WebSearchResult>),

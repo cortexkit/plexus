@@ -1,6 +1,7 @@
 //! When a task that follows cards tries again what failed. It's kept in memory only: after a
 //! restart everything is tried at once.
 
+use plexus_core::clock::is_due;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -18,7 +19,9 @@ pub(crate) struct Retries(BTreeMap<String, Retry>);
 
 impl Retries {
     pub(crate) fn due(&self, key: &str, now: i64) -> bool {
-        self.0.get(key).is_none_or(|retry| now >= retry.next_at)
+        self.0
+            .get(key)
+            .is_none_or(|retry| is_due(retry.next_at, LONGEST_RETRY_MS, now))
     }
 
     /// Wait longer each time. It says whether this is the first time.
@@ -45,8 +48,25 @@ impl Retries {
     pub(crate) fn next(&self, now: i64) -> Option<Duration> {
         self.0
             .values()
-            .filter(|retry| retry.next_at > now)
+            .filter(|retry| !is_due(retry.next_at, LONGEST_RETRY_MS, now))
             .map(|retry| Duration::from_millis((retry.next_at - now) as u64))
             .min()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Catches a card that nobody follows for a day after the clock was a day ahead.
+    #[test]
+    fn a_retry_that_was_planned_in_the_future_is_due() {
+        const DAY: i64 = 86_400_000;
+        let mut retries = Retries::default();
+        retries.wait("card", DAY);
+        assert!(!retries.due("card", DAY));
+        assert!(retries.next(DAY).is_some());
+        assert!(retries.due("card", 0));
+        assert_eq!(retries.next(0), None);
     }
 }
