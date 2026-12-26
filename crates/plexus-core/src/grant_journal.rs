@@ -209,7 +209,10 @@ pub(crate) fn append_records<T: Serialize>(
 /// tail may already have revoked a grant during replay, so preserve it by
 /// terminating its line. Only an unparseable tail can be discarded. The caller
 /// holds the database write lock to serialize journal writers.
-fn drop_torn_tail(path: &Path, valid: impl FnOnce(&[u8]) -> bool) -> std::io::Result<()> {
+pub(crate) fn drop_torn_tail(
+    path: &Path,
+    valid: impl FnOnce(&[u8]) -> bool,
+) -> std::io::Result<()> {
     let mut file = OpenOptions::new().read(true).write(true).open(path)?;
     let length = file.metadata()?.len();
     if length == 0 {

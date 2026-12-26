@@ -18,6 +18,9 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[path = "restore/rest.rs"]
+pub(crate) mod restore_data;
+
 use crate::actor_attribution::ActorAttribution;
 #[cfg(any(test, feature = "test-support"))]
 use crate::actor_attribution::{served_actor_fields, ActorUnknown};
@@ -472,6 +475,11 @@ pub struct PlexusStore {
 }
 
 impl PlexusStore {
+    pub fn restored_key_pending(&self, credential_id: &str) -> Result<bool, StoreError> {
+        self.inner
+            .with_read(|conn| restored_key_on_conn(conn, credential_id))
+    }
+
     #[cfg(test)]
     pub(crate) fn count_store_calls_for_test(&self, work: impl FnOnce()) -> usize {
         counted_store::count_calls(work)
@@ -490,7 +498,13 @@ impl PlexusStore {
     }
 
     pub fn open(descriptor: &StorageDescriptor) -> Result<Self, StoreError> {
-        let grant_journal = grant_journal_path(descriptor);
+        Self::open_with(grant_journal_path(descriptor), || open_sqlite(descriptor))
+    }
+
+    fn open_with(
+        grant_journal: Option<PathBuf>,
+        open: impl FnOnce() -> Result<SqliteStore, StoreError>,
+    ) -> Result<Self, StoreError> {
         let federated_journal = grant_journal
             .as_ref()
             .map(|path| path.with_file_name(crate::federated_journal::NAME));
@@ -561,7 +575,7 @@ impl PlexusStore {
             .transpose()
             .map_err(StoreError::Backend)?
             .unwrap_or_default();
-        let store = open_sqlite(descriptor)?;
+        let store = open()?;
         #[cfg(any(test, feature = "test-support"))]
         if crate::test_scratch::opening_test_store() {
             store.never_wait_for_the_disk()?;
@@ -788,6 +802,14 @@ impl PlexusStore {
 
 fn jcs_store_hash(value: &Value) -> Result<String, StoreError> {
     crate::jcs::jcs_sha256(value).map_err(|error| StoreError::Backend(error.to_string()))
+}
+
+fn restored_key_on_conn(conn: &Connection, credential_id: &str) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM restored_keys WHERE credential_id=?1)",
+        [credential_id],
+        |row| row.get(0),
+    )
 }
 
 fn jcs_sqlite_hash(value: &Value) -> rusqlite::Result<String> {

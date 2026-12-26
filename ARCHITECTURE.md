@@ -158,6 +158,18 @@ Each received GitHub event and its hub stream sequence are committed together. O
 
 **Health.** `health.check` answers from cached state. It reports degraded when active subscriptions exist but nothing has completed within three times the longest cadence, measured on the awake clock so host sleep does not count. `metrics.watchGithub` reports the `watch.github` state, epoch, source, holder name and integrity code, plus the lease's state, `candidate` and `candidateReason`. A computer without the lease reads "Standing by" (not degraded) when a peer confirms it holds the lease. `metrics.watchGithub.app` has the counts, the last reading and the last error of CortexKit's GitHub app, and a computer that watches with the app alone says so in its summary. A candidate is degraded with `github_watch_not_held` when nobody is confirmed to watch GitHub; a computer that isn't a candidate is not degraded by it.
 
+## Restoring a backup
+
+The offline restore command takes the live store's writer lease without opening
+its database. It copies portable files from the backup catalog, migrates and
+replays journals in the copy, and puts pending work to rest before placement.
+The undo record and the old files survive an interrupted exchange. On the same
+computer, today's revocation journals stay in force; on another computer,
+restored key associations are reconciled on the first vault listing without
+issuing new permissions. The command does not start the module.
+Events that have not been announced are announced after startup unless they
+are older than seven days.
+
 ## Code map
 
 | Area | Location |
@@ -165,6 +177,7 @@ Each received GitHub event and its hub stream sequence are committed together. O
 | Manifest model and validation | `crates/plexus-core/src/manifest.rs` |
 | CortexKit's GitHub app: list, watches, events | `crates/plexus-core/src/github_app_list.rs`, `src/app_repository_ownership.rs`, `src/store/github_app.rs`, `src/store/relay.rs`; `crates/plexus-module/src/github_app.rs` |
 | Store, migrations, retention | `crates/plexus-core/src/storage.rs` and its area files in `src/store/` |
+| Offline backup restore and undo | `crates/plexus-core/src/restore.rs` and `src/restore/`; `crates/plexus-module/src/restore.rs` and `src/restore/` |
 | Governance pipeline | `crates/plexus-core/src/governance.rs` and `src/governance/` |
 | Catalog ingest and discovery | `crates/plexus-core/src/catalog.rs` |
 | Daemon scope identity and rechecks | `crates/plexus-core/src/scope.rs` |

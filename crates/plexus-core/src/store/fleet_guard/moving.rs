@@ -9,6 +9,7 @@ use super::*;
 use crate::fleet_guard::unasked::What;
 use crate::storage::catalog_plugins::{keep_shared_access_on_conn, OWNER};
 use crate::storage::email_rules;
+use crate::storage::fleet_allows::SharedAllow;
 use crate::storage::target_rules::{
     self, AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
     GROUP_LEFT_REASON, PLEXUS_ACTOR,
@@ -33,26 +34,15 @@ impl PlexusStore {
 
     /// Turn what the records of the old group allow here into permissions of this computer. It
     /// has to run before the step for the new group is applied, which ends those records.
-    pub(super) fn keep_after_move_on_conn(
+    pub(in crate::storage) fn keep_after_move_on_conn(
         &self,
         conn: &Connection,
         rules: &PluginRules,
         moment: FleetMoment<'_>,
     ) -> rusqlite::Result<()> {
         keep_shared_access_on_conn(conn)?;
-        let connections = fleet_allows::connections_on_conn(conn)?;
-        for allow in fleet_allows::permissions_on_conn(conn)? {
+        for (connection, allow) in eligible_local_rules(conn, rules)? {
             let unasked = &allow.unasked;
-            let (Some(connection), Some(plugin)) = (
-                connections.get(&unasked.package),
-                rules.installed.get(&unasked.package),
-            ) else {
-                continue;
-            };
-            // The table is from the last step, and the service can have changed the tool since.
-            if !plugin.still_fits(unasked) {
-                continue;
-            }
             let kept = match &unasked.what {
                 What::Tool(tool) => {
                     let rule = NewTargetRule {
@@ -65,7 +55,7 @@ impl PlexusStore {
                     let added = target_rules::add_target_rule_because(
                         conn,
                         OWNER,
-                        connection,
+                        &connection,
                         &rule,
                         moment.now_ms,
                         PLEXUS_ACTOR,
@@ -78,7 +68,7 @@ impl PlexusStore {
                 }
                 What::Email { account, to } => email_rules::keep_shared_on_conn(
                     conn,
-                    (connection, account),
+                    (&connection, account),
                     &unasked.agent_id,
                     to,
                     moment.sign_ins,
@@ -95,4 +85,51 @@ impl PlexusStore {
         }
         Ok(())
     }
+}
+
+fn eligible_local_rules(
+    conn: &Connection,
+    rules: &PluginRules,
+) -> rusqlite::Result<Vec<(String, SharedAllow)>> {
+    let connections = fleet_allows::connections_on_conn(conn)?;
+    Ok(fleet_allows::permissions_on_conn(conn)?
+        .into_iter()
+        .filter_map(|allow| {
+            let package = &allow.unasked.package;
+            let connection = connections.get(package)?;
+            // A stored permission may describe an earlier version of the tool.
+            rules
+                .installed
+                .get(package)?
+                .still_fits(&allow.unasked)
+                .then(|| (connection.clone(), allow))
+        })
+        .collect())
+}
+
+/// Preview the new tool rules when restoring onto a computer in a different group.
+pub(in crate::storage) fn count_new_local_tools(
+    conn: &Connection,
+    rules: &PluginRules,
+) -> rusqlite::Result<u64> {
+    let mut count = 0;
+    for (connection, allow) in eligible_local_rules(conn, rules)? {
+        let What::Tool(tool) = &allow.unasked.what else {
+            continue;
+        };
+        if tool.is_empty()
+            || allow.unasked.agent_id.is_empty()
+            || target_rules::destructive_tool_allow_forbidden_on(conn, OWNER, &connection, tool)?
+        {
+            continue;
+        }
+        let already_local: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM target_rules WHERE owner=?1 AND connection_id=?2 AND action=?3
+               AND holder_kind='agent' AND holder_id=?4 AND kind IS NULL AND effect='allow'
+               AND revoked_at_ms IS NULL)",
+            (OWNER, &connection, tool, &allow.unasked.agent_id), |row| row.get(0),
+        )?;
+        count += u64::from(!already_local);
+    }
+    Ok(count)
 }

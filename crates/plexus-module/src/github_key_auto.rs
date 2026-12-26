@@ -27,7 +27,7 @@ const FOLLOW_UP_MS: i64 = 60_000;
 enum Listed {
     Usable(GithubKey),
     /// The record is there, but GitHub refused it or the person signed it out.
-    Refused,
+    Refused(Option<GithubKey>),
     Absent,
     /// The list can't answer: it wasn't made with the permission on the whole
     /// category, which is also the case shortly after a start, or the row is
@@ -55,20 +55,19 @@ fn listed(reply: &Value) -> Listed {
     if !in_category {
         return Listed::Unknown;
     }
-    match row["state"].as_str() {
-        Some("active") => {}
-        Some("needs_reauth" | "retired" | "corrupt") => return Listed::Refused,
-        _ => return Listed::Unknown,
-    }
     let incarnation = row["incarnation"]
         .as_str()
         .filter(|value| !value.is_empty());
     let version = row["record_version"].as_u64().filter(|value| *value > 0);
-    match (incarnation, version) {
-        (Some(incarnation), Some(record_version)) => Listed::Usable(GithubKey {
+    let key = incarnation
+        .zip(version)
+        .map(|(incarnation, record_version)| GithubKey {
             incarnation: incarnation.into(),
             record_version,
-        }),
+        });
+    match (row["state"].as_str(), key) {
+        (Some("active"), Some(key)) => Listed::Usable(key),
+        (Some("needs_reauth" | "retired" | "corrupt"), key) => Listed::Refused(key),
         _ => Listed::Unknown,
     }
 }
@@ -131,11 +130,18 @@ impl Reconciler {
         let store = state.store();
         match listed(reply) {
             Listed::Unknown => return Ok(true),
-            Listed::Refused => {
+            Listed::Refused(key) => {
+                if let Some(key) = key {
+                    store.reconcile_restored_github_key(&key)?;
+                }
                 store.github_key_needs_attention()?;
                 return Ok(true);
             }
             Listed::Absent => {
+                if store.restored_key_pending(CREDENTIAL_ID)? {
+                    store.github_key_needs_attention()?;
+                    return Ok(true);
+                }
                 // Without the key this computer may lose the role at once, and
                 // then it couldn't end the shared watches any more.
                 let watched_github = state.runtime.watch_github.held();

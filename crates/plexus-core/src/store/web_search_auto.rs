@@ -130,6 +130,61 @@ pub struct AutoSearchConnection {
 }
 
 impl PlexusStore {
+    /// Resolve a restore mark only when the vault actually lists the credential.
+    /// This changes the snapshot of an existing association without enrolling it
+    /// again or issuing any grant for the credential now in the vault.
+    pub fn reconcile_restored_search_key(
+        &self,
+        principal: &str,
+        key: &SearchKey,
+    ) -> Result<(), StoreError> {
+        if !self.restored_key_pending(&key.credential_id)? {
+            return Ok(());
+        }
+        let version = i64::try_from(key.record_version)
+            .map_err(|error| StoreError::Backend(error.to_string()))?;
+        self.inner.with_conn_fenced(|conn| {
+            if !super::restored_key_on_conn(conn, &key.credential_id)? { return Ok(()); }
+            let latest: Option<(i64, String, String, bool)> = conn.query_row(
+                "SELECT a.rowid, a.incarnation, a.connection_id,
+                     a.ended_reason IS 'person_removed' OR c.status IS 'revoked' AND a.revoked_at_ms IS NULL
+                 FROM web_search_auto_connections a LEFT JOIN connections c
+                   ON c.principal=a.principal AND c.connection_id=a.connection_id
+                 WHERE a.principal=?1 AND a.provider=?2 AND a.credential_id=?3
+                 ORDER BY a.rowid DESC LIMIT 1",
+                (principal, &key.provider, &key.credential_id),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            ).optional()?;
+            let Some((id, old, connection, removed)) = latest else { return Ok(()); };
+            if old == key.incarnation {
+                conn.execute("DELETE FROM restored_keys WHERE credential_id=?1", [&key.credential_id])?;
+                return Ok(());
+            }
+            let now = now_ms();
+            let journaled: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM label_grant_revocations WHERE principal=?1 AND grant_id IN (?2,?3))",
+                (principal, removal_id(&key.provider, &old), removal_id(&key.provider, &key.incarnation)), |row| row.get(0),
+            )?;
+            if removed || journaled {
+                self.journal_label_narrowing(conn, &Narrowing::RevokeGrant {
+                    principal: principal.into(), grant_id: removal_id(&key.provider, &key.incarnation), at_ms: now,
+                })?;
+                revoke_connection_on_conn(conn, principal, &connection, now)?;
+                conn.execute(
+                    "UPDATE web_search_auto_connections SET revoked_at_ms=COALESCE(revoked_at_ms,?2),
+                       ended_reason='person_removed' WHERE rowid=?1", (id, now),
+                )?;
+            }
+            conn.execute(
+                "UPDATE OR REPLACE web_search_auto_connections SET incarnation=?2, record_version=?3,
+                   appended_at_ms=COALESCE(appended_at_ms,?4) WHERE rowid=?1",
+                (id, &key.incarnation, version, now),
+            )?;
+            conn.execute("DELETE FROM restored_keys WHERE credential_id=?1", [&key.credential_id])?;
+            Ok(())
+        })
+    }
+
     pub fn auto_search_connections(
         &self,
         principal: &str,

@@ -47,6 +47,7 @@ pub(super) use keeping::{missing_on_conn, wait_for_records_on_conn};
 pub use keeping::{KeepAnswer, KeepCard, KeepDraft, KeepItem, KeepList};
 #[path = "fleet_guard/moving.rs"]
 mod moving;
+pub(super) use moving::count_new_local_tools;
 #[path = "fleet_guard/sharing.rs"]
 mod sharing;
 pub use sharing::PlaceForDenies;

@@ -627,6 +627,84 @@ impl PlexusStore {
             .with_overview_write(|conn| self.apply_key_on_conn(conn, key, version, now_ms()))
     }
 
+    /// Keep a listed but unusable restored key from losing its removal decisions
+    /// before the vault lists it as usable.
+    pub fn reconcile_restored_github_key(&self, key: &GithubKey) -> Result<(), StoreError> {
+        if !self.restored_key_pending(CREDENTIAL_ID)? {
+            return Ok(());
+        }
+        let version = i64::try_from(key.record_version)
+            .map_err(|error| StoreError::Backend(error.to_string()))?;
+        self.inner.with_overview_write(|conn| {
+            self.restore_key_on_conn(conn, key, version, now_ms())
+                .map(drop)
+        })
+    }
+
+    fn restore_key_on_conn(
+        &self,
+        conn: &Connection,
+        key: &GithubKey,
+        version: i64,
+        now: i64,
+    ) -> rusqlite::Result<bool> {
+        if !super::restored_key_on_conn(conn, CREDENTIAL_ID)? {
+            return Ok(false);
+        }
+        let latest: Option<(String, String)> = conn
+            .query_row(
+                "SELECT incarnation,outcome FROM github_key_setups WHERE credential_id=?1
+             ORDER BY rowid DESC LIMIT 1",
+                [CREDENTIAL_ID],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?;
+        if latest
+            .as_ref()
+            .is_some_and(|(incarnation, _)| incarnation == &key.incarnation)
+        {
+            conn.execute(
+                "DELETE FROM restored_keys WHERE credential_id=?1",
+                [CREDENTIAL_ID],
+            )?;
+            return Ok(false);
+        }
+        self.note_removals(conn, now)?;
+        let old = last_key(conn)?;
+        for spec in plan().connections {
+            let id = &spec.connection_id;
+            let removed = recorded_state(conn, id)? == Some(State::PersonRemoved)
+                || old
+                    .as_ref()
+                    .map(|old| decided(conn, &removal_id(id, old)))
+                    .transpose()?
+                    .unwrap_or(false);
+            if removed {
+                self.record_github_key_decision(conn, removal_id(id, &key.incarnation), now)?;
+            }
+        }
+        // An existing setup is treated as handled, never as a new key that can
+        // provision connections or put back permissions a person took away.
+        let outcome = latest
+            .as_ref()
+            .map_or("left_alone", |(_, outcome)| outcome.as_str());
+        // The last handled key is read by insertion order, not wall time.
+        conn.execute(
+            "DELETE FROM github_key_setups WHERE credential_id=?1 AND incarnation=?2",
+            (CREDENTIAL_ID, &key.incarnation),
+        )?;
+        conn.execute(
+            "INSERT INTO github_key_setups (credential_id,incarnation,record_version,outcome,handled_at_ms)
+             VALUES (?1,?2,?3,?4,?5)",
+            (CREDENTIAL_ID, &key.incarnation, version, outcome, now),
+        )?;
+        conn.execute(
+            "DELETE FROM restored_keys WHERE credential_id=?1",
+            [CREDENTIAL_ID],
+        )?;
+        Ok(true)
+    }
+
     fn apply_key_on_conn(
         &self,
         conn: &Connection,
@@ -634,6 +712,7 @@ impl PlexusStore {
         version: i64,
         now: i64,
     ) -> Checked<KeyApplied> {
+        let restored = self.restore_key_on_conn(conn, key, version, now)?;
         type Setup = (String, i64, bool);
         let setup: Option<Setup> = conn
             .query_row(
@@ -650,9 +729,10 @@ impl PlexusStore {
             return Ok(Ok(KeyApplied::default()));
         }
         let mut applied = KeyApplied {
-            renewed: setup
-                .as_ref()
-                .is_none_or(|(_, known, gone)| version > *known || *gone),
+            renewed: restored
+                || setup
+                    .as_ref()
+                    .is_none_or(|(_, known, gone)| version > *known || *gone),
             ..Default::default()
         };
         let set_up_before: bool = conn.query_row(

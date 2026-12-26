@@ -72,7 +72,7 @@ base64 = "0.22"
 getrandom = "0.3"
 # RFC 9180 base mode, X25519/HKDF-SHA256/ChaCha20-Poly1305; no other KEMs.
 zeroize = { workspace = true }
-rusqlite = { workspace = true, features = ["functions"] }
+rusqlite = { workspace = true, features = ["functions", "hooks"] }
 rustix = { version = "1", features = ["process"], optional = true }
 cortexkit-store = { workspace = true }
 cortexkit-store-types = { workspace = true }

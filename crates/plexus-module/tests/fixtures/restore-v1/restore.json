@@ -1,0 +1,18 @@
+{
+  "computer": {
+    "machine_id": "old-computer",
+    "name": "Study"
+  },
+  "entries": [
+    {
+      "id": "plexus/store",
+      "path": "old_store",
+      "read_at_ms": 1798286390000
+    }
+  ],
+  "format": "engram-restore/v1",
+  "made_at_ms": 1798286400000,
+  "module": "plexus",
+  "run": "465306ac7228465bb1d3cb7cba750cea",
+  "this_computer": false
+}

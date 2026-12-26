@@ -63,7 +63,7 @@ pub async fn run_entry() -> Result<(), ModuleError> {
     // which would turn a bad command line into a crash with no usable message.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("usage: ck-plexus [--version | --help | --manifest | --check-catalog <dir> | --subc <file>]\n\n  -h, --help             Show this help\n  --subc <file>          Start the module with the supervisor's connection file (the supervisor passes it)\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest or no .jsonc file; 2: usage or I/O error");
+        println!("usage: ck-plexus [--version | --help | --manifest | --check-catalog <dir> | --subc <file>]\n\n  -h, --help             Show this help\n  --subc <file>          Start the module with the supervisor's connection file (the supervisor passes it)\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest or no .jsonc file; 2: usage or I/O error\n\n{}", crate::restore::USAGE);
         return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "--version") {
@@ -158,7 +158,7 @@ pub(super) async fn run(mut config: ModuleConfig) -> Result<(), ModuleError> {
     }
 }
 
-async fn connect_to_subc(connection_file_path: &Path) -> Result<TcpStream, ModuleError> {
+pub(super) async fn connect_to_subc(connection_file_path: &Path) -> Result<TcpStream, ModuleError> {
     let connection = connection_file::read(connection_file_path)
         .map_err(|error| ModuleError::Message(format!("reading connection file: {error}")))?;
     let endpoint = connection

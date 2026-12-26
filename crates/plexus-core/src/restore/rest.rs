@@ -1,0 +1,349 @@
+//! Put work from the backup to rest before the restored database can be opened live.
+//! The old command and arguments of a local server are kept only to show what the
+//! person reviewed; the adapter's settings are the only source of programs to run.
+
+use super::*;
+use crate::restore::{Backup, Counts, Error, Work};
+use crate::{federated_journal, grant_journal, label_journal, paired_deny_journal};
+use crate::{restriction_journal, rule_journal, shared_deny_journal};
+
+pub(crate) const JOURNALS: [&str; 8] = [
+    grant_journal::NAME,
+    federated_journal::NAME,
+    label_journal::NAME,
+    rule_journal::NAME,
+    restriction_journal::NAME,
+    limits_journal::NAME,
+    shared_deny_journal::NAME,
+    paired_deny_journal::NAME,
+];
+
+pub(crate) fn journal_parser(name: &str) -> fn(&[u8]) -> Result<(), String> {
+    match name {
+        grant_journal::NAME => |line| grant_journal::parse_record(line).map(drop),
+        federated_journal::NAME => |line| federated_journal::parse_record(line).map(drop),
+        label_journal::NAME => |line| label_journal::parse(line).map(drop),
+        rule_journal::NAME => |line| rule_journal::parse_record(line).map(drop),
+        restriction_journal::NAME => |line| restriction_journal::parse(line).map(drop),
+        limits_journal::NAME => |line| limits_journal::parse(line).map(drop),
+        shared_deny_journal::NAME => |line| shared_deny_journal::parse(line).map(drop),
+        paired_deny_journal::NAME => |line| paired_deny_journal::parse(line).map(drop),
+        _ => unreachable!("portable journal names are validated against the replay parsers"),
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Inspected {
+    pub counts: Counts,
+    pub group: Option<String>,
+    pub unreadable: bool,
+    pending_usage: Vec<UsageRow>,
+}
+
+fn read_only(path: &Path, immutable: bool, work: &Work) -> rusqlite::Result<Connection> {
+    let url = reqwest::Url::from_file_path(path)
+        .map_err(|()| rusqlite::Error::InvalidPath(path.to_owned()))?;
+    let mode = if immutable { "immutable=1" } else { "mode=ro" };
+    let mut conn = Connection::open_with_flags(
+        format!("{url}?{mode}"),
+        rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
+    )?;
+    conn.set_db_config(
+        rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE,
+        true,
+    )?;
+    work.sqlite(&mut conn)?;
+    Ok(conn)
+}
+
+pub(crate) fn inspect_backup(
+    path: &Path,
+    backup: &Backup,
+    group: Option<&str>,
+    work: &Work,
+) -> Result<Counts, Error> {
+    let conn = read_only(path, true, work).map_err(|_| Error::DamagedBackup)?;
+    let invalid = |_| Error::DamagedBackup;
+    let version = conn
+        .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
+        .map_err(invalid)?;
+    let ledger = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='cortexkit_schema_version' AND type='table')",
+        [], |row| row.get::<_, bool>(0),
+    ).map_err(invalid)?;
+    let recorded = if ledger {
+        conn.query_row(
+            "SELECT COALESCE(MAX(version),0) FROM cortexkit_schema_version WHERE namespace='plexus'",
+            [], |row| row.get::<_, u32>(0),
+        ).map_err(invalid)?
+    } else {
+        0
+    };
+    if recorded.max(version) > MIGRATIONS.last().expect("migrations").version {
+        return Err(Error::UpdateRequired);
+    }
+    let check = conn
+        .query_row("PRAGMA quick_check(1)", [], |row| row.get::<_, String>(0))
+        .map_err(invalid)?;
+    if check != "ok" {
+        return Err(Error::DamagedBackup);
+    }
+    Ok(counts(
+        &conn,
+        !backup.this_computer && !same_group(&conn, group),
+        !backup.this_computer,
+    ))
+}
+
+pub(crate) fn inspect_existing(path: &Path, read_usage: bool, work: &Work) -> Inspected {
+    use crate::restore::file_exists;
+    match file_exists(path) {
+        Ok(true) => {}
+        Ok(false) => return Inspected::default(),
+        Err(_) => {
+            return Inspected {
+                unreadable: true,
+                ..Inspected::default()
+            }
+        }
+    }
+    let sidecar = |suffix: &str| {
+        let mut path = path.as_os_str().to_os_string();
+        path.push(suffix);
+        file_exists(Path::new(&path)).ok()
+    };
+    // Opening in immutable mode does not start a write-ahead log (WAL). Do not use it to
+    // count a running store's committed changes. Use its already open WAL only
+    // when both sidecars exist; otherwise omit counts rather than create one.
+    // A concurrent daemon shutdown can remove them between this check and open.
+    let immutable = match (sidecar("-wal"), sidecar("-shm"), sidecar("-journal")) {
+        (Some(false), _, Some(false)) => true,
+        (Some(true), Some(true), Some(false)) => false,
+        _ => return Inspected::default(),
+    };
+    match read_only(path, immutable, work).and_then(|conn| {
+        conn.query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
+            r.get::<_, i64>(0)
+        })?;
+        Ok(conn)
+    }) {
+        Ok(conn) => Inspected {
+            counts: counts(&conn, false, false),
+            group: group(&conn),
+            pending_usage: if read_usage {
+                pending_usage(&conn).unwrap_or_default()
+            } else {
+                Vec::new()
+            },
+            unreadable: false,
+        },
+        Err(error) => Inspected {
+            unreadable: !matches!(
+                error.sqlite_error_code(),
+                Some(rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked)
+            ),
+            ..Inspected::default()
+        },
+    }
+}
+
+type UsageRow = (String, String, i64, i64);
+
+fn pending_usage(conn: &Connection) -> rusqlite::Result<Vec<UsageRow>> {
+    conn.prepare("SELECT producer_ref,params_json,next_attempt_at_ms,failures FROM usage_outbox ORDER BY sequence")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()
+}
+
+fn group(conn: &Connection) -> Option<String> {
+    conn.query_row("SELECT fleet_id FROM fleet_guard", [], |row| row.get(0))
+        .ok()
+        .flatten()
+}
+
+fn same_group(conn: &Connection, here: Option<&str>) -> bool {
+    here.is_some() && group(conn).as_deref() == here
+}
+
+fn counts(conn: &Connection, changing_group: bool, another_computer: bool) -> Counts {
+    let connections = conn.query_row(
+        "SELECT count(*) FROM connections c WHERE c.status<>'revoked'
+         AND NOT EXISTS (SELECT 1 FROM github_app_handle b
+                         WHERE b.connection_id=c.connection_id AND b.connection_principal=c.principal)",
+        [], |r| r.get::<_, i64>(0),
+    ).ok().and_then(|n| n.try_into().ok());
+    let permissions = || -> rusqlite::Result<u64> {
+        let pairs = catalog_plugins::pairs_with_access_on_conn(conn, now_ms())?.len() as u64;
+        let rules: i64 = conn.query_row(
+            "SELECT
+               (SELECT count(*) FROM target_rules WHERE revoked_at_ms IS NULL
+                 AND NOT (?2 AND holder_kind='paired' AND effect='allow')) +
+               (SELECT count(*) FROM email_rules WHERE revoked_at_ms IS NULL) +
+                (SELECT count(*) FROM policies p WHERE (p.expires_at IS NULL OR p.expires_at > ?3)
+                  AND NOT (p.effect='allow' AND EXISTS (SELECT 1 FROM github_app_handle b
+                            WHERE b.connection_id=p.connection_id AND b.connection_principal=p.principal))) +
+               (SELECT count(DISTINCT deny_id) FROM fleet_denies) +
+               (SELECT count(*) FROM (SELECT DISTINCT package, agent_id, action, account, resource_kind, resource_key
+                  FROM fleet_allows WHERE NOT ?1)) +
+               (SELECT count(*) FROM federated_rows WHERE effect='deny' OR NOT ?2)",
+            (changing_group, another_computer, now_ms()),
+            |r| r.get(0),
+        )?;
+        let converted = if changing_group {
+            let rules = crate::fleet_guard::PluginRules::new(
+                catalog_plugins::described_plugins_on_conn(conn)?,
+            );
+            fleet_guard::count_new_local_tools(conn, &rules)?
+        } else {
+            0
+        };
+        Ok(pairs + rules as u64 + converted)
+    };
+    Counts {
+        connections,
+        permissions: permissions().ok(),
+    }
+}
+
+fn local_servers(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare(
+        "SELECT DISTINCT json_extract(c.transport_config, '$.server') AS name
+         FROM connections c JOIN catalog_plugin_installs i
+           ON i.connection_id=c.connection_id AND i.key=c.app_key
+         WHERE c.status<>'revoked' AND i.package GLOB '@local/*'
+           AND CASE WHEN json_valid(c.transport_config)
+               THEN json_type(c.transport_config, '$.server')='text' ELSE 0 END
+         ORDER BY name",
+    )?
+    .query_map([], |row| row.get(0))?
+    .collect()
+}
+
+pub(crate) fn prepare_database(
+    database: &Path,
+    lease: &cortexkit_store::StoreLease,
+    backup: &Backup,
+    here: &Inspected,
+    work: &Work,
+) -> Result<(Counts, Vec<String>), Error> {
+    let directory = database.parent().expect("staged database directory");
+    let store = PlexusStore::open_with(Some(directory.join(grant_journal::NAME)), || {
+        let store = lease.open_scratch(database, Default::default())?;
+        store.with_conn_mut(|conn| work.sqlite(conn))?;
+        let work = work.clone();
+        store.set_reader_init(move |conn| work.sqlite(conn))?;
+        Ok(SqliteStore::new(store))
+    })?;
+    let value = store
+        .inner
+        .with_conn_fenced(|conn| rest(&store, conn, backup, here))?;
+    store.inner.offline_connection(|conn| {
+        let busy = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+            r.get::<_, u32>(0)
+        })?;
+        if busy == 0 {
+            Ok(())
+        } else {
+            Err(rusqlite::Error::ExecuteReturnedResults)
+        }
+    })?;
+    drop(store);
+    Ok(value)
+}
+
+fn rest(
+    store: &PlexusStore,
+    conn: &Connection,
+    backup: &Backup,
+    here: &Inspected,
+) -> rusqlite::Result<(Counts, Vec<String>)> {
+    // The audit row commits with the cleanup, not with the file exchange.
+    let now = now_ms();
+    conn.execute(
+        "UPDATE action_requests SET status='expired', scope_outcome='restored',
+                    settled_outcome='restored', settled_at_ms=?1, card_caller='detached'
+              WHERE status IN ('pending','approved')",
+        [now],
+    )?;
+    conn.execute_batch(
+            "DELETE FROM held_program_calls;
+             DELETE FROM late_results;
+             DELETE FROM web_search_card_wait;
+             DELETE FROM cards_to_close;
+             DELETE FROM access_request_askers;
+             DELETE FROM access_requests;
+             DELETE FROM access_card_closings;
+             DELETE FROM access_unanswered_filings;
+             DELETE FROM access_notices;
+             DELETE FROM connector_home_generation;
+             INSERT OR IGNORE INTO restored_keys SELECT credential_id FROM web_search_auto_connections;
+             INSERT OR IGNORE INTO restored_keys SELECT credential_id FROM github_key_setups;",
+        )?;
+    let mut email_allows_dropped = 0i64;
+    if !backup.this_computer {
+        conn.execute_batch(
+            "DELETE FROM federated_rows WHERE effect='allow';
+                 DELETE FROM federated_card_records WHERE state='pending';
+                 DELETE FROM target_rules WHERE holder_kind='paired' AND effect='allow';",
+        )?;
+        if !same_group(conn, here.group.as_deref()) {
+            email_allows_dropped = conn.query_row(
+                    "SELECT count(*) FROM (SELECT DISTINCT package,agent_id,action,account,resource_kind,resource_key
+                      FROM fleet_allows WHERE account IS NOT NULL)",
+                    [],
+                    |r| r.get(0),
+                )?;
+            let rules = crate::fleet_guard::PluginRules::new(
+                catalog_plugins::described_plugins_on_conn(conn)?,
+            );
+            store.keep_after_move_on_conn(conn, &rules, fleet_guard::FleetMoment::at(now))?;
+            fleet_allows::end_on_conn(conn)?;
+            conn.execute_batch(
+                "DELETE FROM fleet_guard;
+                     DELETE FROM fleet_keep_records;
+                     DELETE FROM fleet_keep_cards;
+                     DELETE FROM fleet_keep;
+                     DELETE FROM fleet_keep_groups;
+                     DELETE FROM fleet_revoke_requests;
+                     DELETE FROM fleet_deny_origins;
+                     UPDATE fleet_denies SET restored=1;",
+            )?;
+        } else {
+            conn.execute("UPDATE fleet_guard SET machine_id=NULL", [])?;
+        }
+    }
+    let mut row = AuditRecord::ceremony(
+        catalog_plugins::OWNER,
+        None,
+        None,
+        "store_restore",
+        "read",
+        None,
+    );
+    row.actor = "plexus".into();
+    row.reason_code = "restored".into();
+    row.gate = None;
+    row.request_id = Some(backup.run.clone());
+    row.args_redaction_summary = Some(
+        serde_json::json!({
+            "computer": backup.computer_name,
+            "machine_id": backup.machine_id,
+            "made_at_ms": backup.made_at_ms,
+            "shared_email_allows_dropped": email_allows_dropped,
+        })
+        .to_string(),
+    );
+    append_audit_on_conn(conn, &row, None, None, None, None)?;
+    for (producer_ref, params_json, next_attempt, failures) in &here.pending_usage {
+        conn.execute(
+            "INSERT INTO usage_outbox(producer_ref,params_json,next_attempt_at_ms,failures)
+             VALUES (?1,?2,?3,?4) ON CONFLICT(producer_ref) DO NOTHING",
+            (producer_ref, params_json, next_attempt, failures),
+        )?;
+    }
+    let names = if backup.this_computer {
+        Vec::new()
+    } else {
+        local_servers(conn)?
+    };
+    Ok((counts(conn, false, false), names))
+}

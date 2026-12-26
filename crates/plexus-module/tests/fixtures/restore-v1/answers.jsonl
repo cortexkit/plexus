@@ -1,0 +1,7 @@
+{"result":"would_place","code":"would_place","sentence":"0 connections and 0 permissions would come back from the backup.","comes_back":[{"what":"connections","count":0},{"what":"permissions","count":0}],"here_now":[],"needs_bytes":4096}
+{"progress":{"done":0,"total":3,"what":"Checking the backup"}}
+{"result":"placed","code":"placed","sentence":"0 connections and 0 permissions come back from the backup.","comes_back":[{"what":"connections","count":0},{"what":"permissions","count":0}],"here_now":[],"needs_bytes":0,"undo":"/example/private/undo"}
+{"result":"undone","code":"undone","sentence":"Your previous files are back."}
+{"result":"nothing","code":"nothing","sentence":"There is nothing to bring back.","comes_back":[],"here_now":[],"needs_bytes":0}
+{"result":"refused","code":"update_required","sentence":"Update CortexKit first."}
+{"result":"refused","code":"in_use","sentence":"CortexKit is using these files. Stop it first."}
