@@ -634,15 +634,19 @@ async fn drain_v1_pass(
     publisher: &(impl EventPublisher + ?Sized),
     batch_size: usize,
 ) -> Result<usize, String> {
-    super::drain_version_pass(
+    let mut acknowledged = super::Acknowledged::default();
+    let result = super::drain_version_pass(
         store,
         account,
         publisher,
         batch_size,
         1,
         &super::UnpublishableRows::default(),
+        &mut acknowledged,
     )
-    .await
+    .await;
+    super::stamp_published(store, &mut acknowledged).await?;
+    result
 }
 
 pub fn insert_test_event(
@@ -2119,6 +2123,87 @@ async fn github_agent_header_samples_match_outbox_notices() {
         "PLEXUS_REGENERATE_GITHUB_AGENT_HEADER_SAMPLES",
         samples,
     );
+}
+
+/// Fails every notice of the second version of one event.
+struct SecondVersionFails(String, MockPublisher);
+
+#[async_trait]
+impl EventPublisher for SecondVersionFails {
+    async fn publish(
+        &self,
+        subject: &str,
+        id: &str,
+        digest: ContentDigest,
+        headers: Headers,
+    ) -> Result<PublishReceipt, String> {
+        if id == format!("{}.v2", self.0) {
+            return Err("nats_publish_failed".into());
+        }
+        self.1.publish(subject, id, digest, headers).await
+    }
+}
+
+/// Most events go out in two versions, and their row is large. It is written
+/// once for both, unless only one of them went out.
+#[tokio::test]
+async fn two_notices_of_an_event_are_stamped_in_one_write() {
+    let (scratch, store) = test_store("bus_one_stamp");
+    let sub = seed_connection_and_subscription(&store, "conn-1");
+    let key = |number: usize| format!("{number:064x}");
+    let insert = |number: usize| {
+        insert_test_event(
+            &store,
+            &sub,
+            &key(number),
+            "github_issue_changed",
+            "owner/repo",
+            &json!({"number": number}),
+        );
+    };
+    let db = rusqlite::Connection::open(scratch.path()).unwrap();
+    db.execute_batch(
+        "CREATE TABLE stamps(event_key TEXT, v1 INTEGER, v2 INTEGER);
+         CREATE TRIGGER note_stamp AFTER UPDATE OF published_at_ms,published_v2_at_ms
+         ON event_outbox BEGIN INSERT INTO stamps VALUES (NEW.event_key,
+             NEW.published_at_ms IS NOT NULL, NEW.published_v2_at_ms IS NOT NULL); END;",
+    )
+    .unwrap();
+    let stamps = || -> Vec<(String, bool, bool)> {
+        let mut read = db
+            .prepare("DELETE FROM stamps RETURNING event_key,v1,v2")
+            .unwrap();
+        let mut rows: Vec<(String, bool, bool)> = read
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap();
+        rows.sort();
+        rows
+    };
+    let account = AccountNames::derive("box_test").unwrap();
+
+    insert(1);
+    insert(2);
+    let publisher = MockPublisher::default();
+    let published = drain_pass(&store, &account, &publisher, 10).await;
+    assert_eq!(published, Ok(4));
+    assert_eq!(stamps(), [(key(1), true, true), (key(2), true, true)]);
+
+    // One version failed. The other one went out, and isn't sent again.
+    insert(3);
+    let failing = SecondVersionFails(key(3), MockPublisher::default());
+    let error = drain_pass(&store, &account, &failing, 10).await;
+    assert_eq!(error, Err("nats_publish_failed".into()));
+    assert_eq!(stamps(), [(key(3), true, false)]);
+    let publisher = MockPublisher::default();
+    let published = drain_pass(&store, &account, &publisher, 10).await;
+    assert_eq!(published, Ok(1));
+    assert_eq!(
+        publisher.published.lock().unwrap()[0].id,
+        format!("{}.v2", key(3))
+    );
+    assert_eq!(stamps(), [(key(3), true, true)]);
 }
 
 #[tokio::test]

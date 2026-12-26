@@ -18,6 +18,7 @@ use cortexkit_bus_client::{
 use cortexkit_bus_naming::AccountNames;
 use cortexkit_bus_nats::{NatsConnection, NatsConnectionState};
 use cortexkit_bus_trait::{BusError, ContentDigest, Headers, PublishReceipt, Stream};
+use plexus_core::storage::event_notices::EventNotice;
 use plexus_core::storage::event_outbox::{OutboxCursor, OutboxVersion};
 use plexus_core::{event_key::PUBLISHED_EVENTS, storage::now_ms, EventHeaders, PlexusStore};
 use subc_client_rs::{ConsumerOptions, SubcConsumer};
@@ -467,19 +468,38 @@ async fn refresh_unpublishable_count(state: &ModuleState) -> Result<(), String> 
 async fn outbox_has_pending(store: &Arc<PlexusStore>) -> Result<bool, String> {
     let db = store.clone();
     tokio::task::spawn_blocking(move || {
-        for &version in plexus_core::event_key::PUBLISHED_EVENT_VERSIONS {
-            if !db
-                .drain_event_outbox_version_after(1, version, None)?
-                .is_empty()
-            {
-                return Ok(true);
-            }
-        }
-        Ok::<_, cortexkit_store::StoreError>(!db.pending_route_facts(1)?.is_empty())
+        Ok::<_, cortexkit_store::StoreError>(
+            db.notices_waiting()? || !db.pending_route_facts(1)?.is_empty(),
+        )
     })
     .await
     .map_err(|_| "outbox_read_join_failed")?
     .map_err(|_| "outbox_read_failed".into())
+}
+
+/// The keys whose notices the bus acknowledged and that aren't stamped yet.
+#[derive(Default)]
+struct Acknowledged {
+    v1: Vec<String>,
+    v2: Vec<String>,
+}
+
+/// Stamping both versions at once writes a row that went out in both only once.
+/// If the program ends before, the notices go out again under the same ids, and
+/// the bus knows those.
+async fn stamp_published(
+    store: &Arc<PlexusStore>,
+    acknowledged: &mut Acknowledged,
+) -> Result<(), String> {
+    let Acknowledged { v1, v2 } = std::mem::take(acknowledged);
+    if v1.is_empty() && v2.is_empty() {
+        return Ok(());
+    }
+    let db = store.clone();
+    tokio::task::spawn_blocking(move || db.mark_notices_published(&v1, &v2, now_ms()))
+        .await
+        .map_err(|_| "outbox_stamp_join_failed")?
+        .map_err(|e| e.to_string())
 }
 
 /// Drain one batch of pending outbox events and publish them.
@@ -512,7 +532,13 @@ pub(crate) async fn drain_pass_skipping(
     unpublishable: &UnpublishableRows,
 ) -> Result<usize, String> {
     let mut published = 0;
-    let mut first_error = None;
+    let mut first_error: Option<String> = None;
+    let mut acknowledged = Acknowledged::default();
+    let mut note = |error: String| {
+        if first_error.as_deref().is_none_or(session_reusable) {
+            first_error = Some(error);
+        }
+    };
     for &version in plexus_core::event_key::PUBLISHED_EVENT_VERSIONS {
         match drain_version_pass(
             store,
@@ -521,16 +547,23 @@ pub(crate) async fn drain_pass_skipping(
             batch_size,
             version,
             unpublishable,
+            &mut acknowledged,
         )
         .await
         {
             Ok(count) => published += count,
             Err(error) => {
-                if first_error.as_deref().is_none_or(session_reusable) {
-                    first_error = Some(error);
+                // After a failure the next version can take until its timeout.
+                // The stamps don't wait for that.
+                if let Err(error) = stamp_published(store, &mut acknowledged).await {
+                    note(error);
                 }
+                note(error);
             }
         }
+    }
+    if let Err(error) = stamp_published(store, &mut acknowledged).await {
+        note(error);
     }
     first_error.map_or(Ok(published), Err)
 }
@@ -539,28 +572,22 @@ pub(crate) async fn drain_pass_skipping(
 /// if the event cannot supply those parts.
 fn prepare_notice(
     account: &AccountNames,
-    event: &plexus_core::CanonicalEvent,
+    event: &EventNotice,
     version: u8,
 ) -> Result<(String, ContentDigest, BTreeMap<String, String>), String> {
     let subject = account
         .event_subject("plexus", &event.event_name, version.into())
         .map_err(|e| format!("event_subject: {e}"))?;
-    let digest = if version == 2 {
-        event.digest_v2.as_ref().ok_or("missing_v2_digest")?
-    } else {
-        &event.digest
-    };
-    let digest = digest
+    let digest = event
+        .digest
         .parse::<ContentDigest>()
         .map_err(|e| format!("digest_unparsable: {e}"))?;
-    let headers = notice_headers(
-        &event.event_name,
-        &event.headers,
-        event.notice_agent.as_deref(),
-    )?;
+    let headers = notice_headers(&event.event_name, &event.headers, event.agent.as_deref())?;
     Ok((subject, digest, headers))
 }
 
+/// Send the waiting notices of one version. The caller stamps `acknowledged`,
+/// also when this returns an error.
 async fn drain_version_pass(
     store: &Arc<PlexusStore>,
     account: &AccountNames,
@@ -568,17 +595,17 @@ async fn drain_version_pass(
     batch_size: usize,
     version: u8,
     unpublishable: &UnpublishableRows,
+    acknowledged: &mut Acknowledged,
 ) -> Result<usize, String> {
     let db = store.clone();
     let after = unpublishable.cursor(version);
     let events = tokio::task::spawn_blocking(move || {
-        db.drain_event_outbox_version_after(batch_size, version, after.as_ref())
+        db.waiting_notices_after(batch_size, version, after.as_ref())
     })
     .await
     .map_err(|_| "outbox_read_join_failed")?
     .map_err(|e| e.to_string())?;
     let mut published = 0;
-    let mut acknowledged = Vec::new();
     let mut refused = Vec::new();
     let mut first_error = None;
     for (event, cursor) in &events {
@@ -663,21 +690,14 @@ async fn drain_version_pass(
             );
         }
 
-        acknowledged.push(event.event_key.clone());
+        let keys = if version == 2 {
+            &mut acknowledged.v2
+        } else {
+            &mut acknowledged.v1
+        };
+        keys.push(event.event_key.clone());
         unpublishable.advance(version, cursor.clone());
         published += 1;
-    }
-    // Stamp acknowledgements even if a later publish failed. A cancelled batch
-    // can replay its immutable notice IDs safely through JetStream deduplication.
-    if !acknowledged.is_empty() {
-        let db = store.clone();
-        tokio::task::spawn_blocking(move || {
-            let keys: Vec<_> = acknowledged.iter().map(String::as_str).collect();
-            db.mark_events_published(&keys, outbox_version(version), now_ms())
-        })
-        .await
-        .map_err(|_| "outbox_stamp_join_failed")?
-        .map_err(|e| e.to_string())?;
     }
     // A whole-account refusal is a bus outage, not evidence of corrupt rows.
     // Require successful peers in three consecutive passes before quarantining.

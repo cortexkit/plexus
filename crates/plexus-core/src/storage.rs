@@ -268,6 +268,8 @@ pub use connections_overview::{connection_display_name, ConnectionsOverview, Ove
 #[path = "store/relay.rs"]
 pub mod relay;
 
+#[path = "store/event_notices.rs"]
+pub mod event_notices;
 #[path = "store/event_outbox.rs"]
 pub mod event_outbox;
 #[path = "store/fleet_allows.rs"]

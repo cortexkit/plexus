@@ -538,3 +538,105 @@ fn an_event_is_sent_again_ten_minutes_after_the_hub_took_it() {
     let soon = store.requeue_unreturned_hub_events(now + 5 * 60_000);
     assert_eq!(soon.unwrap(), 0);
 }
+
+/// A notice says the same as the stored event, whatever the store has of the
+/// event's body.
+#[test]
+fn a_notice_has_the_digest_that_readers_check_the_body_with() {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    let keys: Vec<String> = (1..=5).map(|number| format!("{number:064x}")).collect();
+    for (number, key) in keys.iter().enumerate() {
+        commit(
+            &store,
+            "a",
+            &[input(&json!({"number": number}), key, &headers("p"))],
+        );
+    }
+    for event in store.pending_hub_events(10).unwrap() {
+        store.consume_hub_event(&event).unwrap();
+    }
+    store
+        .inner
+        .with_conn_fenced(|conn| {
+            conn.execute_batch(&format!(
+                "UPDATE event_outbox SET agent='reader' WHERE event_key='{}';
+                 -- From before digests were stored, with the body in either place.
+                 UPDATE event_outbox SET digest_v1=NULL WHERE event_key='{}';
+                 UPDATE event_outbox SET digest_v1=NULL, body_v1='{{}}' WHERE event_key='{}';
+                 -- The announced bytes are gone.
+                 UPDATE event_outbox SET digest_v1='' WHERE event_key='{}';
+                 -- Too large to travel: only its digest came.
+                 UPDATE event_outbox SET hub_omitted_bodies=1 WHERE event_key='{}';",
+                keys[0], keys[1], keys[2], keys[3], keys[4]
+            ))
+        })
+        .unwrap();
+    for version in [1, 2] {
+        let events = store
+            .drain_event_outbox_version_after(10, version, None)
+            .unwrap();
+        let notices = store.waiting_notices_after(10, version, None).unwrap();
+        assert_eq!(notices.len(), keys.len());
+        for ((notice, position), (event, expected)) in notices.iter().zip(&events) {
+            let digest = if version == 2 {
+                event.digest_v2.clone().unwrap()
+            } else {
+                event.digest.clone()
+            };
+            assert_eq!(notice.digest, digest, "{} v{version}", event.event_key);
+            assert_eq!(position, expected);
+            assert_eq!(notice.event_key, event.event_key);
+            assert_eq!(notice.event_name, event.event_name);
+            assert_eq!(notice.headers, event.headers);
+            assert_eq!(notice.agent, event.notice_agent);
+        }
+        let rest = store
+            .waiting_notices_after(10, version, Some(&notices[3].1))
+            .unwrap();
+        assert_eq!(rest, notices[4..]);
+    }
+    assert!(store.waiting_notices_after(10, 3, None).is_err());
+    let v1 = store.waiting_notices_after(10, 1, None).unwrap();
+    assert_eq!(
+        v1.iter()
+            .filter(|(notice, _)| notice.digest.is_empty())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn stamps_of_both_versions_keep_the_first_time_and_end_the_wait() {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    let keys: Vec<String> = (1..=2).map(|number| format!("{number:064x}")).collect();
+    for (number, key) in keys.iter().enumerate() {
+        commit(
+            &store,
+            "a",
+            &[input(&json!({"number": number}), key, &headers("p"))],
+        );
+    }
+    assert!(
+        !store.notices_waiting().unwrap(),
+        "the hub's copy comes first"
+    );
+    for event in store.pending_hub_events(10).unwrap() {
+        store.consume_hub_event(&event).unwrap();
+    }
+    let stamps = |key: &str| {
+        let event = store.canonical_event_by_key(key).unwrap().unwrap();
+        (event.published_at_ms, event.published_v2_at_ms)
+    };
+    store
+        .mark_notices_published(&keys[..1], &keys, 100)
+        .unwrap();
+    assert_eq!(stamps(&keys[0]), (Some(100), Some(100)));
+    assert_eq!(stamps(&keys[1]), (None, Some(100)));
+    assert!(store.notices_waiting().unwrap());
+    store.mark_notices_published(&keys, &keys, 200).unwrap();
+    assert_eq!(stamps(&keys[0]), (Some(100), Some(100)));
+    assert_eq!(stamps(&keys[1]), (Some(200), Some(100)));
+    assert!(!store.notices_waiting().unwrap());
+}
