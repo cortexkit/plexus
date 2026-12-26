@@ -733,6 +733,15 @@ fn a_change_that_a_flows_watch_reads_first_names_the_project_that_watches_everyt
         let store = watching();
         if polled {
             poll(&store);
+            // Somebody watches the same without a project.
+            sql(
+                &store,
+                "INSERT INTO trigger_subscriptions(subscription_id,principal,connection_id,action,
+                    cadence_s,cursor_kind,schema_hash,status,created_at_ms,fixed_args)
+                 SELECT 'a-first',principal,connection_id,action,cadence_s,cursor_kind,schema_hash,
+                    status,created_at_ms,fixed_args
+                 FROM trigger_subscriptions WHERE action='list_pull_requests'",
+            );
         }
         outside_watch(&store, 12);
         sql(

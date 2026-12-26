@@ -953,17 +953,35 @@ fn watch(conn: &rusqlite::Connection, repo: &str, action: &str) -> rusqlite::Res
 }
 
 /// The project that hears of everything `action` reads in this repository: the
-/// one of the polled watch of the whole repository, or of the app's.
+/// one of the polled watch of the whole repository, or of the app's. Whether
+/// that watch works at the moment doesn't matter. It only says whose the
+/// repository is, and a connection in trouble is still polled.
 pub(super) fn watching_project(
     conn: &Connection,
     repo: &str,
     repo_id: i64,
     action: &str,
 ) -> rusqlite::Result<Option<String>> {
-    if let Some(project) = watch(conn, repo, action)?.and_then(|watch| watch.project) {
-        return Ok(Some(project));
-    }
-    Ok(github_app::watch_of(conn, repo_id)?.map(|watch| watch.project_id))
+    let polled = conn
+        .query_row(
+            &format!(
+                "SELECT s.project_id FROM trigger_subscriptions s
+                 JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
+                 WHERE {} AND s.outside_github_watch=0 AND s.project_id IS NOT NULL
+                 AND c.status IN ('active','degraded') AND c.app_key IN ('github','github_actions')
+                 AND s.action=?2
+                 AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1)
+                 ORDER BY s.subscription_id LIMIT 1",
+                super::repository_ownership_store::WATCH_EXISTS_SQL
+            ),
+            (repo, action),
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match polled {
+        Some(project) => Some(project),
+        None => github_app::watch_of(conn, repo_id)?.map(|watch| watch.project_id),
+    })
 }
 
 // The relay delivers to an issue or pull-request watch only when both active

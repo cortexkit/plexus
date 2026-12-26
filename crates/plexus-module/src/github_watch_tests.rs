@@ -406,11 +406,12 @@ async fn poll_and_events_get_reach_only_the_watched_item_for_the_same_flow() {
 }
 
 /// A flow follows an issue, and later the repository becomes a project's. Both
-/// watches read the issue then, and the first one makes its only notice.
+/// watches read the issue then, and the first one makes its only notice. A
+/// connection whose tools couldn't be listed is still polled.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_only_notice_of_an_item_reaches_the_project_and_the_flow_in_either_order() {
     use plexus_core::storage::event_outbox::{EventLookupOutcome, EventReader};
-    for flow_first in [true, false] {
+    for (flow_first, listed) in [(true, true), (false, true), (true, false)] {
         let f = Fixture::new();
         let start = plexus_core::now_ms();
         let reply = f
@@ -459,6 +460,12 @@ async fn the_only_notice_of_an_item_reaches_the_project_and_the_flow_in_either_o
             "",
             MockResponse::Success(json!({"issues":[issue(7), issue(8)]})),
         );
+        if !listed {
+            let health = json!({"reason": "catalog_refresh_failed"});
+            f.store
+                .set_connection_health(OWNER, ISSUES, "degraded", &health)
+                .unwrap();
+        }
         let poller = plexus_core::Poller::new(f.runtime.runtime.engine.clone());
         let mut polls = [(&single, 1), (&whole, 2)];
         if !flow_first {
@@ -475,7 +482,7 @@ async fn the_only_notice_of_an_item_reaches_the_project_and_the_flow_in_either_o
         }
 
         let notices = f.store.drain_event_outbox(10).unwrap();
-        assert_eq!(notices.len(), 2, "flow first: {flow_first}");
+        assert_eq!(notices.len(), 2, "flow first: {flow_first}, {listed}");
         let found = |key: &str, agent: &str, flow: &str, project: &str| {
             let projects = std::collections::BTreeSet::from([project.to_owned()]);
             let reader = EventReader::AgentFlow {
@@ -491,7 +498,10 @@ async fn the_only_notice_of_an_item_reaches_the_project_and_the_flow_in_either_o
         };
         for notice in notices {
             let body: Value = serde_json::from_str(&notice.body).unwrap();
-            let case = format!("issue {}, flow first: {flow_first}", body["number"]);
+            let case = format!(
+                "issue {}, flow first: {flow_first}, tools listed: {listed}",
+                body["number"]
+            );
             assert_eq!(
                 notice.headers.project.as_deref(),
                 Some("project-1"),
