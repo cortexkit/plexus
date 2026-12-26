@@ -4,10 +4,13 @@
 //! Fonso starts an automation, because one for a mistyped name would otherwise
 //! wait forever. `github.coverage` answers for the Fonsos of a project, on the
 //! project's page in the Alfonso app. Both are in this file, and both take their
-//! verdict from [`watched`], so that they can't contradict each other.
+//! verdict from [`watched`], so that they can't contradict each other. So does
+//! `github_watch`, when a flow wants to follow one item: with `existing` it
+//! promises that the flow needs no watch of its own ([`hears`]).
 
 use super::*;
 use cortexkit_store::StoreError;
+use plexus_core::github_watch::{WatchError, WatchKind};
 use plexus_core::repository_ownership::{claim_on, Claim, RepositoryClaims};
 use plexus_core::storage::repository_coverage::{shown_to, GithubWatching, Unwatched};
 use std::collections::BTreeSet;
@@ -72,50 +75,83 @@ fn coverage(
         .and_then(Value::as_str)
         .and_then(plexus_core::github::repository_name)
         .ok_or_else(|| invalid("repository"))?;
-    let store = &runtime.store;
-    let failed = |error| {
-        crate::wire::store_failure(
+    match for_fonso(runtime, agent, &repository, None) {
+        Ok(Ok(())) => Ok(json!({"result": {"covered": true}})),
+        Ok(Err(reason)) => Ok(not_covered(reason)),
+        Err(NoVerdict::Projects) => Err(agent_projects_unavailable()),
+        Err(NoVerdict::Store(error)) => Err(crate::wire::store_failure(
             "repository coverage read",
             "the watches of this repository could not be read",
             &error,
-        )
-    };
+        )),
+    }
+}
+
+/// Whether `events_get` shows this Fonso all events of `kind` in the
+/// repository, a lowercase `owner/name`. It may ask Agents and Projects.
+pub(super) fn hears(
+    runtime: &ModuleRuntime,
+    agent: &str,
+    repository: &str,
+    kind: WatchKind,
+) -> Result<bool, WatchError> {
+    match blocking_section(|| for_fonso(runtime, agent, repository, Some(kind))) {
+        Ok(verdict) => Ok(verdict.is_ok()),
+        Err(NoVerdict::Projects) => Err(WatchError::AgentProjectsUnavailable),
+        Err(NoVerdict::Store(error)) => Err(error.into()),
+    }
+}
+
+/// Why nobody can say whether a repository is covered.
+enum NoVerdict {
+    /// Agents and Projects didn't say what belongs to the Fonso.
+    Projects,
+    Store(StoreError),
+}
+
+/// Whether the notices for the repository reach this Fonso, or the reason why
+/// not. With a `kind` only the watches that bring this kind count.
+fn for_fonso(
+    runtime: &ModuleRuntime,
+    agent: &str,
+    repository: &str,
+    kind: Option<WatchKind>,
+) -> Result<Result<(), &'static str>, NoVerdict> {
+    let store = &runtime.store;
     let own_bot = store
-        .github_bot_covers(&repository, agent)
-        .map_err(failed)?;
+        .github_bot_covers(repository, agent)
+        .map_err(NoVerdict::Store)?;
     let projects = if own_bot {
         None
     } else {
-        Some(agent_projects(runtime, agent)?)
+        Some(agent_projects(runtime, agent).map_err(|_| NoVerdict::Projects)?)
     };
-    let watching = store.github_watching().map_err(failed)?;
+    let watching = store.github_watching().map_err(NoVerdict::Store)?;
     let shown_to_them = |watches: &[Option<String>]| shown_to(watches, own_bot, projects.as_ref());
-    let shown = shown_to_them(&watching.projects(&repository));
+    let shown = shown_to_them(&watching.projects(repository, kind));
     let mut several_projects = false;
     if let Some(projects) = &projects {
-        match claim(runtime, projects, &repository) {
+        match claim(runtime, projects, repository) {
             Some(Claim::Several) => several_projects = true,
             Some(Claim::Theirs) => {}
             // `events_get` goes by the watch's project, which follows the
             // registry an hour later. What it shows now is covered now, also
             // while a folder can't be looked into.
             _ if shown => {}
-            Some(Claim::NotTheirs) => return Ok(not_covered("not_your_project")),
-            None => return Err(agent_projects_unavailable()),
+            Some(Claim::NotTheirs) => return Ok(Err("not_your_project")),
+            None => return Err(NoVerdict::Projects),
         }
     }
     let elsewhere = runtime.watch_github.held_elsewhere();
     let verdict = watched(
         &watching,
-        &repository,
+        repository,
+        kind,
         several_projects,
         shown_to_them,
         elsewhere,
     );
-    Ok(match verdict {
-        Ok(()) => json!({"result": {"covered": true}}),
-        Err(reason) => not_covered(reason.code()),
-    })
+    Ok(verdict.map_err(Unwatched::code))
 }
 
 fn not_covered(reason: &str) -> Value {
@@ -127,11 +163,12 @@ fn not_covered(reason: &str) -> Value {
 fn watched(
     watching: &GithubWatching,
     repository: &str,
+    kind: Option<WatchKind>,
     several_projects: bool,
     shown_to_them: impl Fn(&[Option<String>]) -> bool,
     watched_elsewhere: bool,
 ) -> Result<(), Unwatched> {
-    let working = watching.check(repository, several_projects, watched_elsewhere)?;
+    let working = watching.check(repository, kind, several_projects, watched_elsewhere)?;
     // A watch that isn't shown to them still has another project's label.
     shown_to_them(&working)
         .then_some(())
@@ -210,7 +247,7 @@ fn app_verdict(
     claimants: Option<&BTreeSet<String>>,
     elsewhere: bool,
 ) -> Result<(), Reason> {
-    let watches = watching.projects(repository);
+    let watches = watching.projects(repository, None);
     let several = claimants.is_some_and(|projects| projects.len() > 1);
     let projects = match claimants {
         Some(projects) if !projects.is_empty() => projects.clone(),
@@ -225,7 +262,15 @@ fn app_verdict(
         Some(projects) if projects.is_empty() && !shown => return Err(Reason::NoProject),
         _ => {}
     }
-    watched(watching, repository, several, shown_to_them, elsewhere).map_err(Reason::Unwatched)
+    watched(
+        watching,
+        repository,
+        None,
+        several,
+        shown_to_them,
+        elsewhere,
+    )
+    .map_err(Reason::Unwatched)
 }
 
 /// Whose the repository is, as the registry lists it now, or `None` when it
@@ -243,4 +288,4 @@ fn claim(runtime: &ModuleRuntime, projects: &BTreeSet<String>, repository: &str)
 
 #[cfg(test)]
 #[path = "github_repository_coverage_tests.rs"]
-mod tests;
+pub(crate) mod tests;

@@ -180,18 +180,6 @@ impl PlexusStore {
         })
     }
 
-    pub(crate) fn fleet_has_github_watch(&self, key: &WatchKey) -> Result<bool, StoreError> {
-        let (connection, action) = key.kind.poll();
-        self.inner.with_read(|conn| conn.query_row("SELECT EXISTS (SELECT 1 FROM trigger_subscriptions s
-            JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
-            WHERE s.principal=?1 AND s.connection_id=?2 AND s.action=?3 AND s.status='active'
-               AND c.status='active' AND c.app_key='github'
-               AND s.outside_github_watch=0
-              AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=?4
-              AND NOT EXISTS (SELECT 1 FROM github_outside_watches w WHERE w.subscription_id=s.subscription_id))",
-            params![OWNER, connection, action, key.repository], |r| r.get(0)))
-    }
-
     pub(crate) fn outside_watch_check_grants(
         &self,
         key: &WatchKey,

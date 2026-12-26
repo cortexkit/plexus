@@ -96,6 +96,40 @@ losses, such as a removed key, a required sign-in or a missing poll grant, close
 the lease route and stop new watching legs. Calls already sent finish within the
 lease time they started with.
 
+## Following one item for an automation
+
+An automation can ask to be told about one issue, one pull request or a
+repository's releases, for example when a pull request is merged. Automations
+calls `github_watch ensure` for it once and then only waits, so the reply has to
+be a promise that holds. Every computer answers it, also one that doesn't watch
+GitHub.
+The checks run in this order:
+
+1. The automation follows the item already. It gets the expiry of that watch
+   back. The watch is a shared record, so this needs neither a key nor a
+   permission on the computer that is asked.
+2. The Fonso hears of the repository anyway: `existing`, and nothing is created.
+   This is the verdict of `github.repository.coverage`, but for the asked kind
+   alone, because CortexKit's GitHub app brings no releases, and a polled watch
+   reads one kind. It is a yes exactly when `events_get` shows this Fonso those
+   events.
+3. Agents and Projects can't say what belongs to the Fonso:
+   `agent_projects_unavailable`, which is retryable. A guess would either
+   promise notices that never come or make a watch that nobody needs.
+4. Everything else gets an outside watch, which is a watch of single items for
+   one flow. That includes a repository of another project of the same person,
+   whose events only that project's Fonsos see. An outside watch needs a GitHub
+   key on the computer that is asked, a public repository and an item that
+   exists, and there can be 5 of them per Fonso and 25 overall. A private
+   repository is refused at once.
+
+So the same issue can have an outside watch and an ordinary one of the whole
+repository. Both polls then read it, but a change has one key and therefore one
+notice, whichever reads it first. The notice names the project of the ordinary
+watch, and the flow may read it because it follows the item. The relay delivers
+only to the ordinary watch. An outside watch never tells of what happened before
+it was made.
+
 ## Taking the role
 
 The operator moves the role with `ck roles take watch.github` on the computer

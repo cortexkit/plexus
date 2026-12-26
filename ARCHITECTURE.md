@@ -214,6 +214,9 @@ Whether a repository is watched, and why not, is `GithubWatching::check`
 doesn't watch GitHub answers from the shared watches; those don't say what GitHub
 refuses to the other computer's sign-in, so it answers `not_watched_yet` there.
 What the app sees it knows by itself, because every computer reads that list.
+`github_watch ensure` asks for the same verdict, but for one kind of event, before
+it promises a flow that it needs no watch of its own (see
+[the GitHub watching design](docs/design/watch-github.md)).
 When Agents and Projects can't say what belongs to the Fonso, the call is refused
 with the retryable `agent_projects_unavailable`, never answered with "not
 covered". Every other caller gets `events_get_carrier_refused`. The read asks only
