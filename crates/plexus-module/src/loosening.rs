@@ -71,7 +71,7 @@ pub(super) fn changed_while_asking() -> Value {
 
 /// `head`, `text` and `tail` as one summary, with `text` shortened to what the
 /// daemon's length limit leaves for it.
-fn fit(head: &str, text: &str, tail: &str) -> String {
+pub(crate) fn fit(head: &str, text: &str, tail: &str) -> String {
     let fixed = head.chars().count() + tail.chars().count();
     let room = operator_confirmation::MAX_SUMMARY_CHARS.saturating_sub(fixed);
     let text = operator_confirmation::label(text, room, "this action");

@@ -1,13 +1,36 @@
 use super::*;
+use crate::{RouteBindings, RouteFrameContext};
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::test_scratch::Scratch;
 use plexus_core::{ingest_value, PlexusStore};
 
 const TEST_CONNECTION: &str = "conn-grant-expiry";
 
-#[test]
-fn deleting_connection_unregisters_transports_only_after_commit() {
-    let (state, _store) = grant_test_state("delete-unregister");
+/// Delete a connection as from a terminal. Only calls that ask nobody can use
+/// this route, because nothing answers a question on it.
+async fn delete_unasked(state: &Arc<ModuleState>, params: &Value) -> Value {
+    let bindings = RouteBindings::new();
+    bindings
+        .insert(17, 3, subc_protocol::peer::Principal::Direct)
+        .unwrap();
+    let route = operator_confirmation::ConfirmRoute {
+        route: RouteFrameContext {
+            version: subc_protocol::PROTOCOL_VERSION,
+            channel: 17,
+            epoch: 3,
+            correlation: 2,
+        },
+        writer: &tokio::sync::mpsc::channel(1).0,
+        bindings: &bindings,
+    };
+    delete_connection(state, "direct", params, &route)
+        .await
+        .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn deleting_connection_unregisters_transports_only_after_commit() {
+    let (state, store) = grant_test_state("delete-unregister");
     state
         .runtime
         .mcp_transport
@@ -22,15 +45,17 @@ fn deleting_connection_unregisters_transports_only_after_commit() {
             TEST_CONNECTION,
             "http://127.0.0.1:1",
         ));
-    let preview = delete_connection(&state, "direct", &json!({"connection_id":TEST_CONNECTION}));
+    let preview = delete_unasked(&state, &json!({"connection_id":TEST_CONNECTION})).await;
     assert_eq!(preview["result"]["outcome"], "would_delete");
     assert!(state.runtime.mcp_transport.has_connection(TEST_CONNECTION));
     assert!(state.runtime.rest_transport.has_connection(TEST_CONNECTION));
-    let deleted = delete_connection(
+    // Nobody can use a revoked connection, so deleting it asks nothing.
+    store.revoke_connection("direct", TEST_CONNECTION).unwrap();
+    let deleted = delete_unasked(
         &state,
-        "direct",
         &json!({"connection_id":TEST_CONNECTION, "dry_run":false}),
-    );
+    )
+    .await;
     assert_eq!(deleted["result"]["outcome"], "deleted");
     assert!(!state.runtime.mcp_transport.has_connection(TEST_CONNECTION));
     assert!(!state.runtime.rest_transport.has_connection(TEST_CONNECTION));
@@ -604,14 +629,14 @@ fn regression_past_and_seconds_unit_expiries_are_refused() {
         .is_empty());
 }
 
-#[test]
-fn regression_malformed_preview_flags_are_named_refusals() {
+#[tokio::test(flavor = "multi_thread")]
+async fn regression_malformed_preview_flags_are_named_refusals() {
     let (state, _) = grant_test_state("malformed-preview");
     for flag in [json!("false"), json!(0), Value::Null, json!({})] {
         let params = json!({"connection_id":TEST_CONNECTION,"backend":"exa",
                 "per_caller_per_minute":10,"per_backend_per_minute":100,"dry_run":flag});
         for reply in [
-            delete_connection(&state, "direct", &params),
+            delete_unasked(&state, &params).await,
             set_web_search_limit(&state, "direct", &params),
         ] {
             assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");

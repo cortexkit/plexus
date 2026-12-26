@@ -495,10 +495,18 @@ pub(super) async fn capture() -> Vec<(&'static str, Value)> {
     let set = json!({"connection_id":ID,"tool":"remove","off":true,"label":"destructive"});
     let updated = rig.call(SET, set.clone()).await;
     assert_eq!(body(&updated), json!({"outcome":"updated","tool":"remove"}));
+    // The service calls this tool destructive, so the person confirms this label.
+    let lower = json!({"connection_id":ID,"tool":"remove","label":"write"});
+    let (id, check, prompt) = begin_check(&mut rig, SET, lower.clone()).await;
+    let lowered = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(body(&lowered), json!({"outcome":"updated","tool":"remove"}));
+    let mut lower_sample = sample(SET, lower, &lowered);
+    lower_sample["check"] = prompt;
     vec![
         ("tools.json", list_sample),
         ("tools-approve.json", approve_sample),
         ("tools-set.json", sample(SET, set, &updated)),
+        ("tools-set-less-strict.json", lower_sample),
         ("tools-stale-revision.json", stale_sample),
     ]
 }
@@ -552,7 +560,7 @@ async fn desktop_server_tools_require_the_app_stamp_and_presence_only_for_wideni
         let (id, check, request) = begin_check(&mut rig, SET, lower.clone()).await;
         assert_eq!(
             request["summary"],
-            format!("Treat tool \"remove\" on {ID:?} as one that changes data, no longer as destructive")
+            "Treat tool \"remove\" on \"Demo Service\" as one that changes data, no longer as destructive"
         );
         let reply = answer_check(&mut rig, id, &check, answer).await;
         match answer {

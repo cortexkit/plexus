@@ -360,9 +360,13 @@ impl Request {
                         (false, true, true) => ("Re-enable", LOWERED),
                         (false, false, _) => ("Treat", LOWERED),
                     };
-                    let summary = format!(
-                        "{verb} tool {:?} on {:?}{tail}",
-                        params.tool, params.connection_id
+                    let connection = operator_connection(store, &params.connection_id)?;
+                    let manifest = reviewed_manifest(store, &connection)?;
+                    let name = connection_display_name(&connection.app_key, Some(&manifest.name));
+                    let summary = crate::loosening::fit(
+                        &format!("{verb} tool "),
+                        &format!("{:?} on {name:?}", params.tool),
+                        tail,
                     );
                     Ok((params, Some(summary)))
                 })

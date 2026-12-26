@@ -807,7 +807,7 @@ impl Request {
         &self,
         state: &ModuleState,
         params: &SetPolicy,
-        expected_manifest: Option<AppManifest>,
+        expected_manifest: Option<Arc<AppManifest>>,
         confirmed: Option<Vec<LiftedRestriction>>,
     ) -> Result<PolicyWrite, ErrorBody> {
         let effect = params.effect.name();

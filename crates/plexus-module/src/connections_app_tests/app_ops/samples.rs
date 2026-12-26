@@ -247,6 +247,17 @@ async fn app_operation_samples() {
             json!({"request":{"method":SET,"params":params},"check":prompt,"reply":sample_frame(&reply)}),
         );
     }
+    // Where calls are blocked, "ask first" lifts something.
+    let blocked = rig.call(SET, policy(SEND, "block")).await;
+    assert_eq!(body(&blocked), json!({"outcome":"set"}));
+    let params = policy(SEND, "ask_first");
+    let (id, check, prompt) = begin_check(&mut rig, SET, params.clone()).await;
+    let reply = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(body(&reply), json!({"outcome":"set"}));
+    samples.insert(
+        "policies_set_ask_first_where_blocked".into(),
+        json!({"request":{"method":SET,"params":params},"check":prompt,"reply":sample_frame(&reply)}),
+    );
     check_sample(Value::Object(samples));
 }
 
