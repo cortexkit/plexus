@@ -2666,6 +2666,10 @@ fn github_catalog_additions_preserve_existing_hashes_and_statuses() {
         "rerun_failed_workflow_jobs",
         "rerun_workflow_job",
         "dispatch_workflow",
+        "delete_issue_comment",
+        "delete_review_comment",
+        "github.review_comment.get",
+        "github.collaborator_permission.get",
     ];
     let deployed_source = include_str!("../../../catalog/github_rest.jsonc");
     let mut earlier: Value =

@@ -2,6 +2,7 @@
 pub mod effects;
 mod expectation;
 pub mod gates;
+mod moderation;
 mod read_back;
 pub mod request_map;
 pub mod run_scope;
@@ -204,7 +205,7 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             if moved.is_some() && reply.gate == "G2" {
                 return None;
             }
-            let outcome = if reply.move_gate.is_some()
+            let mut outcome = if reply.move_gate.is_some()
                 || matches!(
                     reply.claim,
                     Some(Claim::Replay(_) | Claim::Unknown(_) | Claim::InFlight)
@@ -216,6 +217,7 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 // identical request with the same nonce is safe.
                 json!({"status":"refused","refusal_code":"store_failure","retry_same_nonce":true})
             };
+            include_saved_comment(&reply, &mut outcome);
             if let Err(error) = store.audit_github_facade(&reply) {
                 tracing::error!(
                     target: "storage",
@@ -247,7 +249,7 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     if moved.is_some() && reply.gate == "G2" {
         return None;
     }
-    let outcome = match reply.claim.as_ref() {
+    let mut outcome = match reply.claim.as_ref() {
         Some(Claim::PendingApproval(row)) => {
             json!({"status":"pending_approval", "action_request_id":row.action_request_id})
         }
@@ -262,6 +264,7 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         ),
         _ => replay_or_refusal(&reply),
     };
+    include_saved_comment(&reply, &mut outcome);
     if let Err(error) = store.audit_github_facade(&reply) {
         tracing::error!(
             target: "storage",
@@ -272,6 +275,19 @@ fn bot_request<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         );
     }
     Some(json!({"result":outcome, "repo_binding_generation":generation}))
+}
+
+fn include_saved_comment(reply: &gates::GateReply, outcome: &mut Value) {
+    if outcome["status"] == "completed" || outcome.get("comment").is_some() {
+        return;
+    }
+    let saved = match reply.claim.as_ref() {
+        Some(Claim::Replay(row) | Claim::Unknown(row)) => row.saved_comment(),
+        _ => reply.saved_comment.as_ref(),
+    };
+    if let Some(comment) = saved {
+        outcome["comment"] = comment.clone();
+    }
 }
 
 fn replay_or_refusal(reply: &gates::GateReply) -> Value {

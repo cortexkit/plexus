@@ -1513,6 +1513,7 @@ fn claimed_facade_reservation<T: Transport>(
                 dispatch_attempted_at: None,
                 request_id: None,
                 outcome: None,
+                comment_deletion: None,
             }],
             None,
             claimed_at,
@@ -1530,6 +1531,7 @@ fn claimed_facade_reservation<T: Transport>(
                 request_nonce: nonce.into(),
                 claim_owner: owner.into(),
                 effect_index: 0,
+                deletion_comment: None,
             },
             crate::github::facade::effects::OwnershipProof::new(
                 crate::github::bot_action::BotAction::Reaction,
@@ -1689,6 +1691,7 @@ fn receipt_claim_is_private_and_never_enters_transport_args() {
             request_nonce: "nonce".into(),
             claim_owner: "worker".into(),
             effect_index: 0,
+            deletion_comment: None,
         },
         crate::github::facade::effects::OwnershipProof::new(
             crate::github::bot_action::BotAction::Reaction,

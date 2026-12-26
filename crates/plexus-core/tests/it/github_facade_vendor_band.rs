@@ -15,6 +15,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 
 mod merge_queue;
+mod moderation;
 mod pr_ready;
 mod pulls_open;
 mod read_back;

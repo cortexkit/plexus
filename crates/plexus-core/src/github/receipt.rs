@@ -8,6 +8,14 @@ pub struct Effect {
     pub dispatch_attempted_at: Option<i64>,
     pub request_id: Option<String>,
     pub outcome: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comment_deletion: Option<CommentDeletion>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CommentDeletion {
+    pub first_attempt_at: i64,
+    pub comment: Value,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,6 +34,16 @@ pub struct Receipt {
     pub created_at: i64,
     pub updated_at: i64,
 }
+
+impl Receipt {
+    pub(crate) fn saved_comment(&self) -> Option<&Value> {
+        self.effects
+            .iter()
+            .find_map(|effect| Some(&effect.comment_deletion.as_ref()?.comment))
+    }
+}
+
+pub(crate) const DELETION_LIMIT_REACHED: &str = "deletion_limit_reached";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Claim {

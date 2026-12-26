@@ -1014,6 +1014,60 @@ impl PlexusStore {
         })
     }
 
+    /// Reserve one of the bot's ten slots and save the comment before sending.
+    /// Both operations run on the same writer. A retry of a known target keeps
+    /// the first attempt's slot and records the comment as read for this send.
+    pub(crate) fn mark_github_comment_dispatch(
+        &self,
+        claim: &crate::governance::ReceiptClaim,
+        action: &str,
+        request_id: &str,
+        now: i64,
+        comment: &Value,
+    ) -> Result<(), &'static str> {
+        const LIMIT: i64 = 10;
+        const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+        let path = format!("$[{}]", claim.effect_index);
+        self.inner.with_conn_fenced(|conn| {
+            let first_attempt: Option<Option<i64>> = conn.query_row(
+                "SELECT json_extract(effects, ?4 || '.comment_deletion.first_attempt_at')
+                 FROM github_bot_receipt
+                 WHERE agent_id=?1 AND request_nonce=?2 AND claim_owner=?3 AND state='pending'
+                   AND claim_lease_expires_at>?5 AND json_extract(effects, ?4 || '.effect')=?6
+                   AND json_type(effects, ?4 || '.dispatch_attempted_at')='null'",
+                params![claim.agent_id, claim.request_nonce, claim.claim_owner, path, now, action],
+                |row| row.get(0),
+            ).optional()?;
+            let Some(first_attempt) = first_attempt else {
+                return Ok(Err("nonce_in_flight"));
+            };
+            if first_attempt.is_none() {
+                let count: i64 = conn.query_row(
+                    "SELECT count(*) FROM github_bot_receipt, json_each(effects)
+                     WHERE agent_id=?1 AND json_extract(value, '$.comment_deletion.first_attempt_at')>?2",
+                    params![claim.agent_id, now.saturating_sub(DAY_MS)],
+                    |row| row.get(0),
+                )?;
+                if count >= LIMIT {
+                    return Ok(Err(crate::github::receipt::DELETION_LIMIT_REACHED));
+                }
+            }
+            let saved = crate::github::receipt::CommentDeletion {
+                first_attempt_at: first_attempt.unwrap_or(now),
+                comment: comment.clone(),
+            };
+            let changed = conn.execute(
+                "UPDATE github_bot_receipt SET effects=json_set(effects,
+                   ?4 || '.dispatch_attempted_at', ?5, ?4 || '.request_id', ?6,
+                   ?4 || '.comment_deletion', json(?7)), updated_at=?5
+                 WHERE agent_id=?1 AND request_nonce=?2 AND claim_owner=?3 AND state='pending'",
+                params![claim.agent_id, claim.request_nonce, claim.claim_owner, path, now,
+                    request_id, serde_json::json!(saved).to_string()],
+            )?;
+            Ok(if changed == 1 { Ok(()) } else { Err("nonce_in_flight") })
+        }).map_err(|_| "store_failure")?
+    }
+
     /// Undo `mark_github_dispatch` when the marked send never happened: the
     /// handle credential could not be prepared after the marker was written.
     /// Left in place, the marker would claim a GitHub write may have occurred,

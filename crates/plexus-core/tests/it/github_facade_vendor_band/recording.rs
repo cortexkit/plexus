@@ -86,6 +86,23 @@ fn stage_replies(
     mock_reply(transport, "github.issue_comment.get", comment.clone());
     mock_reply(transport, "add_issue_comment", comment.clone());
     mock_reply(transport, "update_issue_comment", comment);
+    if matches!(
+        mapped.kind,
+        BotAction::CommentDelete | BotAction::ReviewCommentDelete
+    ) {
+        let review = mapped.kind == BotAction::ReviewCommentDelete;
+        mock_reply(
+            transport,
+            mapped.description().reads[0],
+            super::moderation::comment(review, id),
+        );
+        mock_reply(
+            transport,
+            mapped.description().reads[1],
+            super::moderation::stranger_permission(),
+        );
+        mock_reply(transport, mapped.description().write, Value::Null);
+    }
 
     let issue = json!({"id":42, "html_url":format!("{web}/issues/42"), "user":user});
     mock_reply(transport, "github.issue.get", issue.clone());
@@ -384,6 +401,13 @@ fn github_bot_action_recording_matches() {
             }
             records.insert(format!("{source}/{name}"), record);
         }
+    }
+    for review in [false, true] {
+        let request = super::moderation::request(review, 123);
+        let record = recorder.record(&request, &Value::Null, "completed");
+        let kind = record["mapping"]["kind"].as_str().unwrap();
+        accepted.insert(kind.to_owned());
+        records.insert(format!("additional/{kind}"), record);
     }
     assert_eq!(
         accepted,

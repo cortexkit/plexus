@@ -130,13 +130,21 @@ impl Run {
     }
 
     fn call_at(&self, request: &Value, now: i64) -> Value {
+        self.call_at_nonce(request, "v22-nonce", now)
+    }
+
+    pub(super) fn call_nonce(&self, request: &Value, nonce: &str) -> Value {
+        self.call_at_nonce(request, nonce, plexus_core::storage::now_ms())
+    }
+
+    fn call_at_nonce(&self, request: &Value, nonce: &str, now: i64) -> Value {
         bot_request_scoped(
             &self.store,
             &self.engine,
             plexus_core::github::AFT_PRINCIPAL,
             Some(&self.scope),
             request,
-            "v22-nonce",
+            nonce,
             "v22-id",
             "worker",
             now,
@@ -1471,6 +1479,17 @@ pub(super) fn v22_reply_contract_files_match_the_facade() {
             "duplicate case {name}"
         );
         let rendered = reply_contract_file(name, &request, json!([]), Vec::new(), &reply);
+        check_reply_contract_file(&directory, name, rendered, regenerate);
+    }
+    for (name, request, reads, writes, reply) in super::moderation::reply_samples() {
+        assert!(
+            names.insert(format!("{name}.json")),
+            "duplicate case {name}"
+        );
+        if let Some(code) = reply["result"]["refusal_code"].as_str() {
+            covered.insert(code.to_owned());
+        }
+        let rendered = reply_contract_file(name, &request, json!(reads), writes, &reply);
         check_reply_contract_file(&directory, name, rendered, regenerate);
     }
     let on_disk: BTreeSet<String> = std::fs::read_dir(&directory)

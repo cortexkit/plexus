@@ -113,6 +113,7 @@ pub struct GateReply {
     /// An extra liveness constraint; the route scope still supplies authority.
     pub run_scope: Option<super::run_scope::RunScope>,
     pub(super) action_binding: Option<ActionBinding>,
+    pub(super) saved_comment: Option<Value>,
     pub(crate) confirmed_write_request_id: Option<String>,
 }
 
@@ -366,6 +367,7 @@ pub(super) fn run_scoped_mode(
         scope: scope.cloned(),
         run_scope: None,
         action_binding: None,
+        saved_comment: None,
         confirmed_write_request_id: None,
     };
     let agent = match moved {
@@ -517,6 +519,7 @@ pub(super) fn run_scoped_mode(
             if existing.request_fingerprint != mapped.fingerprint {
                 return reply.refuse("G4", "nonce_payload_mismatch");
             }
+            reply.saved_comment = existing.saved_comment().cloned();
             if moved.is_some() && existing.state == "pending_approval" {
                 return reply.refuse("G6", "consent_unavailable");
             }
@@ -727,6 +730,7 @@ pub(super) fn run_scoped_mode(
             dispatch_attempted_at: None,
             request_id: None,
             outcome: None,
+            comment_deletion: None,
         })
         .collect();
     let claim = match store.claim(

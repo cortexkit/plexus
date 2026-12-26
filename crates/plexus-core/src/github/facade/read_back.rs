@@ -1,5 +1,5 @@
 //! State setters whose effect can be checked with one GET of the same target.
-use crate::github::bot_action::{LookUp, Number};
+use crate::github::bot_action::{LookUp, Number, ISSUE_COMMENT_READ, REVIEW_COMMENT_READ};
 use serde_json::{json, Value};
 
 pub(super) const STATE_NOT_OBSERVED: &str = "write_state_not_observed";
@@ -25,12 +25,14 @@ impl Target {
             IssueState | LabelsAdded | LabelRemoved | AssigneesAdded | AssigneesRemoved => {
                 Number::Issue
             }
-            Edit(number) => number,
+            Edit(number) | CommentDeleted(number) => number,
             Draft(_) => Number::PullRequest,
         };
-        let (action, number_key) = match target {
-            Number::PullRequest => ("github.pull_request.get", "pull_number"),
-            Number::Issue => ("github.issue.get", "issue_number"),
+        let (action, number_key) = match (change, target) {
+            (CommentDeleted(_), Number::Issue) => (ISSUE_COMMENT_READ, "comment_id"),
+            (CommentDeleted(_), Number::PullRequest) => (REVIEW_COMMENT_READ, "comment_id"),
+            (_, Number::PullRequest) => ("github.pull_request.get", "pull_number"),
+            (_, Number::Issue) => ("github.issue.get", "issue_number"),
         };
         let number = request_args[number_key].as_u64().filter(|n| *n > 0)?;
         Some(Self {
@@ -41,9 +43,17 @@ impl Target {
         })
     }
 
+    pub fn is_comment_deletion(&self) -> bool {
+        matches!(self.change, LookUp::CommentDeleted(_))
+    }
+
     // None means the response did not establish the requested target or state.
     pub fn observe(&self, write: &Value, current: Value) -> Option<Observation> {
         use LookUp::*;
+        if self.is_comment_deletion() {
+            return (current["id"].as_u64() == Some(self.number))
+                .then_some(Observation::NotObserved);
+        }
         if current["number"].as_u64()? != self.number {
             return None;
         }
@@ -75,6 +85,7 @@ impl Target {
                 }
                 current["draft"].as_bool()? == expected
             }
+            CommentDeleted(_) => unreachable!("handled above"),
         };
         if !matches {
             return Some(Observation::NotObserved);
@@ -87,6 +98,7 @@ impl Target {
             }
             LabelsAdded | LabelRemoved => current["labels"].clone(),
             IssueState | Edit(_) | AssigneesAdded | AssigneesRemoved => current,
+            CommentDeleted(_) => unreachable!("handled above"),
         };
         Some(Observation::Confirmed(response))
     }

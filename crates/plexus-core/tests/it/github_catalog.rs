@@ -249,6 +249,8 @@ fn github_manifest_catalog_classifies_every_routed_action() {
     let facade_reads = [
         "github.review_thread.get",
         "github.pull_request.queue_state.get",
+        "github.review_comment.get",
+        "github.collaborator_permission.get",
     ];
     let reads: BTreeSet<_> = descriptions
         .flat_map(|description| description.reads.iter().copied())
