@@ -583,9 +583,8 @@ impl WebSearchService {
         self
     }
 
-    /// Whether this service has a route to routing at all. Without one (the
-    /// module could not open its daemon connection), no search that needs a
-    /// vendor can run.
+    /// Whether this service has a route to routing at all. Without one, as in
+    /// a test that runs without a daemon, no search that needs a vendor can run.
     pub fn has_router(&self) -> bool {
         self.router.is_some()
     }

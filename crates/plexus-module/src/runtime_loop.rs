@@ -227,7 +227,7 @@ pub(super) async fn module_loop_with_composition<R>(
     config: &ModuleConfig,
     health: Arc<health::HealthState>,
     route_bindings: Arc<RouteBindings>,
-    compose: impl FnOnce(Arc<PlexusStore>, &Path) -> ModuleRuntime + Send + 'static,
+    compose: impl FnOnce(Arc<PlexusStore>, &Path) -> Result<ModuleRuntime, ModuleError> + Send + 'static,
 ) -> Result<(), ModuleError>
 where
     R: AsyncRead + Unpin,
@@ -305,6 +305,11 @@ where
                 };
                 Ok((initialized, Some(live)))
             }
+            // Settings that a start reports as refused are replaced by the ones
+            // before them. A failed connection says nothing about the settings,
+            // so it isn't reported as a refusal, and the next start gets them
+            // again.
+            Err(error @ ModuleError::DaemonUnavailable(_)) => Err(error),
             Err(error) => {
                 if let (Some(managed), Some(report)) = (managed, pending_report) {
                     managed.nack_startup(report).await;

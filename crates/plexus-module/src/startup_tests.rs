@@ -405,7 +405,7 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
                 released
                     .recv_timeout(crate::bounded::HANG_GUARD)
                     .expect("release composition");
-                runtime
+                Ok(runtime)
             },
         )
         .await
@@ -581,7 +581,7 @@ async fn a_start_without_network_serves_and_stops_normally() {
                 runtime.connect_built_ins = true;
                 runtime.endpoint_override = Some(crate::test_support::closed_loopback_url("/mcp"));
                 let _ = stores.send(store);
-                runtime
+                Ok(runtime)
             },
         )
         .await
@@ -643,6 +643,41 @@ async fn failed_startup_never_sends_ready() {
     assert_writer_closed(&mut responses).await;
 }
 
+/// Nothing that needs a key works without the connections to the daemon, and
+/// only a new start opens them again. So the module must not run on without them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_without_its_daemon_connections_ends_with_a_named_error() {
+    let (mut input, mut reader) = tokio::io::duplex(8192);
+    let (writer, mut responses) = mpsc::channel(8);
+    let module = tokio::spawn(async move {
+        module_loop_with_composition(
+            &mut reader,
+            writer,
+            &config(),
+            Arc::new(health::HealthState::new()),
+            Arc::new(RouteBindings::new()),
+            |store, connection_file| {
+                ModuleRuntime::production_within(store, connection_file, Duration::from_millis(300))
+            },
+        )
+        .await
+    });
+    hello(&mut input, &mut responses).await;
+    let error = tokio::time::timeout(RESPONSE_DEADLINE, module)
+        .await
+        .expect("the start ends")
+        .unwrap()
+        .unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .starts_with("daemon_connection_unavailable: "),
+        "{error}"
+    );
+    // No ready update was sent.
+    assert_writer_closed(&mut responses).await;
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn readiness_refusals_are_bounded_and_keep_health_warming_until_ack() {
     for accept_last in [true, false] {
@@ -655,7 +690,7 @@ async fn readiness_refusals_are_bounded_and_keep_health_warming_until_ack() {
                 &config(),
                 Arc::new(health::HealthState::new()),
                 Arc::new(RouteBindings::new()),
-                |store, _| runtime_for_test(store),
+                |store, _| Ok(runtime_for_test(store)),
             )
             .await
         });
@@ -735,7 +770,7 @@ async fn stop_while_waiting_for_readiness_ack_closes_without_retry() {
             &config(),
             Arc::new(health::HealthState::new()),
             Arc::new(RouteBindings::new()),
-            |store, _| runtime_for_test(store),
+            |store, _| Ok(runtime_for_test(store)),
         )
         .await
     });
@@ -857,7 +892,7 @@ async fn stop_notice_during_warmup_exits_without_waiting_for_startup() {
                 composed.send(()).unwrap();
                 let _ = released.recv_timeout(crate::bounded::HANG_GUARD);
                 let _ = finished.send(());
-                runtime
+                Ok(runtime)
             },
         )
         .await
@@ -924,7 +959,7 @@ async fn managed_settings_are_reviewed_while_warming_and_applied_before_readines
                 let manifests = store.list_manifest_summaries("direct").unwrap();
                 assert_eq!(manifests.len(), 1);
                 assert_eq!(manifests[0].key, "deepwiki");
-                runtime_for_test(store)
+                Ok(runtime_for_test(store))
             },
         )
         .await
