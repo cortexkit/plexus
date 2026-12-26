@@ -164,6 +164,22 @@ impl PlexusStore {
             .with_read(|conn| outside_watch_poll_on_conn(conn, subscription, now))
     }
 
+    /// Whether a flow began to follow one of the watch's items after `at`.
+    pub(crate) fn outside_watch_starts_after(
+        &self,
+        subscription: &str,
+        at: i64,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM github_outside_watches
+                 WHERE subscription_id=?1 AND created_at_ms>?2)",
+                (subscription, at),
+                |row| row.get(0),
+            )
+        })
+    }
+
     pub(crate) fn fleet_has_github_watch(&self, key: &WatchKey) -> Result<bool, StoreError> {
         let (connection, action) = key.kind.poll();
         self.inner.with_read(|conn| conn.query_row("SELECT EXISTS (SELECT 1 FROM trigger_subscriptions s
@@ -254,6 +270,8 @@ impl PlexusStore {
                     (subscription_id,principal,connection_id,action,cadence_s,cursor_kind,cursor_state,fixed_args,schema_hash,status,generation,created_at_ms,outside_github_watch)
                     VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,'active',0,?10,1)
                     ON CONFLICT(subscription_id) DO UPDATE SET status='active',suspended_reason=NULL,
+                        project_id=iif(project_source='entorhinal',NULL,project_id),
+                        project_source=nullif(project_source,'entorhinal'),
                         cursor_state=excluded.cursor_state,last_polled_at_ms=NULL,last_success_at_ms=NULL,
                         consecutive_vendor_failures=0,generation=trigger_subscriptions.generation+1",
                     params![id, OWNER, connection, action, CADENCE_S, prepared.cursor_kind,
@@ -301,6 +319,15 @@ impl PlexusStore {
     pub(crate) fn expire_outside_watches(&self, now: i64) -> Result<Vec<String>, StoreError> {
         self.inner.with_conn_fenced(|conn| {
             retire_after_removing(conn, "expires_at_ms<=?1", [now])?;
+            // Older programs gave such a watch the repository's project. It
+            // reports single items to a flow and stands for no project. The
+            // label can also come with a shared record from another computer.
+            conn.execute(
+                "UPDATE trigger_subscriptions SET project_id=NULL,project_source=NULL
+                 WHERE outside_github_watch=1 AND project_source='entorhinal'
+                   AND status<>'retired'",
+                [],
+            )?;
             let mut query = conn.prepare("SELECT DISTINCT repository FROM github_outside_watches WHERE last_public_check_at_ms<=?1")?;
             let stale = now.saturating_sub(24 * HOUR_MS);
             let stale_repos = query.query_map([stale], |r| r.get::<_, String>(0))?

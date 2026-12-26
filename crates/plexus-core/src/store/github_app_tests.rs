@@ -654,6 +654,90 @@ fn a_watch_of_single_pull_requests_does_not_take_a_comment_from_the_project() {
     }
 }
 
+/// The flow's poll can read a change before the event of it arrives. There is
+/// one notice for both, so it has to name the project already.
+#[test]
+fn a_change_that_a_flows_watch_reads_first_names_the_project_that_watches_everything() {
+    for (polled, project) in [(false, "project"), (true, "polled")] {
+        let store = watching();
+        if polled {
+            poll(&store);
+        }
+        outside_watch(&store, 12);
+        sql(
+            &store,
+            &format!(
+                "UPDATE github_outside_watches SET last_public_check_at_ms={}",
+                now_ms()
+            ),
+        );
+        store
+            .insert_grant(&GrantInput {
+                grant_id: "basal".into(),
+                principal: "direct".into(),
+                connection_id: "conn-outside".into(),
+                grantee_principal: "reserved:basal".into(),
+                risk_ceiling: "read".into(),
+                action_selectors: vec!["list_pull_requests".into()],
+                authority_kind: "poll".into(),
+                expires_at: None,
+            })
+            .unwrap();
+        let updated = "2030-10-08T08:58:00Z";
+        let mut pull = pull(12);
+        pull["updated_at"] = json!(updated);
+        let key = crate::event_key::derive_event_key(
+            crate::event_key::GITHUB_PR_CHANGED,
+            &json!({"repo_id": REPO, "number": 12, "updated_at": updated}),
+        )
+        .unwrap();
+        // The flow's watch still has an old project label. It doesn't count.
+        let headers = EventHeaders {
+            repo: "org/repo".into(),
+            project: Some("old".into()),
+            ..Default::default()
+        };
+        let read = KeyedPollEventInput {
+            event: PollEventInput {
+                vendor_event_id: "12",
+                payload: &pull,
+                observed_at_ms: 9,
+                item_kind: Some("pull_request"),
+                activity_at_ms: crate::poller::iso8601::parse_to_millis(updated),
+                actor: &ActorAttribution::NotEnriched,
+            },
+            identity: Some(KeyedEventIdentity {
+                event_key: &key,
+                event_name: crate::event_key::GITHUB_PR_CHANGED,
+                repo_id: REPO,
+                change: None,
+                headers: &headers,
+            }),
+            delivery_id: None,
+            envelope_context: Default::default(),
+        };
+        store
+            .commit_keyed_poll_success(
+                "direct",
+                "conn-outside",
+                "outside",
+                &json!({}),
+                &[read],
+                9,
+                &[],
+            )
+            .unwrap();
+        let expected = [(
+            "github_pr_changed".to_owned(),
+            "conn-outside".to_owned(),
+            project.to_owned(),
+        )];
+        assert_eq!(stored(&store), expected);
+        commit(&store, &comment_on_pull(1));
+        assert_eq!(stored(&store), expected, "there is one notice");
+    }
+}
+
 #[test]
 fn a_delivery_without_its_content_is_a_gap_where_nobody_polls() {
     for kind in ["oversized", "rate_limited"] {

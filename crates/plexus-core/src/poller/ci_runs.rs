@@ -2,6 +2,7 @@
 //! rereading a whole attempt is safe because completed objects have semantic keys.
 
 use super::*;
+use crate::event_key::{ci_job_event, PolledCi};
 use crate::storage::event_outbox::{QuotaAdmission, QuotaRequest};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -587,7 +588,7 @@ where
                 if completed < sub.created_at_ms {
                     examined += 1;
                     dropped.push((
-                        format!("run:{run_id}:{run_attempt}"),
+                        PolledCi::Run.id(run_id, run_attempt),
                         DropReason::OlderThanWatermark,
                     ));
                     cursor.open.remove(&key);
@@ -667,9 +668,9 @@ where
                     examined += 1;
                     // Its condition wasn't met, so it never ran. There can be
                     // more of these than of all other jobs together.
-                    if conclusion == crate::event_key::SKIPPED_JOB {
+                    if ci_job_event(conclusion).is_none() {
                         dropped.push((
-                            format!("job:{}:{run_attempt}", job["id"]),
+                            PolledCi::Job.id(&job["id"], run_attempt),
                             DropReason::SkippedJob,
                         ));
                         continue;
@@ -685,7 +686,7 @@ where
                             })
                     {
                         dropped.push((
-                            format!("job:{}:{run_attempt}", job["id"]),
+                            PolledCi::Job.id(&job["id"], run_attempt),
                             DropReason::CarriedOverJob,
                         ));
                         continue;
@@ -848,6 +849,11 @@ where
                 reason: "github_actions_quota".into(),
             };
         }
+        let sub = match self.not_ahead(sub, now) {
+            Ok(sub) => sub,
+            Err(cycle) => return cycle,
+        };
+        let sub = &*sub;
         let store = self.engine.store();
         let store_failed = |error: cortexkit_store::StoreError| PollCycle::StoreFailed {
             reason: error.to_string(),
@@ -954,17 +960,22 @@ where
             entry.jobs_missing() || !recorded.contains(&(entry.repo, run, attempt))
         });
         let base = json!({"owner":owner, "repo":repo});
+        let floor = now.saturating_sub(AGE_FLOOR_MS);
+        // A watch that never got through a poll has scanned nothing. Webhooks
+        // may have brought failed runs since it was made, and those count.
+        let explained = cursor
+            .scanned_through_ms
+            .unwrap_or(floor.max(sub.created_at_ms));
         let scanned = cursor.scanned_through_ms.unwrap_or(now);
         // The run and its failed job come in separate webhooks, and the second
         // can get lost. The time scanned so far is saved with the events, so an
         // attempt is picked once, and one without any job is not read again.
         let failures =
-            match store.unexplained_ci_failures(&repo_name, MISSING_JOB_DELAY_MS, scanned, now) {
+            match store.unexplained_ci_failures(&repo_name, MISSING_JOB_DELAY_MS, explained, now) {
                 Ok(failures) => failures,
                 Err(error) => return store_failed(error),
             };
         let from = scanned.saturating_sub(sub.cadence_s.saturating_mul(2_000));
-        let floor = now.saturating_sub(AGE_FLOOR_MS);
         for failure in failures {
             // Older jobs wouldn't be reported.
             if failure.ended_at_ms >= floor.max(sub.created_at_ms) {
@@ -1072,7 +1083,7 @@ fn ci_event(
     let conclusion = completed_conclusion(&body).ok_or(())?.to_owned();
     let activity_at_ms =
         timestamp(&body, if is_run { "updated_at" } else { "completed_at" }).ok_or(())?;
-    let kind = if is_run { "run" } else { "job" };
+    let kind = if is_run { PolledCi::Run } else { PolledCi::Job };
     if activity_at_ms < floor {
         tracing::warn!(
             target: "poller",
@@ -1082,10 +1093,9 @@ fn ci_event(
             item = %body["id"],
             "ci_age_floor_refused"
         );
-        return Ok(CiItem::BelowAgeFloor(format!(
-            "{kind}:{}:{}",
-            body["id"], meta.run_attempt
-        )));
+        return Ok(CiItem::BelowAgeFloor(
+            kind.id(&body["id"], meta.run_attempt),
+        ));
     }
     let id = body
         .get("id")
@@ -1094,10 +1104,8 @@ fn ci_event(
         .ok_or(())?;
     let event_name = if is_run {
         RUN_EVENT
-    } else if matches!(conclusion.as_str(), "failure" | "timed_out") {
-        crate::event_key::GITHUB_CI_JOB_FAILED
     } else {
-        crate::event_key::GITHUB_CI_JOB_COMPLETED
+        ci_job_event(&conclusion).ok_or(())?
     };
     let key = crate::event_key::derive_event_key(
         event_name,
@@ -1109,7 +1117,7 @@ fn ci_event(
         body["run"] = serde_json::to_value(meta).map_err(|_| ())?;
     }
     Ok(CiItem::Event(Box::new(CiEvent {
-        vendor_id: format!("{kind}:{id}:{}", meta.run_attempt),
+        vendor_id: kind.id(id, meta.run_attempt),
         payload: body,
         activity_at_ms,
         item_kind: if is_run { "ci_run" } else { "ci_job" },
@@ -2607,6 +2615,33 @@ mod tests {
                     .any(|m| m.event_name == crate::event_key::GITHUB_CI_JOB_FAILED));
                 assert_eq!(f.events().len(), 2);
             }
+        }
+    }
+
+    /// The watch was made while the clock was a day fast. Everything would have
+    /// ended before it for a day.
+    #[test]
+    fn a_watch_that_starts_tomorrow_hears_what_happens_today() {
+        const MINUTE: i64 = 60_000;
+        for (ahead, goes_back) in [(24 * 60 * MINUTE, true), (9 * MINUTE, false)] {
+            let f = Fixture::new();
+            let start = f.now + ahead;
+            f.set_created_at(start);
+            f.set_cursor(json!({"scanned_through_ms": start}));
+            assert_eq!(f.poll_checked(0), 0);
+            let expected = if goes_back { f.now } else { start };
+            assert_eq!(f.watch().created_at_ms, expected);
+            assert_eq!(f.cursor()["scanned_through_ms"], f.now);
+
+            // It ends a minute after `f.now`.
+            f.add(
+                run(1, 1, f.now, "completed", Some("failure")),
+                jobs(1, f.now + MINUTE),
+                true,
+            );
+            let read = f.poll_checked(1);
+            assert_eq!(read, if goes_back { 2 } else { 0 }, "{ahead} ms ahead");
+            assert_eq!(f.watch().created_at_ms, expected);
         }
     }
 

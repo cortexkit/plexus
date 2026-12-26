@@ -16,6 +16,8 @@ use crate::github_identity::PrefrontalRoutePeer;
 use crate::storage::{PlexusStore, WatchConsent};
 
 pub const RECONCILE_INTERVAL_MS: i64 = 3_600_000;
+/// How long after a pass that ran out of time the next one goes on.
+const CONTINUE_AFTER_MS: i64 = 60_000;
 pub const OWNERSHIP_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// The connections that automatic watches poll. The ones that only read who
@@ -176,9 +178,9 @@ const PASS_BUDGET: std::time::Duration = std::time::Duration::from_secs(2);
 /// tick runs it once per `RECONCILE_INTERVAL_MS` (one hour), and right after
 /// another repository took over a watched name. That change suspends the name's
 /// watches, and only this pass creates the ones for the new repository; until
-/// then, everything that happens in it goes unnoticed. A pass that stops early
-/// is not retried on the next tick; the remainder waits for the next interval,
-/// which goes on as [`OwnershipResume`] says.
+/// then, everything that happens in it goes unnoticed. A pass that got no answer
+/// is not retried on the next tick; the remainder waits for the next interval.
+/// One that ran out of time goes on sooner, as [`OwnershipResume`] says.
 #[derive(Default)]
 pub struct OwnershipThrottle(Mutex<Option<(i64, i64)>>);
 impl OwnershipThrottle {
@@ -206,8 +208,23 @@ impl OwnershipThrottle {
 /// hold the scheduler for that long per repository. Stopping alone, though,
 /// let a repository whose request always goes unanswered block every one
 /// after it in the fixed order, forever. So the next pass goes on just after it.
+///
+/// A pass that ran out of time got all its answers, so there is no reason to
+/// wait an hour with the rest.
 #[derive(Default)]
 pub struct OwnershipResume(Mutex<Progress>);
+
+impl OwnershipResume {
+    /// Whether the last pass ran out of time and it is time to go on.
+    pub(crate) fn due(&self, now_ms: i64) -> bool {
+        // While another pass runs, there is nothing to start.
+        self.0.try_lock().is_ok_and(|progress| {
+            progress
+                .out_of_time_at_ms
+                .is_some_and(|at| now_ms.saturating_sub(at) >= CONTINUE_AFTER_MS)
+        })
+    }
+}
 
 /// The two lists of repositories that a pass goes through.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -226,6 +243,8 @@ struct Progress {
     first: Phase,
     watched_after: Option<(String, String)>,
     claimed_after: Option<(String, String)>,
+    /// When the last pass began, if it ran out of time.
+    out_of_time_at_ms: Option<i64>,
 }
 
 impl Progress {
@@ -278,20 +297,13 @@ pub fn reconcile(
     registry: &dyn RepositoryRegistry,
     now_ms: i64,
 ) -> Result<OwnershipReport, StoreError> {
-    reconcile_from(store, registry, now_ms, &mut Progress::default())
+    let started = std::time::Instant::now();
+    reconcile_with_budget(store, registry, now_ms, &mut Progress::default(), || {
+        started.elapsed()
+    })
 }
 
 /// [`reconcile`], going on where the passes before it stopped.
-fn reconcile_from(
-    store: &PlexusStore,
-    registry: &dyn RepositoryRegistry,
-    now_ms: i64,
-    progress: &mut Progress,
-) -> Result<OwnershipReport, StoreError> {
-    let started = std::time::Instant::now();
-    reconcile_with_budget(store, registry, now_ms, progress, || started.elapsed())
-}
-
 fn reconcile_with_budget(
     store: &PlexusStore,
     registry: &dyn RepositoryRegistry,
@@ -409,7 +421,7 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
                 {
                     self.report.unconfirmed_hand.push(watch.id.clone());
                 }
-                let Some(Standing { folder, gone }) = standing(
+                let Some(Standing { unlabelled, gone }) = standing(
                     self.store,
                     &mut self.projects,
                     &repository,
@@ -429,7 +441,7 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
                 }
                 let target = match &resolution {
                     RemoteResolution::Found(project) => Some(Some(project.as_str())),
-                    _ if gone && folder == Some(ProjectFolder::Here) => Some(None),
+                    _ if unlabelled => Some(None),
                     _ => None,
                 };
                 if let Some(target) = target {
@@ -505,9 +517,8 @@ impl<E: Fn() -> std::time::Duration> Pass<'_, E> {
 
 /// What the registry says about the project of an existing watch.
 struct Standing {
-    /// Where the project's folder is. Only asked when the repository isn't its
-    /// any more.
-    folder: Option<ProjectFolder>,
+    /// The watch's label doesn't hold any more.
+    unlabelled: bool,
     /// The project lost the repository for good, so nothing is left that a
     /// watch made without anyone asking for it rests on.
     gone: bool,
@@ -529,13 +540,10 @@ fn standing(
         |project| !matches!(resolution, RemoteResolution::Found(found) if found == project),
     ) else {
         return Ok(Some(Standing {
-            folder: None,
+            unlabelled: false,
             gone: false,
         }));
     };
-    // Watches are shared between computers. A label naming a project without a
-    // folder here was set on another computer, which may know a repository of
-    // it that this one doesn't, so it stays.
     let folder = projects
         .listed()
         .map(|reply| project_folder(reply, project));
@@ -548,11 +556,18 @@ fn standing(
         resolution,
         RemoteResolution::None | RemoteResolution::Ambiguous
     );
+    // The project still has the repository, but so does another one.
+    let contested = *resolution == RemoteResolution::Ambiguous
+        && repository
+            .split_once('/')
+            .is_some_and(|(owner, repo)| projects.claimants(owner, repo).contains(project));
     // Without a project, nothing is left that a watch made for the person's key
-    // or for CortexKit's GitHub app rests on. A folder that was here decides
-    // that at once. What another computer had, or a project that this one never
-    // saw, is only gone when nobody has reported it for days.
+    // or for CortexKit's GitHub app rests on. A second claim, or a folder that
+    // was here, decides that at once. What another computer had, or a project
+    // that this one never saw, is only gone when nobody has reported it for
+    // days.
     let gone = match (unowned, folder) {
+        _ if contested => true,
         (true, Some(folder))
             if folder
                 != (ProjectFolder::Elsewhere {
@@ -563,7 +578,11 @@ fn standing(
         }
         _ => false,
     };
-    Ok(Some(Standing { folder, gone }))
+    // Watches are shared between computers. A label naming a project without a
+    // folder here was set on another computer, which may know a repository of
+    // it that this one doesn't, so it stays.
+    let unlabelled = contested || (gone && folder == Some(ProjectFolder::Here));
+    Ok(Some(Standing { unlabelled, gone }))
 }
 
 /// Who a repository without a watch belongs to.
@@ -606,6 +625,7 @@ fn sole_owner(
 struct Projects<'a> {
     registry: &'a dyn RepositoryRegistry,
     listed: Option<Option<EnumerateReply>>,
+    claimed: Option<BTreeMap<(String, String), BTreeSet<String>>>,
     resolved: BTreeMap<(String, String), (RemoteResolution, bool)>,
 }
 
@@ -614,6 +634,7 @@ impl<'a> Projects<'a> {
         Self {
             registry,
             listed: None,
+            claimed: None,
             resolved: BTreeMap::new(),
         }
     }
@@ -624,10 +645,25 @@ impl<'a> Projects<'a> {
             .as_ref()
     }
 
+    /// The projects that have a checkout of a repository, on this computer or
+    /// another one. Empty when the project list didn't come.
+    fn claimants(&mut self, owner: &str, repo: &str) -> BTreeSet<String> {
+        if self.claimed.is_none() {
+            let claimed = self.listed().map(claimed_repositories);
+            self.claimed = claimed;
+        }
+        self.claimed
+            .as_ref()
+            .and_then(|claimed| claimed.get(&(owner.to_owned(), repo.to_owned())))
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// The project a repository belongs to, and whether only another computer
     /// has a checkout of it. `resolve_remote` answers only for the folders on
-    /// this computer, so for one without a folder here the project list says
-    /// whose checkout another computer has.
+    /// this computer, so the project list has to say whose checkout another
+    /// computer has. With one project here and another one there, the
+    /// repository belongs to neither, as with two folders here.
     fn resolve(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
         let name = (owner.to_owned(), repo.to_owned());
         if let Some(known) = self.resolved.get(&name) {
@@ -639,9 +675,12 @@ impl<'a> Projects<'a> {
     }
 
     fn ask(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
-        let here = self.registry.resolve_remote(owner, repo);
-        if here != RemoteResolution::None {
-            return (here, false);
+        match self.registry.resolve_remote(owner, repo) {
+            RemoteResolution::None => {}
+            RemoteResolution::Found(_) if self.claimants(owner, repo).len() > 1 => {
+                return (RemoteResolution::Ambiguous, false);
+            }
+            here => return (here, false),
         }
         let Some(listed) = self.listed() else {
             return (RemoteResolution::None, false);
@@ -866,11 +905,29 @@ pub fn run_and_report(
     now_ms: i64,
     resume: &OwnershipResume,
 ) {
+    let started = std::time::Instant::now();
+    run_with_budget(store, registry, now_ms, resume, || started.elapsed());
+}
+
+fn run_with_budget(
+    store: &PlexusStore,
+    registry: &dyn RepositoryRegistry,
+    now_ms: i64,
+    resume: &OwnershipResume,
+    elapsed: impl Fn() -> std::time::Duration,
+) {
     let mut progress = resume
         .0
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    match reconcile_from(store, registry, now_ms, &mut progress) {
+    let result = reconcile_with_budget(store, registry, now_ms, &mut progress, elapsed);
+    progress.out_of_time_at_ms = result
+        .as_ref()
+        .ok()
+        .and_then(|report| report.stopped.as_ref())
+        .filter(|stopped| stopped.reason == StopReason::OutOfTime)
+        .map(|_| now_ms);
+    match result {
         Ok(report) => {
             if report.stopped.is_none() {
                 store.note_contested_repositories(report.contested);
@@ -891,7 +948,7 @@ pub fn run_and_report(
                 ),
                 Some(StopReason::OutOfTime) => tracing::info!(
                     target: "scheduler",
-                    "repository ownership used up its time; remainder deferred to next hour"
+                    "repository ownership used up its time; the rest follows in a minute"
                 ),
                 None => {}
             }

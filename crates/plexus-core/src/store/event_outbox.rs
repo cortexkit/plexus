@@ -2358,7 +2358,10 @@ mod tests {
             let item = json!({"number": 7, "state": state,
                 "created_at": "2026-12-24T10:16:00Z",
                 "updated_at": format!("2026-12-24T10:16:{second}Z")});
-            commit(&store, "a", &[input(&item, &key, &h)]);
+            let mut version = input(&item, &key, &h);
+            version.event.activity_at_ms =
+                crate::poller::iso8601::parse_to_millis(item["updated_at"].as_str().unwrap());
+            commit(&store, "a", &[version]);
             let row = store.canonical_event_by_key(&key).unwrap().unwrap();
             let body: Value = serde_json::from_str(row.envelope_v2.as_deref().unwrap()).unwrap();
             (body["action"].clone(), row.change.unwrap())

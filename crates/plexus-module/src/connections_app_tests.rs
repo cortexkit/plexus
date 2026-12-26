@@ -1028,12 +1028,13 @@ async fn capture_github_app() -> Value {
             }
             3 => {
                 let registry = crate::github_app::tests::registry(&[("example-org", "site")]);
-                assert!(plexus_core::repository_ownership::run_app_and_report(
+                let stopped = plexus_core::repository_ownership::run_app_and_report(
                     &store,
                     registry.as_ref(),
                     2,
                     &Default::default(),
-                ));
+                );
+                assert_eq!(stopped, None);
                 overview = body(&rig.call(OVERVIEW, json!({})).await);
                 assert_eq!(
                     overview["github_app"],

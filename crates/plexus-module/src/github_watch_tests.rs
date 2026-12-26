@@ -405,6 +405,117 @@ async fn poll_and_events_get_reach_only_the_watched_item_for_the_same_flow() {
     assert_eq!(ended["error"]["code"], "event_not_visible", "{ended}");
 }
 
+/// A flow follows an issue, and later the repository becomes a project's. Both
+/// watches read the issue then, and the first one makes its only notice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_only_notice_of_an_item_reaches_the_project_and_the_flow_in_either_order() {
+    use plexus_core::storage::event_outbox::{EventLookupOutcome, EventReader};
+    for flow_first in [true, false] {
+        let f = Fixture::new();
+        let start = plexus_core::now_ms();
+        let reply = f
+            .watch(
+                ensure("outside/repo", 7, start + DAY),
+                "flow-a",
+                Some("agent-x"),
+            )
+            .await;
+        assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+        let single = f
+            .store
+            .list_subscriptions(OWNER, None, None)
+            .unwrap()
+            .pop()
+            .unwrap()
+            .subscription_id;
+        let whole = f
+            .store
+            .subscribe_with_cursor_state(
+                OWNER,
+                ISSUES,
+                "list_issues",
+                300,
+                &json!({"watermark_ms":start}),
+                &json!({"owner":"outside","repo":"repo"}),
+            )
+            .unwrap()
+            .unwrap()
+            .subscription_id;
+        assert!(f
+            .store
+            .set_subscription_project(OWNER, &whole, Some("project-1"))
+            .unwrap());
+        rusqlite::Connection::open(f.scratch.as_ref() as &Path)
+            .unwrap()
+            .execute(
+                "INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms,resolved_at_ms)
+                 VALUES ('outside/repo',101,?1,?1)",
+                [start],
+            )
+            .unwrap();
+        let issue = |number: i64| json!({"number":number,"created_at":iso_time(start - DAY),"updated_at":iso_time(start + 60_000)});
+        f.mock.set_response_for_method(
+            "list_issues",
+            "",
+            MockResponse::Success(json!({"issues":[issue(7), issue(8)]})),
+        );
+        let poller = plexus_core::Poller::new(f.runtime.runtime.engine.clone());
+        let mut polls = [(&single, 1), (&whole, 2)];
+        if !flow_first {
+            polls.reverse();
+        }
+        for (watch, read) in polls {
+            assert_eq!(
+                poller.poll_once(OWNER, watch),
+                plexus_core::PollCycle::Completed {
+                    inserted: read,
+                    duplicates: 0
+                }
+            );
+        }
+
+        let notices = f.store.drain_event_outbox(10).unwrap();
+        assert_eq!(notices.len(), 2, "flow first: {flow_first}");
+        let found = |key: &str, agent: &str, flow: &str, project: &str| {
+            let projects = std::collections::BTreeSet::from([project.to_owned()]);
+            let reader = EventReader::AgentFlow {
+                agent_id: agent,
+                flow_id: flow,
+                projects: Some(&projects),
+            };
+            let outcome = f
+                .store
+                .event_by_key_version(key, reader, plexus_core::now_ms(), 2)
+                .unwrap();
+            matches!(outcome, EventLookupOutcome::Found(_))
+        };
+        for notice in notices {
+            let body: Value = serde_json::from_str(&notice.body).unwrap();
+            let case = format!("issue {}, flow first: {flow_first}", body["number"]);
+            assert_eq!(
+                notice.headers.project.as_deref(),
+                Some("project-1"),
+                "{case}"
+            );
+            let key = &notice.event_key;
+            assert!(
+                found(key, "agent-of-1", "other-flow", "project-1"),
+                "{case}"
+            );
+            assert!(
+                !found(key, "agent-of-2", "other-flow", "project-2"),
+                "{case}"
+            );
+            // The flow still reads only what it follows.
+            assert_eq!(
+                found(key, "agent-x", "flow-a", "project-2"),
+                body["number"] == 7,
+                "{case}"
+            );
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn new_outside_issue_poll_starts_near_creation_and_inserts_new_activity() {
     let f = Fixture::new();
@@ -569,6 +680,56 @@ async fn outside_issue_history_balances_the_ledger_and_resumes_after_filtered_pa
         plexus_core::poller::poll_accounting_metrics()["itemsExamined"],
         151
     );
+}
+
+/// The flow made its watch while the clock was a day fast. What happens to the
+/// item after the next poll counts, not only what happens after tomorrow.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flows_watch_made_with_a_fast_clock_starts_with_the_next_poll() {
+    let f = Fixture::new();
+    let now = plexus_core::now_ms();
+    let reply = f
+        .watch(
+            ensure("outside/repo", 7, now + 3 * DAY),
+            "flow-a",
+            Some("agent-x"),
+        )
+        .await;
+    assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+    f.set_watch_created_at("flow-a", now + DAY);
+    let sub = f
+        .store
+        .list_subscriptions(OWNER, None, None)
+        .unwrap()
+        .pop()
+        .unwrap();
+    let poller = plexus_core::Poller::new(f.runtime.runtime.engine.clone());
+    for (issues, read) in [
+        (json!([]), 0),
+        (
+            json!([{"number":7,"updated_at":iso_time(now + 300_000),"created_at":iso_time(now - DAY)}]),
+            1,
+        ),
+    ] {
+        f.mock.set_response_for_method(
+            "list_issues",
+            "",
+            MockResponse::Success(json!({"issues":issues})),
+        );
+        assert_eq!(
+            poller.poll_once(OWNER, &sub.subscription_id),
+            plexus_core::PollCycle::Completed {
+                inserted: read,
+                duplicates: 0
+            }
+        );
+    }
+    let event = f.store.drain_event_outbox(10).unwrap().pop().unwrap();
+    let args = json!({"event_key":event.event_key,"event_name":event.event_name,"version":2});
+    let visible = f
+        .call(manifest::EVENTS_GET_TOOL, args, "flow-a", Some("agent-x"))
+        .await;
+    assert!(visible.get("result").is_some(), "{visible}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -763,6 +924,57 @@ async fn release_watch_ignores_tags_published_before_creation() {
         )
         .await;
     assert!(reply.get("result").is_some(), "{reply}");
+}
+
+/// Older programs labelled a flow's watch with the repository's project. Only
+/// that label goes: a person may have set another one by hand.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flows_watch_loses_a_project_that_nobody_chose() {
+    let f = Fixture::new();
+    let now = plexus_core::now_ms();
+    let ensure_watch = || {
+        f.watch(
+            ensure("outside/repo", 7, now + DAY),
+            "flow-a",
+            Some("agent-x"),
+        )
+    };
+    let label = |source: &str| {
+        let db = rusqlite::Connection::open(f.scratch.as_ref() as &Path).unwrap();
+        db.execute(
+            "UPDATE trigger_subscriptions SET project_id='old',project_source=?1",
+            [source],
+        )
+        .unwrap();
+    };
+    let project = || {
+        let mut watches = f.store.list_subscriptions(OWNER, None, None).unwrap();
+        assert_eq!(watches.len(), 1);
+        watches.pop().unwrap().project_id
+    };
+    let housekeep = || {
+        plexus_core::github_watch::housekeeping_at_for_test(&f.runtime.runtime.engine, now).unwrap()
+    };
+
+    ensure_watch().await;
+    label("hand");
+    housekeep();
+    assert_eq!(project().as_deref(), Some("old"));
+    label("entorhinal");
+    housekeep();
+    assert_eq!(project(), None);
+
+    // The flow ends its watch and makes it again later. It is the same row.
+    label("entorhinal");
+    f.watch(
+        json!({"action":"end","repository":"outside/repo","kind":"issue","number":7}),
+        "flow-a",
+        Some("agent-x"),
+    )
+    .await;
+    let again = ensure_watch().await;
+    assert_eq!(again["result"]["watch"], "outside", "{again}");
+    assert_eq!(project(), None);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

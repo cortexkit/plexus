@@ -5,8 +5,8 @@ use crate::storage::relay::{CommitOutcome, DropReason, Event, Hello};
 
 const MINUTE: i64 = 60_000;
 
-/// A watch that was polled at `f.now`, before any of the webhooks.
-fn watched() -> Fixture {
+/// A watch without any poll yet, whose webhooks arrive already.
+fn unpolled() -> Fixture {
     let f = Fixture::new();
     f.store
         .relay_hello(
@@ -21,6 +21,12 @@ fn watched() -> Fixture {
             },
         )
         .unwrap();
+    f
+}
+
+/// A watch that was polled at `f.now`, before any of the webhooks.
+fn watched() -> Fixture {
+    let f = unpolled();
     assert_eq!(f.poll_checked(0), 0);
     f
 }
@@ -103,6 +109,125 @@ fn a_failed_job_that_no_webhook_brought_is_read_after_three_minutes() {
     let notices: Vec<_> = f.markers().into_iter().map(|row| row.event_name).collect();
     assert_eq!(notices, ["github_ci_run_completed", "github_ci_job_failed"]);
     assert!(f.gaps().is_empty());
+}
+
+/// The first poll can be late, for example because this computer slept. A watch
+/// that somebody made by hand has no position until then.
+#[test]
+fn a_job_that_got_lost_before_the_first_poll_is_read_by_it() {
+    let f = unpolled();
+    f.set_created_at(f.now);
+    assert_eq!(f.cursor(), json!({}));
+    ended(&f, 1, "failure", vec![failed_job(&f, 11, 1)]);
+    assert_eq!(poll_at(&f, 5), (4, 1));
+    let notices: Vec<_> = f.markers().into_iter().map(|row| row.event_name).collect();
+    assert_eq!(notices, ["github_ci_run_completed", "github_ci_job_failed"]);
+    assert_eq!(poll_at(&f, 10), (2, 0));
+}
+
+/// While the connection that polls GitHub Actions doesn't work, webhooks go to
+/// the watch of CortexKit's GitHub app. Nobody polls that one. The poll of the
+/// same repository has to look for its runs as well.
+#[test]
+fn a_run_or_a_job_that_came_through_the_app_counts_as_well() {
+    let through_the_app = || {
+        let f = watched();
+        f.store
+            .replace_github_app_repositories(
+                &[crate::storage::github_app::AppRepository {
+                    id: 101,
+                    full_name: "OWNER/Repo".into(),
+                    installation_id: 42,
+                }],
+                f.now,
+            )
+            .unwrap();
+        f.store
+            .create_github_app_watch("owner/repo", "project", f.now)
+            .unwrap();
+        f
+    };
+    let works = |f: &Fixture, works: bool| {
+        let status = if works { "active" } else { "degraded" };
+        f.sql(&format!("UPDATE connections SET status='{status}'"));
+    };
+    let watches = |f: &Fixture| -> Vec<String> {
+        f.conn()
+            .prepare("SELECT connection_id FROM trigger_events ORDER BY rowid")
+            .unwrap()
+            .query_map([], |row| row.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    };
+
+    let f = through_the_app();
+    works(&f, false);
+    ended(&f, 1, "failure", vec![failed_job(&f, 11, 1)]);
+    works(&f, true);
+    assert_eq!(watches(&f), ["github-app"]);
+    // The poll keeps the run beside its job. Only the job is news.
+    assert_eq!(poll_at(&f, 5), (4, 2));
+    let notices: Vec<_> = f.markers().into_iter().map(|row| row.event_name).collect();
+    assert_eq!(notices, ["github_ci_run_completed", "github_ci_job_failed"]);
+    assert_eq!(poll_at(&f, 10), (2, 0));
+
+    let f = through_the_app();
+    let job = failed_job(&f, 11, 1);
+    ended(&f, 1, "failure", vec![job.clone()]);
+    works(&f, false);
+    assert_eq!(deliver(&f, "workflow_job", job), CommitOutcome::Stored);
+    works(&f, true);
+    assert_eq!(watches(&f), [CONNECTION, "github-app"]);
+    assert_eq!(poll_at(&f, 5), (2, 0));
+}
+
+/// A poll and a webhook must give the same job the same name. The name is part
+/// of the event's key, so with two of them the job would be announced twice.
+#[test]
+fn a_job_is_announced_once_under_the_same_name_whoever_brings_it_first() {
+    for (conclusion, name) in [
+        ("failure", Some("github_ci_job_failed")),
+        ("timed_out", Some("github_ci_job_failed")),
+        ("success", Some("github_ci_job_completed")),
+        ("cancelled", Some("github_ci_job_completed")),
+        ("skipped", None),
+    ] {
+        for webhook_first in [true, false] {
+            let f = watched();
+            let mut job = failed_job(&f, 11, 1);
+            job["conclusion"] = json!(conclusion);
+            f.add(
+                run(1, 1, f.now, "completed", Some("cancelled")),
+                vec![job.clone()],
+                true,
+            );
+            let by_webhook = |first: bool| {
+                let expected = match (name, first) {
+                    (None, _) => CommitOutcome::Dropped(DropReason::SkippedJob),
+                    (Some(_), true) => CommitOutcome::Stored,
+                    (Some(_), false) => CommitOutcome::Dropped(DropReason::AlreadyDelivered),
+                };
+                let outcome = deliver(&f, "workflow_job", job.clone());
+                assert_eq!(outcome, expected, "{conclusion}, webhook first: {first}");
+            };
+            if webhook_first {
+                by_webhook(true);
+            }
+            assert_eq!(poll_at(&f, 5).0, 4);
+            if !webhook_first {
+                by_webhook(false);
+            }
+            let mut names: Vec<_> = f.markers().into_iter().map(|row| row.event_name).collect();
+            names.sort();
+            let mut expected: Vec<_> = name.into_iter().collect();
+            expected.push("github_ci_run_completed");
+            assert_eq!(
+                names, expected,
+                "{conclusion}, webhook first: {webhook_first}"
+            );
+        }
+    }
 }
 
 /// An invalid workflow file, or a run that nobody approved.

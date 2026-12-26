@@ -723,7 +723,10 @@ where
                 let requested = self.wakes.ownership.swap(false, Ordering::AcqRel);
                 // Without the count, the hourly pass still catches up.
                 let replaced = self.store.repository_identity_changes().unwrap_or(0);
-                if self.ownership_throttle.due(now_ms, replaced) || requested {
+                if self.ownership_throttle.due(now_ms, replaced)
+                    || requested
+                    || self.ownership_resume.due(now_ms)
+                {
                     crate::repository_ownership::run_and_report(
                         &self.store,
                         registry.as_ref(),

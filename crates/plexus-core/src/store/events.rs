@@ -17,33 +17,45 @@ const RECORDED_CI_ATTEMPTS_SQL: &str = "SELECT o.repo_id, json_extract(e.payload
    AND o.event_name = ?3";
 
 // Failed run attempts that only a webhook brought and of which no failed job is
-// stored. A poll stores a run as `run:<id>:<attempt>` and reads its jobs in the
-// same cycle; a webhook's row has the delivery's id there, also in the copy that
-// another computer gets. An attempt is due ?4 ms after it ended, or when it was
-// stored if that was later.
+// stored. ?6 and ?7 are the conclusions that count as failed. A poll reads the
+// jobs of a run in the same cycle, so the runs that a poll stored are left out;
+// their ids have the form ?8. The id is shared with the event, so this also
+// holds for an event that another computer stored. An attempt is due ?4 ms
+// after it ended, or when it was stored if that was later.
+//
+// A webhook goes to the polled watch while its connection works, and otherwise
+// to the watch of CortexKit's GitHub app. So a run and its job can lie in
+// different ones, and both are read for both.
 //
 // Two bounds only keep the search short: ?2 for the runs, and the run's start
 // for its jobs, less an hour in case this computer's clock is wrong.
-const UNEXPLAINED_CI_FAILURES_SQL: &str =
-    "SELECT o.repo_id, json_extract(e.payload,'$.id'), json_extract(e.payload,'$.run_attempt'),
+const UNEXPLAINED_CI_FAILURES_SQL: &str = "WITH watch AS (
+        SELECT s.principal, s.subscription_id FROM trigger_subscriptions s
+         WHERE lower(json_extract(s.fixed_args,'$.owner') || '/' ||
+                     json_extract(s.fixed_args,'$.repo')) = ?1
+           AND s.action = 'list_workflow_runs'
+        UNION ALL
+        SELECT 'direct', a.subscription_id FROM github_app_watches a
+         WHERE lower(a.repository) = ?1)
+ SELECT o.repo_id, json_extract(e.payload,'$.id'), json_extract(e.payload,'$.run_attempt'),
         e.activity_at_ms
- FROM trigger_subscriptions s
- CROSS JOIN trigger_events e ON e.principal = s.principal
-      AND e.subscription_id = s.subscription_id AND e.created_at_ms >= ?2
+ FROM watch w
+ CROSS JOIN trigger_events e ON e.principal = w.principal
+      AND e.subscription_id = w.subscription_id AND e.created_at_ms >= ?2
  CROSS JOIN event_outbox o ON o.event_key = e.event_key
- WHERE lower(json_extract(s.fixed_args,'$.owner') || '/' ||
-             json_extract(s.fixed_args,'$.repo')) = ?1
-   AND s.action = 'list_workflow_runs' AND e.item_kind = 'ci_run'
-   AND e.vendor_event_id NOT LIKE 'run:%'
-   AND json_extract(e.payload,'$.conclusion') IN ('failure','timed_out')
+ WHERE e.item_kind = 'ci_run'
+   AND e.vendor_event_id NOT LIKE ?8
+   AND json_extract(e.payload,'$.conclusion') IN (?6,?7)
    AND max(e.created_at_ms, e.activity_at_ms + ?4) > ?3
    AND max(e.created_at_ms, e.activity_at_ms + ?4) <= ?5
-   AND NOT EXISTS (SELECT 1 FROM trigger_events j
-       WHERE j.principal = s.principal AND j.subscription_id = s.subscription_id
+   AND NOT EXISTS (SELECT 1 FROM watch v
+       CROSS JOIN trigger_events j ON j.principal = v.principal
+         AND j.subscription_id = v.subscription_id
          AND j.created_at_ms >= coalesce(strftime('%s',
              json_extract(e.payload,'$.run_started_at')) * 1000 - 3600000, 0)
-         AND j.item_kind = 'ci_job'
-         AND json_extract(j.payload,'$.conclusion') IN ('failure','timed_out')
+       CROSS JOIN event_outbox p ON p.event_key = j.event_key
+       WHERE j.item_kind = 'ci_job' AND p.repo_id = o.repo_id
+         AND json_extract(j.payload,'$.conclusion') IN (?6,?7)
          AND coalesce(json_extract(j.payload,'$.run_id'),
              json_extract(j.payload,'$.run.run_id')) = json_extract(e.payload,'$.id')
          AND coalesce(json_extract(j.payload,'$.run_attempt'),
@@ -132,16 +144,21 @@ fn insert_event_row(
 }
 
 /// How a polled issue or pull request moved between open and closed since the
-/// newest version this watch has stored. GitHub's issue list doesn't say when an
-/// issue was closed, so the item alone can't show it. The item's own time
-/// decides which version is the newest: after an outage the relay delivers old
-/// versions when polling has stored a newer one already. `None` when nothing was
-/// stored before, or when the state is the same.
+/// version before it that this watch has stored. GitHub's issue list doesn't say
+/// when an issue was closed, so the item alone can't show it. The item's own
+/// time decides which version came before: after an outage the relay delivers
+/// old versions when polling has stored a newer one already. `None` when nothing
+/// was stored before, or when the state is the same.
+///
+/// Also `None` when a later version is stored: a webhook can overtake a poll
+/// that still reads the comments. How the item stands was told with that later
+/// version, and a change named now would look like the newest one.
 fn polled_state_change(
     conn: &rusqlite::Connection,
     connection_id: &str,
     subscription_id: &str,
     vendor_event_id: &str,
+    activity_at_ms: Option<i64>,
     payload: &Value,
 ) -> rusqlite::Result<Option<&'static str>> {
     let Some(state) = payload["state"].as_str() else {
@@ -149,11 +166,20 @@ fn polled_state_change(
     };
     let before: Option<String> = conn
         .query_row(
-            "SELECT json_extract(payload, '$.state') FROM trigger_events
-             WHERE connection_id = ?1 AND subscription_id = ?2
-               AND vendor_event_id = ?3 AND kind = 'event'
-             ORDER BY activity_at_ms DESC, created_at_ms DESC, rowid DESC LIMIT 1",
-            (connection_id, subscription_id, vendor_event_id),
+            "SELECT json_extract(e.payload, '$.state') FROM trigger_events e
+             WHERE e.connection_id = ?1 AND e.subscription_id = ?2
+               AND e.vendor_event_id = ?3 AND e.kind = 'event' AND e.activity_at_ms < ?4
+               AND NOT EXISTS (SELECT 1 FROM trigger_events later
+                   WHERE later.connection_id = ?1 AND later.subscription_id = ?2
+                     AND later.vendor_event_id = ?3 AND later.kind = 'event'
+                     AND later.activity_at_ms > ?4)
+             ORDER BY e.activity_at_ms DESC, e.created_at_ms DESC, e.rowid DESC LIMIT 1",
+            (
+                connection_id,
+                subscription_id,
+                vendor_event_id,
+                activity_at_ms,
+            ),
             |row| row.get(0),
         )
         .optional()?
@@ -294,6 +320,7 @@ pub(super) fn insert_keyed_event_row(
                 connection_id,
                 subscription_id,
                 vendor_event_id,
+                activity_at_ms,
                 payload,
             )?
         }
@@ -596,7 +623,18 @@ impl PlexusStore {
         let stored_since = after_ms.saturating_sub(delay_ms).saturating_sub(3_600_000);
         self.inner.with_read(|conn| {
             let mut query = conn.prepare(UNEXPLAINED_CI_FAILURES_SQL)?;
-            let rows = query.query_map((repo, stored_since, after_ms, delay_ms, by_ms), |row| {
+            let [failed, timed_out] = crate::event_key::CI_FAILED;
+            let args = (
+                repo,
+                stored_since,
+                after_ms,
+                delay_ms,
+                by_ms,
+                failed,
+                timed_out,
+                crate::event_key::PolledCi::Run.like(),
+            );
+            let rows = query.query_map(args, |row| {
                 // An event from another computer can lack its body, which was
                 // too large to send. Then it doesn't say which run it is.
                 let (Ok(run_id), Ok(run_attempt)) =
@@ -813,6 +851,7 @@ impl PlexusStore {
                 if !fleet_watches::same_poll_revision(conn, subscription_id)? {
                     return Ok(None);
                 }
+                let mut outside_action: Option<String> = None;
                 if let Some(outside) = outside_watch_poll_on_conn(conn, subscription_id, now_ms())?
                 {
                     // The flow may have ended or the repository's public check
@@ -832,6 +871,11 @@ impl PlexusStore {
                     {
                         return Ok(None);
                     }
+                    outside_action = Some(conn.query_row(
+                        "SELECT action FROM trigger_subscriptions WHERE subscription_id=?1",
+                        [subscription_id],
+                        |row| row.get(0),
+                    )?);
                 }
                 // A zero retry delay is a marker received after the attempt
                 // was stamped. Its re-read may cover news the old poll missed.
@@ -857,12 +901,42 @@ impl PlexusStore {
                 let mut activity = Vec::new();
                 let mut coverage = std::collections::HashMap::new();
                 for event in events {
+                    // A flow's watch of single items belongs to no project. But
+                    // the first copy of a change makes its only notice, so the
+                    // notice names the project that watches the whole
+                    // repository. Its own poll may come later.
+                    let headers;
+                    let labelled;
+                    let stored = match (&outside_action, &event.identity) {
+                        (Some(action), Some(identity)) => {
+                            headers = EventHeaders {
+                                project: relay::watching_project(
+                                    conn,
+                                    &identity.headers.repo,
+                                    identity.repo_id,
+                                    action,
+                                )?,
+                                ..identity.headers.clone()
+                            };
+                            labelled = KeyedPollEventInput {
+                                event: event.event,
+                                identity: Some(KeyedEventIdentity {
+                                    headers: &headers,
+                                    ..*identity
+                                }),
+                                delivery_id: event.delivery_id,
+                                envelope_context: event.envelope_context.clone(),
+                            };
+                            &labelled
+                        }
+                        _ => event,
+                    };
                     let outcome = insert_keyed_event_row(
                         conn,
                         principal,
                         connection_id,
                         subscription_id,
-                        event,
+                        stored,
                     )?;
                     if relay_activity.is_some()
                         && matches!(outcome, TriggerEventInsertOutcome::Inserted { .. })

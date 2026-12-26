@@ -157,13 +157,14 @@ fn without_watch(
 }
 
 /// Make, move and end the watches of CortexKit's GitHub app. `resume` is this
-/// pass's own; see [`OwnershipResume`]. Returns whether the pass got through.
+/// pass's own; see [`OwnershipResume`]. Returns why the pass didn't get through,
+/// if it didn't. A failure of the store counts as an answer that didn't come.
 pub fn run_app_and_report(
     store: &PlexusStore,
     registry: &dyn RepositoryRegistry,
     now_ms: i64,
     resume: &OwnershipResume,
-) -> bool {
+) -> Option<StopReason> {
     let mut progress = resume
         .0
         .lock()
@@ -171,8 +172,8 @@ pub fn run_app_and_report(
     let started = std::time::Instant::now();
     match reconcile_app(store, registry, now_ms, &mut progress, || started.elapsed()) {
         Ok(report) => {
-            let got_through = report.stopped.is_none();
-            if got_through {
+            let stopped = report.stopped.map(|stopped| stopped.reason);
+            if stopped.is_none() {
                 store.note_contested_app_repositories(report.contested);
             }
             if report.changed + report.created > 0 {
@@ -183,7 +184,7 @@ pub fn run_app_and_report(
                     "the GitHub app's repositories were matched with the projects"
                 );
             }
-            got_through
+            stopped
         }
         Err(error) => {
             tracing::warn!(
@@ -191,7 +192,7 @@ pub fn run_app_and_report(
                 %error,
                 "the GitHub app's repositories could not be matched with the projects"
             );
-            false
+            Some(StopReason::NoAnswer)
         }
     }
 }

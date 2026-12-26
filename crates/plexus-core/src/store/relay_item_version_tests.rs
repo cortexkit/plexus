@@ -132,6 +132,24 @@ fn an_old_version_that_the_relay_delivers_late_is_not_the_newest() {
     }
 }
 
+/// Reading the comments takes a while, and a webhook can store a newer version
+/// meanwhile. The poll's version is old then, and it tells no change of state.
+#[test]
+fn a_poll_that_a_webhook_overtook_tells_no_change_of_state() {
+    for (event, field, action) in KINDS {
+        let store = paired_item_relay_store();
+        polled(&store, action, "OPEN", 10);
+        let mut closed = item("closed", 30);
+        closed["closed_at"] = json!(at(30));
+        assert_eq!(
+            deliver(&store, &webhook(1, event, field, "closed", closed)),
+            CommitOutcome::Stored
+        );
+        assert_eq!(polled(&store, action, "OPEN", 20), "updated", "{action}");
+        assert_eq!(polled(&store, action, "CLOSED", 40), "updated", "{action}");
+    }
+}
+
 #[test]
 fn a_webhook_is_stored_under_the_items_number_and_known_by_its_delivery() {
     for (event, field, _) in KINDS {

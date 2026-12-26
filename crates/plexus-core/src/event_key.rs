@@ -15,6 +15,9 @@ pub const GITHUB_CI_JOB_COMPLETED: &str = "github_ci_job_completed";
 /// The conclusion of a job that never ran, because its condition wasn't met. It
 /// is neither stored nor announced.
 pub const SKIPPED_JOB: &str = "skipped";
+/// The conclusions with which a CI job, or a whole run, counts as failed. A run
+/// that never started any job (`startup_failure`) isn't one of them.
+pub(crate) const CI_FAILED: [&str; 2] = ["failure", "timed_out"];
 pub const GITHUB_CI_RUN_COMPLETED: &str = "github_ci_run_completed";
 pub const PLUGIN_ACCESS_CHANGED: &str = "plugin_access_changed";
 pub const PLUGIN_SKILLS_CHANGED: &str = "plugin_skills_changed";
@@ -159,6 +162,47 @@ impl std::fmt::Display for EventKeyError {
 }
 
 impl std::error::Error for EventKeyError {}
+
+/// The name of the event for a completed CI job, or `None` for a skipped one.
+/// Polls and webhooks both ask here, because the name is part of the event's
+/// key: with two names, one job would be announced twice.
+pub(crate) fn ci_job_event(conclusion: &str) -> Option<&'static str> {
+    if conclusion == SKIPPED_JOB {
+        None
+    } else if CI_FAILED.contains(&conclusion) {
+        Some(GITHUB_CI_JOB_FAILED)
+    } else {
+        Some(GITHUB_CI_JOB_COMPLETED)
+    }
+}
+
+/// The name that a poll gives to a CI run or a job when it stores it: the
+/// column `vendor_event_id` then has `run:<id>:<attempt>` or
+/// `job:<id>:<attempt>`. A webhook's row has the id of its delivery there, so
+/// this form also says that a poll brought the event.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PolledCi {
+    Run,
+    Job,
+}
+
+impl PolledCi {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Run => "run",
+            Self::Job => "job",
+        }
+    }
+
+    pub(crate) fn id(self, id: impl std::fmt::Display, attempt: impl std::fmt::Display) -> String {
+        format!("{}:{id}:{attempt}", self.as_str())
+    }
+
+    /// Every such id, for SQL's `LIKE`.
+    pub(crate) fn like(self) -> String {
+        format!("{}:%", self.as_str())
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) enum GithubEventKind {
