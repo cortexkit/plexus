@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    bounded::HANG_GUARD,
+    bounded::{recv_within, HANG_GUARD},
     bus::tests::{
         insert_poll_event_at, open_test_store, seed_connection_and_subscription, test_store,
         MockPublisher,
