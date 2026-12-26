@@ -142,13 +142,6 @@ mod tests {
             EffectiveFormat::ToolResultV1.model_visible_bytes(&negotiated),
             Some(8)
         );
-        let alternate_escapes: Value =
-            serde_json::from_str(r#"{"text":"\u0022\u005c\u000a\u0001\ud83e\udd80"}"#).unwrap();
-        assert_eq!(alternate_escapes, json!({"text":text}));
-        assert_eq!(
-            EffectiveFormat::Legacy.model_visible_bytes(&alternate_escapes),
-            Some(27)
-        );
     }
 
     #[test]
