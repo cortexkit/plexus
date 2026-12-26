@@ -361,6 +361,41 @@ mod tests {
     #[test]
     fn the_vocabularys_rules_serve_every_bot_request_and_read() {
         use crate::github::bot_permissions::{check_github, SuffixMatch};
+        // Compare with the release itself: `rules()` derives its leg order and
+        // optionality locally, while the vault publishes an unordered set.
+        let release: Value = serde_json::from_str(RELEASES.last().unwrap()).unwrap();
+        let mut released_writes: BTreeMap<_, _> = release["actions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|action| action["effect"] != "read")
+            .map(|action| (action["id"].as_str().unwrap(), &action["definition"]))
+            .collect();
+        for action in BotAction::ALL {
+            let description = action.description();
+            let definition = released_writes.remove(description.name).unwrap_or_else(|| {
+                panic!("{} is missing in the newest vocabulary", description.name)
+            });
+            let released: BTreeSet<_> = definition
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|kind| kind.as_str().unwrap())
+                .collect();
+            assert_eq!(
+                released,
+                definition_kinds(description).collect(),
+                "{}",
+                description.name
+            );
+        }
+        assert!(
+            released_writes.is_empty(),
+            "unrouted releases: {released_writes:?}"
+        );
+
+        // Compare local ownership checks with the release's kind definitions,
+        // not with the action legs assembled by rules_of.
         let rules = rules();
         let checked = check_github(rules, &catalog());
         let mut every: Vec<_> = BotAction::ALL

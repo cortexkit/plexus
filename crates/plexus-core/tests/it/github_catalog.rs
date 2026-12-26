@@ -1,7 +1,9 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::catalog::{facade_only_from_stored_manifest, CatalogReconciler};
+use plexus_core::github::bot_action::BotAction;
 use plexus_core::governance::{GovernanceSeams, ResolverDenial};
 use plexus_core::{
     ingest_value, AuthorizationRequest, CatalogAction, Denial, GovernanceEngine,
@@ -238,53 +240,21 @@ impl GovernanceSeams for ReviewedSeams {
 #[test]
 fn github_manifest_catalog_classifies_every_routed_action() {
     let (store, ingested) = installed_catalog();
-    let writes = [
-        "add_reaction",
-        "add_issue_comment",
-        "update_issue_comment",
-        "add_pr_review",
-        "close_issue",
-        "reopen_issue",
-        "create_issue",
-        "create_pull_request",
-        "edit_issue",
-        "add_issue_labels",
-        "remove_issue_label",
-        "add_issue_assignees",
-        "remove_issue_assignees",
-        "mark_pull_request_ready",
-        "convert_pull_request_to_draft",
-        "enqueue_pull_request",
-        "dequeue_pull_request",
-        "edit_pull_request",
-        "reply_to_review_comment",
-        "resolve_review_thread",
-        "unresolve_review_thread",
-        "create_pull_request_stack",
-        "add_to_pull_request_stack",
-        "unstack_pull_requests",
-        "cancel_workflow_run",
-        "force_cancel_workflow_run",
-        "rerun_workflow_run",
-        "rerun_failed_workflow_jobs",
-        "rerun_workflow_job",
-        "dispatch_workflow",
-    ];
+    let descriptions = BotAction::ALL.iter().map(|kind| kind.description());
+    let writes: BTreeSet<_> = descriptions
+        .clone()
+        .flat_map(|description| description.writes)
+        .map(|leg| leg.action)
+        .collect();
     let facade_reads = [
         "github.review_thread.get",
         "github.pull_request.queue_state.get",
     ];
-    let reads = [
-        "github.issue.get",
-        "github.issue_comment.get",
-        "github.issue_comments.list",
-        "github.issue_timeline.list",
-        "github.issue.search",
-        "github.pull_request.get",
-        "github.stack.get",
-        "github.actions.job.get",
-        "github.actions.run.get",
-    ];
+    let reads: BTreeSet<_> = descriptions
+        .flat_map(|description| description.reads.iter().copied())
+        .filter(|read| !facade_reads.contains(read))
+        .chain(["github.issue_timeline.list", "github.issue.search"])
+        .collect();
     assert_eq!(ingested.manifest.resource_filters.write_enabling, ["repo"]);
     assert_eq!(
         ingested
@@ -341,6 +311,84 @@ fn github_manifest_catalog_classifies_every_routed_action() {
             .len(),
         ingested.manifest.actions_baseline.len()
     );
+    check_recorded_arguments(&ingested.manifest.actions_baseline);
+}
+
+fn check_recorded_arguments(actions: &[plexus_core::manifest::ActionBaseline]) {
+    let recording: BTreeMap<String, Value> = serde_json::from_str(include_str!(
+        "../fixtures/bot-action-recording/recording.json"
+    ))
+    .unwrap();
+    let mut validators = BTreeMap::new();
+    for action in BotAction::ALL {
+        let description = action.description();
+        let mut observed = BTreeSet::new();
+        let mut examples = 0;
+        for (sample, record) in &recording {
+            // The mock records the arguments passed to each catalog action.
+            // HTTP examples already substituted path and query arguments.
+            if record["mapping"]["kind"] != description.name
+                || record["reply"]["status"] != "completed"
+                || !record["receipt_fingerprint"].is_string()
+            {
+                continue;
+            }
+            examples += 1;
+            let mut last_position = 0;
+            let mut sent = BTreeSet::new();
+            for write in record["writes"].as_array().unwrap() {
+                let name = write["action"].as_str().unwrap();
+                let position = description
+                    .writes
+                    .iter()
+                    .position(|leg| leg.action == name)
+                    .unwrap_or_else(|| panic!("{sample} wrote undeclared leg {name}"));
+                assert!(last_position <= position, "{sample} reordered {name}");
+                last_position = position;
+                sent.insert(name);
+                observed.insert(name);
+            }
+            for leg in description.writes.iter().filter(|leg| !leg.may_be_left_out) {
+                assert!(
+                    sent.contains(leg.action),
+                    "{sample} omitted required leg {}",
+                    leg.action
+                );
+            }
+            for call in record["reads"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .chain(record["writes"].as_array().unwrap())
+            {
+                let name = call["action"].as_str().unwrap();
+                let validator = validators.entry(name).or_insert_with(|| {
+                    let http = actions
+                        .iter()
+                        .find(|action| action.name == name)
+                        .and_then(|action| action.http.as_ref())
+                        .unwrap_or_else(|| panic!("{name} missing from the catalog"));
+                    jsonschema::validator_for(&http.args_schema).unwrap()
+                });
+                if let Err(error) = validator.validate(&call["arguments"]) {
+                    panic!("{sample}: catalog rejects recorded arguments for {name}: {error}");
+                }
+            }
+        }
+        assert!(
+            examples > 0,
+            "{} has no recorded dispatch",
+            description.name
+        );
+        for leg in description.writes {
+            assert!(
+                observed.contains(leg.action),
+                "{} never recorded {}",
+                description.name,
+                leg.action
+            );
+        }
+    }
 }
 
 #[test]
