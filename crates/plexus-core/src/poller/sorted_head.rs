@@ -31,6 +31,12 @@ impl<'a> SortedHeadScan<'a> {
         })
     }
 
+    /// How many pages a new scan reads at most. Every page before the last is
+    /// full, or the scan ends there.
+    pub(super) fn most_pages(&self) -> usize {
+        self.remaining.div_ceil(self.strategy.page_size)
+    }
+
     pub(super) fn next_page(&mut self, args: &mut Value) {
         self.page += 1;
         args[self.page_field] = json!(self.page);
