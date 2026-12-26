@@ -954,17 +954,26 @@ where
             entry.jobs_missing() || !recorded.contains(&(entry.repo, run, attempt))
         });
         let base = json!({"owner":owner, "repo":repo});
+        let floor = now.saturating_sub(AGE_FLOOR_MS);
+        // A watch that never got through a poll has scanned nothing. Webhooks
+        // may have brought failed runs since it was made, and those count.
+        let explained = cursor
+            .scanned_through_ms
+            .unwrap_or(floor.max(sub.created_at_ms));
         let scanned = cursor.scanned_through_ms.unwrap_or(now);
         // The run and its failed job come in separate webhooks, and the second
         // can get lost. The time scanned so far is saved with the events, so an
         // attempt is picked once, and one without any job is not read again.
-        let failures =
-            match store.unexplained_ci_failures(&repo_name, MISSING_JOB_DELAY_MS, scanned, now) {
-                Ok(failures) => failures,
-                Err(error) => return store_failed(error),
-            };
+        let failures = match store.unexplained_ci_failures(
+            &repo_name,
+            MISSING_JOB_DELAY_MS,
+            explained,
+            now,
+        ) {
+            Ok(failures) => failures,
+            Err(error) => return store_failed(error),
+        };
         let from = scanned.saturating_sub(sub.cadence_s.saturating_mul(2_000));
-        let floor = now.saturating_sub(AGE_FLOOR_MS);
         for failure in failures {
             // Older jobs wouldn't be reported.
             if failure.ended_at_ms >= floor.max(sub.created_at_ms) {

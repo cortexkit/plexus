@@ -5,8 +5,8 @@ use crate::storage::relay::{CommitOutcome, DropReason, Event, Hello};
 
 const MINUTE: i64 = 60_000;
 
-/// A watch that was polled at `f.now`, before any of the webhooks.
-fn watched() -> Fixture {
+/// A watch without any poll yet, whose webhooks arrive already.
+fn unpolled() -> Fixture {
     let f = Fixture::new();
     f.store
         .relay_hello(
@@ -21,6 +21,12 @@ fn watched() -> Fixture {
             },
         )
         .unwrap();
+    f
+}
+
+/// A watch that was polled at `f.now`, before any of the webhooks.
+fn watched() -> Fixture {
+    let f = unpolled();
     assert_eq!(f.poll_checked(0), 0);
     f
 }
@@ -103,6 +109,20 @@ fn a_failed_job_that_no_webhook_brought_is_read_after_three_minutes() {
     let notices: Vec<_> = f.markers().into_iter().map(|row| row.event_name).collect();
     assert_eq!(notices, ["github_ci_run_completed", "github_ci_job_failed"]);
     assert!(f.gaps().is_empty());
+}
+
+/// The first poll can be late, for example because this computer slept. A watch
+/// that somebody made by hand has no position until then.
+#[test]
+fn a_job_that_got_lost_before_the_first_poll_is_read_by_it() {
+    let f = unpolled();
+    f.set_created_at(f.now);
+    assert_eq!(f.cursor(), json!({}));
+    ended(&f, 1, "failure", vec![failed_job(&f, 11, 1)]);
+    assert_eq!(poll_at(&f, 5), (4, 1));
+    let notices: Vec<_> = f.markers().into_iter().map(|row| row.event_name).collect();
+    assert_eq!(notices, ["github_ci_run_completed", "github_ci_job_failed"]);
+    assert_eq!(poll_at(&f, 10), (2, 0));
 }
 
 /// An invalid workflow file, or a run that nobody approved.
