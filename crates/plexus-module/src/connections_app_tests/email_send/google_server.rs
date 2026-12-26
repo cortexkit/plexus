@@ -193,10 +193,17 @@ impl Google {
         let manifest = store.cached_manifest(&key).unwrap();
         assert!(manifest.transport.url.ends_with(".googleapis.com/mcp/v1"));
         let mut registered = McpConnection::from_manifest(&connection, &manifest);
-        registered.config.approval_challenge = Some(plexus_core::manifest::ApprovalChallenge {
-            property: "approval_choice".into(),
-            allow_once: "ALLOW_ONCE".into(),
-        });
+        // Which servers may ask is looked up by the address, which isn't Google's here.
+        let may_ask = [
+            "https://gmailmcp.googleapis.com/mcp/v1",
+            "https://calendarmcp.googleapis.com/mcp/v1",
+        ];
+        registered.config.approval_challenge = may_ask
+            .contains(&manifest.transport.url.as_str())
+            .then(|| plexus_core::manifest::ApprovalChallenge {
+                property: "approval_choice".into(),
+                allow_once: "ALLOW_ONCE".into(),
+            });
         registered.config.endpoint = url;
         transport.register_connection(registered);
         assert!(matches!(

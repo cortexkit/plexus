@@ -544,7 +544,10 @@ fn an_always_answer_stays_open_until_the_vault_can_verify_its_sender() {
     }));
     let refusal = send(&f, mail(TO, "Status")).unwrap_err();
     assert_eq!(refusal.reason_code(), "credential_vault_locked");
-    assert!(!refusal.terminal());
+    assert_eq!(
+        refusal.retryability(),
+        plexus_core::Retryability::AutoRetryable
+    );
     assert_eq!(request_state(&f).0, "pending");
     assert_eq!(f.count("email_rules"), 0);
     assert!(f.transport.requests().is_empty());

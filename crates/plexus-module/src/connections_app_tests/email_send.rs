@@ -1265,7 +1265,10 @@ fn a_single_approved_send_is_held_while_the_vault_is_unreadable() {
         )
         .unwrap_err();
     assert_eq!(refusal.reason_code(), "credential_vault_locked");
-    assert!(!refusal.terminal());
+    assert_eq!(
+        refusal.retryability(),
+        plexus_core::Retryability::AutoRetryable
+    );
     assert_eq!(f.count("action_requests WHERE status='approved'"), 1);
     assert!(f.transport.requests().is_empty());
 
