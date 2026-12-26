@@ -195,8 +195,17 @@ impl ResultCache {
         );
     }
 
-    #[cfg(test)]
-    fn len(&self) -> usize {
+    /// Remove every entry that can't be served any more. Without this, results
+    /// of queries that nobody repeats stay in memory until the cache is full.
+    pub(crate) fn drop_expired(&self, now_ms: i64) {
+        self.entries
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .retain(|_, entry| fresh(entry.stored_at_ms, now_ms));
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn len(&self) -> usize {
         self.entries.lock().unwrap().len()
     }
 }
@@ -299,6 +308,29 @@ mod tests {
         assert!(cache.get(&key, 1_000 + CACHE_TTL_MS - 1).is_some());
         assert!(cache.get(&key, 1_000 + CACHE_TTL_MS).is_none());
         assert_eq!(cache.len(), 0, "an expired entry is removed when read");
+    }
+
+    #[test]
+    fn a_sweep_drops_only_the_entries_that_cannot_be_served() {
+        let cache = ResultCache::default();
+        // One new query every two and a half minutes, none of them repeated.
+        let every_ms = CACHE_TTL_MS / 4;
+        for index in 0..20 {
+            let now_ms = index * every_ms;
+            cache.put(
+                CacheKey::new("exa", &query(&format!("q{index}"), 8)),
+                vec![result("https://a.example/")],
+                now_ms,
+            );
+            cache.drop_expired(now_ms);
+            assert!(cache.len() <= 4, "{} entries at query {index}", cache.len());
+        }
+        let last_ms = 19 * every_ms;
+        let newest = CacheKey::new("exa", &query("q19", 8));
+        cache.drop_expired(last_ms + CACHE_TTL_MS - 1);
+        assert!(cache.get(&newest, last_ms + CACHE_TTL_MS - 1).is_some());
+        cache.drop_expired(last_ms + CACHE_TTL_MS);
+        assert_eq!(cache.len(), 0);
     }
 
     #[test]

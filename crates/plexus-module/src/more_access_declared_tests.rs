@@ -348,6 +348,66 @@ async fn without_any_permission_no_call_leaves_and_none_asks_for_approval() {
     assert_eq!(rig.called().len(), 3);
 }
 
+/// Before a flow's read, the vault can be asked what the sign-in has now, and
+/// it can be slow. A CANCEL gets its answer meanwhile, and the read isn't sent
+/// afterwards, although the vault then says that it may be.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flows_read_can_be_cancelled_while_the_vault_is_asked() {
+    let rig = Rig::google_without_cards(&[CALENDARS, EVENTS]);
+    let (asked, was_asked) = std::sync::mpsc::channel();
+    let (release, answer) = std::sync::mpsc::channel();
+    *rig.vault.1.lock().unwrap() = Some(SlowAnswer { asked, answer });
+    rig.set_vault(google_listing(&[MODIFY]));
+
+    let routes = Arc::new(RouteBindings::new());
+    let scope = Some(flow_of(CEDAR));
+    let mode = Some(CallMode::Flow);
+    let bind = bind_route(&rig.state, &routes, principal("basal"), scope, mode).await;
+    assert_eq!(bind.header.ty, FrameType::Response, "{:?}", bind.body);
+    let users_of_the_module = Arc::strong_count(&rig.state);
+    let budget =
+        crate::request_execution::RequestBudget::for_tool(std::time::Instant::now(), false);
+    let cancel = budget.cancel.clone().unwrap();
+    let canceller = std::thread::spawn(move || {
+        was_asked.recv_timeout(crate::bounded::HANG_GUARD).unwrap();
+        cancel.cancel();
+    });
+    let request = json!({"name":FIND,"arguments":{}});
+    let frame = Frame::build(
+        FrameType::Request,
+        Flags::new(false, Priority::Interactive, false),
+        17,
+        3,
+        5,
+        serde_json::to_vec(&request).unwrap(),
+    )
+    .unwrap();
+    let (writer, mut replies) = mpsc::channel(1);
+    crate::tool_dispatch::handle_tool_request_with_budget(
+        frame, &writer, &rig.state, &routes, budget,
+    )
+    .await
+    .unwrap();
+    canceller.join().unwrap();
+    let reply: Value = serde_json::from_slice(&replies.try_recv().unwrap().body).unwrap();
+    assert_eq!(reply["errorCode"], "cancelled", "{reply}");
+    assert_eq!(
+        reply["structuredContent"]["transmission"], "not_sent",
+        "{reply}"
+    );
+
+    release.send(()).unwrap();
+    tokio::time::timeout(crate::bounded::HANG_GUARD, async {
+        // The read's thread keeps the module until it ends.
+        while Arc::strong_count(&rig.state) > users_of_the_module {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(rig.called(), [] as [&str; 0]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn of_googles_long_list_only_the_plugins_own_permissions_are_missing() {
     let rig = Rig::google_without_cards(&[SETTINGS]);

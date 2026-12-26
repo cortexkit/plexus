@@ -2448,22 +2448,55 @@ mod tests {
         );
 
         let completed = fork_rerun(1, 2, f.now, "completed", Some("failure"));
-        f.add(
-            completed.clone(),
-            vec![job(5, f.now, Some("failure"))],
-            false,
-        );
+        let mut failed_job = job(5, f.now, Some("failure"));
+        failed_job["steps"] = json!([
+            {"name": "Set up job", "conclusion": "success"},
+            {"name": "Test", "conclusion": "failure"},
+            {"name": "Upload", "conclusion": null},
+        ]);
+        f.add(completed.clone(), vec![failed_job], false);
         assert_eq!(f.poll_checked(1), 2);
         assert_eq!(f.cursor()["open"], json!({}));
-        let events = f.events();
-        assert!(events
-            .iter()
-            .any(|(kind, body, _)| kind == "ci_run" && *body == completed));
-        let (_, job_body, _) = f
-            .events()
+
+        // GitHub's addresses of accounts and repositories aren't stored.
+        // Everything else of the run is.
+        let mut stored_run = completed.clone();
+        stored_run["actor"] = json!({"id": 182647350, "login": "octo-quartz", "type": "Bot"});
+        stored_run["triggering_actor"] =
+            json!({"id": 182647350, "login": "ualtinok", "type": "Bot"});
+        stored_run["repository"] = json!({
+            "id": 101, "name": "magic-context", "full_name": "cortexkit/magic-context",
+            "private": false, "fork": false,
+        });
+        stored_run["head_repository"] = json!({
+            "id": 1269197865, "name": "magic-context", "full_name": "octo-quartz/magic-context",
+            "private": false, "fork": true,
+        });
+        let body_of = |wanted: &str| {
+            f.events()
+                .into_iter()
+                .find(|(kind, _, _)| kind == wanted)
+                .unwrap()
+                .1
+        };
+        assert_eq!(body_of("ci_run"), stored_run);
+        let run_marker = f
+            .markers()
             .into_iter()
-            .find(|(kind, _, _)| kind == "ci_job")
+            .find(|marker| marker.event_name == RUN_EVENT)
             .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&run_marker.body).unwrap(),
+            stored_run
+        );
+        assert_eq!(
+            run_marker.digest,
+            crate::jcs::sha256_hex(run_marker.body.as_bytes()),
+            "the digest is of the text that is delivered"
+        );
+
+        let job_body = body_of("ci_job");
+        assert!(job_body.get("steps").is_none(), "{job_body}");
         serde_json::from_value::<OlderRunMetadata>(job_body["run"].clone())
             .expect("an older binary must read the stored job's run object");
         assert_eq!(job_body["run"]["pull_requests"], completed["pull_requests"]);
@@ -2476,6 +2509,7 @@ mod tests {
             serde_json::from_str(job_marker.envelope_v2.as_deref().unwrap()).unwrap();
         assert_eq!(envelope["actor"], "octo-quartz");
         assert_eq!(envelope["triggering_actor"], "ualtinok");
+        assert_eq!(envelope["steps_run"], 2, "counted before the steps go");
     }
 
     #[test]

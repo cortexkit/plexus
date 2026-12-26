@@ -2,8 +2,6 @@
 //! Follow `grant_journal.rs`: fsync complete newline-delimited records before
 //! committing a delete, and refuse replay of malformed newline-terminated lines.
 
-use std::fs::OpenOptions;
-use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
 use rusqlite::Connection;
@@ -41,62 +39,9 @@ pub(crate) fn scan(
 }
 
 pub(crate) fn append(path: &Path, entry: &Deletion) -> rusqlite::Result<()> {
-    let persist = || -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        let mut bytes = serde_json::to_vec(entry)?;
-        bytes.push(b'\n');
-        drop_torn_tail(path)?;
-        let mut file = OpenOptions::new().append(true).open(path)?;
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        Ok(())
-    };
-    persist().map_err(rusqlite::Error::ToSqlConversionFailure)
-}
-
-/// The caller holds the database writer fence. Preserve a parseable tail that
-/// replay may already have applied; discard only an unparseable torn append.
-fn drop_torn_tail(path: &Path) -> std::io::Result<()> {
-    let mut file = OpenOptions::new().read(true).write(true).open(path)?;
-    let length = file.metadata()?.len();
-    if length == 0 {
-        return Ok(());
-    }
-    file.seek(SeekFrom::End(-1))?;
-    let mut last = [0];
-    file.read_exact(&mut last)?;
-    if last[0] == b'\n' {
-        return Ok(());
-    }
-    let mut position = length;
-    let mut chunks = Vec::new();
-    let keep = loop {
-        let count = position.min(4096) as usize;
-        position -= count as u64;
-        file.seek(SeekFrom::Start(position))?;
-        let mut chunk = vec![0; count];
-        file.read_exact(&mut chunk)?;
-        if let Some(newline) = chunk.iter().rposition(|byte| *byte == b'\n') {
-            chunks.push(chunk[newline + 1..].to_vec());
-            break position + newline as u64 + 1;
-        }
-        chunks.push(chunk);
-        if position == 0 {
-            break 0;
-        }
-    };
-    let tail: Vec<u8> = chunks.into_iter().rev().flatten().collect();
-    if parse_record(&tail).is_ok() {
-        file.seek(SeekFrom::End(0))?;
-        file.write_all(b"\n")?;
-        return file.sync_all();
-    }
-    tracing::warn!(
-        target: "governance",
-        journal_path = %path.display(),
-        "removing an unterminated final journal line left by an interrupted append"
-    );
-    file.set_len(keep)?;
-    file.sync_all()
+    crate::grant_journal::append_records(path, std::slice::from_ref(entry), |tail| {
+        parse_record(tail).is_ok()
+    })
 }
 
 /// Replay targets only the old stored id, never its key. Fresh re-grants survive.

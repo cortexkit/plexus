@@ -218,8 +218,8 @@ impl SkipReason {
 }
 
 impl WebSearchService {
-    /// Register an implemented backend for routed searches, leaving the
-    /// compatibility backend unchanged. A name alone never enables dispatch.
+    /// Register an implemented backend for routed searches. A name alone never
+    /// enables dispatch.
     pub fn with_chain_backend(mut self, backend: Arc<dyn WebSearchBackend>) -> Self {
         self.chain_backends.insert(backend.name(), backend);
         self
@@ -983,7 +983,7 @@ impl WebSearchService {
                         reason = %denial.reason_code(),
                         "web_search chain authorization refused"
                     );
-                    SkipReason::for_refusal(&self.refusal_for_denial(caller, &denial))
+                    SkipReason::for_refusal(&Self::refusal_for_denial(name, caller, &denial))
                 })?;
                 audit.search.request_id = Some(reservation.request_id.clone());
                 // Authorization pins the vault reference without reading the key.
@@ -1400,7 +1400,7 @@ impl WebSearchService {
                 if audit.federated.is_some() {
                     governance(denial)
                 } else {
-                    self.refusal_for_denial(caller, &denial)
+                    Self::refusal_for_denial(name, caller, &denial)
                 }
             })?;
             audit.search.request_id = Some(reservation.request_id.clone());
@@ -1560,36 +1560,30 @@ impl WebSearchService {
         federated: bool,
         provider: &providers::ProviderName,
     ) -> Result<(ConnectionRecord, CatalogAction), WebSearchRefusal> {
-        let identity = BackendIdentity {
+        let target = facade::SearchTarget {
+            tool: facade::SearchTool::Web,
             app_key: provider.app_key,
             action: provider.action,
         };
-        if federated {
-            return facade::resolve_federated_connection(
+        let resolved = if federated {
+            facade::resolve_federated_connection(store, now_ms, target)
+        } else {
+            facade::resolve_connection(
                 store,
-                now_ms,
-                facade::SearchTarget {
-                    tool: facade::SearchTool::Web,
-                    app_key: identity.app_key,
-                    action: identity.action,
-                },
-            )
-            .map_err(|denial| self.refusal_from(denial));
-        }
-        self.backing_connection_for(
-            store,
-            caller,
-            now_ms,
-            is_flow,
-            identity,
-            crate::grant_refusal::GrantTarget::new(
-                crate::grant_refusal::Layer::Module,
                 caller,
-                "web_search",
-                Some(provider.name),
-                provider.action,
-            ),
-        )
+                now_ms,
+                is_flow,
+                target,
+                crate::grant_refusal::GrantTarget::new(
+                    crate::grant_refusal::Layer::Module,
+                    caller,
+                    "web_search",
+                    Some(provider.name),
+                    provider.action,
+                ),
+            )
+        };
+        resolved.map_err(|denial| Self::refusal_from(provider.name, denial))
     }
 
     /// A refusal for a caller no provider is granted to. Web search is

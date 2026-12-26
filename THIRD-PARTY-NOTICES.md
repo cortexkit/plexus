@@ -58,11 +58,6 @@ publishing the copies listed here under this repository's MIT License.
 The copies are:
 
 - From Prefrontal (https://github.com/cortexkit/prefrontal):
-  - `crates/plexus-core/tests/fixtures/agent-registry/replies.json`, from
-    commit `d3ac85d72a7be955c3b0405908246cbb00c61ac2`.
-  - `crates/plexus-module/tests/fixtures/elicitation-requester-v1/`, from
-    commit `0862c4977602eab9ba50fd5e84658843c7fb2b69`: the JSON vectors and
-    `UPSTREAM-README.md`, the upstream contract description.
   - `crates/plexus-module/tests/fixtures/fetch-plan-v1/`: `pf-call-keys.json`
     and the four `relayed-*.json` vectors, from commit
     `e3674ba137889909be06d5d59c85a59f27661f0e`.

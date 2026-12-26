@@ -512,7 +512,6 @@ fn validation_and_code_lookup_precede_all_provider_work() {
 #[test]
 fn authorize_denial_reasons_follow_legacy_mapping() {
     use crate::governance::{GrantDenial, PolicyDenial};
-    let service = service(ALL);
     for (denial, reason) in [
         (Denial::Grant(GrantDenial::Missing), SkipReason::NotGranted),
         (Denial::Policy(PolicyDenial::AskFirst), SkipReason::Policy),
@@ -529,7 +528,9 @@ fn authorize_denial_reasons_follow_legacy_mapping() {
         (Denial::RequestDeadlineExceeded, SkipReason::Unavailable),
     ] {
         assert_eq!(
-            SkipReason::for_refusal(&service.refusal_for_denial("direct", &denial)),
+            SkipReason::for_refusal(&WebSearchService::refusal_for_denial(
+                "exa", "direct", &denial
+            )),
             reason
         );
     }

@@ -8,6 +8,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use std::time::Instant;
 
 pub(crate) struct RequestBudget {
+    /// When the request arrived, before it waited for a work slot.
+    pub(crate) started: Instant,
     pub(crate) deadline: Instant,
     /// Set when the caller sends CANCEL for this request, and for a web search
     /// also when its route closes. A web search's card wait and a flow's plugin
@@ -24,6 +26,7 @@ impl RequestBudget {
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn until(deadline: Instant) -> Arc<Self> {
         Arc::new(Self {
+            started: Instant::now(),
             deadline,
             cancel: None,
             expired: std::sync::atomic::AtomicBool::new(false),
@@ -37,6 +40,7 @@ impl RequestBudget {
             started + plexus_core::consent_card::HELD_CALL_BUDGET
         };
         Arc::new(Self {
+            started,
             deadline,
             cancel: Some(Arc::default()),
             expired: std::sync::atomic::AtomicBool::new(false),
@@ -49,11 +53,13 @@ impl RequestBudget {
         (channel, epoch): (u16, u32),
     ) -> bool {
         !self.expired()
-            && !self
-                .cancel
-                .as_ref()
-                .is_some_and(|token| token.is_cancelled())
+            && !self.cancelled()
             && matches!(routes.binding(channel, epoch), Ok(Some(_)))
+    }
+    pub(crate) fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|token| token.is_cancelled())
     }
     pub(crate) fn expired(&self) -> bool {
         self.expired.load(std::sync::atomic::Ordering::Relaxed) || Instant::now() >= self.deadline

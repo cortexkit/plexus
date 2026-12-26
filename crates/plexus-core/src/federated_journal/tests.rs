@@ -42,6 +42,9 @@ fn append_recovers_torn_tails_and_preserves_parseable_tails() {
         for tail in [
             "{\"row_id\":\"plxf_torn".into(),
             record("plxf_tail"),
+            // Both longer than the 4 KiB steps in which the start of the last
+            // line is looked for.
+            record(&"y".repeat(9000)),
             "x".repeat(9000),
         ] {
             let scratch = Scratch::file("federated-append-tail", NAME);

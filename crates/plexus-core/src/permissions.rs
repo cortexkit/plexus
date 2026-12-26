@@ -43,7 +43,6 @@ use cortexkit_fleet_guard::Scope;
 use crate::storage::catalog_plugins::{
     Install, PluginPairChange, OWNER as PLUGIN_OWNER, PLUGIN_CARRIER,
 };
-use crate::storage::fleet_allows::is_shared_allow;
 use crate::storage::fleet_guard::catching_up::{catching_up_on_conn, waiting_on_conn};
 use crate::storage::fleet_guard::{FleetRevokeRef, FleetRow};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
@@ -53,7 +52,9 @@ use crate::storage::target_rules::{
 use crate::storage::{AuditActor, AuditRecord, PlexusStore, CATALOG_PRINCIPAL};
 use crate::text::bounded_label;
 
+mod row_kind;
 mod shared;
+pub use row_kind::{LocalRule, RowKind};
 pub(crate) use shared::{account_name, plugin_titles_on_conn, subject_names_on_conn};
 pub use shared::{
     list_shared_denies, list_shared_email, signed_row, SharedDenyRow, SharedEmailRow, SignedRow,
@@ -1368,31 +1369,34 @@ pub fn apply_durable_revoke(
     if store.needs_lift(id)? {
         return Ok(Outcome::LiftRequired);
     }
-    if id.starts_with("plxr_") || id.starts_with("plxe_") {
-        return store.apply_rule_revoke(
-            RULE_OWNER,
-            id,
-            rule_revoke_actor(CALLER),
-            requested_at,
-            device_checked,
-        );
-    }
-    if id.starts_with("plxf_") {
-        return store.apply_federated_revoke(id, CALLER, requested_at, now, device_checked);
-    }
-    if is_shared_allow(id) {
-        return remove_shared_allow(
-            store,
-            CALLER,
-            id,
-            Some(requested_at),
-            now,
-            &mut on_plugin_changes,
-        );
-    }
-    // The remaining namespace, `plx_`, lists only allows.
-    if !id.starts_with("plx_") {
-        return Ok(Outcome::NotFound);
+    match RowKind::of(id) {
+        RowKind::Rule(rule) => {
+            return store.apply_rule_revoke(
+                RULE_OWNER,
+                rule,
+                id,
+                rule_revoke_actor(CALLER),
+                requested_at,
+                device_checked,
+            );
+        }
+        RowKind::Paired => {
+            return store.apply_federated_revoke(id, CALLER, requested_at, now, device_checked);
+        }
+        RowKind::SharedAllow => {
+            return remove_shared_allow(
+                store,
+                CALLER,
+                id,
+                Some(requested_at),
+                now,
+                &mut on_plugin_changes,
+            );
+        }
+        RowKind::SharedDeny => return Ok(Outcome::LiftRequired),
+        RowKind::Unknown => return Ok(Outcome::NotFound),
+        // These list only allows, so there is no denial to check for.
+        RowKind::Grants => {}
     }
 
     if let Some(recovered) = store.recover_pending_catalog_plugin_grants()? {
@@ -1639,35 +1643,39 @@ pub fn revoke_with_plugin_changes(
     if store.needs_lift(id)? {
         return Ok(RevokeOutcome::LiftRequired);
     }
-    if id.starts_with("plxr_") || id.starts_with("plxe_") {
-        let actor = rule_revoke_actor(caller);
-        let outcome = if id.starts_with("plxe_") {
-            store.revoke_email_rule_audited(RULE_OWNER, id, actor)?
-        } else {
-            store.revoke_target_rule_audited(RULE_OWNER, id, actor)?
-        };
-        return Ok(match outcome {
-            RevokeRuleOutcome::Applied | RevokeRuleOutcome::Unchanged => RevokeOutcome::RuleRevoked,
-            RevokeRuleOutcome::NotFound => RevokeOutcome::NotFound,
-        });
-    }
-    if id.starts_with("plxf_") {
-        return Ok(if store.delete_federated_row(id)? {
-            RevokeOutcome::FederatedRevoked
-        } else {
-            RevokeOutcome::NotFound
-        });
-    }
-    if is_shared_allow(id) {
-        let outcome = remove_shared_allow(store, caller, id, None, now, &mut on_plugin_changes)?;
-        return Ok(if outcome == DurableRevokeOutcome::Revoked {
-            RevokeOutcome::RuleRevoked
-        } else {
-            RevokeOutcome::NotFound
-        });
-    }
-    if !id.starts_with("plx_") {
-        return Ok(RevokeOutcome::NotFound);
+    match RowKind::of(id) {
+        RowKind::Rule(rule) => {
+            let actor = rule_revoke_actor(caller);
+            let outcome = match rule {
+                LocalRule::Email => store.revoke_email_rule_audited(RULE_OWNER, id, actor)?,
+                LocalRule::Target => store.revoke_target_rule_audited(RULE_OWNER, id, actor)?,
+            };
+            return Ok(match outcome {
+                RevokeRuleOutcome::Applied | RevokeRuleOutcome::Unchanged => {
+                    RevokeOutcome::RuleRevoked
+                }
+                RevokeRuleOutcome::NotFound => RevokeOutcome::NotFound,
+            });
+        }
+        RowKind::Paired => {
+            return Ok(if store.delete_federated_row(id)? {
+                RevokeOutcome::FederatedRevoked
+            } else {
+                RevokeOutcome::NotFound
+            });
+        }
+        RowKind::SharedAllow => {
+            let outcome =
+                remove_shared_allow(store, caller, id, None, now, &mut on_plugin_changes)?;
+            return Ok(if outcome == DurableRevokeOutcome::Revoked {
+                RevokeOutcome::RuleRevoked
+            } else {
+                RevokeOutcome::NotFound
+            });
+        }
+        RowKind::SharedDeny => return Ok(RevokeOutcome::LiftRequired),
+        RowKind::Unknown => return Ok(RevokeOutcome::NotFound),
+        RowKind::Grants => {}
     }
     if let Some(recovered) = store.recover_pending_catalog_plugin_grants()? {
         on_plugin_changes(recovered, true);

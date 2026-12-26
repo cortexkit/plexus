@@ -105,7 +105,8 @@ impl Fixture {
         runtime
     }
 
-    async fn send_body(
+    /// The reply to a request, which need not be a tool call.
+    async fn send(
         &self,
         runtime: ModuleRuntime,
         principal: Principal,
@@ -126,7 +127,7 @@ impl Fixture {
         handle_scoped_tool_request_for_test(frame, &writer, runtime, principal, scope)
             .await
             .unwrap();
-        let reply: Value = serde_json::from_slice(
+        serde_json::from_slice(
             &recv_within(
                 responses.recv(),
                 crate::bounded::HANG_GUARD,
@@ -135,7 +136,17 @@ impl Fixture {
             .await
             .body,
         )
-        .unwrap();
+        .unwrap()
+    }
+
+    async fn send_body(
+        &self,
+        runtime: ModuleRuntime,
+        principal: Principal,
+        scope: Option<subc_protocol::scope::ScopeStamp>,
+        body: Value,
+    ) -> Value {
+        let reply = self.send(runtime, principal, scope, body).await;
         let result: cortexkit_role_tool_provider::result::ToolResult =
             serde_json::from_value(reply.clone()).unwrap();
         cortexkit_role_tool_provider::result::validate(&result).unwrap();
@@ -303,6 +314,104 @@ async fn permissions_revoke_refuses_flow_code_search_with_module_grant_absent() 
         1,
         "no dispatch after revocation"
     );
+}
+
+/// Automations keeps the grant that a refusal names and asks with it whether the
+/// flow can go on. A name that the question refuses would stop the flow for good.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_flow_can_ask_about_the_grant_that_its_code_search_lacked() {
+    use plexus_core::grant_refusal::GrantTarget;
+
+    let f = Fixture::new();
+    let basal = Principal::Reserved {
+        module_id: "basal".into(),
+    };
+    let scope = subc_protocol::scope::ScopeStamp::new(
+        basal.clone(),
+        "flow-search",
+        1,
+        subc_protocol::scope::ScopeKind::Worker,
+    )
+    .with_attributes(
+        subc_protocol::scope::ScopeAttributes::new()
+            .with_agent_id(Some("reader-agent".into()))
+            .with_flow_id(Some("flow-search".into()))
+            .with_delegates(true),
+    )
+    .with_owner_authorized(true);
+    let search = || {
+        f.call(
+            basal.clone(),
+            Some(scope.clone()),
+            json!({"query":"pub fn with_capacity"}),
+        )
+    };
+    let ask = |items: Value| {
+        f.send(
+            f.runtime(),
+            basal.clone(),
+            Some(scope.clone()),
+            json!({"method":"grants.would_ask", "params":{
+                "agent_id":"reader-agent", "flow_id":"flow-search", "items":items}}),
+        )
+    };
+
+    assert!(f.store.revoke_grant("direct", "reserved:basal").unwrap());
+    let refused = search().await;
+    assert_eq!(refused["errorCode"], "module_grant_absent", "{refused}");
+    let text: Value =
+        serde_json::from_str(refused["content"][0]["text"].as_str().unwrap()).unwrap();
+    let detail = &text["error"]["detail"];
+    let item = json!({"grant": detail["grant"]});
+
+    let before = ask(json!([item])).await;
+    let answer = &before["result"]["items"][0];
+    assert_eq!(answer["verdict"], "no", "{before}");
+    assert_eq!(answer["reason"], "module_grant_absent", "{before}");
+    assert_eq!(&answer["detail"], detail, "{before}");
+
+    f.store
+        .insert_grant(&GrantInput {
+            principal: "direct".into(),
+            connection_id: "grep".into(),
+            grant_id: "restored".into(),
+            grantee_principal: "reserved:basal".into(),
+            risk_ceiling: "read".into(),
+            action_selectors: vec!["searchGitHub".into()],
+            authority_kind: "invoke".into(),
+            expires_at: None,
+        })
+        .unwrap();
+    let after = ask(json!([item])).await;
+    assert_eq!(after["result"]["items"][0]["verdict"], "yes", "{after}");
+    assert_eq!(after["result"]["items"][0]["reason"], "allowed", "{after}");
+
+    // Only this exact grant can be asked about, and only by its reference.
+    let target = GrantTarget::decode(item["grant"].as_str().unwrap()).unwrap();
+    let mut others = vec![json!({"tool":"code_search", "connection":"grep_app",
+        "action":"searchGitHub"})];
+    for change in [
+        |target: &mut GrantTarget| target.grantee = "reserved:aft".into(),
+        |target: &mut GrantTarget| target.action = "search".into(),
+        |target: &mut GrantTarget| target.connection = None,
+    ] {
+        let mut target = target.clone();
+        change(&mut target);
+        others.push(json!({"grant": target.reference()}));
+    }
+    let count = others.len();
+    let refused = ask(json!(others)).await;
+    let answers = refused["result"]["items"].as_array().unwrap();
+    assert_eq!(answers.len(), count);
+    for answer in answers {
+        assert_eq!(answer["verdict"], "no", "{refused}");
+        assert_eq!(answer["reason"], "invalid_target", "{refused}");
+    }
+
+    assert!(f.transport.requests().is_empty(), "asking sends nothing");
+    let found = search().await;
+    assert_eq!(found["isError"], false, "{found}");
+    assert_eq!(f.transport.requests().len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

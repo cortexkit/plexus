@@ -189,7 +189,13 @@ pub(crate) fn no_permission(
     if tool.hidden().is_some() {
         return None;
     }
-    let sign_in = match state.store().plugin_sign_in(&tool.connection) {
+    no_permission_at(state, &tool.connection)
+}
+
+/// [`no_permission`] for the connection of a tool that the service lists. It can
+/// ask the vault, so it can take as long as the vault does.
+pub(crate) fn no_permission_at(state: &ModuleState, connection_id: &str) -> Option<NoPermission> {
+    let sign_in = match state.store().plugin_sign_in(connection_id) {
         Ok(sign_in) => sign_in.filter(|sign_in| !sign_in.declared.is_empty())?,
         Err(error) => {
             log_store_failure(&error);

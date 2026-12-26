@@ -1194,10 +1194,5 @@ mod web_search_composition_tests {
             registered,
             "the production service offers an order every registered backend"
         );
-        assert_eq!(
-            runtime.web_search.backend_name(),
-            "exa",
-            "searches with no order still use Exa"
-        );
     }
 }

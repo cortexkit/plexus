@@ -2548,7 +2548,6 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "sha2",
  "subc-jsonc",
  "subc-protocol",
  "tokio",

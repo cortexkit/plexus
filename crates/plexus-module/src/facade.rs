@@ -1305,6 +1305,9 @@ fn facade_tool_reply_inner(
                     Ok(false) => {}
                     Err(_) => return denial_response(&plexus_core::Denial::StoreFailure),
                 }
+                if let (true, Some(tool)) = (flow_plugin_call, plugin_tool) {
+                    return flow_plugin::dispatch(state, tool, engine, request, &budget);
+                }
                 if let Some((tool, lacking)) = plugin_tool
                     .and_then(|tool| Some((tool, more_access::no_permission(state, tool)?)))
                 {
@@ -1313,9 +1316,6 @@ fn facade_tool_reply_inner(
                         Ok(()) => lacking.refuse(state, tool, agent),
                         Err(denial) => plugin_denial(state, tool, &denial),
                     };
-                }
-                if flow_plugin_call {
-                    return flow_plugin::dispatch(state, plugin_tool, engine, request, &budget);
                 }
                 if let Some((tool, unlisted)) =
                     plugin_tool.and_then(|tool| Some((tool, tool.hidden()?)))
@@ -1518,7 +1518,7 @@ fn facade_tool_reply_inner(
 }
 
 /// The reply for a call to a plugin's tool that governance refused.
-fn plugin_denial(
+pub(super) fn plugin_denial(
     state: &ModuleState,
     tool: &tool_provider::PluginTool,
     denial: &plexus_core::Denial,

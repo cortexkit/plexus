@@ -221,12 +221,26 @@ fn evaluate_item(
     }) else {
         return verdict(result, "no", "invalid_target");
     };
-    if !matches!(target.tool.as_str(), "invoke" | "github" | "web_search")
+    let is_code_search =
+        target == plexus_core::code_search::grant_target(principal::BASAL_PRINCIPAL);
+    if !(is_code_search || matches!(target.tool.as_str(), "invoke" | "github" | "web_search"))
         || target.action.is_empty()
     {
         return verdict(result, "no", "invalid_target");
     }
-    let decision = if target.tool == "web_search" {
+    let decision = if is_code_search {
+        match state
+            .runtime
+            .code_search
+            .would_ask(state.store(), principal::BASAL_PRINCIPAL)
+        {
+            Ok(effect) => Ok(effect),
+            Err(refusal) => match refusal.missing_grant() {
+                Some(grant) => Err(plexus_core::Denial::GrantRefusal(grant.clone())),
+                None => return verdict(result, "no", "invalid_target"),
+            },
+        }
+    } else if target.tool == "web_search" {
         if target
             != plexus_core::web_search::WebSearchService::grant_target(principal::BASAL_PRINCIPAL)
         {

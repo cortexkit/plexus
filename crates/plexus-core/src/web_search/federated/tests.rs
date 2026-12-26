@@ -187,17 +187,37 @@ impl Fixture {
     fn search(&self, caller: &FederatedCaller) -> Result<bool, Value> {
         let args = json!({"query":"rust async book"});
         match self.tool {
-            Tool::Code => self
-                .code
-                .search_federated(&self.engine, caller, args.as_object().unwrap(), None, None)
-                .map(|_| false)
-                .map_err(|e| e.to_wire()),
+            Tool::Code => self.search_code(caller, &args, None, None),
             _ => self
                 .web
                 .search_federated(&self.engine, caller, args.as_object().unwrap(), None, None)
                 .map(|r| r.cached)
                 .map_err(|e| e.to_wire()),
         }
+    }
+    /// The call that the module makes for a search from a paired computer.
+    fn search_code(
+        &self,
+        caller: &FederatedCaller,
+        args: &Value,
+        scope: Option<&crate::scope::CallScope>,
+        federated_wait: Option<(bool, std::time::Instant)>,
+    ) -> Result<bool, Value> {
+        self.code
+            .search_call(
+                &self.engine,
+                args.as_object().unwrap(),
+                crate::code_search::CodeSearchCall {
+                    principal: "reserved:callosum",
+                    scope,
+                    relay_origin: None,
+                    federated: Some(caller),
+                    federated_wait,
+                    throttle_wait: None,
+                },
+            )
+            .map(|_| false)
+            .map_err(|e| e.to_wire())
     }
     fn cache(&self) {
         let query =

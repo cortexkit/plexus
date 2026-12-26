@@ -1,5 +1,4 @@
 use super::*;
-use cortexkit_bus_trait::ContentDigest;
 use cortexkit_store_types::StorageDescriptor;
 use plexus_core::{
     storage::event_outbox::{EventHeaders, KeyedEventIdentity, KeyedPollEventInput},
@@ -472,20 +471,7 @@ async fn events_get_carrier_and_flow_scope_checks() {
     .await;
     assert_eq!(res["error"]["code"], "flow_scope_required");
 
-    // 2. non-admitted carrier with flow scope -> flow_carrier_not_admitted
-    let res = execute_tool_call(
-        store.clone(),
-        Principal::Reserved {
-            module_id: "aft".to_string(),
-        },
-        Some(basal_flow_scope(None)),
-        manifest::EVENTS_GET_TOOL,
-        json!({ "event_key": issue_key, "event_name": "github_issue_changed"}),
-    )
-    .await;
-    assert_eq!(res["error"]["code"], "flow_carrier_not_admitted");
-
-    // 3. direct caller without flow scope -> events_get_carrier_refused
+    // 2. direct caller without flow scope -> events_get_carrier_refused
     let res = execute_tool_call(
         store.clone(),
         Principal::Direct,
@@ -496,7 +482,7 @@ async fn events_get_carrier_and_flow_scope_checks() {
     .await;
     assert_eq!(res["error"]["code"], "events_get_carrier_refused");
 
-    // 4. The events tool doesn't serve flow-mode calls.
+    // 3. The events tool doesn't serve flow-mode calls.
     let res = execute_tool_call(
         store.clone(),
         Principal::Reserved {
@@ -657,23 +643,6 @@ async fn events_get_authorizes_an_agentless_basal_flow_with_the_default_label_gr
     )
     .await;
     assert!(reply.get("error").is_none(), "{reply}");
-    assert_issue_reply(&reply, &issue_key);
-}
-
-#[tokio::test]
-async fn events_get_tool_fetches_for_basal_agent_flow() {
-    let (_scratch, store, path) = test_store("get_tool_agent");
-    let (issue_key, _) = seed_test_events(&path, &store);
-    seed_agent_binding(&path, "agent-a", "Owner/Repo");
-    let reply = compare_get_replies(
-        store,
-        Principal::Reserved {
-            module_id: "basal".into(),
-        },
-        Some(basal_flow_scope(Some("agent-a"))),
-        json!({"event_key": issue_key, "event_name": "github_issue_changed"}),
-    )
-    .await;
     assert_issue_reply(&reply, &issue_key);
 }
 
@@ -1211,18 +1180,7 @@ async fn events_get_agent_owned_flow_and_unbind() {
         json!({ "event_key": issue_key, "event_name": "github_issue_changed"}),
     )
     .await;
-    assert!(
-        res.get("result").is_some(),
-        "agent-a must read bound event: {res}"
-    );
-    let result = &res["result"];
-    assert_eq!(result["event_key"], issue_key);
-    assert_eq!(result["event_name"], "github_issue_changed");
-    assert_eq!(result["repo"], "owner/repo");
-    let body_str = result["body"].as_str().expect("body string");
-    let digest_str = result["digest"].as_str().expect("digest string");
-    let computed_digest = ContentDigest::of_bytes(body_str.as_bytes()).to_string();
-    assert_eq!(digest_str, computed_digest);
+    assert_issue_reply(&res, &issue_key);
 
     // Agent B cannot read -> event_not_visible
     let res_b = execute_tool_call(

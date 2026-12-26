@@ -13,7 +13,7 @@ use crate::credentials::CredentialSource;
 use crate::governance::{AuthorizationRequest, GovernanceEngine};
 use crate::grant_refusal::{GrantRefusal, GrantTarget, Layer};
 use crate::scope::{resolve_call_agent, CallScope};
-use crate::storage::RelayOrigin;
+use crate::storage::{CatalogAction, ConnectionRecord, PlexusStore, RelayOrigin};
 use crate::transport::Transport;
 use crate::web_search::facade::{self, SearchDenial, SearchTarget, SearchTool};
 use crate::web_search::limiter::{default_limits, CallerKey, RateLimiter};
@@ -165,6 +165,11 @@ impl CodeSearchRefusal {
         }
     }
 
+    /// The grant that a flow's search lacks, if that is why it was refused.
+    pub fn missing_grant(&self) -> Option<&GrantRefusal> {
+        self.grant.as_deref()
+    }
+
     pub fn to_wire(&self) -> Value {
         if let Some(denial) = &self.governance {
             return crate::web_search::federated::denial_wire(denial);
@@ -294,41 +299,18 @@ impl CodeSearchService {
         )
     }
 
-    pub fn search_federated<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
+    /// Whether a flow's search carried by `caller` could pass: the same choice
+    /// of connection and the same policy as a search, without rate charging,
+    /// reservations, approval requests or vendor contact.
+    pub fn would_ask(
         &self,
-        engine: &GovernanceEngine<C, T>,
-        caller: &crate::federated::FederatedCaller,
-        arguments: &Map<String, Value>,
-        scope: Option<&CallScope>,
-        relay_origin: Option<&RelayOrigin>,
-    ) -> Result<CodeSearchResponse, CodeSearchRefusal> {
-        self.search_federated_held(engine, caller, arguments, scope, relay_origin, None)
-    }
-
-    /// Search with the admitted route's `held-reply/v1` declaration and reply
-    /// deadline. The optional `wait` pair comes from the binding, not arguments.
-    #[allow(clippy::too_many_arguments)]
-    pub fn search_federated_held<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
-        &self,
-        engine: &GovernanceEngine<C, T>,
-        caller: &crate::federated::FederatedCaller,
-        arguments: &Map<String, Value>,
-        scope: Option<&CallScope>,
-        relay_origin: Option<&RelayOrigin>,
-        wait: Option<(bool, Instant)>,
-    ) -> Result<CodeSearchResponse, CodeSearchRefusal> {
-        self.search_call(
-            engine,
-            arguments,
-            CodeSearchCall {
-                principal: "reserved:callosum",
-                scope,
-                relay_origin,
-                federated: Some(caller),
-                federated_wait: wait,
-                throttle_wait: None,
-            },
-        )
+        store: &PlexusStore,
+        caller: &str,
+    ) -> Result<&'static str, CodeSearchRefusal> {
+        let now = (self.clock)();
+        let (connection, action) = backing_connection(store, caller, now, true, false)?;
+        facade::policy_effect(store, SearchTool::Code, &connection, &action, now)
+            .map_err(refusal_from)
     }
 
     /// Run one search with everything the admitted route says about the call.
@@ -391,33 +373,8 @@ impl CodeSearchService {
             // Find the granted connection first: the rate buckets are shared
             // (the global grep.app bucket serves every caller), so a caller
             // with no grant must be refused before it can spend from them.
-            let resolved = if authority.is_some() {
-                facade::resolve_federated_connection(engine.store(), now, TARGET)
-            } else {
-                facade::resolve_connection(
-                    engine.store(),
-                    caller,
-                    now,
-                    is_flow,
-                    TARGET,
-                    grant_target(caller),
-                )
-            };
-            // Until discovery has pinned the action, a refusal would blame a
-            // missing permission and a call would go out unreviewed.
-            if !matches!(&resolved, Ok((_, action)) if action.schema_pinned())
-                && engine
-                    .store()
-                    .built_in_connection_unfinished(
-                        BACKEND,
-                        federated.is_none().then_some(caller),
-                        now,
-                    )
-                    .map_err(store_failure)?
-            {
-                return Err(CodeSearchRefusal::connecting());
-            }
-            let (connection, action) = resolved.map_err(refusal_from)?;
+            let (connection, action) =
+                backing_connection(engine.store(), caller, now, is_flow, authority.is_some())?;
             audit.resolved(&connection, &action);
             let federated_request = authority.as_ref().map(|authority| {
                 let mut request = authority.bind(
@@ -619,7 +576,7 @@ fn store_failure(error: cortexkit_store::StoreError) -> CodeSearchRefusal {
 
 /// The grant a flow is told to restore when no code search connection admits
 /// it: the calling module's grant for grep.app's search action.
-fn grant_target(caller: &str) -> GrantTarget {
+pub fn grant_target(caller: &str) -> GrantTarget {
     GrantTarget::new(Layer::Module, caller, "code_search", Some(BACKEND), ACTION)
 }
 
@@ -646,21 +603,29 @@ fn refusal_from(denial: SearchDenial) -> CodeSearchRefusal {
     }
 }
 
-/// The connection that backs a code search for a caller outside a flow.
-#[cfg(test)]
+/// The connection that backs a code search, with its catalog action.
 fn backing_connection(
-    store: &crate::storage::PlexusStore,
+    store: &PlexusStore,
     caller: &str,
     now: i64,
-) -> Result<
-    (
-        crate::storage::ConnectionRecord,
-        crate::storage::CatalogAction,
-    ),
-    CodeSearchRefusal,
-> {
-    facade::resolve_connection(store, caller, now, false, TARGET, grant_target(caller))
-        .map_err(refusal_from)
+    is_flow: bool,
+    is_federated: bool,
+) -> Result<(ConnectionRecord, CatalogAction), CodeSearchRefusal> {
+    let resolved = if is_federated {
+        facade::resolve_federated_connection(store, now, TARGET)
+    } else {
+        facade::resolve_connection(store, caller, now, is_flow, TARGET, grant_target(caller))
+    };
+    // Until discovery has pinned the action, a refusal would blame a
+    // missing permission and a call would go out unreviewed.
+    if !matches!(&resolved, Ok((_, action)) if action.schema_pinned())
+        && store
+            .built_in_connection_unfinished(BACKEND, (!is_federated).then_some(caller), now)
+            .map_err(store_failure)?
+    {
+        return Err(CodeSearchRefusal::connecting());
+    }
+    resolved.map_err(refusal_from)
 }
 
 #[cfg(test)]

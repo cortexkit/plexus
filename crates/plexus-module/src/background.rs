@@ -588,6 +588,9 @@ pub(super) fn spawn_watched_trigger_scheduler(
                         if sweep_due && !stopping.load(std::sync::atomic::Ordering::Relaxed) {
                             state.runtime.rest_transport.sweep_idle();
                         }
+                        if sweep_due && !stopping.load(std::sync::atomic::Ordering::Relaxed) {
+                            state.runtime.web_search.drop_expired_results();
+                        }
                     });
                 }
             }
