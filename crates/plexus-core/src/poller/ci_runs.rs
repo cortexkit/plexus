@@ -2645,6 +2645,29 @@ mod tests {
         }
     }
 
+    /// Another computer made the watch while its clock was a day fast, and put
+    /// the shared position right later. The start that this computer got from
+    /// it is still wrong when it takes the watch over.
+    #[test]
+    fn a_start_ahead_of_a_good_position_goes_back_to_the_position() {
+        const HOUR: i64 = 3_600_000;
+        let f = Fixture::new();
+        let read_until = f.now - HOUR;
+        f.set_created_at(f.now + 24 * HOUR);
+        f.set_cursor(json!({"scanned_through_ms": read_until}));
+        let ended = f.now - HOUR / 2;
+        f.add(
+            run(1, 1, ended - 60_000, "completed", Some("failure")),
+            jobs(1, ended),
+            true,
+        );
+        assert_eq!(f.poll_checked(0), 2);
+        assert_eq!(f.watch().created_at_ms, read_until);
+        assert_eq!(f.cursor()["scanned_through_ms"], f.now);
+        assert_eq!(f.poll_checked(1), 0);
+        assert_eq!(f.watch().created_at_ms, read_until);
+    }
+
     #[test]
     fn fresh_watch_keeps_preexisting_in_progress_attempts() {
         let f = Fixture::new();

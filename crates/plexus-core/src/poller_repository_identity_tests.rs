@@ -687,6 +687,86 @@ fn relay_stored_revisions_skip_actor_reads_before_poll_dedup() {
     }
 }
 
+/// A poll read version 20 of an issue, and a webhook stored version 30 before
+/// the poll asked who wrote. The writer of version 20 is still named.
+#[test]
+fn a_poll_that_a_webhook_overtook_names_who_made_its_version() {
+    use crate::storage::relay::{Event, Hello};
+
+    let f = Fixture::new(true);
+    let watch = f.watch("list_issues");
+    f.watch("list_pull_requests");
+    f.connect("actors", "github", &["issue_read"]);
+    f.sql("UPDATE catalog_actions SET schema_json = '{\"type\":\"object\",\"additionalProperties\":true}' WHERE connection_id = 'actors'");
+    f.store
+        .set_subscription_actor_source(
+            PRINCIPAL,
+            &watch.subscription_id,
+            Some(&ActorSource {
+                connection_id: "actors".into(),
+                action: "issue_read".into(),
+                methods: vec!["get_comments".into()],
+            }),
+        )
+        .unwrap();
+    let start = now_ms().div_euclid(1_000) * 1_000 - 60_000;
+    let at = |second: i64| iso8601::format_millis(start + second * 1_000);
+    let hello = Hello {
+        v: 1,
+        source: "github".into(),
+        stream_id: "overtaken".into(),
+        next_seq: 1,
+        oldest_seq: 1,
+        last_acked_seq: 0,
+    };
+    f.store.relay_hello("github", &hello).unwrap();
+    for (seq, second) in [(1, 10), (2, 30)] {
+        let event = Event {
+            seq,
+            delivery_id: format!("delivery-{seq}"),
+            event: "issues".into(),
+            action: Some("edited".into()),
+            installation_id: 1,
+            received_at: iso8601::format_millis(now_ms()),
+            stub: None,
+            body: json!({"repository":{"id":101,"full_name":"owner/repo"},
+                "sender":{"login":"relay-bot"}, "issue": issue(1, &at(second))}),
+        };
+        f.store
+            .commit_relay_event("github", "overtaken", &event)
+            .unwrap();
+    }
+    f.mock.set_response_for_method(
+        "list_issues",
+        "",
+        MockResponse::Success(json!({"issues": [issue(1, &at(20))]})),
+    );
+    f.mock.set_response_for_method(
+        "issue_read",
+        "get_comments",
+        MockResponse::Success(json!([
+            {"user": {"login": "earlier"}, "created_at": at(5), "updated_at": at(5)},
+            {"user": {"login": "writer"}, "created_at": at(20), "updated_at": at(20)},
+        ])),
+    );
+    assert_eq!(
+        f.poll(&watch),
+        PollCycle::Completed {
+            inserted: 1,
+            duplicates: 0
+        }
+    );
+    let stored = f
+        .store
+        .list_events(PRINCIPAL, None, Some(&watch.subscription_id))
+        .unwrap();
+    let read = stored
+        .iter()
+        .find(|event| event.payload["updated_at"] == at(20))
+        .unwrap();
+    assert_eq!(json!(read.actor_logins), json!(["writer"]));
+}
+
 #[test]
 fn keyed_prefilter_retains_uncertain_and_unkeyed_candidates() {
     let event = |id: &str| DerivedEvent {

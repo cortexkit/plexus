@@ -370,6 +370,77 @@ fn an_event_without_a_watch_is_left_open_until_the_watches_are_current() {
     assert_eq!(position(&store).committed_seq, 2);
 }
 
+/// An event without its content, or a comment on a pull request that a flow
+/// follows, says something to the project as well. Neither may be decided while
+/// the project isn't known.
+#[test]
+fn a_stub_or_a_followed_comment_without_a_watch_is_left_open_too() {
+    let commit_when = |store: &PlexusStore, event: &Event, current: bool| {
+        store
+            .commit_relay_event_or_leave_open("github", "stream", event, current)
+            .unwrap()
+    };
+    let unmatched = || {
+        let store = store();
+        store
+            .replace_github_app_repositories(&[listed(REPO, "org/repo")], 1)
+            .unwrap();
+        outside_watch(&store, 12);
+        store
+    };
+    let matched = |store: &PlexusStore| {
+        store
+            .create_github_app_watch("org/repo", "project", 2)
+            .unwrap();
+    };
+    let position = |store: &PlexusStore| {
+        let cursor = store.relay_cursor("github").unwrap().unwrap();
+        cursor.committed_seq
+    };
+
+    for kind in ["oversized", "rate_limited"] {
+        let store = unmatched();
+        let lost = stub(1, kind, "issues", "opened");
+        assert_eq!(commit_when(&store, &lost, false), None, "{kind}");
+        assert_eq!(position(&store), 0);
+        matched(&store);
+        assert_eq!(
+            commit_when(&store, &lost, false),
+            Some(CommitOutcome::CursorOnly)
+        );
+        assert!(
+            store.github_app_watches().unwrap()[0]
+                .gap_since_ms
+                .is_some(),
+            "{kind}"
+        );
+        // It says nothing that anybody would hear of.
+        let store = unmatched();
+        let quiet = stub(1, kind, "workflow_run", "requested");
+        assert!(commit_when(&store, &quiet, false).is_some());
+    }
+
+    let store = unmatched();
+    let comment = comment_on_pull(1);
+    let polled_at = "SELECT last_polled_at_ms FROM trigger_subscriptions";
+    assert_eq!(commit_when(&store, &comment, false), None);
+    assert_eq!(position(&store), 0);
+    assert_eq!(number(&store, polled_at), 5);
+    matched(&store);
+    assert_eq!(
+        commit_when(&store, &comment, false),
+        Some(CommitOutcome::Stored)
+    );
+    assert_eq!(stored(&store)[0].2, "project");
+
+    // No project has it. Only the flow's watch reads the pull request.
+    let store = unmatched();
+    assert_eq!(
+        commit_when(&store, &comment, true),
+        Some(CommitOutcome::Dropped(DropReason::PrCommentReread))
+    );
+}
+
 /// A Fonso's bot can be installed where the person never connected the app, so
 /// its deliveries don't rest on the app's watch.
 #[test]
@@ -662,6 +733,15 @@ fn a_change_that_a_flows_watch_reads_first_names_the_project_that_watches_everyt
         let store = watching();
         if polled {
             poll(&store);
+            // Somebody watches the same without a project.
+            sql(
+                &store,
+                "INSERT INTO trigger_subscriptions(subscription_id,principal,connection_id,action,
+                    cadence_s,cursor_kind,schema_hash,status,created_at_ms,fixed_args)
+                 SELECT 'a-first',principal,connection_id,action,cadence_s,cursor_kind,schema_hash,
+                    status,created_at_ms,fixed_args
+                 FROM trigger_subscriptions WHERE action='list_pull_requests'",
+            );
         }
         outside_watch(&store, 12);
         sql(

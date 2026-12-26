@@ -505,6 +505,7 @@ async fn consume_changes<W: RegisterWatch + ?Sized>(
                 ownership.last = Some(tokio::time::Instant::now());
                 // The watches of the GitHub app are this computer's own.
                 state.health.relay.app().match_projects();
+                state.runtime.ownership_resume.projects_changed();
                 // Repository-ownership reconciliation serves the fleet's GitHub
                 // watching, so only the watch.github holder runs it; the hourly
                 // scheduler task covers a wake missed while standing by.

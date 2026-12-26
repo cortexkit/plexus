@@ -305,6 +305,47 @@ fn a_watched_repository_does_not_keep_a_new_one_waiting() {
     }
 }
 
+/// Each answer takes the whole budget. The pass that has nothing left to ask
+/// gets through, and a repository that the app may see meanwhile was asked about
+/// before.
+#[test]
+fn slow_answers_are_asked_for_once_and_the_match_ends() {
+    let (store, _, _) = fixture();
+    let names = ["org/b", "org/c", "org/a"];
+    let registry = Registry::empty();
+    set(&registry, vec![project("one", &names)]);
+    for name in ["a", "b", "c"] {
+        registry.answer("org", name, found("one"));
+    }
+    let may_see = |count: usize| {
+        let repositories: Vec<_> = names[..count]
+            .iter()
+            .zip(1..)
+            .map(|(name, id)| listed(id, name))
+            .collect();
+        store
+            .replace_github_app_repositories(&repositories, 1)
+            .unwrap();
+    };
+    may_see(2);
+    let mut progress = Progress::default();
+    let mut stops = Vec::new();
+    for now in 1..=4 {
+        let report = pass_from(&store, &registry, now, &mut progress, 2);
+        stops.push(report.stopped.map(|stopped| stopped.reason));
+        may_see(3);
+    }
+    let out_of_time = Some(StopReason::OutOfTime);
+    assert_eq!(stops, [out_of_time, out_of_time, out_of_time, None]);
+    let mut calls = registry.calls.lock().unwrap().clone();
+    calls.sort();
+    assert_eq!(
+        calls,
+        ["a", "b", "c"].map(|name| ("org".to_owned(), name.to_owned()))
+    );
+    assert_eq!(watched(&store).len(), 3);
+}
+
 /// After a stop the claims are gone through before the watches, so the watch of
 /// a repository with two claims ends only after them.
 #[test]

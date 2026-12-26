@@ -793,11 +793,18 @@ impl PlexusStore {
                         Stub::Oversized => "oversized",
                         _ => "rate_limited",
                     };
+                    let polls = polls_that_announce(event).filter(|_| source == GITHUB_SOURCE);
+                    let named = repository(&event.body).map(|(_, id)| id);
+                    // A gap is recorded on the repository's watch. Without one
+                    // nobody would hear that something is missing.
+                    if let (false, Some(_), Some(id)) = (app_watches_current, polls, named) {
+                        if github_app::watch_of(conn, id)?.is_none() {
+                            left_open = true;
+                            return Err(protocol_error());
+                        }
+                    }
                     due_watches += reread(conn, event)?;
-                    if let Some(polls) =
-                        polls_that_announce(event).filter(|_| source == GITHUB_SOURCE)
-                    {
-                        let named = repository(&event.body).map(|(_, id)| id);
+                    if let Some(polls) = polls {
                         github_app::mark_gap(conn, named, polls, received)?;
                     }
                 }
@@ -850,6 +857,7 @@ impl PlexusStore {
                         conn,
                         event,
                         source == GITHUB_SOURCE,
+                        app_watches_current,
                         received,
                         &self.ci_runs,
                         &mut due_watches,
@@ -945,17 +953,35 @@ fn watch(conn: &rusqlite::Connection, repo: &str, action: &str) -> rusqlite::Res
 }
 
 /// The project that hears of everything `action` reads in this repository: the
-/// one of the polled watch of the whole repository, or of the app's.
+/// one of the polled watch of the whole repository, or of the app's. Whether
+/// that watch works at the moment doesn't matter. It only says whose the
+/// repository is, and a connection in trouble is still polled.
 pub(super) fn watching_project(
     conn: &Connection,
     repo: &str,
     repo_id: i64,
     action: &str,
 ) -> rusqlite::Result<Option<String>> {
-    if let Some(project) = watch(conn, repo, action)?.and_then(|watch| watch.project) {
-        return Ok(Some(project));
-    }
-    Ok(github_app::watch_of(conn, repo_id)?.map(|watch| watch.project_id))
+    let polled = conn
+        .query_row(
+            &format!(
+                "SELECT s.project_id FROM trigger_subscriptions s
+                 JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
+                 WHERE {} AND s.outside_github_watch=0 AND s.project_id IS NOT NULL
+                 AND c.status IN ('active','degraded') AND c.app_key IN ('github','github_actions')
+                 AND s.action=?2
+                 AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1)
+                 ORDER BY s.subscription_id LIMIT 1",
+                super::repository_ownership_store::WATCH_EXISTS_SQL
+            ),
+            (repo, action),
+            |row| row.get(0),
+        )
+        .optional()?;
+    Ok(match polled {
+        Some(project) => Some(project),
+        None => github_app::watch_of(conn, repo_id)?.map(|watch| watch.project_id),
+    })
 }
 
 // The relay delivers to an issue or pull-request watch only when both active
@@ -1294,10 +1320,12 @@ fn late_ci_delivery(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn admit<I>(
     conn: &rusqlite::Connection,
     event: &Event<I>,
     through_the_app: bool,
+    app_watches_current: bool,
     received: i64,
     ci_runs: &CiRunCache,
     due_watches: &mut usize,
@@ -1378,7 +1406,10 @@ fn admit<I>(
             })?
             .collect::<rusqlite::Result<Vec<bool>>>()?;
         *due_watches += queued.len();
-        if queued.contains(&true) || (app_watch.is_none() && !queued.is_empty()) {
+        // The flow's watch is enough only if it's certain that no project wants
+        // the comment.
+        let only_for_flows = app_watch.is_none() && app_watches_current && !queued.is_empty();
+        if queued.contains(&true) || only_for_flows {
             return Ok(Err(DropReason::PrCommentReread));
         }
         if app_watch.is_none() {

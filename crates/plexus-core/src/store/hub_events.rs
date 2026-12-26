@@ -203,13 +203,14 @@ impl PlexusStore {
     /// Whoever has such an event already knows it by its key. Returns how many
     /// there are.
     ///
-    /// Only an event that was sent before one that did come back counts as lost.
-    /// While nothing comes back at all, the way from the hub is blocked, and
-    /// sending everything again every ten minutes would only fill the hub.
+    /// The hub delivers in order, so an event counts as lost only if a later one
+    /// was delivered (`note_hub_delivery`). While nothing comes at all, the way
+    /// from the hub is blocked, and sending everything again every ten minutes
+    /// would only fill the hub.
     pub fn requeue_unreturned_hub_events(&self, now: i64) -> Result<usize, StoreError> {
         let before = now
             .saturating_sub(RETURN_BOUND_MS)
-            .min(self.hub_returned_sent_at_ms.load(Ordering::Relaxed));
+            .min(self.hub_delivered_up_to_ms.load(Ordering::Relaxed));
         let any: bool = self.inner.with_read(|conn| {
             conn.query_row(
                 &format!(
@@ -234,6 +235,15 @@ impl PlexusStore {
         })
     }
 
+    /// The hub delivered an event that it got at `published_at_ms`. It can come
+    /// from any computer: one that only stands by observes none itself, but may
+    /// still wait for an older one of its own.
+    pub fn note_hub_delivery(&self, published_at_ms: i64) {
+        // The hub's clock can be ahead of this one.
+        self.hub_delivered_up_to_ms
+            .fetch_max(published_at_ms.min(crate::now_ms()), Ordering::Relaxed);
+    }
+
     /// Commit the record and local notice eligibility together, addressed to
     /// this computer's own Fonsos. Only acknowledge a stored delivery after
     /// `Committed`; invalid identities never enter SQLite.
@@ -241,16 +251,13 @@ impl PlexusStore {
         if event_outbox::validate_identity(&event.identity()).is_err() {
             return Ok(HubConsumeOutcome::InvalidIdentity);
         }
-        let mut sent_at_ms = None;
         let changed = self.inner.with_conn_fenced(|conn| {
-            let known: Option<(i64, bool, Option<i64>)> = conn.query_row(
-                "SELECT hub_phase, published_at_ms IS NULL AND published_v2_at_ms IS NULL,
-                    hub_sent_at_ms
+            let known: Option<(i64, bool)> = conn.query_row(
+                "SELECT hub_phase, published_at_ms IS NULL AND published_v2_at_ms IS NULL
                  FROM event_outbox WHERE event_key=?1",
-                [&event.event_key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                [&event.event_key], |r| Ok((r.get(0)?, r.get(1)?)),
             ).optional()?;
-            if let Some((phase, unpublished, sent)) = known {
-                sent_at_ms = sent;
+            if let Some((phase, unpublished)) = known {
                 // The watcher already has the bytes. Its consumer can arrive
                 // before the publisher has stamped the hub acknowledgement.
                 if phase == 2 {
@@ -315,10 +322,6 @@ impl PlexusStore {
             )?;
             Ok(true)
         })?;
-        if let Some(sent) = sent_at_ms {
-            self.hub_returned_sent_at_ms
-                .fetch_max(sent, Ordering::Relaxed);
-        }
         if changed {
             self.outbox_ready.notify_one();
         }

@@ -39,7 +39,7 @@ pub(super) fn reconcile_app(
     if listed.is_empty() && store.github_app_watches()?.is_empty() {
         return Ok(report);
     }
-    let mut projects = Projects::new(registry);
+    let mut projects = Projects::new(registry, progress.take_answers(now_ms));
     report.stopped = progress.run(|phase, after| match phase {
         Phase::Watched => {
             update_watches(store, &mut projects, now_ms, after, &elapsed, &mut report)
@@ -63,7 +63,7 @@ pub(super) fn reconcile_app(
                     }
                     Ownership::Contested | Ownership::Unconfirmed => {}
                 }
-                let stopped = Stopped::when_out_of_time(elapsed(), (owner, repo));
+                let stopped = Stopped::when_out_of_time(&mut projects, elapsed(), (owner, repo));
                 if stopped.is_some() {
                     return Ok(stopped);
                 }
@@ -81,6 +81,7 @@ pub(super) fn reconcile_app(
             .map(|((owner, repo), _)| format!("{owner}/{repo}"))
             .collect();
     }
+    progress.keep_answers(projects.into_answers(), report.stopped.as_ref(), now_ms);
     Ok(report)
 }
 
@@ -129,7 +130,7 @@ fn update_watches(
             }
             (Some(_), _) => {}
         }
-        let stopped = Stopped::when_out_of_time(elapsed(), (owner, repo));
+        let stopped = Stopped::when_out_of_time(projects, elapsed(), (owner, repo));
         if stopped.is_some() {
             return Ok(stopped);
         }
@@ -165,10 +166,7 @@ pub fn run_app_and_report(
     now_ms: i64,
     resume: &OwnershipResume,
 ) -> Option<StopReason> {
-    let mut progress = resume
-        .0
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut progress = resume.begin();
     let started = std::time::Instant::now();
     match reconcile_app(store, registry, now_ms, &mut progress, || started.elapsed()) {
         Ok(report) => {

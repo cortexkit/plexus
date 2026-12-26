@@ -489,7 +489,11 @@ fn insert_gap_row_with_payload(
 }
 
 impl PlexusStore {
-    /// Read the latest prior vendor activity time across an item's content versions.
+    /// Read the latest vendor activity time among an item's stored versions that
+    /// aren't later than `activity_at_ms`, or among all of them without that time.
+    /// A webhook can store a later version while a poll still looks for the actors
+    /// of an earlier one, and that later one says nothing about them. A version of
+    /// the same time counts: its actors were looked for already.
     /// Host observation times cannot bound a vendor timeline when clocks differ.
     /// If any prior version lacks vendor time, fail instead of treating the item
     /// as unseen: an unbounded actor window could misattribute historical actions.
@@ -499,14 +503,22 @@ impl PlexusStore {
         connection_id: &str,
         subscription_id: &str,
         vendor_event_id: &str,
+        activity_at_ms: Option<i64>,
     ) -> Result<Option<i64>, StoreError> {
         let (activity, missing): (Option<i64>, bool) = self.inner.with_read(|conn| {
             conn.query_row(
                 "SELECT MAX(activity_at_ms), COUNT(*) > COUNT(activity_at_ms) FROM trigger_events
                  WHERE principal = ?1 AND connection_id = ?2
                    AND subscription_id = ?3 AND vendor_event_id = ?4
-                   AND kind = 'event'",
-                (principal, connection_id, subscription_id, vendor_event_id),
+                   AND kind = 'event'
+                   AND (?5 IS NULL OR activity_at_ms IS NULL OR activity_at_ms <= ?5)",
+                (
+                    principal,
+                    connection_id,
+                    subscription_id,
+                    vendor_event_id,
+                    activity_at_ms,
+                ),
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
         })?;

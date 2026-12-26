@@ -13,21 +13,26 @@ use super::*;
 /// than this was written while one of them was wrong.
 const CLOCK_TOLERANCE_MS: i64 = 10 * 60_000;
 
-/// The watch's position set to `now`, if it is later than `latest`. One that is
-/// no time at all stays, so that the poll refuses it.
-fn position_back_at(watch: &TriggerSubscription, latest: i64, now: i64) -> Option<Value> {
-    let position = match watch.cursor_kind.as_str() {
+/// The name of the watch's position in its cursor, and the position.
+fn position(watch: &TriggerSubscription) -> Option<(&'static str, i64)> {
+    let name = match watch.cursor_kind.as_str() {
         "ordered_timestamp" | "sorted_head" => WATERMARK_MS_KEY,
         "ci_runs" => "scanned_through_ms",
         _ => return None,
     };
-    let at = watch.cursor_state.get(position)?.as_i64()?;
+    Some((name, watch.cursor_state.get(name)?.as_i64()?))
+}
+
+/// The watch's position set to `now`, if it is later than `latest`. One that is
+/// no time at all stays, so that the poll refuses it.
+fn position_back_at(watch: &TriggerSubscription, latest: i64, now: i64) -> Option<Value> {
+    let (name, at) = position(watch)?;
     if at <= latest || at > MAX_WATERMARK_MS {
         return None;
     }
     let mut cursor = watch.cursor_state.clone();
     let state = cursor.as_object_mut()?;
-    state.insert(position.into(), json!(now));
+    state.insert(name.into(), json!(now));
     // Both belong to the position that is gone: the item that set it, and the
     // page at which a long reading of the time after it stopped.
     state.remove(WATERMARK_ID_KEY);
@@ -44,6 +49,11 @@ where
     /// the clock goes back to `now`, in the store as well: with a start that
     /// moved along with every poll, whatever happens between two of them would
     /// be too old.
+    ///
+    /// Computers share the position of a watch, but each keeps the start that it
+    /// first heard of. So the start can be wrong here after another computer
+    /// has put the position right. It then goes back to the position: that is
+    /// how far the watch was read, and what came after hasn't been told yet.
     pub(super) fn not_ahead<'a>(
         &self,
         watch: &'a TriggerSubscription,
@@ -63,12 +73,16 @@ where
         {
             return Ok(Cow::Borrowed(watch));
         }
+        let start = match position(watch) {
+            Some((_, at)) if at <= latest => at.min(now),
+            _ => now,
+        };
         store
-            .move_watch_back(watch, cursor.as_ref(), latest, now)
+            .move_watch_back(watch, cursor.as_ref(), latest, start, now)
             .map_err(failed)?;
         let mut watch = watch.clone();
         if watch.created_at_ms > latest {
-            watch.created_at_ms = now;
+            watch.created_at_ms = start;
         }
         if let Some(cursor) = cursor {
             watch.cursor_state = cursor;

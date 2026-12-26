@@ -274,7 +274,7 @@ fn prior_activity_bound_uses_vendor_time_not_host_observation_time() {
         .unwrap();
     assert_eq!(
         store
-            .previous_event_observed_at("direct", "connection", &sub.subscription_id, "item")
+            .previous_event_observed_at("direct", "connection", &sub.subscription_id, "item", None)
             .unwrap(),
         Some(3_000)
     );
@@ -632,7 +632,7 @@ fn missing_prior_vendor_activity_is_unknown_not_a_first_observation() {
     let sub = read_subscription(&store);
     assert_eq!(
         store
-            .previous_event_observed_at("direct", "connection", &sub.subscription_id, "item")
+            .previous_event_observed_at("direct", "connection", &sub.subscription_id, "item", None)
             .unwrap(),
         None
     );
@@ -646,7 +646,15 @@ fn missing_prior_vendor_activity_is_unknown_not_a_first_observation() {
             9_000,
         )
         .unwrap();
-    assert!(store
-        .previous_event_observed_at("direct", "connection", &sub.subscription_id, "item")
-        .is_err());
+    for activity in [None, Some(3_000)] {
+        assert!(store
+            .previous_event_observed_at(
+                "direct",
+                "connection",
+                &sub.subscription_id,
+                "item",
+                activity
+            )
+            .is_err());
+    }
 }

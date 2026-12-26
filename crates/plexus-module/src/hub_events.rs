@@ -290,9 +290,18 @@ pub(super) async fn commit(
             code: "event_subject_mismatch",
         });
     }
+    let published_at_ms = message
+        .info()
+        .ok()
+        .and_then(|info| i64::try_from(info.published.unix_timestamp_nanos() / 1_000_000).ok());
     let store = db.clone();
     tokio::task::spawn_blocking(move || match store.consume_hub_event(&event) {
-        Ok(HubConsumeOutcome::Committed) => Ok(CommitOutcome::Committed),
+        Ok(HubConsumeOutcome::Committed) => {
+            if let Some(at) = published_at_ms {
+                store.note_hub_delivery(at);
+            }
+            Ok(CommitOutcome::Committed)
+        }
         Ok(HubConsumeOutcome::InvalidIdentity) => Ok(CommitOutcome::Rejected {
             key: Some(event.event_key),
             code: "invalid_event_identity",
