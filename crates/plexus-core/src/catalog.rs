@@ -636,7 +636,7 @@ impl CatalogReconciler {
             &outcome,
             Err(CatalogError::Transport(McpRemoteError::AuthRejected))
         ) {
-            if let Some(binding) = binding {
+            if let Some(binding) = &binding {
                 if self
                     .store
                     .is_catalog_plugin_connection(principal, connection_id, &manifest.key)
@@ -648,9 +648,12 @@ impl CatalogReconciler {
                 {
                     // Report against the exact record used for discovery, not
                     // a binding that may have changed during the vendor call.
-                    binding.report_auth_failure(credential_source);
+                    binding.report_auth_failure(credential_source, &credential);
                 }
             }
+        }
+        if let (Ok(_), Some(binding)) = (&outcome, binding.as_ref()) {
+            binding.report_accepted(credential_source);
         }
         outcome
     }
@@ -726,11 +729,8 @@ impl CatalogReconciler {
     /// they are skipped rather than attempted and failed:
     ///
     /// - Credential resolution. A handle connection has no stored credential
-    ///   binding: its installation token comes from the App vault through the
-    ///   handle credential provider, per request, at dispatch. REST catalog
-    ///   refresh never uses a credential anyway (`refresh_rest` builds the
-    ///   catalog from the manifest), so resolving one here would only fetch a
-    ///   token every probe to throw it away.
+    ///   binding. The vault mints a key for each GitHub request, and the probe
+    ///   makes none: `refresh_rest` builds the catalog from the manifest.
     /// - Catalog reconcile. For a REST connector the reviewed manifest is the
     ///   catalog and there is no vendor discovery to reconcile against.
     ///   Manifest ingest updates reviewed policy and adds newly declared actions
@@ -2486,7 +2486,7 @@ mod tests {
                 assert_eq!(id, "apikey:linear:work");
                 Ok(ResolvedCredential::new(b"fixture-token".to_vec(), None, 1))
             }
-            fn report_id_auth_failure(&self, id: &str, status: u16) {
+            fn report_id_auth_failure(&self, id: &str, _: u64, status: u16) {
                 self.0.lock().unwrap().push((id.into(), status));
             }
         }

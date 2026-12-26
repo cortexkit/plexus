@@ -758,8 +758,7 @@ fn cause_after<'a>(line: &'a str, prefix: &str) -> &'a str {
 
 /// One imported GitHub handle connection in the production shape: the
 /// reviewed github_rest manifest, a connection row created by the import
-/// with NO stored credential binding, and the handle credential provider
-/// installed later on the runtime. This prepares durable rows only; the
+/// without a stored credential binding. This prepares durable rows only; the
 /// observer process runs the probe and checks the resulting status.
 fn prepare_imported_handle_probe_fixture() -> Scratch {
     let path = Scratch::database("handle-probe");
@@ -812,8 +811,7 @@ fn imported_handle_probe_scenario(status: &str) {
             .set_connection_health("direct", connection_id, status, &json!({"reason": "test"}))
             .unwrap();
     }
-    let mut runtime = runtime_for_test(Arc::clone(&store));
-    runtime.github_handle_credentials = Some(Arc::new(AnyHandleToken));
+    let runtime = runtime_for_test(Arc::clone(&store));
     let state = ModuleState {
         health: Arc::new(health::HealthState::new()),
         runtime,
@@ -2666,6 +2664,10 @@ fn github_catalog_additions_preserve_existing_hashes_and_statuses() {
         "rerun_failed_workflow_jobs",
         "rerun_workflow_job",
         "dispatch_workflow",
+        "delete_issue_comment",
+        "delete_review_comment",
+        "github.review_comment.get",
+        "github.collaborator_permission.get",
     ];
     let deployed_source = include_str!("../../../catalog/github_rest.jsonc");
     let mut earlier: Value =
@@ -3435,25 +3437,6 @@ async fn handle_unbind_is_direct_only_and_needs_no_credentials() {
     }
 }
 
-/// Hands out a token for any handle; the bind below refuses an unknown
-/// handle before it would be used.
-struct AnyHandleToken;
-impl plexus_core::github::credential::HandleCredentialProvider for AnyHandleToken {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        reference: &str,
-    ) -> Result<plexus_core::credentials::ResolvedCredential, &'static str> {
-        Ok(plexus_core::credentials::ResolvedCredential::new(
-            reference.as_bytes().to_vec(),
-            None,
-            1,
-        ))
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-}
-
 /// An installation reader for binds that must refuse before listing: any read
 /// fails the test's expected refusal code.
 struct NoInstallationRead;
@@ -3557,8 +3540,7 @@ async fn github_handle_ops_answer_from_an_async_worker() {
         "handle-ops-worker-{}",
         plexus_core::now_ms()
     )));
-    let mut runtime = runtime_for_test(Arc::clone(&store));
-    runtime.github_handle_credentials = Some(Arc::new(AnyHandleToken));
+    let runtime = runtime_for_test(Arc::clone(&store));
     let state = Arc::new(ModuleState {
         health: Arc::new(health::HealthState::new()),
         runtime,

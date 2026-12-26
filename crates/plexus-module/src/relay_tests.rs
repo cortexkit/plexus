@@ -2224,8 +2224,8 @@ impl CredentialSource for ObservedCredentials {
         let _ = self.reads.send(());
         result
     }
-    fn report_id_auth_failure(&self, id: &str, status: u16) {
-        self.source.report_id_auth_failure(id, status);
+    fn report_id_auth_failure(&self, id: &str, version: u64, status: u16) {
+        self.source.report_id_auth_failure(id, version, status);
     }
 }
 #[tokio::test]

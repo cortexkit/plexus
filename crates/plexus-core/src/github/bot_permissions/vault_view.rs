@@ -5,7 +5,7 @@
 //! key request itself, so nothing is given away by that.
 
 use super::rules::lower_hex;
-use crate::credentials::{CkcredRouteError, CkcredRoutePeer};
+use crate::credentials::CkcredRoutePeer;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -53,14 +53,10 @@ struct Fields {
 }
 
 pub fn read_active(peer: &dyn CkcredRoutePeer) -> Result<ActiveBotGrants, ReadFailure> {
-    decode_active(peer.bot_grants_active().map_err(|error| {
-        let code = match error {
-            CkcredRouteError::NotSent => "not_sent",
-            CkcredRouteError::OutcomeUnknown => "outcome_unknown",
-            CkcredRouteError::Transport => "transport",
-        };
-        ReadFailure::Unreadable(code.to_owned())
-    })?)
+    decode_active(
+        peer.bot_grants_active()
+            .map_err(|error| ReadFailure::Unreadable(error.code().to_owned()))?,
+    )
 }
 
 pub fn decode_active(value: Value) -> Result<ActiveBotGrants, ReadFailure> {

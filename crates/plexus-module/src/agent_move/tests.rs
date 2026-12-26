@@ -1,8 +1,9 @@
 use super::*;
 use crate::github_read_frame_tests::bot_read_tests::{head, send_bound};
-use crate::test_fixtures::{imported_runtime_with_provider, open_file_store};
+use crate::test_fixtures::{imported_runtime_with_actions, open_file_store};
+use crate::ModuleRuntime;
 use cortexkit_role_agent_data::release::ReleaseReply;
-use plexus_core::github::credential::HandleCredentialProvider;
+use plexus_core::github::credential::test_support::ScriptedPolicyToken;
 use plexus_core::github::receipt::Claim;
 use plexus_core::test_scratch::Scratch;
 use std::{
@@ -241,21 +242,13 @@ async fn participant_route_admits_only_the_unscoped_driver_and_uses_role_envelop
     }
 }
 
-#[derive(Default)]
-struct CountingVault(AtomicUsize);
-
-impl HandleCredentialProvider for CountingVault {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        _: &str,
-    ) -> Result<plexus_core::ResolvedCredential, &'static str> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(plexus_core::ResolvedCredential::anonymous())
-    }
-
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
+fn count_policy_keys(runtime: &mut ModuleRuntime, token_requests: Arc<AtomicUsize>) {
+    runtime
+        .engine
+        .set_github_policy_tokens(Arc::new(ScriptedPolicyToken(move || {
+            token_requests.fetch_add(1, Ordering::SeqCst);
+            Ok(plexus_core::ResolvedCredential::anonymous())
+        })));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -275,10 +268,10 @@ async fn residence_admits_reads_without_a_role_and_refuses_a_remote_fonso() {
         }
     }
 
-    let vault = Arc::new(CountingVault::default());
-    let (mut state, _, transport, _scratch) =
-        imported_runtime_with_provider(&["github.repo.get"], vault.clone());
+    let token_requests = Arc::new(AtomicUsize::new(0));
+    let (mut state, _, transport, _scratch) = imported_runtime_with_actions(&["github.repo.get"]);
     let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
+    count_policy_keys(runtime, token_requests.clone());
     runtime.without_a_role();
     // The watch uses the same connection only inside its still-leased poll.
     let guard = runtime.watch_github.dispatch_guard();
@@ -299,7 +292,8 @@ async fn residence_admits_reads_without_a_role_and_refuses_a_remote_fonso() {
     assert_eq!(transport.requests().len(), 1);
 
     Arc::get_mut(&mut state).unwrap().runtime.agent_registry = Arc::new(Remote);
-    let before = vault.0.load(Ordering::SeqCst);
+    let before = token_requests.load(Ordering::SeqCst);
+    assert_eq!(before, 1);
     for body in [
         read,
         json!({"name":"github","arguments":{"op":"bot_request","request_nonce":"remote",
@@ -327,14 +321,18 @@ async fn residence_admits_reads_without_a_role_and_refuses_a_remote_fonso() {
         assert_eq!(response["error"]["transmission"], "not_sent");
     }
     assert_eq!(transport.requests().len(), 1);
-    assert_eq!(vault.0.load(Ordering::SeqCst), before);
+    assert_eq!(token_requests.load(Ordering::SeqCst), before);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn move_round_trip_fences_source_and_serves_new_bindings_on_destination() {
-    let vault = Arc::new(CountingVault::default());
-    let (source_runtime, source, transport, _source_scratch) =
-        imported_runtime_with_provider(&["github.repo.get"], vault.clone());
+    let token_requests = Arc::new(AtomicUsize::new(0));
+    let (mut source_runtime, source, transport, _source_scratch) =
+        imported_runtime_with_actions(&["github.repo.get"]);
+    count_policy_keys(
+        &mut Arc::get_mut(&mut source_runtime).unwrap().runtime,
+        token_requests.clone(),
+    );
     let (destination, destination_scratch) = empty_store();
     let peers = PeersFixture::default();
     peers.present.store(true, Ordering::SeqCst);
@@ -349,7 +347,7 @@ async fn move_round_trip_fences_source_and_serves_new_bindings_on_destination() 
     assert_eq!(refusal["error"]["code"], "agent_moving");
     assert_eq!(refusal["error"]["transmission"], "not_sent");
     assert_eq!(refusal["error"]["retryable"], true);
-    assert_eq!(vault.0.load(Ordering::SeqCst), 0);
+    assert_eq!(token_requests.load(Ordering::SeqCst), 0);
     assert!(transport.requests().is_empty());
 
     let exported: ExportReply = accepted(&source, &peers, Op::Export, &cut).await;

@@ -8,7 +8,6 @@ use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::control::{
     self, AgentPermission, InstallationReader, Inventory, InventoryHandle,
 };
-use plexus_core::github::credential::HandleCredentialProvider;
 use plexus_core::github::facade::{bot_request_scoped, gates, vendor_band};
 use plexus_core::github::{AFT_PRINCIPAL, PREFRONTAL_PRINCIPAL};
 use plexus_core::governance::GovernanceEngine;
@@ -24,22 +23,6 @@ const AGENT: &str = "agent-fixture";
 const HANDLE: &str = "app-fixture";
 const CONNECTION: &str = "github-handle-app-fixture";
 
-struct Token;
-impl HandleCredentialProvider for Token {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        reference: &str,
-    ) -> Result<ResolvedCredential, &'static str> {
-        Ok(ResolvedCredential::new(
-            reference.as_bytes().to_vec(),
-            None,
-            1,
-        ))
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-}
 /// The installation reachable through the handle's vault record.
 struct Installation;
 impl InstallationReader for Installation {
@@ -124,7 +107,6 @@ impl Fixture {
         )
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(Arc::new(Token)),
         }))
         .with_test_github_policy_tokens(
             plexus_core::github::credential::test_support::FixedHandleReadToken(

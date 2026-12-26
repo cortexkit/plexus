@@ -859,6 +859,62 @@
         }
       },
       {
+        "name": "delete_issue_comment", "risk": "write", "facade_only": true,
+        "http": {
+          "method": "DELETE", "path": "/repos/{owner}/{repo}/issues/comments/{comment_id}",
+          "args_schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "owner": {"type": "string"}, "repo": {"type": "string"},
+              "comment_id": {"type": "integer"}
+            },
+            "required": ["owner", "repo", "comment_id"]
+          }
+        }
+      },
+      {
+        "name": "delete_review_comment", "risk": "write", "facade_only": true,
+        "http": {
+          "method": "DELETE", "path": "/repos/{owner}/{repo}/pulls/comments/{comment_id}",
+          "args_schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "owner": {"type": "string"}, "repo": {"type": "string"},
+              "comment_id": {"type": "integer"}
+            },
+            "required": ["owner", "repo", "comment_id"]
+          }
+        }
+      },
+      {
+        "name": "github.review_comment.get", "risk": "read", "facade_only": true,
+        "http": {
+          "method": "GET", "path": "/repos/{owner}/{repo}/pulls/comments/{comment_id}",
+          "args_schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "owner": {"type": "string"}, "repo": {"type": "string"},
+              "comment_id": {"type": "integer"}
+            },
+            "required": ["owner", "repo", "comment_id"]
+          }
+        }
+      },
+      {
+        "name": "github.collaborator_permission.get", "risk": "read", "facade_only": true,
+        "http": {
+          "method": "GET", "path": "/repos/{owner}/{repo}/collaborators/{username}/permission",
+          "args_schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "owner": {"type": "string"}, "repo": {"type": "string"},
+              "username": {"type": "string"}
+            },
+            "required": ["owner", "repo", "username"]
+          }
+        }
+      },
+      {
         "name": "github.issue_comments.list",
         "risk": "read", "ask_first": false,
         "http": {

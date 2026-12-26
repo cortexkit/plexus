@@ -149,7 +149,6 @@ exit "${CI_RC:-0}"
         self.assertEqual(self.train("work").returncode, 1)
         required = json.loads(self.watched.read_text())
         self.assertEqual(required, json.loads((SCRIPTS / "ci-test-checks.json").read_text()))
-        self.assertIn("Embedded probe guest", required)
 
     def second_clone(self):
         """Another clone of the same repository, as on another computer."""

@@ -7,7 +7,6 @@ use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::control::{
     self, AgentPermission, InstallationReader, Inventory, InventoryHandle,
 };
-use plexus_core::github::credential::HandleCredentialProvider;
 use plexus_core::github::facade::bot_request_scoped;
 use plexus_core::governance::GovernanceEngine;
 use plexus_core::scope::CallScope;
@@ -27,25 +26,6 @@ const INVENTORY_WRITES: &[&str] = &[
     "close_issue",
     "reopen_issue",
 ];
-
-/// Supplies the vault token for facade dispatch; repository listings are
-/// token-free.
-struct Token;
-impl HandleCredentialProvider for Token {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        reference: &str,
-    ) -> Result<ResolvedCredential, &'static str> {
-        Ok(ResolvedCredential::new(
-            reference.as_bytes().to_vec(),
-            None,
-            1,
-        ))
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-}
 
 /// The installation can reach exactly the one repository the agent is bound to.
 struct Repositories;
@@ -246,7 +226,6 @@ fn with_imported_bot(label: &str, onboard: impl FnOnce(&PlexusStore)) -> Importe
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(Arc::new(Token)),
     }))
     .with_test_github_policy_tokens(
         plexus_core::github::credential::test_support::FixedHandleReadToken(
@@ -854,6 +833,10 @@ impl plexus_core::github::credential::GithubPolicyTokens for AskedKeys {
 /// Take the run writes and their reads from every stored grant and ceiling, and the writes'
 /// policies: the bot then looks as it does when it was imported before they existed.
 fn forget_run_requests(fixture: &Imported) {
+    forget_requests(fixture, &[&RUN_WRITES[..], &RUN_READS[..]].concat());
+}
+
+fn forget_requests(fixture: &Imported, actions: &[&str]) {
     let db = rusqlite::Connection::open(fixture._scratch.path()).unwrap();
     for (table, column) in [
         ("grants", "action_selectors"),
@@ -864,15 +847,81 @@ fn forget_run_requests(fixture: &Imported) {
                 "UPDATE {table} SET {column}=(SELECT json_group_array(value) FROM json_each({column})
                     WHERE value NOT IN (SELECT value FROM json_each(?1)))"
             ),
-            [json!([&RUN_WRITES[..], &RUN_READS[..]].concat()).to_string()],
+            [json!(actions).to_string()],
         )
         .unwrap();
     }
     db.execute(
         "DELETE FROM policies WHERE action_selector IN (SELECT value FROM json_each(?1))",
-        [json!(RUN_WRITES).to_string()],
+        [json!(actions).to_string()],
     )
     .unwrap();
+}
+
+#[test]
+fn an_existing_bot_gets_the_delete_actions_and_reads_on_the_carrier_grant() {
+    let fixture = with_imported_bot("existing-bot-comments", import_new_app);
+    bind_by_the_vaults_grants(&fixture.store);
+    let needed = [
+        "delete_issue_comment",
+        "delete_review_comment",
+        "github.review_comment.get",
+        "github.collaborator_permission.get",
+    ];
+    forget_requests(&fixture, &needed);
+    let request = json!({"action":"api:DELETE:/repos/*/*/pulls/comments/*",
+        "repository":"org/repo", "target":{"comment_id":"123"}});
+    let (before, calls) = send(&fixture, "before-delete", request.clone());
+    assert_eq!(before["result"]["code"], "module_grant_absent", "{before}");
+    assert!(calls.is_empty());
+
+    bind_by_the_vaults_grants(&fixture.store);
+    let carrier = fixture
+        .store
+        .list_grants("direct", "github-handle-app-fixture")
+        .unwrap()
+        .into_iter()
+        .find(|row| row.grant_id == "github-import:app-fixture:aft")
+        .unwrap();
+    assert_eq!(carrier.generation, 1);
+    for action in needed {
+        assert!(
+            carrier
+                .action_selectors
+                .iter()
+                .any(|selector| selector == action),
+            "{action}"
+        );
+    }
+    fixture.transport.set_response_for_method(
+        "github.review_comment.get",
+        "",
+        MockResponse::Success(json!({
+            "id":123, "html_url":"https://github.com/org/repo/pull/42#discussion_r123",
+            "user":{"login":"ada", "type":"User"}, "author_association":"NONE", "body":"text",
+            "created_at":"2026-12-26T01:02:03Z", "updated_at":"2026-12-26T01:02:03Z"
+        })),
+    );
+    fixture.transport.set_response_for_method(
+        "github.collaborator_permission.get",
+        "",
+        MockResponse::Success(json!({
+            "permission":"none", "role_name":"none"
+        })),
+    );
+    let (reply, calls) = send(&fixture, "after-delete", request);
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+    assert_eq!(
+        calls
+            .iter()
+            .map(|(action, _)| action.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "github.review_comment.get",
+            "github.collaborator_permission.get",
+            "delete_review_comment"
+        ]
+    );
 }
 
 fn send_every_run_request(fixture: &Imported, label: &str) -> Vec<Value> {

@@ -98,7 +98,6 @@ subc-protocol = { workspace = true }
 # Thread protection for every thread plexus starts (see `thread_protection`).
 subc-os = { workspace = true }
 tokio = { workspace = true }
-plexus-probe = { path = "../plexus-probe" }
 
 # `fs` sets the attribute that keeps the mark file of shared permissions out of Time Machine,
 # `time` reads the clock that goes on while the computer sleeps.

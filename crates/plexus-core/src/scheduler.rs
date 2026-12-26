@@ -2129,6 +2129,7 @@ mod tests {
                     dispatch_attempted_at: None,
                     request_id: None,
                     outcome: None,
+                    comment_deletion: None,
                 }],
                 None,
                 now - 121_000,

@@ -28,6 +28,9 @@ const RELEASES: &[&str] = &[
     include_str!(
         "../../../plexus-module/tests/fixtures/github-vocabulary-v1.5/github-vocabulary.json"
     ),
+    include_str!(
+        "../../../plexus-module/tests/fixtures/github-vocabulary-v1.6/github-vocabulary.json"
+    ),
 ];
 
 #[derive(Deserialize)]
@@ -266,7 +269,8 @@ fn coverage_gaps(versions: &[Vocabulary]) -> BTreeMap<&str, BTreeSet<&str>> {
     // A new release must not silently drop one carried by an older release.
     // A denied kind names paths that nobody reads, so no action has it.
     for kind in versions.iter().flat_map(|release| &release.kinds) {
-        if kind.class != super::bot_permissions::Class::Denied
+        if !super::bot_action::moderation_read_only(&kind.kind)
+            && kind.class != super::bot_permissions::Class::Denied
             && kind
                 .requests
                 .iter()

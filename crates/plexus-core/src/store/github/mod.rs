@@ -1,8 +1,6 @@
 //! Transactional GitHub handle and binding writes, plus governance projections.
 
 use super::PlexusStore;
-use crate::credentials::ResolvedCredential;
-use crate::github::credential::{BotCredentialDenial, HandleCredentialProvider};
 use crate::github::receipt::{
     has_uncertain_effect, lease_expires_at, Claim, Effect, Receipt, RETENTION_MS,
 };
@@ -16,7 +14,6 @@ use crate::storage::{
 use cortexkit_store::StoreError;
 use rusqlite::{params, OptionalExtension};
 use serde_json::Value;
-use std::sync::Arc;
 
 pub mod agent_move;
 mod attested_probe;
@@ -32,8 +29,8 @@ enum GithubBindingSelector<'a> {
     Enabled,
 }
 
-/// The credential reference identifies one App; an installation id is optional
-/// because the vault delivers a ready installation token by credential id.
+/// The credential reference identifies one App to the vault, without needing
+/// its GitHub installation id.
 #[derive(Debug, Clone)]
 pub struct GithubHandle {
     pub app_handle_id: String,
@@ -385,30 +382,6 @@ impl PlexusStore {
 /// facade-origin request, which still undergoes grant matching.
 pub struct GithubGovernanceSeams<S: std::ops::Deref<Target = PlexusStore>> {
     pub store: S,
-    /// Without an installed scoped vault reader, handle dispatch fails closed.
-    pub credential_provider: Option<Arc<dyn HandleCredentialProvider>>,
-}
-
-impl<S: std::ops::Deref<Target = PlexusStore>> GithubGovernanceSeams<S> {
-    fn credential_request<'a>(
-        &'a self,
-        connection: &ConnectionRecord,
-        handle: &'a HandleAuthority,
-    ) -> Result<(&'a dyn HandleCredentialProvider, String, &'a str), BotCredentialDenial> {
-        use BotCredentialDenial::{Permanent, Transient};
-        // No provider wired in is a plexus setup fault; a failed store read may
-        // clear on retry; a non-UTF-8 reference is malformed.
-        let provider = self.credential_provider.as_deref().ok_or(Permanent)?;
-        let app_handle_id: String = self.store.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT app_handle_id FROM github_app_handle WHERE connection_principal=?1 AND connection_id=?2",
-                params![connection.principal, connection.connection_id],
-                |row| row.get(0),
-            )
-        }).map_err(|_| Transient)?;
-        let reference = std::str::from_utf8(&handle.credential_reference).map_err(|_| Permanent)?;
-        Ok((provider, app_handle_id, reference))
-    }
 }
 
 impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
@@ -579,36 +552,6 @@ impl<S: std::ops::Deref<Target = PlexusStore> + Send + Sync> GovernanceSeams
             ).optional()
             })
             .map_err(|_| Denial::StoreFailure)
-    }
-
-    fn prepare_handle_credential(
-        &self,
-        connection: &ConnectionRecord,
-        handle: &HandleAuthority,
-    ) -> Result<ResolvedCredential, &'static str> {
-        let (provider, app_handle_id, reference) = self
-            .credential_request(connection, handle)
-            .map_err(BotCredentialDenial::code)?;
-        provider.prepare(&app_handle_id, handle.credential_generation, reference)
-    }
-
-    fn handle_auth_failure(&self, connection: &ConnectionRecord, handle: &HandleAuthority) {
-        let Some(provider) = self.credential_provider.as_ref() else {
-            return;
-        };
-        let app_handle_id = self.store.inner.with_read(|conn| {
-            conn.query_row::<String, _, _>(
-                "SELECT app_handle_id FROM github_app_handle WHERE connection_principal=?1 AND connection_id=?2",
-                params![connection.principal, connection.connection_id],
-                |row| row.get(0),
-            )
-        });
-        if let (Ok(id), Ok(reference)) = (
-            app_handle_id,
-            std::str::from_utf8(&handle.credential_reference),
-        ) {
-            provider.vendor_status(&id, handle.credential_generation, reference, 401);
-        }
     }
 
     fn grant_rows(
@@ -1012,6 +955,60 @@ impl PlexusStore {
                 params![agent, nonce, owner, index as i64, now, request_id])?;
             Ok(changed == 1)
         })
+    }
+
+    /// Reserve one of the bot's ten slots and save the comment before sending.
+    /// Both operations run on the same writer. A retry of a known target keeps
+    /// the first attempt's slot and records the comment as read for this send.
+    pub(crate) fn mark_github_comment_dispatch(
+        &self,
+        claim: &crate::governance::ReceiptClaim,
+        action: &str,
+        request_id: &str,
+        now: i64,
+        comment: &Value,
+    ) -> Result<(), &'static str> {
+        const LIMIT: i64 = 10;
+        const DAY_MS: i64 = 24 * 60 * 60 * 1000;
+        let path = format!("$[{}]", claim.effect_index);
+        self.inner.with_conn_fenced(|conn| {
+            let first_attempt: Option<Option<i64>> = conn.query_row(
+                "SELECT json_extract(effects, ?4 || '.comment_deletion.first_attempt_at')
+                 FROM github_bot_receipt
+                 WHERE agent_id=?1 AND request_nonce=?2 AND claim_owner=?3 AND state='pending'
+                   AND claim_lease_expires_at>?5 AND json_extract(effects, ?4 || '.effect')=?6
+                   AND json_type(effects, ?4 || '.dispatch_attempted_at')='null'",
+                params![claim.agent_id, claim.request_nonce, claim.claim_owner, path, now, action],
+                |row| row.get(0),
+            ).optional()?;
+            let Some(first_attempt) = first_attempt else {
+                return Ok(Err("nonce_in_flight"));
+            };
+            if first_attempt.is_none() {
+                let count: i64 = conn.query_row(
+                    "SELECT count(*) FROM github_bot_receipt, json_each(effects)
+                     WHERE agent_id=?1 AND json_extract(value, '$.comment_deletion.first_attempt_at')>?2",
+                    params![claim.agent_id, now.saturating_sub(DAY_MS)],
+                    |row| row.get(0),
+                )?;
+                if count >= LIMIT {
+                    return Ok(Err(crate::github::receipt::DELETION_LIMIT_REACHED));
+                }
+            }
+            let saved = crate::github::receipt::CommentDeletion {
+                first_attempt_at: first_attempt.unwrap_or(now),
+                comment: comment.clone(),
+            };
+            let changed = conn.execute(
+                "UPDATE github_bot_receipt SET effects=json_set(effects,
+                   ?4 || '.dispatch_attempted_at', ?5, ?4 || '.request_id', ?6,
+                   ?4 || '.comment_deletion', json(?7)), updated_at=?5
+                 WHERE agent_id=?1 AND request_nonce=?2 AND claim_owner=?3 AND state='pending'",
+                params![claim.agent_id, claim.request_nonce, claim.claim_owner, path, now,
+                    request_id, serde_json::json!(saved).to_string()],
+            )?;
+            Ok(if changed == 1 { Ok(()) } else { Err("nonce_in_flight") })
+        }).map_err(|_| "store_failure")?
     }
 
     /// Undo `mark_github_dispatch` when the marked send never happened: the
@@ -1474,10 +1471,7 @@ impl crate::github::facade::gates::GateStore for PlexusStore {
             mapped.args.clone(),
         )
         .with_bound_agent(agent, &handle.app_handle_id);
-        let seams = GithubGovernanceSeams {
-            store: self,
-            credential_provider: None,
-        };
+        let seams = GithubGovernanceSeams { store: self };
         let rows = seams
             .grant_rows(&connection, &request)
             .map_err(|_| "store_failure")?;
@@ -1827,9 +1821,8 @@ pub struct GithubHandleBind {
 }
 
 impl PlexusStore {
-    /// Whether this connection was created by a GitHub handle import, so its
-    /// credential comes from the handle credential provider rather than a
-    /// stored credential binding.
+    /// Whether this connection was created by a GitHub handle import. Its
+    /// requests use keys minted by the vault rather than a stored binding.
     pub fn is_github_handle_connection(
         &self,
         principal: &str,
@@ -3149,10 +3142,7 @@ mod facade_seam_tests {
     #[test]
     fn unproved_facade_write_cannot_pass_ownership_barrier() {
         let (_scratch, store) = store();
-        let seams = GithubGovernanceSeams {
-            store: &store,
-            credential_provider: None,
-        };
+        let seams = GithubGovernanceSeams { store: &store };
         let request = facade_origin::request(
             AuthorizationRequest::new(
                 crate::github::AFT_PRINCIPAL,
@@ -3169,10 +3159,7 @@ mod facade_seam_tests {
     #[test]
     fn unclaimed_facade_write_never_pretransmits() {
         let (_scratch, store) = store();
-        let seams = GithubGovernanceSeams {
-            store: &store,
-            credential_provider: None,
-        };
+        let seams = GithubGovernanceSeams { store: &store };
         let mut reservation = Reservation {
             reservation_id: String::new(),
             principal: String::new(),
@@ -3261,10 +3248,7 @@ mod facade_seam_tests {
                 connection_id: "shared-id".into(),
             })
             .unwrap();
-        let seams = GithubGovernanceSeams {
-            store: &store,
-            credential_provider: None,
-        };
+        let seams = GithubGovernanceSeams { store: &store };
         let invoke = |principal: &str| {
             seams.resolve_invoke(&AuthorizationRequest::new(
                 principal,

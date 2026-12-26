@@ -59,7 +59,7 @@ class PublicCiTests(unittest.TestCase):
                 self.assertEqual(self.jobs[name].get("needs"), "plan")
                 self.assertEqual(self.jobs[name].get("if"), "needs.plan.outputs.skip-test != 'true'")
         self.assertEqual(self.jobs["test"]["timeout-minutes"], "40")
-        self.assertEqual(set(self.jobs), {"plan", "test", "guest", "windows", "macos"})
+        self.assertEqual(set(self.jobs), {"plan", "test", "windows", "macos"})
         self.assertEqual(load_gates_module().precondition_failures(self.workflow), [])
 
     def test_windows_runs_three_shards_on_both_native_runners(self):
@@ -115,9 +115,9 @@ class PublicCiTests(unittest.TestCase):
         self.assertIn("NATS_SERVER_DARWIN_ARM64_SHA256", self.workflow["env"])
         self.assertRegex(self.workflow["env"]["NATS_SERVER_DARWIN_ARM64_SHA256"], r"^[0-9a-f]{64}$")
 
-    def test_required_check_inventory_matches_the_guest_and_every_generated_test_job(self):
+    def test_required_check_inventory_matches_every_generated_test_job(self):
         expected = json.loads((REPO / "scripts/ci-test-checks.json").read_text())
-        generated = [self.jobs["test"]["name"], self.jobs["guest"]["name"]]
+        generated = [self.jobs["test"]["name"]]
         for job_name in ("windows", "macos"):
             generated.extend(f"Test ({entry['target']} / {entry['shard']})"
                              for entry in self.jobs[job_name]["strategy"]["matrix"]["include"])
@@ -133,20 +133,17 @@ class PublicCiTests(unittest.TestCase):
             self.assertIn(check, fast)
             self.assertIn(check, plan)
         gate = (REPO / "scripts/rust-test-gate.sh").read_text()
-        for job, checks in {
-            "test": ("scripts/rust-test-gate.sh", "scripts/run-conformance-fixtures.sh"),
-            "guest": ("scripts/build-probe-guest.sh --check",),
-        }.items():
-            runs = [step.get("run", "") for step in self.jobs[job]["steps"]]
-            for check in checks:
-                self.assertIn(check.split("/")[1], gate)
-                self.assertTrue(any(check in run for run in runs), check)
-            left = next(step for step in self.jobs[job]["steps"]
-                        if step.get("run") == "bash scripts/check-clean-checkout.sh")
-            self.assertNotIn("if", left)
-            self.assertNotIn("continue-on-error", left)
-            self.assertGreater(runs.index(left["run"]), max(
-                index for index, run in enumerate(runs) if any(check in run for check in checks)))
+        checks = ("scripts/rust-test-gate.sh", "scripts/run-conformance-fixtures.sh")
+        runs = [step.get("run", "") for step in self.jobs["test"]["steps"]]
+        for check in checks:
+            self.assertIn(check.split("/")[1], gate)
+            self.assertTrue(any(check in run for run in runs), check)
+        left = next(step for step in self.jobs["test"]["steps"]
+                    if step.get("run") == "bash scripts/check-clean-checkout.sh")
+        self.assertNotIn("if", left)
+        self.assertNotIn("continue-on-error", left)
+        self.assertGreater(runs.index(left["run"]), max(
+            index for index, run in enumerate(runs) if any(check in run for check in checks)))
 
     def test_a_train_finds_the_dependencies_that_the_train_before_it_built(self):
         train = (REPO / "scripts/train-push.sh").read_text()
@@ -185,12 +182,6 @@ class PublicCiTests(unittest.TestCase):
         self.assertEqual(self.jobs["plan"]["outputs"]["skip-test"],
                          "${{ steps.main-duplicate.outputs.skip-test }}")
 
-    def test_guest_rebuild_is_pinned_and_compares_without_installing(self):
-        job = self.jobs["guest"]
-        toolchain = next(step for step in job["steps"] if step.get("uses", "").startswith("dtolnay/rust-toolchain@"))
-        self.assertEqual(toolchain["with"]["toolchain"], "1.99.0")
-        self.assertIn("bash scripts/build-probe-guest.sh --check", [step.get("run") for step in job["steps"]])
-
     def test_main_verification_is_not_cancelled_by_a_later_main_push(self):
         self.assertEqual(self.workflow['concurrency']['cancel-in-progress'], "${{ github.ref != 'refs/heads/main' }}")
 
@@ -205,7 +196,7 @@ class PublicCiTests(unittest.TestCase):
         # commit that changes this one version.
         pinned = self.workflow['env']['RUST_TOOLCHAIN']
         self.assertRegex(pinned, r'^1\.\d+\.\d+$')
-        hosts = [step for name, job in self.jobs.items() if name != 'guest'
+        hosts = [step for job in self.jobs.values()
                  for step in job['steps']
                  if step.get('uses', '').startswith('dtolnay/rust-toolchain@')]
         self.assertGreaterEqual(len(hosts), 3)

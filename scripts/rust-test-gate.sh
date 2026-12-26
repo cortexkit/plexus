@@ -68,18 +68,11 @@ PY
   export TEST_FILES_IN_MEMORY=1
   run_phase "install CI-pinned nats-server" bash scripts/install-nats-server.sh
 
-  # CI runs conformance even after the Rust gate fails, and the guest job is
-  # independent. Preserve those answers instead of stopping at the first red.
+  # CI runs conformance even after the Rust gate fails. Preserve that answer
+  # instead of stopping at the first red.
   failed=()
   try_phase "Rust workspace gate" bash "$0" || failed+=("Rust workspace gate")
   try_phase "conformance fixtures" bash scripts/run-conformance-fixtures.sh || failed+=("conformance fixtures")
-  if try_phase "pinned guest toolchain and WASI target" \
-    rustup toolchain install 1.99.0 --profile minimal --target wasm32-wasip1 --no-self-update; then
-    try_phase "embedded probe guest rebuild and comparison" \
-      bash scripts/build-probe-guest.sh --check || failed+=("embedded probe guest rebuild and comparison")
-  else
-    failed+=("pinned guest toolchain and WASI target")
-  fi
   if [ "${#failed[@]}" -ne 0 ]; then
     echo "FAIL rust-test-gate: ${failed[*]}" >&2
     exit 1
@@ -689,8 +682,6 @@ fi
 # an unformatted commit.
 run_phase "cargo fmt (workspace members) -- --check" \
   cargo fmt "${FMT_MEMBERS[@]}" -- --check
-
-run_phase "embedded probe guest notices" python3 scripts/check-guest-notices.py
 
 # Test scripts/train*.sh, scripts/watch-ci.sh and staging verification against
 # stubbed external tools. The runner fails if a test fails or it finds no tests.

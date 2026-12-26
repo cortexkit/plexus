@@ -16,14 +16,8 @@ default features disabled and only the flate2/zlib-rs deflate backend enabled.
 Source: https://github.com/zip-rs/zip2. Its upstream test archives are not copied
 or distributed by plexus; artifact tests generate their own archives in memory.
 
-Two dependencies offer a copyleft license as one alternative among permissive
-ones. plexus uses them under the permissive license only.
-
-### `ittapi` and `ittapi-sys` 0.4.0: BSD-3-Clause
-
-Declared `GPL-2.0-only OR BSD-3-Clause`. plexus elects **BSD-3-Clause**. These
-crates reach the main graph through Wasmtime's profiling support on x86_64
-Linux, macOS and Windows. Source: https://github.com/intel/ittapi.
+One dependency offers a copyleft license as one alternative among permissive
+ones. plexus uses it under the permissive license only.
 
 ### `r-efi` 5.3.0 and 6.0.0: MIT or Apache-2.0
 
@@ -40,8 +34,6 @@ in [licenses/Apache-2.0.txt](licenses/Apache-2.0.txt).
   Apache-2.0; plexus uses Apache-2.0.
 - For the `(Apache-2.0 OR MIT)` portion of `encoding_rs` 0.8.35, plexus
   uses Apache-2.0. The BSD-3-Clause license for its WHATWG data also applies.
-- The probe guest uses the Rust standard library under Apache-2.0 where it is
-  offered as an alternative to MIT. Some library files have their own terms.
 
 ## Vendored test material
 

@@ -130,9 +130,6 @@ pub(super) fn spawn_background_tasks(
     tasks.start("role refresh", TASK_SHUTDOWN_GRACE, |stop| {
         spawn_role_refresh(Arc::clone(&state), stop)
     });
-    tasks.start("probe warm-up", TASK_SHUTDOWN_GRACE, |stop| {
-        probe_warm_up::spawn(Arc::clone(&state), stop)
-    });
     tasks.start_with_legs("trigger scheduler", TASK_SHUTDOWN_GRACE, |stop| {
         let (task, legs) = spawn_watched_trigger_scheduler(
             SCHEDULER_TICK,

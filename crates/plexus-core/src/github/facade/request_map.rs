@@ -240,7 +240,7 @@ fn check_nested(object: &Map<String, Value>, shape: Nested) -> Result<(), String
         .and_then(Value::as_object)
         .ok_or("request_field_forbidden{field: target}")?;
     let empty = Map::new();
-    let fields = if shape == Nested::PrDequeue {
+    let fields = if matches!(shape, Nested::PrDequeue | Nested::CommentDelete) {
         if object.contains_key("body") {
             return Err("request_field_forbidden{field: body}".into());
         }
@@ -259,6 +259,7 @@ fn check_nested(object: &Map<String, Value>, shape: Nested) -> Result<(), String
         Nested::PrDequeue => (&["number"], &[]),
         Nested::ReviewReply => (&["number", "comment_id"], &["body"]),
         Nested::ReviewThread => (&["thread_id"], &[]),
+        Nested::CommentDelete => (&["comment_id"], &[]),
         Nested::StackCreate => (&[], &["pull_requests"]),
         Nested::StackAdd => (&["stack_number"], &["pull_requests"]),
         Nested::StackUnstack => (&["stack_number"], &[]),
@@ -276,6 +277,19 @@ fn check_nested(object: &Map<String, Value>, shape: Nested) -> Result<(), String
                 .is_some_and(|s| !s.is_empty())
             {
                 return Err(format!("request_field_forbidden{{field: {field}}}"));
+            }
+        } else if shape == Nested::CommentDelete {
+            if !target
+                .get(*field)
+                .and_then(Value::as_str)
+                .is_some_and(|id| {
+                    id.bytes().all(|byte| byte.is_ascii_digit())
+                        && id
+                            .parse::<u64>()
+                            .is_ok_and(|id| (1..=(1 << 53) - 1).contains(&id))
+                })
+            {
+                return Err("request_field_forbidden{field: comment_id}".into());
             }
         } else {
             positive_id(target.get(*field), field)?;
@@ -384,6 +398,8 @@ pub fn map(
         (Some("run rerun"), _, _) => rerun_kind(object),
         (Some("workflow run"), _, _) => BotAction::WorkflowDispatch,
         (Some("api:PATCH:/repos/*/*/issues/comments/*"), _, _) => BotAction::CommentEdit,
+        (Some("api:DELETE:/repos/*/*/issues/comments/*"), _, _) => BotAction::CommentDelete,
+        (Some("api:DELETE:/repos/*/*/pulls/comments/*"), _, _) => BotAction::ReviewCommentDelete,
         (_, Some("issue close" | "pr close"), _) => BotAction::Close,
         (_, Some("issue reopen" | "pr reopen"), _) => BotAction::Reopen,
         (_, Some("pr ready"), _) => {

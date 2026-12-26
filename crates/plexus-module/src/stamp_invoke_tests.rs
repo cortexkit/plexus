@@ -207,7 +207,6 @@ async fn bot_request_module_entry_dispatches_through_governed_transport() {
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: None,
     }))
     .with_test_github_policy_tokens(FixedHandleReadToken(
         plexus_core::ResolvedCredential::anonymous(),

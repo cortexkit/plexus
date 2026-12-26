@@ -193,6 +193,7 @@ pub struct Ownership {
 pub enum OwnershipCheck {
     OwnComment,
     OwnLastComment,
+    StrangersComment,
     OwnIssue,
     OwnPullRequest,
     OwnPullRequests,

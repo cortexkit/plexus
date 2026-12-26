@@ -4,7 +4,7 @@ use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::{
     bot_permissions::{check_github, vault_view::decode_active},
     control::{self, InstallationReader, Inventory, InventoryHandle},
-    credential::HandleCredentialProvider,
+    credential::test_support::ScriptedPolicyToken,
 };
 use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
@@ -17,28 +17,6 @@ const THIRD: &str = "github_app:third";
 const AGENT: &str = "agent_0123456789abcdef";
 const APP_ID: i64 = 9_007_199_254_740_993;
 const CONNECTION: &str = "github-handle-attested-vector";
-
-#[derive(Default)]
-struct OwnToken(AtomicUsize);
-
-impl HandleCredentialProvider for OwnToken {
-    fn prepare(
-        &self,
-        handle: &str,
-        generation: i64,
-        reference: &str,
-    ) -> Result<ResolvedCredential, &'static str> {
-        assert_eq!((handle, generation, reference), (SLUG, 0, RECORD));
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(ResolvedCredential::new(
-            b"installation-token".to_vec(),
-            None,
-            1,
-        ))
-    }
-
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-}
 
 struct Installation(AtomicBool);
 
@@ -55,7 +33,7 @@ impl InstallationReader for Installation {
 struct Fixture {
     state: Arc<ModuleState>,
     registry: Arc<StubAgentRegistry>,
-    token: Arc<OwnToken>,
+    token_requests: Arc<AtomicUsize>,
     reader: Arc<Installation>,
     watcher: Reconciler,
 }
@@ -71,10 +49,18 @@ impl Fixture {
         store.upsert_manifest("system", &manifest).unwrap();
         let mut runtime = crate::runtime_for_test(store);
         let registry = Arc::new(StubAgentRegistry::with_default_response(lookup).with_local_bots());
-        let token = Arc::new(OwnToken::default());
+        let token_requests = Arc::new(AtomicUsize::new(0));
         let reader = Arc::new(Installation(AtomicBool::new(prove)));
         runtime.agent_registry = registry.clone();
-        runtime.github_handle_credentials = Some(token.clone());
+        runtime
+            .engine
+            .set_github_policy_tokens(Arc::new(ScriptedPolicyToken({
+                let token_requests = token_requests.clone();
+                move || {
+                    token_requests.fetch_add(1, Ordering::SeqCst);
+                    Ok(ResolvedCredential::anonymous())
+                }
+            })));
         runtime.github_control_reader = Some(reader.clone());
         Self {
             state: Arc::new(ModuleState {
@@ -82,7 +68,7 @@ impl Fixture {
                 runtime,
             }),
             registry,
-            token,
+            token_requests,
             reader,
             watcher: Reconciler::default(),
         }
@@ -143,7 +129,7 @@ fn attested_app_imports_only_the_reviewed_module_grants_and_registers_transport(
     assert_eq!(handle.status, "enabled");
     assert!(handle.proven_at.is_some());
     assert!(bindings.is_empty());
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
     assert!(f.state.runtime.rest_transport.has_connection(CONNECTION));
     assert!(store.grants_held_by_agent(AGENT).unwrap().is_empty());
     let grants = store.list_all_grants(OWNER).unwrap();
@@ -156,6 +142,7 @@ fn attested_app_imports_only_the_reviewed_module_grants_and_registers_transport(
                 "github.actions.job.get",
                 "github.actions.job_log",
                 "github.actions.run.get",
+                "github.collaborator_permission.get",
                 "github.issue.get",
                 "github.issue.search",
                 "github.issue_comment.get",
@@ -167,6 +154,7 @@ fn attested_app_imports_only_the_reviewed_module_grants_and_registers_transport(
                 "github.repo.get",
                 "github.search.code",
                 "github.search.issues",
+                "github.review_comment.get",
                 "github.review_thread.get",
                 "github.stack.get",
                 "add_issue_assignees",
@@ -180,6 +168,8 @@ fn attested_app_imports_only_the_reviewed_module_grants_and_registers_transport(
                 "create_issue",
                 "create_pull_request",
                 "create_pull_request_stack",
+                "delete_issue_comment",
+                "delete_review_comment",
                 "edit_issue",
                 "edit_pull_request",
                 "mark_pull_request_ready",
@@ -288,7 +278,7 @@ fn hand_added_and_invalid_apps_do_not_reach_the_registry_or_import() {
         assert!(f.handle().is_none(), "imported invalid {field}");
     }
     assert!(f.registry.requests().is_empty());
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
 }
 
 #[test]
@@ -315,7 +305,7 @@ fn agent_must_be_live_and_next_listing_rechecks_liveness() {
         assert!(f.handle().is_none());
         assert_eq!(f.registry.requests(), [AGENT]);
         assert_eq!(f.imports()["pending"][0]["slug"], SLUG);
-        assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+        assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
         f.registry.set_response(AGENT, AgentLookup::Known);
         f.attest();
         assert!(f.handle().is_some());
@@ -361,7 +351,7 @@ fn an_app_with_the_record_of_another_fonsos_bot_replaces_nothing() {
             f.state.store().list_all_grants(OWNER).unwrap().len(),
             grants_before
         );
-        assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+        assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
         assert_eq!(f.imports()["conflicts"].as_array().unwrap().len(), 1);
         assert_eq!(f.imports()["conflicts"][0]["slug"], SLUG);
     }
@@ -378,7 +368,7 @@ fn identical_listing_does_not_probe_or_write_again() {
         .reconcile(&f.state, &vault_case("github_app_attestation"), 200, true)
         .unwrap();
     assert_eq!(f.registry.requests(), [AGENT]);
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
     assert_eq!(f.handle().unwrap().0.proven_at, before.proven_at);
     assert_eq!(
         f.state.store().list_all_grants(OWNER).unwrap().len(),
@@ -397,7 +387,7 @@ fn failed_installation_proof_leaves_handle_disabled() {
     assert_eq!(handle.status, "disabled");
     assert!(handle.proven_at.is_none());
     assert!(bindings.is_empty());
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
     assert!(f.state.runtime.rest_transport.has_connection(CONNECTION));
     assert_eq!(f.imports()["pending"][0]["slug"], SLUG);
 }
@@ -595,7 +585,7 @@ async fn auth_watch_wake_retries_a_pending_app_on_a_fresh_listing() {
     stop.send(()).await.unwrap();
     task.await.unwrap();
     assert_eq!(vault.calls.load(Ordering::SeqCst), 2);
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
 }
 
 const FIRST_PROBE: i64 = 1_000;
@@ -610,7 +600,7 @@ async fn a_failed_attested_probe_recovers_at_fifteen_minutes_even_after_watcher_
     f.watcher = Reconciler::default();
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL - 1);
     assert_eq!(f.handle().unwrap().0.status, "disabled");
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
     assert!(f.watcher.due(FIRST_PROBE + PROBE_INTERVAL));
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
     let (handle, bindings) = f.handle().unwrap();
@@ -621,7 +611,7 @@ async fn a_failed_attested_probe_recovers_at_fifteen_minutes_even_after_watcher_
     assert!(handle.proven_at.is_some());
     assert!(bindings.is_empty());
     assert_eq!(f.imports()["imported"], json!([SLUG]));
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
     tokio::time::timeout(
         crate::bounded::HANG_GUARD,
         f.state.health.bot_permissions_wake.notified(),
@@ -654,13 +644,13 @@ fn every_failed_reprobe_reserves_another_fifteen_minutes() {
     let mut f = Fixture::new(AgentLookup::Known, false);
     f.attest_at(FIRST_PROBE);
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
     f.reader.0.store(true, Ordering::SeqCst);
     f.attest_at(FIRST_PROBE + 2 * PROBE_INTERVAL - 1);
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
     assert_eq!(f.handle().unwrap().0.status, "disabled");
     f.attest_at(FIRST_PROBE + 2 * PROBE_INTERVAL);
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
     assert_eq!(f.handle().unwrap().0.status, "enabled");
 }
 
@@ -676,7 +666,7 @@ fn revoking_the_connection_after_failed_proof_prevents_automatic_recovery() {
     f.watcher = Reconciler::default();
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
     assert_eq!(f.handle().unwrap().0.status, "disabled");
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
     assert!(!f.watcher.due(i64::MAX));
 }
 
@@ -704,7 +694,7 @@ fn a_manually_imported_disabled_handle_never_qualifies_for_reprobe() {
     .unwrap();
     f.attest_at(FIRST_PROBE + PROBE_INTERVAL);
     assert_eq!(f.handle().unwrap().0.status, "disabled");
-    assert_eq!(f.token.0.load(Ordering::SeqCst), 0);
+    assert_eq!(f.token_requests.load(Ordering::SeqCst), 0);
     assert!(!f.watcher.due(i64::MAX));
 }
 

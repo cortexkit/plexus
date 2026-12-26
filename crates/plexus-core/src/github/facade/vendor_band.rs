@@ -1,11 +1,11 @@
 //! Revalidate receipt authority, authorize ownership reads, and dispatch each
 //! repository-bound mutation only after those reads complete.
-use super::{effects, gates, read_back, taxonomy};
+use super::{effects, gates, moderation, read_back, taxonomy};
 use crate::credentials::CredentialSource;
-use crate::github::bot_action::{Answer, BotAction, LegArgs, Owner, Sent};
+use crate::github::bot_action::{Answer, BotAction, LegArgs, Owner, Sent, COLLABORATOR_PERMISSION};
 use crate::github::moved_bot::MovedBot;
 use crate::github::pagination::{self, WalkError};
-use crate::github::receipt::{Claim, Receipt};
+use crate::github::receipt::{Claim, Receipt, DELETION_LIMIT_REACHED};
 use crate::github::resolver::{self, DeclaredArgsError};
 use crate::governance::{
     facade_origin, AuthorizationRequest, CatalogDenial, Denial, GovernanceEngine, ReceiptApproval,
@@ -128,7 +128,10 @@ fn leg_args<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
 #[derive(Clone, Copy)]
 enum ReadPurpose {
     Ownership,
-    ReadBack { run_deadline_ms: Option<u64> },
+    ReadBack {
+        run_deadline_ms: Option<u64>,
+        use_action_binding: bool,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -175,13 +178,24 @@ fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     let request = with_reply_scope(request, reply);
     let (approval, run_deadline_ms, internal_binding) = match purpose {
         ReadPurpose::Ownership => (approval(row), None, None),
-        ReadPurpose::ReadBack { run_deadline_ms } => {
+        ReadPurpose::ReadBack {
+            run_deadline_ms,
+            use_action_binding,
+        } => {
             // The caller's action digest identifies the released write
             // definition, which may omit this GET. Use the released GET
             // definition; the module and agent still need grants for it.
-            let binding = crate::github::vocabulary::internal_read_binding(action)
-                .ok_or(crate::github::vocabulary::UNSUPPORTED)?;
-            (None, run_deadline_ms, Some(binding))
+            let binding = if use_action_binding {
+                // A delete's definition already covers its item read, and a
+                // review comment has no standalone read permission to borrow.
+                None
+            } else {
+                Some(
+                    crate::github::vocabulary::internal_read_binding(action)
+                        .ok_or(crate::github::vocabulary::UNSUPPORTED)?,
+                )
+            };
+            (None, run_deadline_ms, binding)
         }
     };
     let request = facade_origin::request(request, approval);
@@ -189,7 +203,7 @@ fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     let reservation = engine
         .authorize(request)
         .map_err(|denial| taxonomy::denied(&denial, gate))?;
-    if internal_binding.is_some() {
+    if matches!(purpose, ReadPurpose::ReadBack { .. }) {
         let admitted = check_lease().and_then(|()| {
             match engine.store().reserve_github_bot_read(
                 &handle.app_handle_id,
@@ -287,14 +301,21 @@ pub(crate) fn recover_completed(row: &Receipt, kind: BotAction) -> Option<Value>
             )
         })
         .collect();
-    Some(json!({"status":"completed","result":projection(kind, &responses, issue_read)}))
+    Some(
+        json!({"status":"completed","result":projection(kind, &responses, issue_read, row.saved_comment())}),
+    )
 }
 
 /// The caller-facing result of a completed request, taken from the response of
 /// the leg that defines the request's outcome. `legs` pairs each planned write
 /// with its GitHub response, in dispatch order; `issue_read` is the issue as
 /// read before an issue edit, used when no leg returned the issue.
-fn projection(kind: BotAction, legs: &[(&str, Value)], issue_read: Option<&Value>) -> Value {
+fn projection(
+    kind: BotAction,
+    legs: &[(&str, Value)],
+    issue_read: Option<&Value>,
+    comment: Option<&Value>,
+) -> Value {
     let last = legs.last().map(|(_, body)| body).unwrap_or(&Value::Null);
     let description = kind.description();
     match description.answer {
@@ -384,6 +405,7 @@ fn projection(kind: BotAction, legs: &[(&str, Value)], issue_read: Option<&Value
             ),
         },
         Answer::RunAccepted | Answer::WorkflowDispatched => last.clone(),
+        Answer::CommentDeleted => json!({"deleted":true, "comment":comment}),
     }
 }
 
@@ -897,6 +919,18 @@ fn refuse(
         value["code"] = typed["code"].clone();
         value["detail"] = typed["detail"].clone();
     }
+    if let Some(comment) = durable.saved_comment() {
+        value["comment"] = comment.clone();
+    }
+    if matches!(code.as_str(), moderation::TIES | DELETION_LIMIT_REACHED)
+        || (code == "not_present"
+            && reply
+                .mapped
+                .as_ref()
+                .is_some_and(|mapped| mapped.description().owner == Owner::Stranger))
+    {
+        value["transmission"] = json!("not_sent");
+    }
     if code == "review_thread_not_own" {
         value["transmission"] = json!("not_sent");
     }
@@ -1135,6 +1169,8 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         completed.push("github.issue_comments.list");
     }
     let mut issue_read = None;
+    let mut deletion_comment = None;
+    let mut stranger = None;
     if description.owner == Owner::OwnPullRequests {
         for number in args["pull_requests"].as_array().expect("validated PR list") {
             let value = match read(
@@ -1183,10 +1219,24 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         ) {
             Ok(value) => value,
             Err(code)
-                if description.owner == Owner::OwnIssue
-                    && code.code == "vendor_rejected{status: 404}" =>
+                if description.owner == Owner::OwnIssue && code.code == moderation::NOT_FOUND =>
             {
                 return fail_read(reply, "G8", "not_present".into());
+            }
+            Err(code)
+                if description.owner == Owner::Stranger && code.code == moderation::NOT_FOUND =>
+            {
+                if action == COLLABORATOR_PERMISSION {
+                    return fail(
+                        reply,
+                        "G8",
+                        moderation::author_has_ties(
+                            &args["comment_id"],
+                            stranger.as_ref().expect("comment checked first"),
+                        ),
+                    );
+                }
+                return fail(reply, "G8", "not_present".into());
             }
             Err(code) => return fail_read(reply, "G8", code),
         };
@@ -1289,6 +1339,38 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         }
         match description.owner {
             Owner::Anybody | Owner::OwnPullRequests | Owner::ThreadInRepository => {}
+            Owner::Stranger => {
+                if action == COLLABORATOR_PERMISSION {
+                    if !moderation::no_repo_role(&value) {
+                        return fail(
+                            reply,
+                            "G8",
+                            moderation::author_has_ties(
+                                &args["comment_id"],
+                                stranger.as_ref().expect("comment checked first"),
+                            ),
+                        );
+                    }
+                } else {
+                    let Some(author) = moderation::stranger_login(&value) else {
+                        return fail(
+                            reply,
+                            "G8",
+                            moderation::author_has_ties(&args["comment_id"], &value),
+                        );
+                    };
+                    let Some(saved) = moderation::snapshot(&value, &args["comment_id"]) else {
+                        return fail_read(
+                            reply,
+                            "G8",
+                            "pre_dispatch_read_incomplete{reason: invalid_response}".into(),
+                        );
+                    };
+                    args["username"] = json!(author);
+                    deletion_comment = Some(saved);
+                    stranger = Some(value.clone());
+                }
+            }
             Owner::OwnThreadPullRequest => {
                 if action == "github.pull_request.get" && !owned(&value, &login) {
                     let number = &args["pull_number"];
@@ -1525,6 +1607,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 request_nonce: nonce.into(),
                 claim_owner: claim_owner.into(),
                 effect_index: index,
+                deletion_comment: deletion_comment.clone(),
             },
             proof.clone(),
         );
@@ -1596,7 +1679,11 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 &agent,
                 nonce,
             );
-            json!({"status":"outcome_unknown"})
+            let mut outcome = json!({"status":"outcome_unknown"});
+            if let Some(comment) = &deletion_comment {
+                outcome["comment"] = comment.clone();
+            }
+            outcome
         };
         let (value, confirmed) = match write_outcome {
             Ok(value) => (value, false),
@@ -1615,10 +1702,21 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                             target.args.clone(),
                             clock,
                             moved,
-                            ReadPurpose::ReadBack { run_deadline_ms },
-                        )
-                        .ok()?;
-                        target.observe(&response_args, current)
+                            ReadPurpose::ReadBack {
+                                run_deadline_ms,
+                                use_action_binding: target.is_comment_deletion(),
+                            },
+                        );
+                        match current {
+                            Ok(current) => target.observe(&response_args, current),
+                            Err(failure)
+                                if target.is_comment_deletion()
+                                    && failure.code == moderation::NOT_FOUND =>
+                            {
+                                Some(read_back::Observation::Confirmed(Value::Null))
+                            }
+                            Err(_) => None,
+                        }
                     });
                 match observed {
                     Some(read_back::Observation::Confirmed(value)) => (value, true),
@@ -1631,7 +1729,13 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                             &reservation.request_id,
                             crate::storage::now_ms(),
                         ) {
-                            Ok(true) => return state_not_observed(reply, &responses),
+                            Ok(true) => {
+                                let mut outcome = state_not_observed(reply, &responses);
+                                if let Some(comment) = &deletion_comment {
+                                    outcome["comment"] = comment.clone();
+                                }
+                                return outcome;
+                            }
                             result => {
                                 receipt_update(result, "release after read-back", &agent, nonce)
                             }
@@ -1683,7 +1787,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     // returns exactly this reply without contacting GitHub again.
     let result = json!({
         "status":"completed",
-        "result": projection(kind, &responses, issue_read.as_ref()),
+        "result": projection(kind, &responses, issue_read.as_ref(), deletion_comment.as_ref()),
     });
     if store
         .finish_github_facade(

@@ -8,6 +8,7 @@ Service Connections lets your Fonsos, the AI agents in CortexKit, work with the 
 - **Use your services.** Install a plugin from the Catalog, for example for Linear, Notion, Sentry or Google Calendar, and choose which Fonsos can use it.
 - **Hear about GitHub.** With CortexKit's GitHub app or a read-only GitHub key of yours, your Fonsos and their automations hear about new issues, comments, pull requests, reviews, releases and failed builds in the repositories of your projects.
 - **Write on GitHub under their own names.** Each Fonso can have its own GitHub bot. It comments, opens and updates pull requests, closes issues, adds reactions, reads build results and, if you allow it, cancels, repeats and starts workflow runs, only in the repositories you allow and only as far as you allow.
+- **Remove harmful comments from strangers.** With a separate permission, a bot can delete up to ten issue, pull request or review comments in 24 hours. It cannot delete comments from other bots or from people with ties to the repository.
 - **Ask you first.** Before an action that changes something, you get an approval card in the Alfonso app, unless you chose otherwise.
 - **Work across your computers.** With your permission, Fonsos on another of your computers can use the services connected to this one.
 
@@ -168,5 +169,4 @@ Service Connections commands run through `ck plexus-admin`. Run `ck plexus-admin
 - **Service types:** REST APIs and remote MCP servers, each described by a reviewed catalog file or a signed plugin, and local MCP servers that you add.
 - **Services without a plugin:** the catalog also has services with a plain API. `ck plexus-admin add-write-connection` connects one for actions that change things, `add-poll-connection` for watching events.
 - **GitHub bots:** each request uses a key narrowed to one repository and one permission set.
-- **Probes:** small author-written scripts that check a service for a condition, in a sandbox without network access. A probe can read the services it declares.
 - **On the Permissions page,** built-in search is one `web-search` row per module and covers providers you add later. Automations has three `github` rows (polling, reading build details, receiving events), plus one row per bot for reading issues and comments and for reactions.

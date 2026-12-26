@@ -623,15 +623,14 @@ fn catalog_suspension_reason(input: &CatalogActionInput) -> Option<&'static str>
 /// An active subscription, as far as a look at one of its actions needs it.
 struct ActiveSubscription {
     subscription_id: String,
-    /// `None` for a probe: it reads several actions and pins none of them.
-    pinned_schema_hash: Option<String>,
+    pinned_schema_hash: String,
     /// Its last success, or when it was made.
     covered_until_ms: i64,
 }
 
 impl ActiveSubscription {
-    /// Reads the columns `subscription_id`, `schema_hash` (null for a probe)
-    /// and the time, from `first` on.
+    /// Reads the columns `subscription_id`, `schema_hash` and the time, from
+    /// `first` on.
     fn from_row(row: &rusqlite::Row<'_>, first: usize) -> rusqlite::Result<Self> {
         Ok(Self {
             subscription_id: row.get(first)?,
@@ -648,19 +647,10 @@ fn active_subscriptions_by_action(
     connection_id: &str,
 ) -> rusqlite::Result<HashMap<String, Vec<ActiveSubscription>>> {
     let mut statement = conn.prepare_cached(
-        "SELECT action, subscription_id,
-                CASE WHEN cursor_kind='probe' THEN NULL ELSE schema_hash END,
+        "SELECT action, subscription_id, schema_hash,
                 COALESCE(last_success_at_ms, created_at_ms)
          FROM trigger_subscriptions
-         WHERE principal=?1 AND connection_id=?2 AND status='active'
-         UNION
-         SELECT a.value, s.subscription_id, NULL,
-                COALESCE(s.last_success_at_ms, s.created_at_ms)
-         FROM trigger_subscriptions s
-         JOIN probe_subscriptions p ON p.subscription_id=s.subscription_id,
-              json_each(p.actions) a
-         WHERE s.principal=?1 AND s.connection_id=?2 AND s.status='active'
-           AND s.cursor_kind='probe' AND a.type='text'",
+         WHERE principal=?1 AND connection_id=?2 AND status='active'",
     )?;
     let mut rows = statement.query((principal, connection_id))?;
     let mut by_action = HashMap::<String, Vec<_>>::new();
@@ -688,14 +678,11 @@ fn suspend_subscriptions_for_action(
     let current_hash = action_schema_hash(conn, principal, connection_id, action)?;
     let subscriptions = {
         let mut statement = conn.prepare(
-            "SELECT subscription_id, CASE WHEN cursor_kind='probe' THEN NULL ELSE schema_hash END,
+            "SELECT subscription_id, schema_hash,
                     COALESCE(last_success_at_ms, created_at_ms)
              FROM trigger_subscriptions
-              WHERE principal = ?1 AND connection_id = ?2
-                AND status = 'active'
-                AND (action = ?3 OR (cursor_kind = 'probe' AND EXISTS (
-                    SELECT 1 FROM probe_subscriptions p, json_each(p.actions) a
-                    WHERE p.subscription_id = trigger_subscriptions.subscription_id AND a.value = ?3)))",
+             WHERE principal = ?1 AND connection_id = ?2
+               AND status = 'active' AND action = ?3",
         )?;
         let rows = statement.query_map((principal, connection_id, action), |row| {
             ActiveSubscription::from_row(row, 0)
@@ -725,8 +712,7 @@ fn suspend_subscriptions(
     observed_at_ms: i64,
 ) -> rusqlite::Result<()> {
     for subscription in subscriptions {
-        let pinned = subscription.pinned_schema_hash.as_deref();
-        let reason = if pinned.is_some_and(|pinned| pinned != current_hash) {
+        let reason = if subscription.pinned_schema_hash != current_hash {
             Some("schema_changed")
         } else {
             base_reason
@@ -734,8 +720,6 @@ fn suspend_subscriptions(
         let Some(reason) = reason else {
             continue;
         };
-        // A probe can have been suspended for another of its actions since it
-        // was read. It gets one gap, not one for each.
         let changed = conn.execute(
             "UPDATE trigger_subscriptions
              SET status = 'suspended', suspended_reason = ?1,
@@ -1755,30 +1739,20 @@ pub(super) fn upsert_manifest_on_conn(
                     "UPDATE trigger_subscriptions
                      SET status = 'active', suspended_reason = NULL, generation = generation + 1
                      WHERE status = 'suspended' AND suspended_reason = 'app_retired'
-                        AND ((cursor_kind <> 'probe'
-                        AND EXISTS (
-                            SELECT 1 FROM catalog_actions ca
-                            WHERE ca.principal=trigger_subscriptions.principal AND ca.connection_id=trigger_subscriptions.connection_id
-                            AND ca.name=trigger_subscriptions.action AND ca.status='active' AND ca.risk='read'
-                            AND ca.schema_hash=trigger_subscriptions.schema_hash)
-                         AND EXISTS (SELECT 1 FROM call_grants g JOIN json_each(g.action_selectors) selector
-                            WHERE g.principal=trigger_subscriptions.principal AND g.connection_id=trigger_subscriptions.connection_id
-                            AND g.grantee_principal=trigger_subscriptions.principal AND g.authority_kind='poll'
-                            AND (g.expires_at IS NULL OR g.expires_at>?2)
-                            AND (selector.value=trigger_subscriptions.action OR selector.value='*')))
-                        OR (cursor_kind='probe' AND EXISTS (
-                            SELECT 1 FROM probe_subscriptions p WHERE p.subscription_id=trigger_subscriptions.subscription_id
-                            AND NOT EXISTS (SELECT 1 FROM json_each(p.actions) a
-                                WHERE NOT EXISTS (SELECT 1 FROM catalog_actions ca WHERE ca.principal=trigger_subscriptions.principal
-                                    AND ca.connection_id=trigger_subscriptions.connection_id AND ca.name=a.value
-                                    AND ca.status='active' AND ca.risk='read')
-                                 OR NOT EXISTS (SELECT 1 FROM call_grants g JOIN json_each(g.action_selectors) selector
-                                    WHERE g.principal=trigger_subscriptions.principal AND g.connection_id=trigger_subscriptions.connection_id
-                                    AND g.grantee_principal=p.registered_by AND g.authority_kind='poll'
-                                    AND (g.expires_at IS NULL OR g.expires_at>?2) AND (selector.value=a.value OR selector.value='*'))))))
-                        AND (principal, connection_id) IN
-                         (SELECT principal, connection_id FROM connections
-                           WHERE app_key = ?1 AND status <> 'revoked')",
+                       AND EXISTS (
+                           SELECT 1 FROM catalog_actions ca
+                           WHERE ca.principal=trigger_subscriptions.principal
+                             AND ca.connection_id=trigger_subscriptions.connection_id
+                             AND ca.name=trigger_subscriptions.action AND ca.status='active' AND ca.risk='read'
+                             AND ca.schema_hash=trigger_subscriptions.schema_hash)
+                       AND EXISTS (SELECT 1 FROM call_grants g JOIN json_each(g.action_selectors) selector
+                           WHERE g.principal=trigger_subscriptions.principal AND g.connection_id=trigger_subscriptions.connection_id
+                             AND g.grantee_principal=trigger_subscriptions.principal AND g.authority_kind='poll'
+                             AND (g.expires_at IS NULL OR g.expires_at>?2)
+                             AND (selector.value=trigger_subscriptions.action OR selector.value='*'))
+                       AND (principal, connection_id) IN
+                        (SELECT principal, connection_id FROM connections
+                          WHERE app_key = ?1 AND status <> 'revoked')",
                     rusqlite::params![key,now],
                 )?;
     }

@@ -1,12 +1,11 @@
 //! The poll executor: performs exactly one poll cycle for one subscription.
 //!
 //! Timers, due-selection, backoff and circuit breakers belong to the scheduler.
-//! This executor bounds page drains and actor retries and prevents overlapping
-//! probe calls. This module is the part where correctness
-//! is subtle — the distinction between a vendor failure and an authorization
-//! denial, atomic cursor advancement, and visible coverage gaps — and it must be
-//! provable on its own before anything drives it automatically. Nothing in this
-//! module runs on a clock; a caller invokes [`Poller::poll_once`] once.
+//! This executor bounds page drains and actor retries. This module is the part
+//! where correctness is subtle — the distinction between a vendor failure and
+//! an authorization denial, atomic cursor advancement, and visible coverage gaps —
+//! and it must be provable on its own before anything drives it automatically.
+//! Nothing in this module runs on a clock; a caller invokes [`Poller::poll_once`] once.
 
 mod accounting;
 mod ahead;
@@ -25,9 +24,7 @@ pub(crate) use requests::every_request;
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
-use std::sync::{mpsc, Arc, Mutex, OnceLock};
-use std::thread;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, OnceLock};
 
 use serde_json::{json, Value};
 
@@ -45,10 +42,9 @@ use crate::storage::{
     },
     fleet_watches::LOCAL_WATCH_REFUSALS,
     now_ms, ActorSource, EventHeaders, KeyedEventIdentity, KeyedPollEventInput, PollEventInput,
-    PollGapInput, SubscriptionResumeRefusal, TriggerEventInsertOutcome, TriggerSubscription,
+    PollGapInput, TriggerEventInsertOutcome, TriggerSubscription,
 };
 use crate::transport::Transport;
-use plexus_probe::{ActionInvoker, ProbeError, ProbeSandbox, ProbeValue, ReturnSchema};
 use sorted_head::SortedHeadScan;
 
 /// Stored-cursor and request-argument field used by the sync-token strategy.
@@ -198,7 +194,7 @@ pub struct CursorAdvance {
     pub cursor_state: Value,
     pub events: Vec<DerivedEvent>,
     /// Input cardinality, measured before filtering, never inferred from outputs.
-    /// Scalar and probe watches count one observation, not underlying vendor rows.
+    /// Scalar watches count one observation, not underlying vendor rows.
     pub items_examined: usize,
     /// In-memory accounting only; no per-drop rows are persisted.
     pub dropped: Vec<(String, DropReason)>,
@@ -905,85 +901,9 @@ impl CursorStrategy for ScalarDiffStrategy {
     }
 }
 
-/// Stored probe baseline. Named to match scalar_diff's "the value itself",
-/// not a pointer into a stream.
-const PROBE_BASELINE_KEY: &str = "baseline";
-/// Monotonic per-subscription counter included in event identity so a value
-/// that recurs (A, then B, then A again) is a new observation, not a duplicate.
-const PROBE_ORDINAL_KEY: &str = "observation_ordinal";
-
-/// Probe cursor: run a script, compare the validated return against the last
-/// observed value, and emit on change.
-///
-/// Follows [`ScalarDiffStrategy`]'s shape. The first observation is a baseline
-/// unless the subscription seeded one; an unchanged value does not deliver;
-/// a change delivers exactly once. Event identity includes the observation
-/// ordinal so a probe alternating A, B, A reports both transitions -- value-only
-/// identity would be swallowed by the shipped uniqueness constraint.
-pub struct ProbeStrategy;
-
-impl CursorStrategy for ProbeStrategy {
-    fn build_args(&self, _cursor_state: &Value) -> Result<Value, CursorError> {
-        Ok(json!({}))
-    }
-
-    fn derive(&self, cursor_state: &Value, response: &Value) -> Result<CursorAdvance, CursorError> {
-        let previous = cursor_state.get(PROBE_BASELINE_KEY);
-        let ordinal = probe_ordinal(cursor_state)?;
-        let changed = previous.is_some_and(|stored| stored != response);
-        let (events, next_ordinal) = if changed {
-            let next_ordinal = ordinal.checked_add(1).ok_or_else(|| {
-                CursorError::InvalidState("probe observation ordinal exhausted".to_string())
-            })?;
-            let identity = probe_event_identity(next_ordinal, response);
-            (
-                vec![DerivedEvent {
-                    vendor_event_id: identity,
-                    activity_at_ms: None,
-                    payload: response.clone(),
-                    replay_candidate: false,
-                }],
-                next_ordinal,
-            )
-        } else {
-            (Vec::new(), ordinal)
-        };
-        Ok(CursorAdvance {
-            cursor_state: json!({
-                PROBE_BASELINE_KEY: response,
-                PROBE_ORDINAL_KEY: next_ordinal,
-            }),
-            dropped: observation_drops(previous, changed, canonical_probe_value(response)),
-            items_examined: 1,
-            events,
-            coverage_gap: None,
-        })
-    }
-
-    fn owned_keys(&self) -> Vec<String> {
-        Vec::new()
-    }
-
-    fn state_keys(&self) -> Vec<String> {
-        vec![
-            PROBE_BASELINE_KEY.to_string(),
-            PROBE_ORDINAL_KEY.to_string(),
-        ]
-    }
-}
-
-/// The stored probe observation ordinal, absent meaning none yet.
-///
-/// Read on its own so the poller can refuse a corrupt cursor BEFORE running the
-/// script: a probe whose state can never be advanced would otherwise spend its
-/// vendor reads every cycle and then throw the observation away.
-fn probe_ordinal(cursor_state: &Value) -> Result<i64, CursorError> {
-    Ok(read_i64(cursor_state, PROBE_ORDINAL_KEY)?.unwrap_or(0))
-}
-
-// Scalar/probe accounting treats one validated observation as one item. The
-// identity is trivial for their one-or-zero event branches; it earns its keep
-// on list strategies and when downstream filtering or dedupe loses an entry.
+// Scalar accounting treats one validated observation as one item. The identity
+// is trivial for its one-or-zero event branches; it earns its keep on list
+// strategies and when downstream filtering or dedupe loses an entry.
 fn observation_drops(
     previous: Option<&Value>,
     changed: bool,
@@ -1009,42 +929,6 @@ fn observation_drops(
 /// The ordinal is first so removing it is a visible change to the stored id,
 /// which is what the A, B, A mutation test relies on: without it the second A
 /// collides with the first and is dropped as a duplicate.
-fn probe_event_identity(ordinal: i64, observed: &Value) -> String {
-    format!("{ordinal}:{}", canonical_probe_value(observed))
-}
-
-fn canonical_probe_value(observed: &Value) -> String {
-    match observed {
-        Value::String(value) => value.clone(),
-        other => crate::jcs::canonicalize(other)
-            .ok()
-            .and_then(|bytes| String::from_utf8(bytes).ok())
-            .unwrap_or_else(|| other.to_string()),
-    }
-}
-
-fn probe_value_json(value: &ProbeValue) -> Value {
-    match value {
-        ProbeValue::Bool(value) => json!(value),
-        ProbeValue::Number(number) => Value::Number(number.clone()),
-        ProbeValue::String(value) => json!(value),
-        ProbeValue::Struct(fields) => {
-            let mut object = serde_json::Map::new();
-            for (key, field) in fields {
-                object.insert(
-                    key.clone(),
-                    match field {
-                        plexus_probe::ScalarValue::Bool(value) => json!(value),
-                        plexus_probe::ScalarValue::Number(number) => Value::Number(number.clone()),
-                        plexus_probe::ScalarValue::String(value) => json!(value),
-                    },
-                );
-            }
-            Value::Object(object)
-        }
-    }
-}
-
 /// Render the value portion of a scalar transition identity.
 ///
 /// Strings (usually release tags) stay readable; other values use JSON. The
@@ -1437,10 +1321,6 @@ pub(crate) fn strategy_for(
             .map(|strategy| Box::new(strategy) as Box<dyn CursorStrategy>),
         "sorted_head" => SortedHeadStrategy::new(poll)
             .map(|strategy| Box::new(strategy) as Box<dyn CursorStrategy>),
-        // A probe is not configured from a vendor poll shape. The script, the
-        // action set, and the return schema live on the companion row; this
-        // arm exists so a stored `probe` kind actually dispatches.
-        "probe" => Some(Box::new(ProbeStrategy)),
         // CI uses a dedicated multi-action executor. Other unimplemented
         // kinds are refused rather than approximated.
         _ => None,
@@ -1923,9 +1803,6 @@ where
             return PollCycle::NotEligible {
                 reason: format!("subscription_{}", subscription.status),
             };
-        }
-        if subscription.cursor_kind == "probe" {
-            return self.poll_probe(principal, subscription);
         }
         if subscription.cursor_kind == "ci_runs" {
             return self.poll_ci_runs(principal, subscription);
@@ -2501,246 +2378,11 @@ where
         }))
     }
 
-    /// Run one probe: execute the script, compare against the stored baseline,
-    /// and commit any change. Validation failures and budget kills are
-    /// non-completing -- they do not retire a `once` probe, because a malformed
-    /// return must not silently kill the watch it was meant to serve.
-    fn poll_probe(&self, principal: &str, subscription: &TriggerSubscription) -> PollCycle {
-        let store = self.engine.store();
-        let Some(probe) = (match store.probe_subscription(&subscription.subscription_id) {
-            Ok(probe) => probe,
-            Err(error) => {
-                return PollCycle::StoreFailed {
-                    reason: error.to_string(),
-                }
-            }
-        }) else {
-            return self.suspend(
-                principal,
-                &subscription.subscription_id,
-                "probe_spec_missing",
-            );
-        };
-        match store.probe_registrant_has_poll_authority(subscription, &probe) {
-            Ok(true) => {}
-            Ok(false) => {
-                return self.suspend(
-                    principal,
-                    &subscription.subscription_id,
-                    SubscriptionResumeRefusal::PollGrantRequired.code(),
-                );
-            }
-            Err(error) => {
-                return PollCycle::StoreFailed {
-                    reason: error.to_string(),
-                };
-            }
-        }
-        // A stored return schema that does not parse can never validate a run,
-        // and neither can a cursor whose ordinal is unreadable. Both are standing
-        // defects of the registered probe, not a passing condition, so they
-        // suspend with a visible reason. An inconclusive answer would leave the
-        // probe due, and because these checks run before the attempt is
-        // recorded, the scheduler would re-run it on every tick, forever.
-        let schema: ReturnSchema = match serde_json::from_value(probe.return_schema.clone()) {
-            Ok(schema) => schema,
-            Err(_) => {
-                return self.suspend(
-                    principal,
-                    &subscription.subscription_id,
-                    "probe_return_schema_invalid",
-                )
-            }
-        };
-        if probe_ordinal(&subscription.cursor_state).is_err() {
-            return self.suspend(
-                principal,
-                &subscription.subscription_id,
-                "cursor_state_unusable",
-            );
-        }
-        let observed_at_ms = now_ms();
-        match store.record_poll_attempt(principal, &subscription.subscription_id, observed_at_ms) {
-            Ok(true) => {}
-            Ok(false) => {
-                return PollCycle::NotEligible {
-                    reason: SUBSCRIPTION_NOT_ACTIVE.to_string(),
-                }
-            }
-            Err(error) => {
-                return PollCycle::StoreFailed {
-                    reason: error.to_string(),
-                }
-            }
-        }
-        // An earlier poll's action call may still run after its deadline.
-        // Skip the script rather than start a second call to the same vendor.
-        // `record_poll_attempt` has already stored this attempt's timestamp,
-        // so the probe next becomes due at its normal cadence.
-        if ProbeCallInFlight::held(&subscription.subscription_id) {
-            return PollCycle::Inconclusive {
-                code: PROBE_ACTION_IN_FLIGHT.to_string(),
-            };
-        }
-        let sandbox = match ProbeSandbox::new(probe.actions.iter().cloned()) {
-            Ok(sandbox) => sandbox,
-            Err(error) => {
-                return self.probe_failure_cycle(principal, &subscription.subscription_id, &error)
-            }
-        };
-        // `plexus-probe` deliberately exposes only string failures to guest code.
-        // Keep the governance classification beside the host invoker so the poller
-        // can apply ordinary poll semantics after the sandbox reports ActionFailed.
-        let action_failure = Arc::new(Mutex::new(None));
-        let invoker = ProbeActionDispatch {
-            engine: self.engine.clone(),
-            principal: principal.to_string(),
-            connection_id: subscription.connection_id.clone(),
-            subscription_id: subscription.subscription_id.clone(),
-            fixed_args: subscription.fixed_args.clone(),
-            action_failure: Arc::clone(&action_failure),
-            limits: budget::current(),
-        };
-        let observed = match sandbox.run(&probe.script_source, json!({}), &schema, invoker) {
-            Ok(value) => probe_value_json(&value),
-            Err(error) => {
-                let failure = action_failure
-                    .lock()
-                    .expect("probe action failure lock")
-                    .take();
-                return match failure {
-                    Some(failure) => self.probe_action_failure_outcome(
-                        principal,
-                        &subscription.subscription_id,
-                        failure,
-                    ),
-                    None => {
-                        self.probe_failure_cycle(principal, &subscription.subscription_id, &error)
-                    }
-                };
-            }
-        };
-        let mut advance = match ProbeStrategy.derive(&subscription.cursor_state, &observed) {
-            Ok(advance) => advance,
-            // The return value already passed the schema, so the only way to
-            // get here is a cursor that cannot advance (an exhausted ordinal).
-            Err(_) => {
-                return self.suspend(
-                    principal,
-                    &subscription.subscription_id,
-                    "cursor_state_unusable",
-                )
-            }
-        };
-        let inputs: Vec<PollEventInput<'_>> = advance
-            .events
-            .iter()
-            .map(|event| PollEventInput {
-                vendor_event_id: event.vendor_event_id.as_str(),
-                payload: &event.payload,
-                observed_at_ms,
-                item_kind: Some("probe"),
-                activity_at_ms: event.activity_at_ms,
-                actor: &crate::actor_attribution::ActorAttribution::NotEnriched,
-            })
-            .collect();
-        let retire = probe.rearm == "once" && !inputs.is_empty();
-        if let Some(stopped) = stopped_before_commit() {
-            return stopped;
-        }
-        match store.commit_probe_success(
-            principal,
-            &subscription.connection_id,
-            &subscription.subscription_id,
-            &advance.cursor_state,
-            &inputs,
-            observed_at_ms,
-            retire,
-        ) {
-            Ok(outcomes) => {
-                accounting::record_completion(
-                    &subscription.subscription_id,
-                    &mut advance,
-                    &outcomes,
-                );
-                if let Err(error) = store.prune(
-                    principal,
-                    &subscription.subscription_id,
-                    UNACKED_MAX_AGE_MS,
-                    UNACKED_MAX_ROWS,
-                ) {
-                    // Same as the vendor path: a successful observation stays
-                    // successful if the later trim fails. Retention retries.
-                    tracing::warn!(target: "poller", %error, "subscription retention failed");
-                }
-                PollCycle::Completed {
-                    inserted: outcomes
-                        .iter()
-                        .filter(|outcome| {
-                            matches!(outcome, TriggerEventInsertOutcome::Inserted { .. })
-                        })
-                        .count(),
-                    duplicates: outcomes
-                        .iter()
-                        .filter(|outcome| {
-                            matches!(outcome, TriggerEventInsertOutcome::Duplicate { .. })
-                        })
-                        .count(),
-                }
-            }
-            Err(crate::storage::PollCommitError::Inactive) => PollCycle::NotEligible {
-                reason: SUBSCRIPTION_NOT_ACTIVE.into(),
-            },
-            Err(error) => PollCycle::StoreFailed {
-                reason: error.to_string(),
-            },
-        }
-    }
-
     fn note_relay_poll_inserts(&self, activity_at_ms: &[i64], poll_started_at_ms: i64) {
         if let Some(relay) = &self.relay_health {
             if !activity_at_ms.is_empty() {
                 relay.record_poll_inserts(activity_at_ms, poll_started_at_ms);
             }
-        }
-    }
-
-    fn probe_failure_cycle(
-        &self,
-        principal: &str,
-        subscription_id: &str,
-        error: &ProbeError,
-    ) -> PollCycle {
-        if let ProbeError::Execution { message } = error {
-            if let Some(message) = crate::text::bounded_label(message, 512) {
-                tracing::warn!(
-                    target: "poller",
-                    %subscription_id,
-                    error = %message,
-                    "probe execution failed"
-                );
-            }
-        }
-        match probe_run_outcome(error) {
-            PollCycle::VendorFailed { code } => {
-                self.vendor_failure_cycle(principal, subscription_id, code)
-            }
-            PollCycle::Suspended { reason } => self.suspend(principal, subscription_id, &reason),
-            cycle => cycle,
-        }
-    }
-
-    fn probe_action_failure_outcome(
-        &self,
-        principal: &str,
-        subscription_id: &str,
-        failure: ProbeActionFailure,
-    ) -> PollCycle {
-        match failure {
-            ProbeActionFailure::Read(failure) => {
-                self.read_failure_cycle(principal, subscription_id, failure)
-            }
-            ProbeActionFailure::Inconclusive { code, .. } => PollCycle::Inconclusive { code },
         }
     }
 
@@ -4217,34 +3859,6 @@ fn refusal_reason(refusal: &PollAuthorizationRefusal) -> &'static str {
     }
 }
 
-fn probe_reason_code(error: &ProbeError) -> &'static str {
-    match error {
-        ProbeError::Timeout { .. } => "probe_timeout",
-        ProbeError::MemoryLimit { .. } => "probe_memory",
-        ProbeError::ReturnValidation(_) | ProbeError::InvalidSchema(_) => "probe_return_invalid",
-        ProbeError::ActionRefused { .. } => "probe_action_refused",
-        ProbeError::ActionFailed { .. } => "probe_action_failed",
-        ProbeError::Execution { .. } => "probe_execution",
-        ProbeError::HostConfiguration { .. } | ProbeError::Sandbox { .. } => "probe_sandbox",
-    }
-}
-
-fn probe_run_outcome(error: &ProbeError) -> PollCycle {
-    let code = probe_reason_code(error).to_string();
-    match error {
-        ProbeError::Timeout { .. } | ProbeError::MemoryLimit { .. } => {
-            PollCycle::VendorFailed { code }
-        }
-        ProbeError::Execution { .. } => PollCycle::Suspended { reason: code },
-        _ => PollCycle::Suspended {
-            reason: format!(
-                "{code}: {}",
-                crate::text::prefix_within_chars(&error.to_string(), 512).0
-            ),
-        },
-    }
-}
-
 /// Codes with which dispatch reports a credential only a person can repair,
 /// as `CredentialDenial::reason_code` names them: the vault wants the user to
 /// authenticate again, the credential is permanently unusable, or the
@@ -4328,8 +3942,8 @@ fn track_credential_repair(principal: &str, connection_id: &str, cycle: &PollCyc
 
 /// Why a governed poll-path read produced no response to act on.
 ///
-/// Every read the poller makes — the watched list, a probe's `invoke`, a CI
-/// page, a repository identity read and an actor-enrichment read — claims poll
+/// Every read the poller makes — the watched list, a CI workflow run page,
+/// a repository identity read and an actor-enrichment read — claims poll
 /// authority, authorizes and dispatches through [`governed_read`], so those
 /// steps and the outcomes they can end in are written once. Separate copies of
 /// that sequence drifted before: one counted a request that was never sent as a
@@ -4493,260 +4107,6 @@ where
         schema_hash,
     )?;
     authorize_and_dispatch_read(engine, request)
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ProbeActionFailure {
-    /// The governed read itself failed; classified like any other poll read.
-    Read(GovernedReadFailure),
-    /// The host refused or abandoned the call, or the vendor's success carried
-    /// nothing to hand the script.
-    Inconclusive { code: String, message: String },
-}
-
-impl ProbeActionFailure {
-    fn message(&self) -> String {
-        match self {
-            Self::Read(failure) => failure.code(),
-            Self::Inconclusive { message, .. } => message.clone(),
-        }
-    }
-}
-
-/// Dispatch one probe `invoke` through the existing poll authorization path.
-///
-/// THE SANDBOX TIMEOUT DOES NOT BOUND THIS CALL. Epoch interruption preempts
-/// guest execution only; while the vendor request runs, nothing in the sandbox
-/// fires. Each callback therefore carries its own deadline so one hanging
-/// vendor request cannot stall the whole poll pass while the 5s budget reports
-/// nothing wrong.
-struct ProbeActionDispatch<C, T>
-where
-    C: CredentialSource + ?Sized,
-    T: Transport + ?Sized,
-{
-    engine: GovernanceEngine<C, T>,
-    principal: String,
-    connection_id: String,
-    subscription_id: String,
-    fixed_args: Value,
-    action_failure: Arc<Mutex<Option<ProbeActionFailure>>>,
-    /// The poll's limits, carried to the worker thread that sends the leg.
-    limits: budget::PollLimits,
-}
-
-impl<C, T> ActionInvoker for ProbeActionDispatch<C, T>
-where
-    C: CredentialSource + ?Sized + 'static,
-    T: Transport + ?Sized + 'static,
-{
-    fn invoke(&self, action: &str, argument: Value) -> Result<Value, String> {
-        let mut args = match argument {
-            Value::Object(map) => map,
-            _ => {
-                let failure = ProbeActionFailure::Inconclusive {
-                    code: "probe_action_failed".to_string(),
-                    message: "probe action argument must be an object".to_string(),
-                };
-                self.action_failure
-                    .lock()
-                    .expect("probe action failure lock")
-                    .get_or_insert_with(|| failure.clone());
-                return Err(failure.message());
-            }
-        };
-        // Registered fixed arguments win on collision. The script may not
-        // override a value the operator pinned at registration -- otherwise
-        // registration-time schema validation is theatre.
-        if let Some(Value::Object(fixed)) = self.fixed_args.get(action) {
-            for (key, value) in fixed {
-                args.insert(key.clone(), value.clone());
-            }
-        }
-        let args = Value::Object(args);
-        // A call still running after an earlier deadline would overlap this one
-        // against the same vendor and quota; it is refused until that call ends.
-        let Some(in_flight) = ProbeCallInFlight::claim(&self.subscription_id) else {
-            let failure = ProbeActionFailure::Inconclusive {
-                code: PROBE_ACTION_IN_FLIGHT.to_string(),
-                message: "an earlier action call of this probe is still running".to_string(),
-            };
-            let message = failure.message();
-            self.action_failure
-                .lock()
-                .expect("probe action failure lock")
-                .get_or_insert(failure);
-            return Err(message);
-        };
-        let engine = self.engine.clone();
-        let principal = self.principal.clone();
-        let connection_id = self.connection_id.clone();
-        let subscription_id = self.subscription_id.clone();
-        let action = action.to_string();
-        let limits = self.limits.clone();
-        let abandoned = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let worker_abandoned = Arc::clone(&abandoned);
-        let (sender, receiver) = mpsc::channel();
-        // Named for profiling: this worker runs one vendor probe action off
-        // the runtime, so its CPU must not hide under a generic thread name.
-        thread::Builder::new()
-            .name("plexus-probe".to_string())
-            .spawn(move || {
-                // A vendor call holding credentials does not run on a thread
-                // other same-user programs can tamper with; the refusal comes
-                // back as this action's failure instead.
-                if let Err(error) = crate::thread_protection::protect_current_thread() {
-                    drop(in_flight);
-                    let _ = sender.send(Err(ProbeActionFailure::Inconclusive {
-                        code: "probe_action_failed".to_string(),
-                        message: error.to_string(),
-                    }));
-                    return;
-                }
-                let result = budget::with_limits(limits, || {
-                    dispatch_probe_action(
-                        &engine,
-                        &principal,
-                        &connection_id,
-                        &subscription_id,
-                        &action,
-                        args,
-                        &worker_abandoned,
-                    )
-                });
-                // Release the claim before replying, so a caller that waited sees
-                // the subscription free as soon as it has the answer.
-                drop(in_flight);
-                let _ = sender.send(result);
-            })
-            .expect("probe action thread failed to spawn");
-        let result = match receiver.recv_timeout(ACTION_CALLBACK_DEADLINE) {
-            Ok(result) => result,
-            Err(_) => {
-                // The worker cannot be interrupted once the vendor request is
-                // on the wire. If it has not authorized yet it stops before
-                // spending anything; otherwise it runs out its transport
-                // timeout while the claim keeps the next poll from overlapping.
-                abandoned.store(true, std::sync::atomic::Ordering::SeqCst);
-                Err(ProbeActionFailure::Inconclusive {
-                    code: "probe_action_failed".to_string(),
-                    message: "action callback exceeded its deadline".to_string(),
-                })
-            }
-        };
-        result.map_err(|failure| {
-            let message = failure.message();
-            self.action_failure
-                .lock()
-                .expect("probe action failure lock")
-                .get_or_insert(failure);
-            message
-        })
-    }
-}
-
-/// Bounds a vendor callback independently of the sandbox's guest execution
-/// budget: synchronous vendor I/O cannot be interrupted by the sandbox clock.
-/// Unit tests use the same budget so ordinary scheduling delay is not mistaken
-/// for an abandoned vendor call.
-const ACTION_CALLBACK_DEADLINE: Duration = Duration::from_secs(5);
-
-/// Inconclusive code for a probe whose earlier action call is still running.
-const PROBE_ACTION_IN_FLIGHT: &str = "probe_action_in_flight";
-
-/// Subscriptions with a probe action call still running on a worker thread.
-static PROBE_CALLS_IN_FLIGHT: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
-
-/// Proof that this subscription's probe has no other action call running.
-///
-/// A call that outlives its deadline keeps running detached, because a vendor
-/// request already on the wire cannot be recalled. Holding this claim for the
-/// worker's whole life keeps the next poll of the same probe from starting a
-/// second call that would overlap it and spend quota twice. Dropping it, on
-/// every path including a panic, frees the subscription.
-struct ProbeCallInFlight(String);
-
-impl ProbeCallInFlight {
-    fn claim(subscription_id: &str) -> Option<Self> {
-        let mut in_flight = PROBE_CALLS_IN_FLIGHT
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        in_flight
-            .insert(subscription_id.to_string())
-            .then(|| Self(subscription_id.to_string()))
-    }
-
-    fn held(subscription_id: &str) -> bool {
-        PROBE_CALLS_IN_FLIGHT
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .contains(subscription_id)
-    }
-}
-
-impl Drop for ProbeCallInFlight {
-    fn drop(&mut self) {
-        PROBE_CALLS_IN_FLIGHT
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .remove(&self.0);
-    }
-}
-
-fn dispatch_probe_action<C, T>(
-    engine: &GovernanceEngine<C, T>,
-    principal: &str,
-    connection_id: &str,
-    subscription_id: &str,
-    action: &str,
-    args: Value,
-    abandoned: &std::sync::atomic::AtomicBool,
-) -> Result<Value, ProbeActionFailure>
-where
-    C: CredentialSource + ?Sized,
-    T: Transport + ?Sized,
-{
-    let abandoned_failure = || ProbeActionFailure::Inconclusive {
-        code: "probe_action_failed".to_string(),
-        message: "action callback abandoned before dispatch".to_string(),
-    };
-    let catalog = engine
-        .store()
-        .catalog_action(principal, connection_id, action)
-        .map_err(|error| {
-            ProbeActionFailure::Read(GovernedReadFailure::StoreFailed {
-                reason: error.to_string(),
-            })
-        })?
-        .ok_or(ProbeActionFailure::Read(GovernedReadFailure::Refused(
-            PollAuthorizationRefusal::ActionNotFound,
-        )))?;
-    let request = poll_read_request(
-        engine,
-        principal,
-        connection_id,
-        action,
-        args,
-        subscription_id,
-        &catalog.schema_hash,
-    )
-    .map_err(ProbeActionFailure::Read)?;
-    // The caller stopped waiting while authority was being claimed: nothing
-    // has been reserved or sent yet, so stop here rather than spend a vendor
-    // read whose answer nobody will read.
-    if abandoned.load(std::sync::atomic::Ordering::SeqCst) {
-        return Err(abandoned_failure());
-    }
-    match authorize_and_dispatch_read(engine, request) {
-        // The guest gets the vendor body as it was parsed, without redaction.
-        // Response headers and the credential resolved for dispatch are not passed in.
-        Ok(Some(response)) => Ok(response),
-        Ok(None) => Err(ProbeActionFailure::Inconclusive {
-            code: "probe_action_failed".to_string(),
-            message: "vendor completed with no body".to_string(),
-        }),
-        Err(failure) => Err(ProbeActionFailure::Read(failure)),
-    }
 }
 
 /// Minimal RFC 3339 / ISO 8601 timestamp conversion for the ordered-timestamp

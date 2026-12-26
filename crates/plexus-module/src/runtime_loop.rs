@@ -63,7 +63,7 @@ pub async fn run_entry() -> Result<(), ModuleError> {
     // which would turn a bad command line into a crash with no usable message.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("usage: ck-plexus [--version | --help | --manifest | --check-catalog <dir> | --smoke-probe | --subc <file>]\n\n  -h, --help             Show this help\n  --subc <file>          Start the module with the supervisor's connection file (the supervisor passes it)\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest or no .jsonc file; 2: usage or I/O error\n  --smoke-probe          Run one guest through the probe sandbox without supervisor, store or network access\n                        Exit 0: the guest ran and answered correctly; 1: it did not; 2: usage error");
+        println!("usage: ck-plexus [--version | --help | --manifest | --check-catalog <dir> | --subc <file>]\n\n  -h, --help             Show this help\n  --subc <file>          Start the module with the supervisor's connection file (the supervisor passes it)\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest or no .jsonc file; 2: usage or I/O error");
         return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "--version") {
@@ -104,31 +104,6 @@ pub async fn run_entry() -> Result<(), ModuleError> {
             std::process::exit(2);
         }
         std::process::exit(check_catalog(Path::new(&args[1])));
-    }
-    // Staging and post-placement checks run `--smoke-probe` on a freshly
-    // signed file with no supervisor, so, like `--version`, it is answered
-    // before the logger and module config read any supervisor environment.
-    if args.first().is_some_and(|arg| arg == "--smoke-probe") {
-        if args.len() != 1 {
-            std::eprintln!(
-                "ck-plexus: unexpected argument {}; see --help",
-                args[1].to_string_lossy()
-            );
-            std::process::exit(2);
-        }
-        // Inside `blocking_section`, like the scheduler's real probe runs: the
-        // sandbox's synchronous WASI layer drives tokio itself, which panics
-        // on an async worker thread.
-        match blocking_section(smoke::smoke_probe) {
-            Ok(line) => {
-                println!("{line}");
-                return Ok(());
-            }
-            Err(reason) => {
-                std::eprintln!("ck-plexus smoke-probe FAILED: {reason}");
-                std::process::exit(1);
-            }
-        }
     }
     // The supervisor starts the module with its connection file, as `--subc
     // <file>` or `--subc=<file>`. That is the only form a real start takes, so
@@ -685,6 +660,7 @@ mod launch_argument_tests {
     fn anything_else_is_named() {
         for (launch, named) in [
             (&["--bogus"][..], "--bogus"),
+            (&["--smoke-probe"][..], "--smoke-probe"),
             (&["--subc", "/f", "--bogus"][..], "--bogus"),
             (&["--subc=/f", "extra"][..], "extra"),
             (&["/f"][..], "/f"),

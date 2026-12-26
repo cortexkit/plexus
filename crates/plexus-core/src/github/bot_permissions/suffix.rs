@@ -57,6 +57,9 @@ pub(in crate::github) fn match_suffix_kinds<'a>(
     let mut fallback = None;
     let mut withheld = false;
     for candidate in kinds {
+        if crate::github::bot_action::moderation_read_only(candidate.kind) {
+            continue;
+        }
         let mut path_matches = false;
         let matches = candidate.requests.iter().any(|request| {
             suffix_get(request).is_some_and(|(rest, template)| {

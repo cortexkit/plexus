@@ -1,7 +1,6 @@
 use super::*;
-use crate::github_react_tests::{react, runtime_with_actions_and_provider, send, stamp, AGENT};
+use crate::github_react_tests::{react, runtime_with_actions_on_connection, send, stamp, AGENT};
 use plexus_core::credentials::CkcredCredentialSource;
-use plexus_core::github::credential::HandleCredentialPreparer;
 use plexus_core::{
     ActorSource, MockResponse, MockTransport, PollCycle, Poller, TriggerEvent,
     ACTOR_TIMELINE_ACTION, AUTHORITY_POLL,
@@ -151,10 +150,6 @@ impl Fixture {
             calls: Mutex::default(),
             action_capability: AtomicBool::new(false),
         });
-        let provider = Arc::new(HandleCredentialPreparer::new(
-            CkcredCredentialSource::new(vault.clone()),
-            Arc::new(plexus_core::now_ms),
-        ));
         let mut actions = vec![
             "github.issue.get",
             "edit_issue",
@@ -164,12 +159,12 @@ impl Fixture {
             "github.issue_timeline.list",
         ];
         actions.extend_from_slice(extra_actions);
-        let (mut state, transport, scratch) = runtime_with_actions_and_provider(
+        let (mut state, transport, scratch) = runtime_with_actions_on_connection(
             "policy-token",
             "aft",
             &actions,
             connection,
-            provider,
+            Arc::new(CkcredCredentialSource::new(vault.clone())),
         );
         // Ordinary handle imports set a write ceiling. The react test fixture
         // creates the connection directly, so supply the ceiling apply expects.
@@ -273,16 +268,16 @@ impl Fixture {
             scratch,
         } = self;
         drop(state);
-        let provider = Arc::new(HandleCredentialPreparer::new(
-            CkcredCredentialSource::new(vault.clone()),
-            Arc::new(plexus_core::now_ms),
-        ));
         let mut descriptor =
             plexus_core::storage::plexus_store_descriptor(scratch.to_str().unwrap());
         descriptor.storage_namespace = "github-react-policy-token".into();
         let store = Arc::new(plexus_core::test_scratch::open_store(&descriptor).unwrap());
-        let mut runtime =
-            crate::github_react_tests::bot_runtime(store, transport.clone(), provider, "aft");
+        let mut runtime = crate::github_react_tests::bot_runtime(
+            store,
+            transport.clone(),
+            Arc::new(CkcredCredentialSource::new(vault.clone())),
+            "aft",
+        );
         runtime.vault_peer = Some(vault.clone());
         let health = Arc::new(crate::health::HealthState::new());
         configure_tokens(&mut runtime, &health);
@@ -439,6 +434,38 @@ async fn the_vocabulary_serves_the_bots_that_the_vault_binds() {
             "github.repo.read_other"
         ])
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plain_comment_and_permission_reads_keep_the_v1_5_bot_binding() {
+    let f = Fixture::new();
+    f.vault.action_capability.store(true, Ordering::SeqCst);
+    let previous: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/github-vocabulary-v1.5/github-vocabulary.json"
+    ))
+    .unwrap();
+    let kind = "github.repo.read_other";
+    let previous = previous["actions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|entry| entry["id"] == kind)
+        .unwrap();
+    let mut expected = narrowed(kind);
+    expected.1["action"] = json!(kind);
+    expected.1["action_digest"] = previous["definition_digest"].clone();
+
+    for path in ["pulls/comments/123", "collaborators/ada/permission"] {
+        let reply = f.read_root(path).await;
+        assert_eq!(reply["result"]["status"], 200, "{path}: {reply}");
+        assert_eq!(f.vault.calls().last(), Some(&expected), "{path}");
+    }
+    assert_eq!(f.vault.calls().len(), 2);
+    assert!(f
+        .transport
+        .requests()
+        .iter()
+        .all(|request| request.action == "github.repo.get"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

@@ -5,8 +5,9 @@ the person's yes. JSON frame bodies from Plexus's own request handling, after th
 stamp in `route`, with an in-memory store, a mock service and a stand-in for Approvals. They follow
 `tool-provider/v1`, sections 4.1, 5 and 7 (`cortexkit-role-tool-provider`).
 
-Plexus holds nothing and declares nothing of it while `HOLDS_PROGRAM_CALLS` in `late_calls.rs` is
-off. The test switches it on for itself.
+Service Connections holds calls from 0.1.2 on (`HOLDS_PROGRAM_CALLS` in `late_calls.rs`) and says so
+with the capability `late_results` in the tool list of a program's route and with the operations
+`late_results` and `late_results.ack` in `role.describe`.
 
 | File | What happens |
 |---|---|

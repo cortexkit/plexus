@@ -15,7 +15,6 @@ mod launch_nonce_source_scan;
 mod manifest_flag;
 mod removed_claim_operations;
 mod server_listed_plugins;
-mod smoke_probe;
 mod version_flag;
 #[cfg(windows)]
 mod windows_program_info;

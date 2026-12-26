@@ -117,43 +117,24 @@ fn resume_reports_live_authority_and_accepts_response_shape_pauses() {
 
 #[test]
 fn subscription_insert_rechecks_retirement_in_the_transaction() {
-    for probe in [false, true] {
-        let store = std::rc::Rc::new(trigger_store(crate::governance::AUTHORITY_POLL));
-        let raced = store.clone();
-        set_race_hook(
-            if probe {
-                "probe_insert"
-            } else {
-                "subscription_insert"
-            },
-            move || {
-                raced
-                    .inner
-                    .with_conn_fenced(|conn| {
-                        conn.execute("UPDATE app_manifests SET status='retired'", [])
-                            .map(|_| ())
-                    })
-                    .unwrap();
-            },
-        );
-        let result = if probe {
-            register_probe_on(
-                &store,
-                "direct",
-                &["read_action"],
-                "always",
-                &serde_json::json!({}),
-            )
-        } else {
-            store
-                .subscribe("direct", "connection", "read_action", 30)
-                .unwrap()
-        };
-        assert!(
-            matches!(result, Err(SubscriptionRefusal::ActionUnavailable(ref reason)) if reason == "app_retired")
-        );
-        assert_eq!(subscription_rows(&store), 0);
-    }
+    let store = std::rc::Rc::new(trigger_store(crate::governance::AUTHORITY_POLL));
+    let raced = store.clone();
+    set_race_hook("subscription_insert", move || {
+        raced
+            .inner
+            .with_conn_fenced(|conn| {
+                conn.execute("UPDATE app_manifests SET status='retired'", [])
+                    .map(|_| ())
+            })
+            .unwrap();
+    });
+    let result = store
+        .subscribe("direct", "connection", "read_action", 30)
+        .unwrap();
+    assert!(
+        matches!(result, Err(SubscriptionRefusal::ActionUnavailable(ref reason)) if reason == "app_retired")
+    );
+    assert_eq!(subscription_rows(&store), 0);
 }
 
 #[test]
@@ -277,37 +258,6 @@ fn prior_activity_bound_uses_vendor_time_not_host_observation_time() {
             .previous_event_observed_at("direct", "connection", &sub.subscription_id, "item", None)
             .unwrap(),
         Some(3_000)
-    );
-}
-
-#[test]
-fn catalog_changes_suspend_probes_that_declare_the_action() {
-    let store = trigger_store(crate::governance::AUTHORITY_POLL);
-    let sub = register_probe_on(
-        &store,
-        "direct",
-        &["read_action"],
-        "always",
-        &serde_json::json!({}),
-    )
-    .unwrap();
-    store
-        .disable_catalog_action("direct", "connection", "read_action")
-        .unwrap();
-    assert_eq!(
-        store
-            .subscription("direct", &sub.subscription_id)
-            .unwrap()
-            .unwrap()
-            .status,
-        "suspended"
-    );
-    assert_eq!(
-        store
-            .list_events("direct", None, Some(&sub.subscription_id))
-            .unwrap()
-            .len(),
-        1
     );
 }
 

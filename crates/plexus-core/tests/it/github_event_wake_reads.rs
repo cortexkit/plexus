@@ -1,8 +1,6 @@
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use plexus_core::credentials::{ResolvedCredential, StubCredentialSource};
-use plexus_core::github::credential::{
-    test_support::FixedHandleReadToken, HandleCredentialProvider,
-};
+use plexus_core::github::credential::test_support::FixedHandleReadToken;
 use plexus_core::github::reads::{read, ReadError};
 use plexus_core::governance::{Denial, GovernanceEngine, ResolverDenial};
 use plexus_core::storage::github_store::{GithubGovernanceSeams, GithubHandle, GithubImportRow};
@@ -48,21 +46,6 @@ impl Transport for Wire {
         self.requests.lock().unwrap().push(request);
         TransportResponse::success(answer)
     }
-}
-impl HandleCredentialProvider for Wire {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        reference: &str,
-    ) -> Result<ResolvedCredential, &'static str> {
-        self.events
-            .lock()
-            .unwrap()
-            .push(format!("scoped:{reference}"));
-        Ok(ResolvedCredential::anonymous())
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
 }
 
 fn manifest() -> plexus_core::IngestedManifest {
@@ -127,7 +110,6 @@ fn setup() -> (
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(wire.clone()),
     }));
     store.assume_github_vault_view();
     engine.set_github_policy_tokens(Arc::new(FixedHandleReadToken(ResolvedCredential::new(

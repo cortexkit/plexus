@@ -2403,8 +2403,8 @@ fn a_401_is_reported_to_the_vault_but_a_403_is_not() {
     );
     assert_eq!(reports[0].1, 401, "the provider status must be carried");
     assert_eq!(
-        reports[0].2, 0,
-        "reference reports use the id-scoped route without a handle record version"
+        reports[0].2, 1,
+        "the vault needs the version of the refused credential"
     );
     assert_eq!(
         reports[0].0,

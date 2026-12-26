@@ -90,7 +90,7 @@ class ReleaseAssetsTests(Scratch):
         notices.write_bytes(NOTICE_BYTES)
         return self.invoke("pack", self.tmp, output, target, binary, notices)
 
-    def app_script(self, result=42, extra="", manifest_revision=REVISION):
+    def app_script(self, catalog_rc=0, extra="", manifest_revision=REVISION):
         return textwrap.dedent(f"""
             #!/bin/sh
             here=$(dirname "$0")
@@ -104,7 +104,7 @@ class ReleaseAssetsTests(Scratch):
             case "$1" in
                 --version) echo 'ck-plexus {VERSION} (commit {REVISION}, lock {DIGEST})' ;;
                 --manifest) echo '{{"provenance":{{"build_git_sha":"{manifest_revision}"}}}}' ;;
-                --smoke-probe) echo "ck-plexus smoke-probe ok: sandbox guest returned {result}" ;;
+                --check-catalog) test -d "$2" || exit 9; echo "catalog checked"; exit {catalog_rc} ;;
                 *) exit 2 ;;
             esac
             # {extra}
@@ -458,27 +458,23 @@ Version needs section '.gnu.version_r' contains 1 entry:
                       result.stderr)
         self.assertFalse(list(self.tmp.glob("*.sha256")))
 
-    def verify_archives(self, target, *, result=42, admin_version=VERSION, extra="", manifest_revision=REVISION):
+    def verify_archives(self, target, *, catalog_rc=0, admin_version=VERSION, extra="", manifest_revision=REVISION):
         output = self.tmp / "assets"
         output.mkdir(parents=True, exist_ok=True)
         for binary in BINARIES:
             if target.startswith("darwin-") and binary == "ck-plexus":
                 self.write_app_zip(
                     output / f"{binary}-{target}.zip",
-                    program=self.app_script(result=result, extra=extra, manifest_revision=manifest_revision),
+                    program=self.app_script(catalog_rc=catalog_rc, extra=extra, manifest_revision=manifest_revision),
                 )
                 continue
             version = VERSION if binary == "ck-plexus" else admin_version
-            smoke = f'echo "ck-plexus smoke-probe ok: sandbox guest returned {result}"'
-            if binary == "ck-plexus-admin" or not target.startswith("darwin-"):
-                smoke = "exit 2"
             write_executable(self.tmp / binary, f"""
                 #!/bin/sh
                 test "${{0##*/}}" = 'ckdev-{binary.removeprefix('ck-')}' || exit 2
                 case "$1" in
                     --version) echo '{binary} {version} (commit {REVISION}, lock {DIGEST})' ;;
                     --manifest) echo '{{"provenance":{{"build_git_sha":"{manifest_revision}"}}}}' ;;
-                    --smoke-probe) {smoke} ;;
                     *) exit 2 ;;
                 esac
                 # {extra}
@@ -488,10 +484,10 @@ Version needs section '.gnu.version_r' contains 1 entry:
             (self.tmp / binary).unlink()
         return self.invoke("verify-target", output, target, VERSION, REVISION), output
 
-    def test_darwin_probes_extracted_module_and_requires_guest_result(self):
-        verified, output = self.verify_archives("darwin-arm64", result=41)
+    def test_darwin_probes_extracted_module_and_requires_catalog_check(self):
+        verified, output = self.verify_archives("darwin-arm64", catalog_rc=1)
         self.assertEqual(verified.returncode, 1)
-        self.assertIn("unexpected --smoke-probe result", verified.stderr)
+        self.assertIn("--check-catalog exited", verified.stderr)
         self.assertFalse(list(output.glob("*.sha256")))
 
     def test_darwin_app_probes_verify_embedded_commit(self):
@@ -500,14 +496,14 @@ Version needs section '.gnu.version_r' contains 1 entry:
         self.assertIn("--manifest reports", verified.stderr)
         self.assertFalse(list(output.glob("*.sha256")))
 
-    def test_darwin_checksums_both_final_archives_after_successful_probes(self):
+    def test_darwin_checksums_both_final_archives_after_successful_checks(self):
         verified, output = self.verify_archives("darwin-arm64")
         self.assertEqual(verified.returncode, 0, verified.stderr)
-        self.assertIn("sandbox guest returned 42", verified.stdout)
+        self.assertIn("catalog checked", verified.stdout)
         for binary in BINARIES:
             self.assert_checksum(output / f"{binary}-darwin-arm64.zip")
 
-    def test_linux_requires_the_admin_crate_version_without_running_the_smoke_probe(self):
+    def test_linux_requires_the_admin_crate_version(self):
         verified, output = self.verify_archives("linux-x64", admin_version="9.9.9")
         self.assertEqual(verified.returncode, 1)
         self.assertIn("ck-plexus-admin-linux-x64.zip: unexpected --version", verified.stderr)

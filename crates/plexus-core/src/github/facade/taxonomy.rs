@@ -101,6 +101,14 @@ pub(super) fn dispatch(outcome: TransportOutcome) -> Result<Value, String> {
         {
             Err(json!({"code":code, "detail":{"message":message}}).to_string())
         }
+        TransportOutcome::NotSent { code, .. }
+            if code == crate::github::receipt::DELETION_LIMIT_REACHED =>
+        {
+            Err(
+                json!({"code":code, "detail":{"message":super::moderation::LIMIT_MESSAGE}})
+                    .to_string(),
+            )
+        }
         TransportOutcome::NotSent { code, .. } => Err(match code.as_str() {
             "aborted_stale_authorization" => {
                 "stale_authority{dimension: authorization_snapshot_stale}"

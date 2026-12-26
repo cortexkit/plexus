@@ -1,5 +1,6 @@
 use super::*;
 use crate::credentials::StubCredentialSource;
+use crate::github::credential::test_support::ScriptedPolicyToken;
 use crate::storage::{CatalogActionInput, GrantInput};
 use crate::transport::MockTransport;
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
@@ -9,8 +10,34 @@ mod local_rule_tests;
 
 fn ordinary_test_engine() -> GovernanceEngine<StubCredentialSource, MockTransport> {
     let (engine, seams) = facade_test_engine();
-    seams.0.lock().unwrap().facade_only = false;
+    configure_ordinary_test_connection(&engine, &seams);
     engine
+}
+
+fn configure_ordinary_test_connection(
+    engine: &GovernanceEngine<StubCredentialSource, MockTransport>,
+    seams: &TestHandleSeams,
+) {
+    let mut state = seams.0.lock().unwrap();
+    state.facade_only = false;
+    state.handle_missing = true;
+    let store = engine.store();
+    let connection = store.connection("direct", "connection").unwrap().unwrap();
+    assert!(store
+        .rebind_credential_reference(
+            "direct",
+            "connection",
+            connection.generation,
+            "test:connection"
+        )
+        .unwrap());
+    engine.credential_source().set_default_response(
+        crate::credentials::StubCredentialResponse::Success {
+            payload: b"connection-token".to_vec(),
+            expires_at_ms: None,
+            record_version: 1,
+        },
+    );
 }
 
 fn ordinary_request() -> AuthorizationRequest {
@@ -581,11 +608,8 @@ fn approved_routing_is_persistent_and_immutable() {
 #[test]
 fn approved_dispatch_restores_internal_repository() {
     let (engine, seams) = facade_test_engine();
-    {
-        let mut state = seams.0.lock().unwrap();
-        state.facade_only = false;
-        state.expected_repository = Some("o/r".into());
-    }
+    configure_ordinary_test_connection(&engine, &seams);
+    seams.0.lock().unwrap().expected_repository = Some("o/r".into());
     let id = pending_request(&engine, "write", vec!["*".into()]);
     let routing = serde_json::json!({"repository":"o/r", "tool":"github_read", "supports_per_call_approval":true});
     engine
@@ -1082,7 +1106,6 @@ struct SeamState {
     ownership_complete: bool,
     marker: bool,
     receipt_store: Option<Arc<PlexusStore>>,
-    auth_failures: usize,
     preparations: usize,
     lose_handle_before_preparation: bool,
     change_during_preparation: Option<&'static str>,
@@ -1257,18 +1280,14 @@ impl GovernanceSeams for TestHandleSeams {
             state.receipt_store.clone()
         };
         if let Some(store) = store {
-            crate::storage::github_store::GithubGovernanceSeams {
-                store,
-                credential_provider: None,
-            }
-            .abandon_transmit(reservation);
+            crate::storage::github_store::GithubGovernanceSeams { store }
+                .abandon_transmit(reservation);
         }
     }
-    fn prepare_handle_credential(
-        &self,
-        _connection: &ConnectionRecord,
-        _handle: &HandleAuthority,
-    ) -> Result<ResolvedCredential, &'static str> {
+}
+
+impl TestHandleSeams {
+    fn prepare_key(&self) -> ResolvedCredential {
         let mut state = self.0.lock().unwrap();
         state.preparations += 1;
         match state.change_during_preparation {
@@ -1277,10 +1296,7 @@ impl GovernanceSeams for TestHandleSeams {
             Some("repository") => state.handle.repo_binding_generation += 1,
             _ => {}
         }
-        Ok(ResolvedCredential::new(b"ghs_test".to_vec(), None, 1))
-    }
-    fn handle_auth_failure(&self, _connection: &ConnectionRecord, _handle: &HandleAuthority) {
-        self.0.lock().unwrap().auth_failures += 1;
+        ResolvedCredential::new(b"test-request-key".to_vec(), None, 1)
     }
 }
 
@@ -1317,7 +1333,6 @@ fn facade_test_engine_at(
         ownership_complete: true,
         marker: true,
         receipt_store: None,
-        auth_failures: 0,
         preparations: 0,
         lose_handle_before_preparation: false,
         change_during_preparation: None,
@@ -1330,10 +1345,14 @@ fn facade_test_engine_at(
         agent_rows: None,
         module_rows: None,
     })));
-    (
-        hash_test_engine_at(path).with_governance_seams(seams.clone()),
-        seams,
-    )
+    let engine = hash_test_engine_at(path)
+        .with_governance_seams(seams.clone())
+        .with_test_github_policy_tokens(ScriptedPolicyToken({
+            let seams = seams.clone();
+            move || Ok(seams.prepare_key())
+        }));
+    engine.store().assume_github_vault_view();
+    (engine, seams)
 }
 
 fn facade_request() -> AuthorizationRequest {
@@ -1349,13 +1368,39 @@ fn facade_request() -> AuthorizationRequest {
     )
 }
 
+fn dispatch_facade_leg<T: Transport + ?Sized>(
+    engine: &GovernanceEngine<StubCredentialSource, T>,
+    reservation: &Reservation,
+) -> DispatchOutcome {
+    engine.revalidate_and_dispatch_github_leg(reservation, "agent-a", "handle-a", "o/r", None, None)
+}
+
+#[test]
+fn a_handle_write_without_a_facade_leg_never_leaves() {
+    let (engine, seams) = facade_test_engine();
+    // Let a synthetic action pass authorization so this exercises the dispatch
+    // fence, rather than the reviewed catalog's facade-only authorization gate.
+    seams.0.lock().unwrap().facade_only = false;
+    let reservation = engine.authorize(ordinary_request()).unwrap();
+    let outcome = engine.revalidate_and_dispatch(&reservation);
+    assert!(
+        matches!(
+            outcome.outcome,
+            TransportOutcome::NotSent { ref code, .. } if code == "bot_action_requires_facade"
+        ),
+        "{outcome:?}"
+    );
+    assert_eq!(seams.0.lock().unwrap().preparations, 0);
+    assert!(engine.transport().requests().is_empty());
+}
+
 #[test]
 fn authority_changes_during_token_exchange_stop_transmission() {
     for dimension in ["grant", "handle", "repository"] {
         let (engine, seams) = facade_test_engine();
         let reservation = engine.authorize(facade_request()).expect("authorize");
         seams.0.lock().unwrap().change_during_preparation = Some(dimension);
-        let outcome = engine.revalidate_and_dispatch(&reservation);
+        let outcome = dispatch_facade_leg(&engine, &reservation);
         assert!(
             matches!(outcome.outcome, TransportOutcome::NotSent { ref code, .. }
                     if code.starts_with("stale_authority{")),
@@ -1513,6 +1558,7 @@ fn claimed_facade_reservation<T: Transport>(
                 dispatch_attempted_at: None,
                 request_id: None,
                 outcome: None,
+                comment_deletion: None,
             }],
             None,
             claimed_at,
@@ -1530,6 +1576,7 @@ fn claimed_facade_reservation<T: Transport>(
                 request_nonce: nonce.into(),
                 claim_owner: owner.into(),
                 effect_index: 0,
+                deletion_comment: None,
             },
             crate::github::facade::effects::OwnershipProof::new(
                 crate::github::bot_action::BotAction::Reaction,
@@ -1561,7 +1608,7 @@ fn superseded_receipt_claim_cas_refuses_nonce_in_flight_without_transport() {
         )
         .unwrap();
     assert!(matches!(takeover, Claim::Owned(_)));
-    let outcome = engine.revalidate_and_dispatch(&reservation);
+    let outcome = dispatch_facade_leg(&engine, &reservation);
     assert!(
         matches!(outcome.outcome, TransportOutcome::NotSent { ref code, .. }
             if code == "nonce_in_flight"),
@@ -1588,7 +1635,7 @@ fn facade_app_authority_loss_refuses_anonymous_dispatch_and_abandons_reservation
     assert!(reservation.authority_baseline.is_some());
     seams.0.lock().unwrap().lose_handle_before_preparation = true;
 
-    let outcome = engine.revalidate_and_dispatch(&reservation);
+    let outcome = dispatch_facade_leg(&engine, &reservation);
     assert!(
         matches!(&outcome.outcome, TransportOutcome::NotSent { code, .. } if code == "credential_missing"),
         "missing App authority must refuse, not dispatch anonymously: {outcome:?}"
@@ -1635,7 +1682,7 @@ fn facade_dispatch_audit_uses_the_receipts_request_fingerprint() {
         "worker",
         crate::storage::now_ms(),
     );
-    let outcome = engine.revalidate_and_dispatch(&reservation);
+    let outcome = dispatch_facade_leg(&engine, &reservation);
     assert!(
         matches!(outcome.outcome, TransportOutcome::Completed { .. }),
         "{outcome:?}"
@@ -1668,13 +1715,6 @@ fn receipt_claim_is_private_and_never_enters_transport_args() {
     assert_eq!(ordinary.origin(), RequestOrigin::Ordinary);
     assert!(ordinary.ownership_proof().is_none());
     let (engine, _) = facade_test_engine();
-    engine.credential_source().set_default_response(
-        crate::credentials::StubCredentialResponse::Success {
-            payload: b"token".to_vec(),
-            expires_at_ms: None,
-            record_version: 1,
-        },
-    );
     let request = facade_origin::receipt_request(
         AuthorizationRequest::new(
             "direct",
@@ -1689,6 +1729,7 @@ fn receipt_claim_is_private_and_never_enters_transport_args() {
             request_nonce: "nonce".into(),
             claim_owner: "worker".into(),
             effect_index: 0,
+            deletion_comment: None,
         },
         crate::github::facade::effects::OwnershipProof::new(
             crate::github::bot_action::BotAction::Reaction,
@@ -1699,7 +1740,7 @@ fn receipt_claim_is_private_and_never_enters_transport_args() {
     assert_eq!(reservation.receipt.as_ref().unwrap().claim_owner, "worker");
     assert_eq!(reservation.origin, RequestOrigin::Facade);
     assert_eq!(reservation.args, serde_json::json!({"repo":"o/r"}));
-    engine.revalidate_and_dispatch(&reservation);
+    dispatch_facade_leg(&engine, &reservation);
     let sent = engine.transport().requests();
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].args, serde_json::json!({"repo":"o/r"}));
@@ -2243,33 +2284,28 @@ fn policy_hash_change_after_reservation_refuses_transmission() {
 }
 
 #[test]
-fn handle_provider_auth_failure_reports_only_401() {
-    let (engine, seams) = facade_test_engine();
-    engine.credential_source().set_default_response(
-        crate::credentials::StubCredentialResponse::Success {
-            payload: b"token".to_vec(),
-            expires_at_ms: None,
-            record_version: 1,
-        },
-    );
-    engine
-        .transport()
-        .set_response(crate::transport::MockResponse::VendorError {
-            code: "http_403".into(),
-            message: "permission denied".into(),
-        });
-    let reservation = engine.authorize(facade_request()).unwrap();
-    engine.revalidate_and_dispatch(&reservation);
-    assert!(engine.credential_source().auth_failure_reports().is_empty());
-    engine
-        .transport()
-        .set_response(crate::transport::MockResponse::VendorError {
-            code: "http_401".into(),
-            message: "unauthorized".into(),
-        });
-    let reservation = engine.authorize(facade_request()).unwrap();
-    engine.revalidate_and_dispatch(&reservation);
-    assert_eq!(seams.0.lock().unwrap().auth_failures, 1);
+fn github_write_key_rejections_are_vendor_failures_not_app_reports() {
+    let (engine, _) = facade_test_engine();
+    for (vendor_code, outcome_code) in [
+        ("http_403", "http_403"),
+        ("http_401", "handle_credential_rejected"),
+    ] {
+        engine
+            .transport()
+            .set_response(crate::transport::MockResponse::VendorError {
+                code: vendor_code.into(),
+                message: "GitHub refused the request".into(),
+            });
+        let reservation = engine.authorize(facade_request()).unwrap();
+        let outcome = dispatch_facade_leg(&engine, &reservation);
+        assert_eq!(outcome.transmission, TransmissionState::Sent);
+        assert!(
+            matches!(outcome.outcome, TransportOutcome::VendorFailed { ref code, .. }
+            if code == outcome_code),
+            "{outcome:?}"
+        );
+        assert!(engine.credential_source().auth_failure_reports().is_empty());
+    }
     assert_eq!(engine.transport().requests().len(), 2);
 }
 
@@ -2299,16 +2335,9 @@ fn authority_changes_and_claim_marker_stop_transmission() {
     assert!(engine.transport().requests().is_empty());
     assert_eq!(seams.0.lock().unwrap().preparations, 0);
     seams.0.lock().unwrap().module = true;
-    engine.credential_source().set_default_response(
-        crate::credentials::StubCredentialResponse::Success {
-            payload: b"token".to_vec(),
-            expires_at_ms: None,
-            record_version: 1,
-        },
-    );
     let reservation = engine.authorize(facade_request()).unwrap();
     seams.0.lock().unwrap().marker = false;
-    let outcome = engine.revalidate_and_dispatch(&reservation);
+    let outcome = dispatch_facade_leg(&engine, &reservation);
     assert!(
         matches!(outcome.outcome, TransportOutcome::NotSent { ref code, .. }
             if code == "aborted_stale_authorization")

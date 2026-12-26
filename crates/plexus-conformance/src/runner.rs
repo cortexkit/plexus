@@ -1836,9 +1836,14 @@ impl CredentialSource for RecordingCredentialSource {
         Ok(resolved)
     }
 
-    fn report_id_auth_failure(&self, credential_id: &str, provider_status: u16) {
+    fn report_id_auth_failure(
+        &self,
+        credential_id: &str,
+        record_version: u64,
+        provider_status: u16,
+    ) {
         self.inner
-            .report_id_auth_failure(credential_id, provider_status);
+            .report_id_auth_failure(credential_id, record_version, provider_status);
     }
 }
 

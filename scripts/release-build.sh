@@ -47,7 +47,6 @@ fi
 # would replace them.
 remap="target.\"cfg(all())\".rustflags=['--remap-path-prefix=$cargo_home=/cargo', '--remap-path-prefix=$checkout=/plexus']"
 
-# Cargo embeds the checked-in plexus-probe-guest.wasm used by the sandbox smoke test.
 cargo "${build[@]}" --config "$remap" -p plexus-module --bin ck-plexus --bin ck-plexus-admin
 
 after_rev=$(git rev-parse HEAD)

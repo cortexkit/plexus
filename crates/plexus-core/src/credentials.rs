@@ -15,6 +15,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 mod installation_repositories;
 mod policy_token;
+mod refusals;
 pub mod vault_start;
 pub use installation_repositories::{
     InstallationRepositories, InstallationRepositoriesFailure, InstallationRepository,
@@ -131,7 +132,17 @@ pub trait CredentialSource: Send + Sync {
         ))
     }
 
-    fn report_id_auth_failure(&self, _credential_id: &str, _provider_status: u16) {}
+    /// Tell the vault that a service refused this version of a credential.
+    fn report_id_auth_failure(
+        &self,
+        _credential_id: &str,
+        _record_version: u64,
+        _provider_status: u16,
+    ) {
+    }
+
+    /// Tell the source that a service took this credential.
+    fn credential_accepted(&self, _credential_id: &str) {}
 
     fn email_sign_ins(&self) -> Result<Vec<crate::email::SignIn>, CredentialError> {
         Ok(Vec::new())
@@ -250,9 +261,9 @@ impl StubCredentialSource {
 
 #[cfg(any(test, feature = "test-support"))]
 impl CredentialSource for StubCredentialSource {
-    fn report_id_auth_failure(&self, id: &str, status: u16) {
+    fn report_id_auth_failure(&self, id: &str, version: u64, status: u16) {
         if let Ok(mut reports) = self.auth_failure_reports.lock() {
-            reports.push((fingerprint(id.as_bytes()), status, 0));
+            reports.push((fingerprint(id.as_bytes()), status, version));
         }
     }
 
@@ -335,9 +346,21 @@ impl ConnectionCredentialBinding {
         }
     }
 
-    pub(crate) fn report_auth_failure<C: CredentialSource + ?Sized>(&self, source: &C) {
+    /// `refused` is the credential that the service answered with 401. The vault
+    /// needs its version: it may hold a newer one by now, which nobody refused.
+    pub(crate) fn report_auth_failure<C: CredentialSource + ?Sized>(
+        &self,
+        source: &C,
+        refused: &ResolvedCredential,
+    ) {
         match self {
-            Self::Reference(id) => source.report_id_auth_failure(id, 401),
+            Self::Reference(id) => source.report_id_auth_failure(id, refused.record_version, 401),
+        }
+    }
+
+    pub(crate) fn report_accepted<C: CredentialSource + ?Sized>(&self, source: &C) {
+        match self {
+            Self::Reference(id) => source.credential_accepted(id),
         }
     }
 }
@@ -511,6 +534,17 @@ pub enum CkcredRouteError {
     NotSent,
     OutcomeUnknown,
     Transport,
+}
+
+impl CkcredRouteError {
+    /// The code that health and the log show for a call without a refusal.
+    pub(crate) fn code(self) -> &'static str {
+        match self {
+            Self::NotSent => "not_sent",
+            Self::OutcomeUnknown => "outcome_unknown",
+            Self::Transport => "transport",
+        }
+    }
 }
 
 /// A classified failure plus the vault's diagnostic fields, if a vault read
@@ -706,6 +740,7 @@ pub struct CkcredCredentialSource<P> {
     /// The queue feeding the one thread that sends auth-failure reports,
     /// started by the first report and shared by every clone of this source.
     reports: std::sync::Arc<Mutex<Option<std::sync::mpsc::SyncSender<WipingValue>>>>,
+    refusals: std::sync::Arc<Mutex<refusals::Refusals>>,
 }
 
 /// Queue ownership includes wiping reports that are dropped before delivery.
@@ -726,6 +761,7 @@ impl<P> Clone for CkcredCredentialSource<P> {
         Self {
             peer: std::sync::Arc::clone(&self.peer),
             reports: std::sync::Arc::clone(&self.reports),
+            refusals: std::sync::Arc::clone(&self.refusals),
         }
     }
 }
@@ -735,6 +771,7 @@ impl<P> CkcredCredentialSource<P> {
         Self {
             peer,
             reports: std::sync::Arc::new(Mutex::new(None)),
+            refusals: Default::default(),
         }
     }
 }
@@ -768,10 +805,35 @@ impl<P: CkcredRoutePeer + 'static> CredentialSource for CkcredCredentialSource<P
         Ok(scoped.credential)
     }
 
-    fn report_id_auth_failure(&self, credential_id: &str, provider_status: u16) {
-        if provider_status == 401 {
-            self.report_scoped_auth_failure(credential_id, provider_status);
+    fn report_id_auth_failure(
+        &self,
+        credential_id: &str,
+        record_version: u64,
+        provider_status: u16,
+    ) {
+        if provider_status != 401 {
+            return;
         }
+        let report = self
+            .refusals
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .refused(credential_id, record_version, std::time::Instant::now());
+        if !report {
+            return;
+        }
+        self.queue_auth_failure_report(serde_json::json!({
+            "credential_id": credential_id,
+            "record_version": record_version,
+            "provider_status": provider_status,
+        }));
+    }
+
+    fn credential_accepted(&self, credential_id: &str) {
+        self.refusals
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .accepted(credential_id);
     }
 }
 
@@ -789,6 +851,7 @@ impl<P: CkcredRoutePeer + 'static> CkcredCredentialSource<P> {
             let (sender, receiver) =
                 std::sync::mpsc::sync_channel::<WipingValue>(AUTH_FAILURE_REPORT_QUEUE);
             let peer = std::sync::Arc::clone(&self.peer);
+            let refusals = std::sync::Arc::clone(&self.refusals);
             // The thread ends once every clone of this source is gone, because
             // that drops the last sender.
             let spawned = std::thread::Builder::new()
@@ -807,14 +870,36 @@ impl<P: CkcredRoutePeer + 'static> CkcredCredentialSource<P> {
                         return;
                     }
                     for mut params in receiver {
-                        if let Err(error) =
-                            peer.call("credential.report_auth_failure", params.0.take())
-                        {
-                            tracing::warn!(
-                                target: "transport",
-                                ?error,
-                                "credential auth-failure report failed"
-                            );
+                        let id = params.0["credential_id"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .to_owned();
+                        let version = params.0["record_version"].as_u64().unwrap_or_default();
+                        let answer = peer
+                            .call_with_refusal("credential.report_auth_failure", params.0.take())
+                            .and_then(|reply| match reply.pointer("/result/error") {
+                                Some(error) => Err(CredentialFailure::from_vault(
+                                    CkcredRouteError::OutcomeUnknown,
+                                    VaultRefusal::from_error(error),
+                                )),
+                                None => Ok(()),
+                            });
+                        match answer {
+                            Ok(()) => refusals
+                                .lock()
+                                .unwrap_or_else(|poison| poison.into_inner())
+                                .reported(&id, version),
+                            Err(failure) => {
+                                let refusal = failure.vault_refusal.unwrap_or_default();
+                                tracing::warn!(
+                                    target: "transport",
+                                    refusal_code = refusal
+                                        .code
+                                        .as_deref()
+                                        .unwrap_or_else(|| failure.error.code()),
+                                    "credential auth-failure report failed"
+                                );
+                            }
                         }
                     }
                 });
@@ -850,18 +935,6 @@ impl<P: CkcredRoutePeer + 'static> CkcredCredentialSource<P> {
                 );
             }
         }
-    }
-}
-
-impl<P: CkcredRoutePeer + 'static> CkcredCredentialSource<P> {
-    /// Report a rejected scoped credential to the vault without exposing the token.
-    pub fn report_scoped_auth_failure(&self, credential_id: &str, status: u16) {
-        if status != 401 {
-            return;
-        }
-        self.queue_auth_failure_report(serde_json::json!({
-            "credential_id": credential_id, "provider_status": status
-        }));
     }
 }
 
@@ -919,8 +992,8 @@ impl<P: CkcredRoutePeer> CkcredCredentialSource<P> {
     }
 }
 
-/// Vault response keeps the resolved id alongside the installation token so
-/// the handle owner can reject a route that resolved a different App.
+/// Vault response includes the resolved id, so callers can reject a reply
+/// for a different credential.
 #[derive(Debug)]
 pub struct ScopedCredential {
     pub credential_id: String,
@@ -1551,7 +1624,11 @@ mod ckcred_wire_tests {
             .get_by_id(std::str::from_utf8(handle).unwrap())
             .expect("credential get");
         assert_eq!(credential.record_version, 9);
-        source.report_id_auth_failure(std::str::from_utf8(handle).unwrap(), 401);
+        source.report_id_auth_failure(
+            std::str::from_utf8(handle).unwrap(),
+            credential.record_version,
+            401,
+        );
 
         let deadline = std::time::Instant::now() + crate::bounded::HANG_GUARD;
         loop {
@@ -1643,7 +1720,7 @@ mod ckcred_wire_tests {
         let source = CkcredCredentialSource::new(Arc::clone(&peer));
         let (done, finished) = std::sync::mpsc::channel();
         let reporter = std::thread::spawn(move || {
-            source.report_scoped_auth_failure("ckcred:fixture", 401);
+            source.report_id_auth_failure("ckcred:fixture", 1, 401);
             done.send(()).unwrap();
         });
         let returned = finished.recv_timeout(crate::bounded::HANG_GUARD);
@@ -1693,14 +1770,67 @@ mod ckcred_wire_tests {
     fn auth_failure_reports_share_one_reporting_thread() {
         let peer = Arc::new(ReportPeer::default());
         let source = CkcredCredentialSource::new(Arc::clone(&peer));
-        for _ in 0..20 {
-            source.report_id_auth_failure("credential", 401);
+        for version in 0..20 {
+            source.report_id_auth_failure("credential", version, 401);
         }
         wait_for_reports(&peer, 20);
         let threads = peer.threads.lock().expect("thread log lock");
         let distinct: std::collections::HashSet<_> = threads.iter().collect();
         assert_eq!(distinct.len(), 1, "one reporting thread");
         assert!(!distinct.contains(&std::thread::current().id()));
+    }
+
+    /// The vault refuses a report without the version, and one with a newer
+    /// version than the refused one would take back a good sign-in.
+    #[test]
+    fn a_report_names_the_refused_version_and_the_vault_hears_it_once() {
+        #[derive(Default)]
+        struct Vault(Mutex<Vec<serde_json::Value>>);
+        impl CkcredRoutePeer for Vault {
+            fn call(
+                &self,
+                operation: &str,
+                params: serde_json::Value,
+            ) -> Result<serde_json::Value, CkcredRouteError> {
+                assert_eq!(operation, "credential.report_auth_failure");
+                let mut calls = self.0.lock().unwrap();
+                calls.push(params);
+                Ok(if calls.len() == 1 {
+                    serde_json::json!({"result": {"error": {"code": "vault_busy", "class": "transient"}}})
+                } else {
+                    serde_json::json!({"result": {}})
+                })
+            }
+        }
+        let vault = Arc::new(Vault::default());
+        let source = CkcredCredentialSource::new(Arc::clone(&vault));
+        let heard = |count: usize| {
+            let deadline = std::time::Instant::now() + crate::bounded::HANG_GUARD;
+            while vault.0.lock().unwrap().len() < count {
+                assert!(std::time::Instant::now() < deadline, "no report");
+                std::thread::yield_now();
+            }
+        };
+        // The vault didn't take the first one, so the next refusal says it again.
+        source.report_id_auth_failure("oauth:google", 101, 401);
+        heard(1);
+        source.report_id_auth_failure("oauth:google", 101, 401);
+        heard(2);
+        while !source.refusals.lock().unwrap().is_reported("oauth:google") {
+            std::thread::yield_now();
+        }
+        source.report_id_auth_failure("oauth:google", 101, 401);
+        source.report_id_auth_failure("oauth:google", 102, 401);
+        heard(3);
+        let report = |version| {
+            serde_json::json!({
+                "credential_id": "oauth:google", "record_version": version, "provider_status": 401
+            })
+        };
+        assert_eq!(
+            *vault.0.lock().unwrap(),
+            [report(101), report(101), report(102)]
+        );
     }
 
     /// While the vault is slow, reports beyond the queue bound are dropped
@@ -1714,7 +1844,7 @@ mod ckcred_wire_tests {
         let reporter = source.clone();
         std::thread::spawn(move || {
             for _ in 0..AUTH_FAILURE_REPORT_QUEUE * 2 {
-                reporter.report_id_auth_failure("credential", 401);
+                reporter.report_id_auth_failure("credential", 1, 401);
             }
             let _ = done.send(());
         });
@@ -1797,6 +1927,16 @@ mod report_diagnostic_tests {
                     operation: &str,
                     params: serde_json::Value,
                 ) -> Result<serde_json::Value, CkcredRouteError> {
+                    self.call_with_refusal(operation, params)
+                        .map_err(|failure| failure.error)
+                }
+
+                fn call_with_refusal(
+                    &self,
+                    operation: &str,
+                    params: serde_json::Value,
+                ) -> Result<serde_json::Value, CredentialFailure<CkcredRouteError>>
+                {
                     assert_eq!(operation, "credential.report_auth_failure");
                     assert_eq!(
                         params["provider_status"], 401,
@@ -1805,7 +1945,13 @@ mod report_diagnostic_tests {
                     if self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 1 {
                         self.reached_second.send(()).unwrap();
                     }
-                    Err(CkcredRouteError::Transport)
+                    Err(CredentialFailure::from_vault(
+                        CkcredRouteError::OutcomeUnknown,
+                        VaultRefusal {
+                            code: Some("not_the_owner".into()),
+                            ..Default::default()
+                        },
+                    ))
                 }
             }
             let (tx, rx) = std::sync::mpsc::channel();
@@ -1813,9 +1959,9 @@ mod report_diagnostic_tests {
                 calls: std::sync::atomic::AtomicUsize::new(0),
                 reached_second: tx,
             }));
-            source.report_id_auth_failure("PRIVATE-CREDENTIAL-NAME", 403);
-            source.report_id_auth_failure("PRIVATE-CREDENTIAL-NAME", 401);
-            source.report_id_auth_failure("PRIVATE-CREDENTIAL-NAME", 401);
+            source.report_id_auth_failure("PRIVATE-CREDENTIAL-NAME", 1, 403);
+            source.report_id_auth_failure("PRIVATE-CREDENTIAL-NAME", 1, 401);
+            source.report_id_auth_failure("PRIVATE-CREDENTIAL-NAME", 1, 401);
             rx.recv_timeout(crate::bounded::HANG_GUARD)
                 .expect("second report proves the first reporting-loop iteration finished");
             return;
@@ -1828,8 +1974,8 @@ mod report_diagnostic_tests {
         let stderr = String::from_utf8_lossy(&output.stderr);
         assert!(output.status.success(), "{stderr}");
         assert!(
-            stderr.contains("credential auth-failure report failed error=Transport"),
-            "vault report failure must be observable: {stderr}"
+            stderr.contains("credential auth-failure report failed refusal_code=not_the_owner"),
+            "the log must say why the vault refused: {stderr}"
         );
         assert!(
             !stderr.contains("PRIVATE-CREDENTIAL-NAME"),

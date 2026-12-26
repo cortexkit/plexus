@@ -181,14 +181,15 @@ whether a request's shape is accepted, with no GitHub contact) and asserts:
   string.
 
 Coverage: one accepted vector for every request kind in
-`effects::REQUEST_KINDS` (the facade's list of every kind it routes), with both the
+`bot_action::BotAction::ALL` (the facade's list of every kind it routes), with both the
 `issue` and `pr` spellings where `map` takes both; for the closed-shape kinds
 (`pr ready` / its `undo` draft form, `pr edit`, the review-comment reply,
-thread resolve/unresolve, stack create/add/unstack, `run cancel`, `run rerun`,
+deleting a comment, thread resolve/unresolve, stack create/add/unstack, `run cancel`, `run rerun`,
 `workflow run`) one refused vector per rule: an unknown top-level, target and body field, each missing required
 field, each wrong type, and the kind's own rules (`pr edit` refuses `body.base`
 and needs `author_scope: "own"`; the stack `pull_requests` list must be 1-50
-distinct positive integers; the run requests' rules are listed with their
+distinct positive integers; a comment to delete is named by a string of digits,
+never by a number; the run requests' rules are listed with their
 replies in `crates/plexus-module/tests/fixtures/bot-request-runs-v1/`); the `pr create` head and base rules; the reaction
 vocabulary; `pr review` events; `issue edit`'s `state`, `milestone` and list
 fields; close/reopen `comment`, `body` and `title`; the six repository
@@ -216,7 +217,7 @@ body. An accepted `run rerun` can still be refused with `run_from_a_fork` once
 the facade has read the run; `bot-request-runs-v1/` has those replies.
 
 **A new request kind must add vectors.** The test derives the kind list from
-`effects::REQUEST_KINDS` and fails while any kind lacks an accepted vector; a
+`bot_action::BotAction::ALL` and fails while any kind lacks an accepted vector; a
 closed-shape kind should also get its refused vectors. An empty or missing
 directory fails the test too.
 
@@ -293,6 +294,11 @@ Keys in these files are sorted; parse them rather than relying on key order.
 Every refusal code `src/github/facade/vendor_band.rs` writes as a string
 literal must have a reply file, or be listed with its reason in the test's
 `NOT_V22_REPLIES`; the test reads the source and fails otherwise.
+
+The `delete-*-comment-*.json` and `delete-comment-*.json` replies cover stranger
+comment deletion. The limit sample shows only the refused request; the harness
+first uses the bot's ten slots. In the unknown sample the last GET is the
+read after an uncertain DELETE. Its reply keeps the saved comment.
 
 Regenerate after an intended reply change, then review the diff:
 

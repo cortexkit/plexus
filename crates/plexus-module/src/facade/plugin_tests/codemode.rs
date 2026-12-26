@@ -544,7 +544,10 @@ async fn code_program_discovery_lists_the_fonsos_granted_plugin_tools() {
     );
     assert!(names[2..].iter().all(|name| name.starts_with("zeta_")));
     assert_eq!(names.len(), 8, "{names:?}");
-    assert_eq!(reply["capabilities"], json!({"call_key": true}));
+    assert_eq!(
+        reply["capabilities"],
+        json!({"call_key": true, "late_results": true})
+    );
     assert_eq!(
         reply["presets"],
         json!(["head", "worker", "reader", "flow"])
@@ -628,7 +631,7 @@ async fn discovery_on_other_routes_lists_no_tools() {
 /// carries the generation of all tool definitions, so record it again when a
 /// definition changes, such as a tool's description.
 const DISCOVERY_DIGEST: &str =
-    "sha256:ea93da015757007761dd0575e1aa7255ba1555b2fa38422953f2302c38b68051";
+    "sha256:385c625571fff504914a0ca70cedd300b79895f51c6852a55513062bb5b07a83";
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_authority_is_limited_to_named_plugin_tools() {
     let (state, transport) = mock_module();

@@ -359,14 +359,8 @@ fn a_target_denied_while_its_approved_write_waits_retires_the_approval() {
 fn a_github_bot_write_whose_policy_changes_while_it_waits_is_not_sent() {
     let vendor = Vendor::start();
     let (fixture, seams) = facade_test_engine();
-    fixture.credential_source().set_default_response(
-        crate::credentials::StubCredentialResponse::Success {
-            payload: b"token".to_vec(),
-            expires_at_ms: None,
-            record_version: 1,
-        },
-    );
-    let engine = over(&fixture, vendor.rest()).with_governance_seams(seams.clone());
+    let mut engine = over(&fixture, vendor.rest()).with_governance_seams(seams.clone());
+    engine.set_github_policy_tokens(fixture.github_policy_tokens.unwrap());
     let reservation = claimed_facade_reservation(
         &engine,
         &seams,
@@ -386,7 +380,7 @@ fn a_github_bot_write_whose_policy_changes_while_it_waits_is_not_sent() {
     let outcome = change_while_waiting(
         &engine,
         &vendor,
-        || engine.revalidate_and_dispatch(&reservation),
+        || dispatch_facade_leg(&engine, &reservation),
         || {
             assert!(attempted().is_some(), "the write is marked before it waits");
             seams.0.lock().unwrap().module_effect = Some("block".into());

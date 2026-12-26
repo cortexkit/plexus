@@ -693,12 +693,6 @@ async fn oversized_body_is_refused_before_json_decoding() {
     assert_eq!(reply["error"]["code"], "invalid_request");
 }
 
-#[tokio::test]
-async fn oversized_probe_script_is_refused_before_registration() {
-    let reply = reply_to(json!({"name":"events", "arguments":{"op":"register_probe", "connection":"missing", "name":"probe", "cadence_s":30,"actions":[],"script_source":"x".repeat(64 * 1024 + 1),"rearm":"once","return_schema":{}}})).await;
-    assert_eq!(reply["error"]["code"], "invalid_request");
-}
-
 #[test]
 fn oversized_would_ask_batch_is_refused_before_evaluation() {
     let request = json!({"method":"grants.would_ask","params":{"agent_id":"agent","flow_id":"flow","items":vec![json!({"tool":"invoke","connection":"missing","action":"read"});101]}});
@@ -1031,8 +1025,33 @@ async fn admission_limits_accept_the_documented_boundary() {
         MAX_REQUEST_BYTES
     );
     assert!(reply_to(request).await.get("result").is_some());
-    let reply = reply_to(json!({"name":"events", "arguments":{"op":"register_probe", "connection":"missing", "name":"probe", "cadence_s":30,"actions":[],"script_source":"x".repeat(MAX_PROBE_SCRIPT_BYTES),"rearm":"once","return_schema":{}}})).await;
-    assert_eq!(reply["error"]["code"], "probe_actions_required");
+}
+
+#[tokio::test]
+async fn register_probe_is_refused_like_any_unknown_events_operation() {
+    for extra in [
+        json!({}),
+        json!({"connection":"missing", "name":"watch", "cadence_s":30,
+               "actions":[], "script_source":"() => true", "rearm":"once", "return_schema":{}}),
+    ] {
+        let mut removed_args = json!({"op":"register_probe"});
+        let mut unknown_args = json!({"op":"not_an_operation"});
+        removed_args
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        unknown_args
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        let removed = reply_to(json!({"name":"events", "arguments":removed_args})).await;
+        let unknown = reply_to(json!({"name":"events", "arguments":unknown_args})).await;
+        assert!(removed["error"]["code"].is_string(), "{removed}");
+        assert_eq!(
+            removed["error"]["code"], unknown["error"]["code"],
+            "{removed} vs {unknown}"
+        );
+    }
 }
 
 #[test]

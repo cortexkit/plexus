@@ -14,7 +14,6 @@ use plexus_core::credentials::{InstallationRepositories, ResolvedCredential};
 use plexus_core::github::control::{
     self, AgentPermission, InstallationReader, Inventory, InventoryHandle,
 };
-use plexus_core::github::credential::HandleCredentialProvider;
 use plexus_core::github::facade::bot_request_scoped;
 use plexus_core::github::AFT_PRINCIPAL;
 use plexus_core::governance::{Denial, GovernanceEngine};
@@ -52,22 +51,6 @@ const WRITES: [&str; 13] = [
     "dequeue_pull_request",
 ];
 
-struct Token;
-impl HandleCredentialProvider for Token {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        reference: &str,
-    ) -> Result<ResolvedCredential, &'static str> {
-        Ok(ResolvedCredential::new(
-            reference.as_bytes().to_vec(),
-            None,
-            1,
-        ))
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-}
 struct Installation;
 impl InstallationReader for Installation {
     fn repositories(&self, _: &str) -> Result<InstallationRepositories, String> {
@@ -184,7 +167,6 @@ impl Fixture {
         )
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
-            credential_provider: Some(Arc::new(Token)),
         }))
         .with_test_github_policy_tokens(
             plexus_core::github::credential::test_support::FixedHandleReadToken(

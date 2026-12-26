@@ -816,8 +816,8 @@ where
         }
         if let Some(seams) = &self.seams {
             match seams.handle_row(connection) {
-                // GitHub App authority is prepared by the dedicated App provider,
-                // not by the connection's vault-reference binding resolver.
+                // A GitHub App uses a key for the specific request, not the
+                // connection's vault-reference binding resolver.
                 Ok(Some(_)) => return Ok(CredentialMaterial::GithubApp),
                 Err(error) => {
                     tracing::error!(target: "governance", ?error, "handle authority unreadable");

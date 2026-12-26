@@ -52,12 +52,12 @@ pub(super) fn runtime_with_actions(
     carrier: &str,
     actions: &[&str],
 ) -> (Arc<ModuleState>, Arc<MockTransport>, Scratch) {
-    let (mut state, transport, scratch) = runtime_with_actions_and_provider(
+    let (mut state, transport, scratch) = runtime_with_actions_on_connection(
         label,
         carrier,
         actions,
         "conn-react",
-        crate::consent_test_support::anonymous_handle_credentials(),
+        Arc::new(StubCredentialSource::default()),
     );
     set_fixture_policy_tokens(&mut Arc::get_mut(&mut state).unwrap().runtime);
     (state, transport, scratch)
@@ -72,21 +72,21 @@ fn set_fixture_policy_tokens(runtime: &mut ModuleRuntime) {
         )));
 }
 
-pub(super) fn runtime_with_actions_and_provider(
+pub(super) fn runtime_with_actions_on_connection(
     label: &str,
     carrier: &str,
     actions: &[&str],
     connection: &str,
-    provider: Arc<dyn plexus_core::github::credential::HandleCredentialProvider>,
+    credentials: Arc<dyn CredentialSource>,
 ) -> (Arc<ModuleState>, Arc<MockTransport>, Scratch) {
-    runtime_with_carrier(label, carrier, actions, provider, Some(connection))
+    runtime_with_carrier(label, carrier, actions, credentials, Some(connection))
 }
 
 fn runtime_with_carrier(
     label: &str,
     carrier: &str,
     actions: &[&str],
-    provider: Arc<dyn plexus_core::github::credential::HandleCredentialProvider>,
+    credentials: Arc<dyn CredentialSource>,
     operator_connection: Option<&str>,
 ) -> (Arc<ModuleState>, Arc<MockTransport>, Scratch) {
     let path = Scratch::database(&format!("github-react-{label}"));
@@ -184,7 +184,7 @@ fn runtime_with_carrier(
             .unwrap();
     }
     let transport = Arc::new(MockTransport::default());
-    let mut runtime = bot_runtime(store, transport.clone(), provider, carrier);
+    let mut runtime = bot_runtime(store, transport.clone(), credentials, carrier);
     if built_in_carrier {
         set_fixture_policy_tokens(&mut runtime);
     }
@@ -201,7 +201,7 @@ fn runtime_with_carrier(
 pub(super) fn bot_runtime(
     store: Arc<PlexusStore>,
     transport: Arc<MockTransport>,
-    provider: Arc<dyn plexus_core::github::credential::HandleCredentialProvider>,
+    credentials: Arc<dyn CredentialSource>,
     carrier: &str,
 ) -> ModuleRuntime {
     let mut runtime = ModuleRuntime::with_stub_credentials_and_mock_transport(
@@ -211,12 +211,11 @@ pub(super) fn bot_runtime(
     );
     runtime.engine = GovernanceEngine::new(
         store.clone(),
-        Arc::new(StubCredentialSource::default()) as Arc<dyn CredentialSource>,
+        credentials,
         transport.clone() as Arc<dyn Transport>,
     )
     .with_governance_seams(Arc::new(GithubGovernanceSeams {
         store: store.clone(),
-        credential_provider: Some(provider),
     }))
     // Stands in for the daemon's session-scope lookup. Just before a bot write
     // is sent, plexus asks the daemon whether the caller's session scope is
@@ -451,7 +450,7 @@ async fn github_react_authorizes_the_agent_stamped_basal_flow_with_the_default_c
         "default-flow",
         "basal",
         &["add_reaction"],
-        crate::consent_test_support::anonymous_handle_credentials(),
+        Arc::new(StubCredentialSource::default()),
         None,
     );
     let reply: Value = serde_json::from_slice(
@@ -781,7 +780,7 @@ async fn resident_bot_writes_without_any_role() {
         "home",
         "basal",
         &["add_reaction"],
-        crate::consent_test_support::anonymous_handle_credentials(),
+        Arc::new(StubCredentialSource::default()),
         None,
     );
     let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;

@@ -243,8 +243,6 @@ mod tests {
         let reader = Arc::new(Reader(AtomicUsize::new(0)));
         runtime.vault_peer = Some(Arc::new(Vault::default()));
         runtime.github_control_reader = Some(reader.clone());
-        runtime.github_handle_credentials =
-            Some(crate::consent_test_support::anonymous_handle_credentials());
         let state = Arc::new(ModuleState {
             runtime,
             health: Arc::new(crate::health::HealthState::new()),
@@ -302,8 +300,6 @@ mod tests {
         registry.set_bot_residence("test-agent", BotResidence::Unavailable);
         runtime.vault_peer = Some(peer.clone());
         runtime.github_control_reader = Some(reader.clone());
-        runtime.github_handle_credentials =
-            Some(crate::consent_test_support::anonymous_handle_credentials());
         runtime.without_a_role();
         runtime.agent_registry = registry.clone();
         let state = Arc::new(ModuleState {

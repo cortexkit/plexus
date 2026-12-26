@@ -31,10 +31,10 @@ use std::time::Duration;
 
 /// Whether Plexus holds the calls of code programs and says so to Automations.
 ///
-/// Automations reads `held` replies from every provider already, so switching this on changes
-/// how its programs run. Do it only after Automations has replayed the samples in
-/// `tests/fixtures/held-program-calls-v1`. Until then a program's call waits inside its request.
-pub(crate) const HOLDS_PROGRAM_CALLS: bool = false;
+/// While this is off, a program's call waits inside its request, and Automations hears nothing
+/// of held calls. Automations replayed the samples in `tests/fixtures/held-program-calls-v1`
+/// before it was switched on.
+pub(crate) const HOLDS_PROGRAM_CALLS: bool = true;
 
 /// How often everything open is looked at, although no notice came.
 const LOOK: Duration = Duration::from_secs(60);

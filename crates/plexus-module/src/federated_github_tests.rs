@@ -1,7 +1,6 @@
 use super::*;
 use crate::github_react_tests::{bot_request, react, runtime_with_actions, AGENT};
 use plexus_core::credentials::CredentialSource;
-use plexus_core::github::credential::HandleCredentialProvider;
 use plexus_core::github_identity::{PrefrontalRouteError, PrefrontalRoutePeer};
 use plexus_core::governance::GovernanceEngine;
 use plexus_core::storage::github_store::GithubGovernanceSeams;
@@ -11,22 +10,6 @@ use std::sync::Mutex;
 
 const PEER_BOX: &str = "628c5a7a92589861e4f9f74836c34819";
 const OTHER_BOX: &str = "0123456789abcdef0123456789abcdef";
-
-#[derive(Default)]
-struct Credentials(AtomicUsize);
-
-impl HandleCredentialProvider for Credentials {
-    fn prepare(
-        &self,
-        _: &str,
-        _: i64,
-        _: &str,
-    ) -> Result<plexus_core::ResolvedCredential, &'static str> {
-        self.0.fetch_add(1, Ordering::SeqCst);
-        Ok(plexus_core::ResolvedCredential::anonymous())
-    }
-    fn vendor_status(&self, _: &str, _: i64, _: &str, _: u16) {}
-}
 
 struct Entorhinal {
     residence: Mutex<Value>,
@@ -65,7 +48,7 @@ impl PrefrontalRoutePeer for Entorhinal {
 struct Fixture {
     state: Arc<ModuleState>,
     transport: Arc<MockTransport>,
-    credentials: Arc<Credentials>,
+    credentials: Arc<AtomicUsize>,
     entorhinal: Arc<Entorhinal>,
     _scratch: Scratch,
 }
@@ -91,7 +74,7 @@ impl Fixture {
             move_after_comment,
             calls: Mutex::new(Vec::new()),
         });
-        let credentials = Arc::new(Credentials::default());
+        let credentials = Arc::new(AtomicUsize::new(0));
         let store = state.store().clone();
         let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
         runtime.agent_registry = Arc::new(plexus_core::EntorhinalAgentRegistry::new(
@@ -102,15 +85,12 @@ impl Fixture {
             Arc::new(StubCredentialSource::default()) as Arc<dyn CredentialSource>,
             transport.clone() as Arc<dyn Transport>,
         )
-        .with_governance_seams(Arc::new(GithubGovernanceSeams {
-            store,
-            credential_provider: Some(credentials.clone()),
-        }))
+        .with_governance_seams(Arc::new(GithubGovernanceSeams { store }))
         .with_test_github_policy_tokens(
             plexus_core::github::credential::test_support::ScriptedPolicyToken({
                 let credentials = credentials.clone();
                 move || {
-                    credentials.0.fetch_add(1, Ordering::SeqCst);
+                    credentials.fetch_add(1, Ordering::SeqCst);
                     Ok(plexus_core::ResolvedCredential::anonymous())
                 }
             }),
@@ -140,7 +120,7 @@ impl Fixture {
 
     fn assert_unsent(&self) {
         assert_eq!(
-            self.credentials.0.load(Ordering::SeqCst),
+            self.credentials.load(Ordering::SeqCst),
             0,
             "read a credential"
         );
@@ -177,7 +157,7 @@ async fn assert_admitted(fixture: &Fixture, call_facts: Value) {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].action, "add_reaction");
     assert_eq!(sent[0].connection_id, "conn-react");
-    assert_eq!(fixture.credentials.0.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.credentials.load(Ordering::SeqCst), 1);
     assert!(fixture
         .state
         .store()
@@ -394,7 +374,7 @@ async fn new_residence_epoch_stops_unsent_leg_and_keeps_the_sent_comment() {
         .map(|r| r.action)
         .collect();
     assert_eq!(actions, ["add_issue_comment"]);
-    assert_eq!(fixture.credentials.0.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.credentials.load(Ordering::SeqCst), 1);
     let original = fixture
         .state
         .store()

@@ -15,13 +15,12 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 SCRIPTS = REPO / "scripts"
 GUARDS = {
-    "build-probe-guest.sh": [("extracted",)],
     "install-nats-server.sh": [("install_dir",)],
     "lib/verify-build-commit.sh": [("directory",)],
     "stage-binaries.sh": [("CHECK_DIR",), ("CHECK_DIR", "STAGING", "PUBLISH_LOCK"), ("CHECK_DIR", "PUBLISH_LOCK")],
     "train-push.sh": [("TRAIN_PUSH_EXEC_COPY",), ("watch_log", "push_log", "TRAIN_PUSH_EXEC_COPY")],
 }
-DIRECTORIES = ("extracted", "install_dir", "directory", "CHECK_DIR", "STAGING", "PUBLISH_LOCK")
+DIRECTORIES = ("install_dir", "directory", "CHECK_DIR", "STAGING", "PUBLISH_LOCK")
 FILES = ("TRAIN_PUSH_EXEC_COPY", "watch_log", "push_log", "HEARTBEAT_TMP", "HEARTBEAT", "STATUS_FILE")
 
 
@@ -136,9 +135,6 @@ class Bash32ExitTrapTests(ExitTrapHarness):
                     self.assertIn("unbound variable", result.stderr)
                     self.assertNotIn("after-injection", result.stdout)
                     self.assert_cleanup(paths, removed)
-
-    def test_build_probe_guest(self):
-        self.assert_nounset_fails("build-probe-guest.sh")
 
     def test_install_nats_server(self):
         self.assert_nounset_fails("install-nats-server.sh")

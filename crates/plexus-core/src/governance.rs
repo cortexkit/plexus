@@ -93,6 +93,7 @@ pub struct ReceiptClaim {
     pub request_nonce: String,
     pub claim_owner: String,
     pub effect_index: usize,
+    pub(crate) deletion_comment: Option<Value>,
 }
 
 /// Origin is internal authority, never decoded from caller arguments.
@@ -1833,20 +1834,6 @@ pub trait GovernanceSeams: Send + Sync {
     /// (the handle credential could not be prepared), so the receipt does not
     /// claim a GitHub write may have occurred.
     fn abandon_transmit(&self, _reservation: &Reservation) {}
-
-    /// Called after the final authority check, before a handle's first vendor
-    /// request. A missing implementation refuses rather than using legacy get.
-    /// The error is the caller-facing refusal code, including its failure
-    /// class, so it reaches the facade reply unchanged.
-    fn prepare_handle_credential(
-        &self,
-        _connection: &ConnectionRecord,
-        _handle: &HandleAuthority,
-    ) -> Result<ResolvedCredential, &'static str> {
-        Err(crate::github::credential::UNRESOLVABLE_PERMANENT)
-    }
-
-    fn handle_auth_failure(&self, _connection: &ConnectionRecord, _handle: &HandleAuthority) {}
 }
 
 pub struct GovernanceEngine<C, T>
@@ -2774,7 +2761,12 @@ where
             consent: reservation.consent,
             vendor_approval: vendor_approval.clone(),
         };
+        let deletion = reservation
+            .receipt
+            .as_ref()
+            .and_then(|claim| Some((claim, claim.deletion_comment.as_ref()?)));
         if reservation.authority_baseline.is_some()
+            && deletion.is_none()
             && self
                 .seams
                 .as_ref()
@@ -2808,7 +2800,6 @@ where
             }
             None => None,
         };
-        let strict_handle_read = github_leg.is_none() && reservation.risk == Risk::Read;
         let credential = match (handle_authority.as_ref(), handle.as_ref(), github_leg) {
             (Some(authority), _, Some(leg)) => {
                 match self.prepare_github_bot_leg(reservation, authority, leg) {
@@ -2826,7 +2817,7 @@ where
                     }
                 }
             }
-            (Some(authority), _, None) if strict_handle_read => {
+            (Some(authority), _, None) if reservation.risk == Risk::Read => {
                 match self.prepare_non_bot_handle_read(reservation, &connection, authority) {
                     Ok(token) => token,
                     Err(failure) => {
@@ -2848,19 +2839,12 @@ where
                     }
                 }
             }
-            (Some(authority), _, None) => {
-                let seams = self.seams.as_ref().expect("handle came from seams");
-                match seams.prepare_handle_credential(&connection, authority) {
-                    Ok(token) => token,
-                    Err(code) => {
-                        self.abandon_marked_transmit(reservation);
-                        return self
-                            .deny_before_transmit(reservation, code.into())
-                            .with_read_retryable(
-                                code == crate::github::credential::UNRESOLVABLE_TRANSIENT,
-                            );
-                    }
-                }
+            (Some(_), _, None) => {
+                self.abandon_marked_transmit(reservation);
+                return self.deny_before_transmit(
+                    reservation,
+                    Denial::BotActionRequiresFacade.reason_code().into(),
+                );
             }
             // Losing an App authority row during preparation must not turn an
             // authenticated App call into an anonymous vendor request.
@@ -2887,7 +2871,7 @@ where
                 )
                 .with_read_retryable(true);
         }
-        // GitHub bot writes prepare their installation token after marking
+        // GitHub bot writes prepare their request key after marking
         // the write receipt, without consuming an approval. If the call may no
         // longer be sent, clear that mark and send nothing.
         if let Some(outcome) =
@@ -2934,6 +2918,17 @@ where
                 reservation.origin == RequestOrigin::Facade,
                 &mut || {
                     refused = self.recheck_before_send(reservation, &connection, run_deadline_ms);
+                    if let Some((claim, comment)) = deletion.filter(|_| refused.is_none()) {
+                        if let Err(code) = self.store.mark_github_comment_dispatch(
+                            claim,
+                            &reservation.action,
+                            &reservation.request_id,
+                            crate::storage::now_ms(),
+                            comment,
+                        ) {
+                            refused = Some(self.deny_before_transmit(reservation, code.into()));
+                        }
+                    }
                     refused.is_none()
                 },
             );
@@ -3009,14 +3004,15 @@ where
                     })
             }
         };
+        if response.service_answered() {
+            if let Some(handle) = handle.as_ref() {
+                handle.report_accepted(self.credential_source.as_ref());
+            }
+        }
         if response.provider_auth_status() == Some(401) {
-            if let Some(authority) = handle_authority.as_ref() {
-                if !strict_handle_read {
-                    self.seams
-                        .as_ref()
-                        .expect("handle came from seams")
-                        .handle_auth_failure(&connection, authority);
-                }
+            if handle_authority.is_some() {
+                // A key for one request does not identify a version of the
+                // App record, so there is nothing to report to the vault.
                 self.audit_dispatch_result(
                     reservation,
                     &response,
@@ -3052,7 +3048,7 @@ where
                 );
             }
             if let Some(handle) = handle.as_ref() {
-                handle.report_auth_failure(self.credential_source.as_ref());
+                handle.report_auth_failure(self.credential_source.as_ref(), &credential);
             }
         }
         let outcome = outcome_from_transport(&response);

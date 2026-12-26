@@ -327,7 +327,7 @@ fn every_served_events_op_and_its_fields_are_advertised() {
         .filter_map(|rest| rest.split('"').next())
         .collect();
     assert!(
-        served.len() >= 10,
+        served.len() >= 9,
         "the handler scan found only {served:?}; the match-arm shape changed"
     );
     for op in &served {
