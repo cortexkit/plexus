@@ -405,6 +405,117 @@ async fn poll_and_events_get_reach_only_the_watched_item_for_the_same_flow() {
     assert_eq!(ended["error"]["code"], "event_not_visible", "{ended}");
 }
 
+/// A flow follows an issue, and later the repository becomes a project's. Both
+/// watches read the issue then, and the first one makes its only notice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_only_notice_of_an_item_reaches_the_project_and_the_flow_in_either_order() {
+    use plexus_core::storage::event_outbox::{EventLookupOutcome, EventReader};
+    for flow_first in [true, false] {
+        let f = Fixture::new();
+        let start = plexus_core::now_ms();
+        let reply = f
+            .watch(
+                ensure("outside/repo", 7, start + DAY),
+                "flow-a",
+                Some("agent-x"),
+            )
+            .await;
+        assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+        let single = f
+            .store
+            .list_subscriptions(OWNER, None, None)
+            .unwrap()
+            .pop()
+            .unwrap()
+            .subscription_id;
+        let whole = f
+            .store
+            .subscribe_with_cursor_state(
+                OWNER,
+                ISSUES,
+                "list_issues",
+                300,
+                &json!({"watermark_ms":start}),
+                &json!({"owner":"outside","repo":"repo"}),
+            )
+            .unwrap()
+            .unwrap()
+            .subscription_id;
+        assert!(f
+            .store
+            .set_subscription_project(OWNER, &whole, Some("project-1"))
+            .unwrap());
+        rusqlite::Connection::open(f.scratch.as_ref() as &Path)
+            .unwrap()
+            .execute(
+                "INSERT INTO github_repo_id_cache(repo,repo_id,last_attempt_at_ms,resolved_at_ms)
+                 VALUES ('outside/repo',101,?1,?1)",
+                [start],
+            )
+            .unwrap();
+        let issue = |number: i64| json!({"number":number,"created_at":iso_time(start - DAY),"updated_at":iso_time(start + 60_000)});
+        f.mock.set_response_for_method(
+            "list_issues",
+            "",
+            MockResponse::Success(json!({"issues":[issue(7), issue(8)]})),
+        );
+        let poller = plexus_core::Poller::new(f.runtime.runtime.engine.clone());
+        let mut polls = [(&single, 1), (&whole, 2)];
+        if !flow_first {
+            polls.reverse();
+        }
+        for (watch, read) in polls {
+            assert_eq!(
+                poller.poll_once(OWNER, watch),
+                plexus_core::PollCycle::Completed {
+                    inserted: read,
+                    duplicates: 0
+                }
+            );
+        }
+
+        let notices = f.store.drain_event_outbox(10).unwrap();
+        assert_eq!(notices.len(), 2, "flow first: {flow_first}");
+        let found = |key: &str, agent: &str, flow: &str, project: &str| {
+            let projects = std::collections::BTreeSet::from([project.to_owned()]);
+            let reader = EventReader::AgentFlow {
+                agent_id: agent,
+                flow_id: flow,
+                projects: Some(&projects),
+            };
+            let outcome = f
+                .store
+                .event_by_key_version(key, reader, plexus_core::now_ms(), 2)
+                .unwrap();
+            matches!(outcome, EventLookupOutcome::Found(_))
+        };
+        for notice in notices {
+            let body: Value = serde_json::from_str(&notice.body).unwrap();
+            let case = format!("issue {}, flow first: {flow_first}", body["number"]);
+            assert_eq!(
+                notice.headers.project.as_deref(),
+                Some("project-1"),
+                "{case}"
+            );
+            let key = &notice.event_key;
+            assert!(
+                found(key, "agent-of-1", "other-flow", "project-1"),
+                "{case}"
+            );
+            assert!(
+                !found(key, "agent-of-2", "other-flow", "project-2"),
+                "{case}"
+            );
+            // The flow still reads only what it follows.
+            assert_eq!(
+                found(key, "agent-x", "flow-a", "project-2"),
+                body["number"] == 7,
+                "{case}"
+            );
+        }
+    }
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn new_outside_issue_poll_starts_near_creation_and_inserts_new_activity() {
     let f = Fixture::new();

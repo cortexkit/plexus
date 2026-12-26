@@ -885,6 +885,20 @@ fn watch(conn: &rusqlite::Connection, repo: &str, action: &str) -> rusqlite::Res
             principal:r.get(0)?, connection:r.get(1)?, subscription:r.get(2)?, project:r.get(3)? })).optional()
 }
 
+/// The project that hears of everything `action` reads in this repository: the
+/// one of the polled watch of the whole repository, or of the app's.
+pub(super) fn watching_project(
+    conn: &Connection,
+    repo: &str,
+    repo_id: i64,
+    action: &str,
+) -> rusqlite::Result<Option<String>> {
+    if let Some(project) = watch(conn, repo, action)?.and_then(|watch| watch.project) {
+        return Ok(Some(project));
+    }
+    Ok(github_app::watch_of(conn, repo_id)?.map(|watch| watch.project_id))
+}
+
 // The relay delivers to an issue or pull-request watch only when both active
 // GitHub watches share a repository, principal and project. The scheduler uses
 // the same eligibility to decide which watches can poll less frequently.

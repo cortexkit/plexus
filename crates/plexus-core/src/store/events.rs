@@ -851,6 +851,7 @@ impl PlexusStore {
                 if !fleet_watches::same_poll_revision(conn, subscription_id)? {
                     return Ok(None);
                 }
+                let mut outside_action: Option<String> = None;
                 if let Some(outside) = outside_watch_poll_on_conn(conn, subscription_id, now_ms())?
                 {
                     // The flow may have ended or the repository's public check
@@ -870,6 +871,11 @@ impl PlexusStore {
                     {
                         return Ok(None);
                     }
+                    outside_action = Some(conn.query_row(
+                        "SELECT action FROM trigger_subscriptions WHERE subscription_id=?1",
+                        [subscription_id],
+                        |row| row.get(0),
+                    )?);
                 }
                 // A zero retry delay is a marker received after the attempt
                 // was stamped. Its re-read may cover news the old poll missed.
@@ -895,12 +901,42 @@ impl PlexusStore {
                 let mut activity = Vec::new();
                 let mut coverage = std::collections::HashMap::new();
                 for event in events {
+                    // A flow's watch of single items belongs to no project. But
+                    // the first copy of a change makes its only notice, so the
+                    // notice names the project that watches the whole
+                    // repository. Its own poll may come later.
+                    let headers;
+                    let labelled;
+                    let stored = match (&outside_action, &event.identity) {
+                        (Some(action), Some(identity)) => {
+                            headers = EventHeaders {
+                                project: relay::watching_project(
+                                    conn,
+                                    &identity.headers.repo,
+                                    identity.repo_id,
+                                    action,
+                                )?,
+                                ..identity.headers.clone()
+                            };
+                            labelled = KeyedPollEventInput {
+                                event: event.event,
+                                identity: Some(KeyedEventIdentity {
+                                    headers: &headers,
+                                    ..*identity
+                                }),
+                                delivery_id: event.delivery_id,
+                                envelope_context: event.envelope_context.clone(),
+                            };
+                            &labelled
+                        }
+                        _ => event,
+                    };
                     let outcome = insert_keyed_event_row(
                         conn,
                         principal,
                         connection_id,
                         subscription_id,
-                        event,
+                        stored,
                     )?;
                     if relay_activity.is_some()
                         && matches!(outcome, TriggerEventInsertOutcome::Inserted { .. })
