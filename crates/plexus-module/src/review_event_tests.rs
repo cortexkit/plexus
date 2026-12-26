@@ -11,6 +11,19 @@ fn review_frame(comment: bool) -> Value {
         "stub":null, "body":body})
 }
 
+#[test]
+fn reviews_still_reach_degraded_connections_but_not_revoked_ones() {
+    for (status, count) in [("degraded", 2), ("revoked", 0)] {
+        let (scratch, store, _) = fixture("review-connection-health");
+        sql(&scratch, &format!("UPDATE connections SET status='{status}' WHERE connection_id='conn-1'"));
+        let hello = serde_json::from_str(&hello()).unwrap();
+        store.relay_hello("github", &hello).unwrap();
+        let event = serde_json::from_value(review_frame(false)).unwrap();
+        store.commit_relay_event("github", ORIGINAL_STREAM, &event).unwrap();
+        assert_eq!(store.drain_event_outbox(10).unwrap().len(), count, "{status}");
+    }
+}
+
 #[tokio::test]
 async fn review_notices_preserve_pr_projection_and_deduplicate_redeliveries() {
     use plexus_core::event_key::*;

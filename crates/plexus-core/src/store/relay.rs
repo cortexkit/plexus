@@ -972,7 +972,7 @@ fn watch(conn: &rusqlite::Connection, repo: &str, action: &str) -> rusqlite::Res
     };
     conn.query_row(&format!("SELECT s.principal,s.connection_id,s.subscription_id,s.project_id,s.other_projects
         FROM trigger_subscriptions s JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
-        WHERE {exists} AND s.outside_github_watch=0 AND c.status='active'
+         WHERE {exists} AND s.outside_github_watch=0 AND c.status IN ('active','degraded')
         AND c.app_key IN ('github','github_actions') AND s.action=?2
         AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1)
         ORDER BY s.subscription_id LIMIT 1"), (repo, action), Watch::from_row).optional()
@@ -1017,13 +1017,13 @@ pub(super) fn watching_projects(
 // the same eligibility to decide which watches can poll less frequently.
 const PAIRED_WATCHES: &str = "
         FROM trigger_subscriptions s JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
-        WHERE s.status='active' AND c.status='active' AND c.app_key='github'
+         WHERE s.status='active' AND c.status IN ('active','degraded') AND c.app_key='github'
         AND s.action IN ('list_issues','list_pull_requests')
         AND NOT EXISTS (SELECT 1 FROM github_outside_watches w WHERE w.subscription_id=s.subscription_id)
         AND EXISTS (SELECT 1 FROM trigger_subscriptions p JOIN connections pc
             ON pc.principal=p.principal AND pc.connection_id=p.connection_id
             WHERE p.principal=s.principal AND p.project_id IS s.project_id AND p.status='active'
-            AND pc.status='active' AND pc.app_key='github'
+             AND pc.status IN ('active','degraded') AND pc.app_key='github'
             AND NOT EXISTS (SELECT 1 FROM github_outside_watches w WHERE w.subscription_id=p.subscription_id)
             AND p.action=CASE s.action WHEN 'list_issues' THEN 'list_pull_requests' ELSE 'list_issues' END
             AND lower(json_extract(p.fixed_args,'$.owner') || '/' || json_extract(p.fixed_args,'$.repo'))
@@ -1248,7 +1248,7 @@ fn relay_projects(
     let of_issues = conn.query_row("SELECT s.project_id,s.other_projects FROM trigger_subscriptions s
         JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
         WHERE s.principal=?2 AND s.status='active' AND s.action='list_issues' AND s.outside_github_watch=0
-        AND c.status='active' AND c.app_key='github'
+         AND c.status IN ('active','degraded') AND c.app_key='github'
         AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1)
         ORDER BY s.subscription_id LIMIT 1", (repo, &target.principal), |row| event_projects(row, 0)).optional()?;
     Ok(of_issues.unwrap_or_else(own))
@@ -1381,7 +1381,7 @@ fn admit<I>(
     };
     let watched: bool = conn.query_row("SELECT EXISTS (SELECT 1 FROM trigger_subscriptions s
         JOIN connections c ON c.principal=s.principal AND c.connection_id=s.connection_id
-        WHERE s.status <> 'retired' AND c.status='active' AND c.app_key IN ('github','github_actions')
+         WHERE s.status <> 'retired' AND c.status IN ('active','degraded') AND c.app_key IN ('github','github_actions')
         AND lower(json_extract(s.fixed_args,'$.owner') || '/' || json_extract(s.fixed_args,'$.repo'))=lower(?1))",
         [&repo], |row| row.get(0))?;
     if !watched && app_watch.is_none() {
@@ -1427,7 +1427,7 @@ fn admit<I>(
                      WHERE w.subscription_id=trigger_subscriptions.subscription_id
                        AND w.number=?2 AND w.expires_at_ms>?3))
                  AND EXISTS (SELECT 1 FROM connections c WHERE c.principal=trigger_subscriptions.principal
-                     AND c.connection_id=trigger_subscriptions.connection_id AND c.status='active'
+                      AND c.connection_id=trigger_subscriptions.connection_id AND c.status IN ('active','degraded')
                      AND c.app_key IN ('github','github_actions'))
                  RETURNING outside_github_watch=0",
             )?
@@ -1898,8 +1898,13 @@ mod tests {
     async fn paired_relay_fanout_keeps_one_canonical_notice_and_wake() {
         let store = ci_relay_store();
         for principal in ["alpha", "beta", "lonely"] {
+            let status = if principal == "alpha" {
+                "degraded"
+            } else {
+                "active"
+            };
             store
-                .insert_connection(principal, "github", "github", "active", &json!({}))
+                .insert_connection(principal, "github", "github", status, &json!({}))
                 .unwrap();
         }
         store.inner.with_conn_fenced(|conn| {
