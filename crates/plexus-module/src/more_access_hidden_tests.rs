@@ -547,6 +547,8 @@ async fn the_services_own_list_always_wins() {
     // Both are on our list, too.
     assert!(!rows.contains(&"sentry_search_issues".to_owned()));
     assert!(!rows.contains(&"sentry_get_issue_details".to_owned()));
+    // Every choice that lists them lists this one, too, so it is gone at Sentry.
+    assert!(!rows.contains(&"sentry_search_errors".to_owned()));
     let store = rig.state.store();
     store
         .set_server_tool(
@@ -568,12 +570,12 @@ async fn the_services_own_list_always_wins() {
         "catalog_action_disabled"
     );
     // Also when the service stops listing the tool: the person's choice stays.
-    rig.service_lists(&["get_issue_details"]);
+    // Nothing that is listed proves a choice, so the other one gets its mark.
+    rig.service_lists(&["vendor_extra"]);
     rig.sign_in(&["event:read"]);
-    assert!(!rig
-        .marked()
-        .await
-        .contains(&"sentry_search_issues".to_owned()));
+    let marked = rig.marked().await;
+    assert!(!marked.contains(&"sentry_search_issues".to_owned()));
+    assert!(marked.contains(&"sentry_get_issue_details".to_owned()));
 
     // A program with the older list calls a tool that the service lists now.
     let old = rig.state.runtime.plugin_tools.current();

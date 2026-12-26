@@ -414,8 +414,18 @@ fn race_point(point: &'static str) {
     let _ = point;
 }
 
-type ManifestCache =
-    std::collections::BTreeMap<(String, String), (String, std::sync::Arc<AppManifest>)>;
+struct CachedManifest {
+    /// Of the stored document that `manifest` was read from.
+    content_hash: String,
+    manifest: std::sync::Arc<AppManifest>,
+    /// The rules that this document passed, if they were checked. They depend
+    /// on nothing else, so the same document passes them again. Who may use the
+    /// app is never kept here.
+    valid_from: Option<crate::manifest::ManifestSource>,
+}
+
+/// By principal and app key.
+type ManifestCache = std::collections::BTreeMap<(String, String), CachedManifest>;
 
 /// Lease-guarded store for the plexus domain.
 pub struct PlexusStore {

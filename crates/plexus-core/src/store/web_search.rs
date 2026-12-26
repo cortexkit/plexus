@@ -174,7 +174,7 @@ impl PlexusStore {
         confirmed: Option<u32>,
     ) -> Result<LooseningWrite<Option<u32>, u32>, StoreError> {
         check_allowance(provider, allowance)?;
-        self.inner.with_overview_write(|conn| {
+        self.inner.with_search_limit_write(|conn| {
             let stored = allowance_on_conn(conn, provider)?;
             let loosens = stored.is_some_and(|stored| allowance.is_none_or(|new| new > stored));
             if let Some(refusal) = LooseningWrite::refusal(stored, confirmed.as_ref(), loosens) {
@@ -191,7 +191,7 @@ impl PlexusStore {
         audit_principal: Option<&str>,
     ) -> Result<Option<u32>, StoreError> {
         check_allowance(provider, allowance)?;
-        self.inner.with_overview_write(|conn| {
+        self.inner.with_search_limit_write(|conn| {
             write_allowance_on_conn(conn, provider, allowance, audit_principal)
         })
     }

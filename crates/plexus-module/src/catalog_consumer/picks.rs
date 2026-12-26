@@ -1,7 +1,6 @@
 use super::{blobs::CatalogPeer, Accepts, Package, Refusal, ReviewedConnector, SectionPackages};
 use crate::{blocking_section, fleet_guard::writing, ModuleState};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
-use futures_util::{stream::FuturesUnordered, StreamExt};
 use plexus_core::fleet_guard::{new_record_id, offer_sections, PlaceForRecords, PluginDescription};
 use plexus_core::jcs::{canonicalize, sha256_hex};
 use plexus_core::storage::catalog_plugins::{
@@ -128,62 +127,94 @@ impl Fleet for EntorhinalFleet<'_> {
     }
 }
 
-/// A slow lookup must not delay the other names or extend a card's budget.
+/// The names of these Fonsos, from one read of the whole fleet. It must not
+/// delay a card or a list for long, so without an answer there are no names.
 /// Missing names are left absent for Plexus core to render consistently.
 pub(crate) async fn card_fleet_labels(
     fleet: &impl Fleet,
     agents: &[&str],
 ) -> BTreeMap<String, String> {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
-    let mut pending = agents
-        .iter()
-        .copied()
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .map(|agent| async move { (agent, fleet.display_name(agent).await) })
-        .collect::<FuturesUnordered<_>>();
-    let mut labels = BTreeMap::new();
-    while let Ok(Some((agent, result))) = tokio::time::timeout_at(deadline, pending.next()).await {
-        if let Ok(label) = result {
-            labels.insert(agent.to_owned(), label);
-        }
+    if agents.is_empty() {
+        return BTreeMap::new();
     }
-    labels
+    let identity = tokio::time::timeout(Duration::from_secs(2), fleet.identity()).await;
+    let Ok(Ok(FleetIdentity { agents: known })) =
+        identity.map(|reply| reply.and_then(decode_fleet))
+    else {
+        return BTreeMap::new();
+    };
+    known
+        .into_iter()
+        .filter(|agent| agents.contains(&agent.id.as_str()))
+        .map(|agent| (agent.id, agent.label))
+        .collect()
 }
 
 #[cfg(test)]
 mod card_fleet_tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
-    #[derive(Default)]
-    struct Stub(std::sync::Mutex<Vec<String>>);
+    enum Directory {
+        Lists(usize),
+        Fails,
+        Silent,
+    }
 
-    impl Fleet for Stub {
-        async fn identity(&self) -> Result<Value, Refusal> {
-            unreachable!()
+    struct Counting(Directory, AtomicUsize);
+
+    impl Counting {
+        fn new(directory: Directory) -> Self {
+            Self(directory, AtomicUsize::new(0))
         }
 
-        async fn display_name(&self, agent: &str) -> Result<String, Refusal> {
-            self.0.lock().unwrap().push(agent.into());
-            match agent {
-                "ALF" => Ok("Alf the writer".into()),
-                "gone" => Err(fleet_unavailable()),
-                _ => std::future::pending().await,
+        fn reads(&self) -> usize {
+            self.1.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Fleet for Counting {
+        async fn identity(&self) -> Result<Value, Refusal> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            match self.0 {
+                Directory::Lists(count) => {
+                    let agents: Vec<_> = (0..count)
+                        .map(|i| json!({"agentId":format!("a{i}"),"displayName":format!("Fonso {i}")}))
+                        .collect();
+                    Ok(json!({"agents": agents}))
+                }
+                Directory::Fails => Err(fleet_unavailable()),
+                Directory::Silent => std::future::pending().await,
             }
         }
     }
 
+    #[tokio::test]
+    async fn any_number_of_names_takes_one_read_of_the_fleet() {
+        let fleet = Counting::new(Directory::Lists(20));
+        let ids: Vec<_> = (0..10).map(|i| format!("a{i}")).collect();
+        let mut asked: Vec<_> = ids.iter().map(String::as_str).collect();
+        asked.extend(["a3", "gone", "a3"]);
+        let names = card_fleet_labels(&fleet, &asked).await;
+        let expected: BTreeMap<_, _> = (0..10)
+            .map(|i| (format!("a{i}"), format!("Fonso {i}")))
+            .collect();
+        assert_eq!(names, expected);
+        assert_eq!(fleet.reads(), 1);
+
+        assert_eq!(card_fleet_labels(&fleet, &[]).await, BTreeMap::new());
+        assert_eq!(fleet.reads(), 1, "nobody to name");
+    }
+
     #[tokio::test(start_paused = true)]
-    async fn deduplicates_lookups_and_keeps_only_names_returned_within_one_budget() {
-        let stub = Stub::default();
-        let start = tokio::time::Instant::now();
-        let names =
-            card_fleet_labels(&stub, &["hang", "ALF", "ALF", "hang", "gone", "stuck"]).await;
-        assert_eq!(names, [("ALF".into(), "Alf the writer".into())].into());
-        assert_eq!(start.elapsed(), Duration::from_secs(2));
-        let mut looked_up = stub.0.into_inner().unwrap();
-        looked_up.sort();
-        assert_eq!(looked_up, ["ALF", "gone", "hang", "stuck"]);
+    async fn a_fleet_that_does_not_answer_delays_two_seconds_and_names_nobody() {
+        for (directory, waited) in [(Directory::Fails, 0), (Directory::Silent, 2)] {
+            let fleet = Counting::new(directory);
+            let start = tokio::time::Instant::now();
+            assert_eq!(card_fleet_labels(&fleet, &["a1"]).await, BTreeMap::new());
+            assert_eq!(start.elapsed(), Duration::from_secs(waited));
+            assert_eq!(fleet.reads(), 1);
+        }
     }
 }
 

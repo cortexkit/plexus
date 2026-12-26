@@ -1,4 +1,5 @@
 use super::*;
+use plexus_core::storage::OverviewChanges;
 use std::{
     collections::{hash_map::Entry, HashMap},
     sync::{Mutex, OnceLock},
@@ -38,7 +39,8 @@ impl CountNotices {
 #[derive(Clone)]
 struct Reading {
     sequence: u64,
-    structure: u64,
+    /// The store's changes that this reading surely includes.
+    changes: OverviewChanges,
     result: Result<String, ErrorBody>,
 }
 
@@ -120,11 +122,7 @@ impl Watches {
             };
             slot.insert(Some(cancel));
         }
-        let structure = state
-            .store()
-            .subscribe_connections_overview()
-            .borrow()
-            .structure;
+        let changes = *state.store().subscribe_connections_overview().borrow();
         let feed = self.feed.get_or_init(|| {
             let (publish, current) = watch::channel(None);
             let (history, _) = broadcast::channel(64);
@@ -145,7 +143,7 @@ impl Watches {
                 biased;
                 _ = cancelled => Ok(()),
                 _ = writer.closed() => Ok(()),
-                result = stream(&writer, &frame, &params.digest, structure, current, history) => result,
+                result = stream(&writer, &frame, &params.digest, changes, current, history) => result,
             };
             let terminal = match result {
                 Ok(()) => {
@@ -178,7 +176,7 @@ async fn stream(
     writer: &mpsc::Sender<Frame>,
     frame: &Frame,
     requested_digest: &str,
-    structure: u64,
+    changes: OverviewChanges,
     mut current: watch::Receiver<Option<Reading>>,
     mut history: broadcast::Receiver<Reading>,
 ) -> Result<(), ErrorBody> {
@@ -186,9 +184,10 @@ async fn stream(
     // shared read was still queued. Don't compare against its previous digest.
     let first = current
         .wait_for(|current| {
-            current
-                .as_ref()
-                .is_some_and(|reading| reading.structure >= structure)
+            current.as_ref().is_some_and(|reading| {
+                reading.changes.structure >= changes.structure
+                    && reading.changes.limits >= changes.limits
+            })
         })
         .await
         .map_err(|error| store_failure(&error))?
@@ -302,7 +301,7 @@ async fn observe(
             if recompute || notify {
                 let reading = Reading {
                     sequence,
-                    structure: previous.structure,
+                    changes: previous,
                     result: result.clone(),
                 };
                 publish.send_replace(Some(reading.clone()));
@@ -317,7 +316,8 @@ async fn observe(
             result = store_changes.changed() => {
                 if result.is_err() { break; }
                 let changes = *store_changes.borrow_and_update();
-                recompute = changes.structure != previous.structure;
+                recompute = changes.structure != previous.structure
+                    || changes.limits != previous.limits;
                 count_changed = changes.counts != previous.counts;
                 previous = changes;
             }

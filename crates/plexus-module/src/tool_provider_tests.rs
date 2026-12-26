@@ -102,8 +102,8 @@ fn only_search_tools_declare_a_version_wherever_the_catalog_serves_them() {
         tools: BTreeMap::from([(
             plugin_tool.to_owned(),
             PluginTool {
-                flow: Some(flow_row(&definition, "Read Zeta")),
-                definition,
+                flow: Some(Row::new(flow_row(&definition, "Read Zeta"))),
+                definition: Row::new(definition),
                 connection: "zeta".to_owned(),
                 action: "read".to_owned(),
                 advertised: true,
@@ -782,8 +782,10 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
         snapshot.tools.insert(
             name.clone(),
             PluginTool {
-                definition: CatalogTool::new(&name, schema_digest(&schema).unwrap(), 1, schema)
-                    .with_capabilities(vec![tag.clone()]),
+                definition: Row::new(
+                    CatalogTool::new(&name, schema_digest(&schema).unwrap(), 1, schema)
+                        .with_capabilities(vec![tag.clone()]),
+                ),
                 flow: None,
                 connection: format!("workspace{i:02}"),
                 action: "search".into(),
@@ -854,7 +856,7 @@ fn catalog_with_the_most_guides_and_tools_can_be_delivered() {
             snapshot.tools.insert(
                 name,
                 PluginTool {
-                    definition,
+                    definition: Row::new(definition),
                     flow: None,
                     connection: format!("workspace{i:02}"),
                     action: action.into(),
@@ -1312,8 +1314,8 @@ fn catalog_omit_preserves_plugin_selectors_on_head_and_flow() {
         tools: BTreeMap::from([(
             name.to_owned(),
             PluginTool {
-                flow: Some(flow_row(&definition, "Read Zeta")),
-                definition,
+                flow: Some(Row::new(flow_row(&definition, "Read Zeta"))),
+                definition: Row::new(definition),
                 connection: "zeta".to_owned(),
                 action: "read".to_owned(),
                 advertised: true,

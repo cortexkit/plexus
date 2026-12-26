@@ -202,7 +202,9 @@ pub(super) fn learn(state: &ModuleState, tool: &PluginTool, facade: &Value) {
     );
     match learned {
         // Publish the new description now rather than on the next refresh.
-        Ok(true) => state.runtime.plugin_tools.replace(state.store()),
+        Ok(true) => {
+            state.runtime.plugin_tools.refresh(state.store());
+        }
         Ok(false) => {}
         Err(error) => tracing::warn!(
             target: "catalog",

@@ -159,7 +159,7 @@ pub(crate) fn mode_refusal(
     // operations are not facade catalog entries, but still reject unknown modes.
     let builtin;
     let tool = if let Some(plugin) = plugin {
-        &plugin.definition
+        &plugin.definition.tool
     } else {
         builtin = CatalogTool::new(name, "", 1, Value::Null).with_modes(modes_for(name));
         &builtin
@@ -267,10 +267,22 @@ fn generation(tools: &[CatalogTool]) -> String {
 
 pub(crate) type RevokedPlugins = BTreeSet<(String, String)>;
 
+/// How often one call builds a snapshot if the store changes each time.
+const MAX_BUILD_TRIES: usize = 5;
+
 pub(super) struct PluginTools {
     state: RwLock<PluginToolState>,
+    /// Held while a snapshot is built, so that calls that need the same one
+    /// wait for it instead of building their own.
+    building: Mutex<()>,
     status_changed: tokio::sync::Notify,
+    /// Called after each build, before it's published.
+    #[cfg(test)]
+    after_build: Mutex<Option<AfterBuild>>,
 }
+
+#[cfg(test)]
+type AfterBuild = Box<dyn FnMut() + Send>;
 
 struct PluginToolState {
     revoked: RevokedPlugins,
@@ -287,7 +299,10 @@ impl PluginTools {
                 revoked,
                 snapshot: Arc::new(snapshot),
             }),
+            building: Mutex::new(()),
             status_changed: tokio::sync::Notify::new(),
+            #[cfg(test)]
+            after_build: Mutex::new(None),
         }
     }
 
@@ -296,13 +311,16 @@ impl PluginTools {
         self.status_changed.notify_one();
     }
 
+    /// Build the snapshot again, also when the store reported no change: a
+    /// guide that is added to an older install isn't reported.
     pub(super) fn replace(&self, store: &PlexusStore) {
-        let mut state = self.state.write().expect("plugin snapshot lock");
-        let snapshot = PluginSnapshot::load_or_disable(store, &state.revoked);
-        state.replace(snapshot);
+        self.build(store, true);
     }
 
     pub(super) fn set_revoked(&self, store: &PlexusStore, revoked: &RevokedPlugins) {
+        // Nobody may get the earlier snapshot once a plugin is revoked, so
+        // this one build does make the readers wait. A build that runs beside
+        // it notices the new set and starts again.
         let mut state = self.state.write().expect("plugin snapshot lock");
         state.replace(PluginSnapshot::load_or_disable(store, revoked));
         let changed = state.revoked != *revoked;
@@ -310,6 +328,52 @@ impl PluginTools {
         if changed {
             self.status_changed.notify_one();
         }
+    }
+
+    /// The snapshot of the store's present state, built only if nobody else
+    /// built it yet.
+    pub(super) fn refresh(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
+        self.build(store, false)
+    }
+
+    /// Reading all definitions takes a while, so it happens without the lock on
+    /// the state, and calls that can use the present snapshot go on. What was
+    /// read may be a mix of two states if something changed meanwhile. Then it
+    /// is thrown away and read again. A store that changes all the time must not
+    /// keep the caller waiting for ever, so the last try counts anyway. It has
+    /// the store's state from before the reading, so the next caller builds
+    /// again. What was built for other revoked plugins never counts.
+    fn build(&self, store: &PlexusStore, always: bool) -> Arc<PluginSnapshot> {
+        let _building = self.building.lock().expect("plugin snapshot build lock");
+        let structure = || store.subscribe_connections_overview().borrow().structure;
+        let mut tries = 0;
+        loop {
+            tries += 1;
+            let before = structure();
+            let revoked = {
+                let state = self.state.read().expect("plugin snapshot lock");
+                let current = &state.snapshot;
+                if !always && current.structure == before && !current.unavailable {
+                    return Arc::clone(current);
+                }
+                state.revoked.clone()
+            };
+            let snapshot = PluginSnapshot::load_or_disable(store, &revoked);
+            #[cfg(test)]
+            if let Some(after_build) = &mut *self.after_build.lock().unwrap() {
+                after_build();
+            }
+            let mut state = self.state.write().expect("plugin snapshot lock");
+            if state.revoked == revoked && (structure() == before || tries >= MAX_BUILD_TRIES) {
+                state.replace(snapshot);
+                return Arc::clone(&state.snapshot);
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn on_build(&self, after_build: impl FnMut() + Send + 'static) {
+        *self.after_build.lock().unwrap() = Some(Box::new(after_build));
     }
 
     pub(super) fn current(&self) -> Arc<PluginSnapshot> {
@@ -320,26 +384,10 @@ impl PluginTools {
         let current = self.current();
         let structure = store.subscribe_connections_overview().borrow().structure;
         if !current.server_offers.is_empty() && current.structure != structure {
-            self.current_for_offer_watch(store)
+            self.refresh(store)
         } else {
             current
         }
-    }
-
-    /// The snapshot that the apps' pages are compared with. Unlike a call, a
-    /// page must not show the state before the change that it is read for.
-    pub(super) fn current_for_apps(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
-        self.current_for_offer_watch(store)
-    }
-
-    fn current_for_offer_watch(&self, store: &PlexusStore) -> Arc<PluginSnapshot> {
-        let mut state = self.state.write().expect("plugin snapshot lock");
-        let structure = store.subscribe_connections_overview().borrow().structure;
-        if state.snapshot.structure != structure || state.snapshot.unavailable {
-            let snapshot = PluginSnapshot::load_or_disable(store, &state.revoked);
-            state.replace(snapshot);
-        }
-        Arc::clone(&state.snapshot)
     }
 
     pub(super) fn connection_is_revoked(
@@ -428,11 +476,27 @@ pub(super) struct LeftOutTool {
 /// By connection id, then by the tool's name at its server.
 pub(super) type LeftOutTools = BTreeMap<String, BTreeMap<String, LeftOutTool>>;
 
+/// One entry of a reply's tool list, with the bytes that it takes there. The
+/// size is needed for every reply and the entry never changes, so it is
+/// measured once.
+#[derive(Clone)]
+struct Row {
+    tool: CatalogTool,
+    bytes: usize,
+}
+
+impl Row {
+    fn new(tool: CatalogTool) -> Self {
+        let bytes = row_bytes(&tool);
+        Self { tool, bytes }
+    }
+}
+
 pub(super) struct PluginTool {
-    definition: CatalogTool,
+    definition: Row,
     /// The row the `flow` preset offers for this tool, present only when the
     /// tool's effective label is `read`. See [`flow_row`].
-    flow: Option<CatalogTool>,
+    flow: Option<Row>,
     pub(super) connection: String,
     pub(super) action: String,
     advertised: bool,
@@ -447,7 +511,7 @@ pub(super) struct PluginTool {
 struct HiddenTool {
     tool: &'static UnlistedTool,
     /// The row for code programs and for the search by plugin.
-    row: CatalogTool,
+    row: Row,
     /// Whether that row is shown. A call that names the tool is answered
     /// either way, because a program can still have an older list.
     shown: bool,
@@ -466,13 +530,17 @@ impl HiddenTool {
             "{} Needs more access; using it asks the person.",
             tool.summary
         ));
-        Self { tool, row, shown }
+        Self {
+            tool,
+            row: Row::new(row),
+            shown,
+        }
     }
 }
 
 impl PluginTool {
     /// The row a code program sees for this tool now, if any.
-    fn program_row(&self) -> Option<&CatalogTool> {
+    fn program_row(&self) -> Option<&Row> {
         match &self.hidden {
             Some(hidden) => hidden.shown.then_some(&hidden.row),
             None => self.advertised.then_some(&self.definition),
@@ -481,7 +549,7 @@ impl PluginTool {
 
     /// The row a flow sees for this tool now, if any. Flows get no hidden
     /// tools: they run without a person who could be asked.
-    fn listed_flow_row(&self) -> Option<&CatalogTool> {
+    fn listed_flow_row(&self) -> Option<&Row> {
         self.flow.as_ref().filter(|_| self.advertised)
     }
 
@@ -746,7 +814,7 @@ impl PluginSnapshot {
                 snapshot
                     .tools
                     .values()
-                    .filter_map(|tool| tool.program_row().cloned()),
+                    .filter_map(|tool| Some(tool.program_row()?.tool.clone())),
             );
             let guides: Vec<_> = snapshot.guides.iter().collect();
             snapshot.generation = Some(
@@ -866,13 +934,13 @@ impl PluginSnapshot {
                 definition.description = Some(description);
                 let flow = (label == "read").then(|| {
                     let access = access_line(&manifest.name, action.title.as_deref(), &action.name);
-                    flow_row(&definition, &access)
+                    Row::new(flow_row(&definition, &access))
                 });
                 let hidden = hidden
                     .remove(action.name.as_str())
                     .map(|tool| HiddenTool::new(&name, tag, tool, shown));
                 let tool = PluginTool {
-                    definition,
+                    definition: Row::new(definition),
                     flow,
                     connection: install.connection_id.clone(),
                     action: action.name,
@@ -934,17 +1002,17 @@ impl PluginSnapshot {
                 action.name.replace('_', " ")
             ));
             let flow = (action.risk == Risk::Read).then(|| {
-                flow_row(
+                Row::new(flow_row(
                     &definition,
                     &access_line(&manifest.name, None, &action.name),
-                )
+                ))
             });
             if self
                 .tools
                 .insert(
                     name,
                     PluginTool {
-                        definition,
+                        definition: Row::new(definition),
                         flow,
                         connection: install.connection_id.clone(),
                         action: action.name.clone(),
@@ -976,7 +1044,7 @@ impl PluginSnapshot {
         for tool in self.tools.values() {
             // A reply has one of these rows, never both.
             let rows = [tool.program_row(), tool.listed_flow_row()];
-            let size = rows.into_iter().flatten().map(row_bytes).max();
+            let size = rows.into_iter().flatten().map(|row| row.bytes).max();
             *sizes.entry(tool.connection.clone()).or_default() += size.unwrap_or_default();
         }
         sizes.retain(|connection, size| servers.contains_key(connection) && *size > max_bytes);
@@ -1115,7 +1183,7 @@ impl PluginSnapshot {
                 offers
                     .get_mut(package)
                     .expect("server-listed install")
-                    .push(row.clone());
+                    .push(row.tool.clone());
             }
         }
         self.server_offers = offers
@@ -1222,7 +1290,12 @@ fn emits_events(name: &str) -> Option<bool> {
 /// digests cover exactly what is served.
 fn wire_tools(tools: &[CatalogTool]) -> Value {
     let mut wire = serde_json::to_value(tools).expect("catalog tools serialize");
-    for tool in wire
+    add_emits_events(&mut wire);
+    wire
+}
+
+fn add_emits_events(tools: &mut Value) {
+    for tool in tools
         .as_array_mut()
         .expect("catalog tools serialize as a list")
     {
@@ -1235,7 +1308,6 @@ fn wire_tools(tools: &[CatalogTool]) -> Value {
             fields.insert("emits_events".to_owned(), Value::Bool(emits));
         }
     }
-    wire
 }
 
 pub(crate) fn serves_preset(preset: &str) -> bool {
@@ -1243,7 +1315,7 @@ pub(crate) fn serves_preset(preset: &str) -> bool {
 }
 
 /// A plugin tool's row, with the connection that it comes from.
-type PluginRow<'a> = (&'a str, &'a CatalogTool);
+type PluginRow<'a> = (&'a str, &'a Row);
 
 /// What a row takes in a reply, with the comma after it.
 fn row_bytes(row: &CatalogTool) -> usize {
@@ -1256,7 +1328,7 @@ fn row_bytes(row: &CatalogTool) -> usize {
 fn split_off_biggest<'a>(rows: &mut Vec<PluginRow<'a>>) -> Vec<PluginRow<'a>> {
     let mut sizes: BTreeMap<&str, usize> = BTreeMap::new();
     for (connection, row) in rows.iter() {
-        *sizes.entry(connection).or_default() += row_bytes(row);
+        *sizes.entry(connection).or_default() += row.bytes;
     }
     let mut total: usize = sizes.values().sum();
     while total > MAX_PLUGIN_TOOLS_BYTES {
@@ -1402,10 +1474,15 @@ fn select_with_plugin_tags<'a>(
         .into_iter()
         .flat_map(|plugins| plugins.tools.values())
         .filter_map(|tool| Some((tool.connection.as_str(), tool.program_row()?)))
-        .filter(|(_, row)| row.capabilities.iter().any(|tag| selected.contains(tag)))
+        .filter(|(_, row)| {
+            row.tool
+                .capabilities
+                .iter()
+                .any(|tag| selected.contains(tag))
+        })
         .collect();
     let left_out = split_off_biggest(&mut rows);
-    tools.extend(rows.into_iter().map(|(_, row)| row.clone()));
+    tools.extend(rows.into_iter().map(|(_, row)| row.tool.clone()));
     Ok(SelectedTools {
         tools,
         omitted,
@@ -1442,7 +1519,7 @@ enum PluginRows<'a> {
 }
 
 impl PluginRows<'_> {
-    fn row<'a>(&self, tool: &'a PluginTool) -> Option<&'a CatalogTool> {
+    fn row<'a>(&self, tool: &'a PluginTool) -> Option<&'a Row> {
         match self {
             Self::Program(_) => Some(&tool.definition),
             Self::Flow(_) => tool.flow.as_ref(),
@@ -1450,7 +1527,7 @@ impl PluginRows<'_> {
     }
 
     /// The row to list for this tool now.
-    fn offered<'a>(&self, tool: &'a PluginTool) -> Option<&'a CatalogTool> {
+    fn offered<'a>(&self, tool: &'a PluginTool) -> Option<&'a Row> {
         match self {
             Self::Program(_) => tool.program_row(),
             Self::Flow(_) => tool.listed_flow_row(),
@@ -1498,7 +1575,7 @@ fn append_plugin_rows<'a>(
     selection.left_out = split_off_biggest(&mut rows);
     selection
         .tools
-        .extend(rows.into_iter().map(|(_, row)| row.clone()));
+        .extend(rows.into_iter().map(|(_, row)| row.tool.clone()));
     usable
 }
 
@@ -1574,7 +1651,7 @@ fn removal_candidates(
             let row = rows.row(tool)?;
             let title = plugins.titles.get(&connection)?;
             Some(RemovedTool::new(
-                &row.name,
+                &row.tool.name,
                 removed_tool_message(title, &removal.day)?,
             ))
         })
@@ -1830,9 +1907,8 @@ fn catalog_answer(
     }
     // A digest cannot include itself. Hash the full answer before shortening a
     // digest-only reply, so both fetch modes report exactly the same digest.
-    let tools = wire_tools(&answer.tools);
     let mut wire = serde_json::to_value(&answer).expect("catalog answer serializes");
-    wire["tools"] = tools;
+    add_emits_events(&mut wire["tools"]);
     if let Some(omitted) = selection.omitted {
         wire["omitted"] = json!(omitted);
     }
@@ -1847,7 +1923,7 @@ fn catalog_answer(
         let mut candidates = removal_candidates(store, plugins, &rows, &usable);
         candidates.extend(selection.left_out.iter().filter_map(|(connection, row)| {
             let message = left_out_tool_message(plugins.titles.get(*connection)?)?;
-            Some(RemovedTool::new(&row.name, message))
+            Some(RemovedTool::new(&row.tool.name, message))
         }));
         let removed = select_removed(
             request,

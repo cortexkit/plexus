@@ -82,31 +82,42 @@ impl UnlistedTool {
 /// Those of `tools` that more access would bring, judged by the names that the
 /// service lists now.
 ///
-/// A listed tool proves that the person allowed what it needs, if only one way
-/// leads to it. A tool that needs no more than that and still isn't listed was
-/// renamed or removed by the service after our list was made: asking the person
-/// for it would lead to a sign-in that changes nothing.
+/// A listed tool proves that the person allowed one of its ways, even if nobody
+/// can tell which. If a missing tool needs no more than that, whichever way it
+/// was, the service renamed or removed it after our list was made: asking the
+/// person for it would lead to a sign-in that changes nothing.
 pub(crate) fn hidden_by_access<'tools>(
     tools: &'tools [UnlistedTool],
     listed: &BTreeSet<String>,
 ) -> Vec<&'tools UnlistedTool> {
-    let allowed: BTreeSet<&String> = tools
+    let listed_ways: Vec<&[Vec<String>]> = tools
         .iter()
         .filter(|tool| listed.contains(&tool.name))
-        .filter_map(|tool| match tool.ways() {
+        .map(UnlistedTool::ways)
+        .collect();
+    // What the only way to a listed tool needs was allowed for certain.
+    let allowed: BTreeSet<&String> = listed_ways
+        .iter()
+        .filter_map(|ways| match ways {
             [only] => Some(only),
             _ => None,
         })
         .flatten()
         .collect();
-    let more_would_bring = |tool: &&UnlistedTool| {
-        !listed.contains(&tool.name)
-            && !tool
-                .ways()
-                .iter()
-                .any(|way| way.iter().all(|need| allowed.contains(need)))
+    let gone = |tool: &UnlistedTool| {
+        listed_ways.iter().any(|ways| {
+            ways.iter().all(|made| {
+                tool.ways().iter().any(|way| {
+                    way.iter()
+                        .all(|need| allowed.contains(need) || made.contains(need))
+                })
+            })
+        })
     };
-    tools.iter().filter(more_would_bring).collect()
+    tools
+        .iter()
+        .filter(|tool| !listed.contains(&tool.name) && !gone(tool))
+        .collect()
 }
 
 static LISTS: LazyLock<Vec<List>> = LazyLock::new(|| {
@@ -238,10 +249,21 @@ mod tests {
     #[test]
     fn a_tool_missing_beside_others_of_the_same_choice_is_gone_and_not_hidden() {
         const SENTRY: &str = "https://mcp.sentry.dev/mcp";
-        // Three choices lead to `search_issues`, so nobody knows which one was made.
+        // Three choices lead to `search_issues`, so nobody knows which one was
+        // made. Each of them leads to `get_issue_details`, too.
         let any = hidden(SENTRY, &["search_issues"]);
-        assert!(!any.contains("search_issues"));
-        assert!(any.contains("update_issue") && any.contains("get_issue_details"));
+        for gone in ["search_issues", "get_issue_details"] {
+            assert!(!any.contains(gone), "{gone}");
+        }
+        // "Seer" may have been the choice, and it leads to none of these.
+        for unsure in ["update_issue", "get_issue_activity", "find_teams"] {
+            assert!(any.contains(unsure), "{unsure}");
+        }
+        // Two of the three choices lead to `get_issue_activity`, and both of
+        // them to `get_issue_details`.
+        let fewer = hidden(SENTRY, &["get_issue_activity"]);
+        assert!(!fewer.contains("get_issue_details"));
+        assert!(fewer.contains("get_replay_details"));
 
         // Only "Triage Issues" leads to `update_issue`.
         let triage = hidden(SENTRY, &["search_issues", "update_issue"]);

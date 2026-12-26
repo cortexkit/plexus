@@ -251,7 +251,8 @@ fn add_adapter_rows(state: &ModuleState, added: &BTreeSet<String>, reply: &mut V
 /// connection and tool: the app reads the tool list again when the digest
 /// moves, and that list says the reason.
 fn subtract_left_out_tools(state: &ModuleState, reply: &mut Value) -> Option<Value> {
-    let plugins = state.runtime.plugin_tools.current_for_apps(state.store());
+    // A page must not show the state before the change that it is read for.
+    let plugins = state.runtime.plugin_tools.refresh(state.store());
     let left_out = plugins.left_out();
     let rows = reply["connections"].as_array_mut().into_iter().flatten();
     for row in rows {

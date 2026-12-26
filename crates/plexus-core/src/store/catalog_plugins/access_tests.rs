@@ -678,6 +678,117 @@ fn a_partial_or_expiring_pair_does_not_count_and_mint_repairs_the_module_without
     assert_eq!(f.invokes().len(), 2);
 }
 
+/// A call reads only the rows of its Fonso and of the module. Every mix of rows
+/// has to decide as if all rows of the connection were read.
+#[test]
+fn a_call_is_decided_as_if_every_fonsos_grants_were_read() {
+    const ALL: &str = r#"["search","update"]"#;
+    let f = Fixture::new();
+    f.apply("1", "manifest", false, &[]);
+    let past = now_ms() - 1_000;
+    let future = now_ms() + 3_600_000;
+    let rows = [
+        ("module", None, "invoke", "write", ALL, None),
+        ("module-second", None, "invoke", "write", ALL, None),
+        ("module-expired", None, "invoke", "write", ALL, Some(past)),
+        (
+            "module-expiring",
+            None,
+            "invoke",
+            "write",
+            ALL,
+            Some(future),
+        ),
+        ("module-narrow", None, "invoke", "read", ALL, None),
+        (
+            "ada-wildcard",
+            Some("ada"),
+            "invoke",
+            "write",
+            r#"["*"]"#,
+            None,
+        ),
+        ("ada-shared", Some("ada"), "invoke", "write", ALL, None),
+        (
+            "ada-expired",
+            Some("ada"),
+            "invoke",
+            "write",
+            ALL,
+            Some(past),
+        ),
+        ("ada-polls", Some("ada"), "poll", "write", ALL, None),
+        ("bo", Some("bo"), "invoke", "write", ALL, None),
+    ];
+    let over_all_rows = |agent: &str| {
+        f.store.sql_for_test(|conn| {
+            let install = install_for_package(conn, PACKAGE)?.unwrap();
+            let served = Served::new(&installed_manifest(conn, &install)?);
+            let pairs =
+                Grants::read(conn, CONNECTION, false)?.pairs(PACKAGE, served.as_ref(), now_ms());
+            Ok(pairs.contains_key(&(PACKAGE.to_owned(), agent.to_owned())))
+        })
+    };
+    let mut granted = 0;
+    for mix in 0_u32..1 << rows.len() {
+        f.store.sql_for_test(|conn| {
+            conn.execute_batch("DELETE FROM plugin_grant_sources; DELETE FROM grants;")?;
+            let picked = rows.iter().enumerate().filter(|(i, _)| mix & (1 << i) != 0);
+            for (_, (id, agent, kind, risk, selectors, expires)) in picked {
+                conn.execute(
+                    "INSERT INTO grants (principal,grant_id,connection_id,grantee_principal,agent_id,
+                      authority_kind,risk_ceiling,action_selectors,expires_at,created_at_ms)
+                     VALUES ('direct',?1,?2,?3,?4,?5,?6,?7,?8,0)",
+                    params![id, CONNECTION, PLUGIN_CARRIER, agent, kind, risk, selectors, expires],
+                )?;
+                if id.ends_with("-shared") {
+                    conn.execute(
+                        "INSERT INTO plugin_grant_sources (grant_id, source_kind, source_id)
+                         VALUES (?1, 'fleet_record', 'record')",
+                        [id],
+                    )?;
+                }
+            }
+            Ok(())
+        });
+        for agent in ["ada", "bo", "nobody"] {
+            let expected = if over_all_rows(agent) {
+                granted += 1;
+                PluginAccessState::Granted
+            } else {
+                PluginAccessState::None
+            };
+            assert_eq!(
+                f.store
+                    .catalog_plugin_call_access(CONNECTION, Some(agent))
+                    .unwrap(),
+                Some(expected),
+                "{agent} with mix {mix:010b}"
+            );
+        }
+    }
+    assert!(granted > 100, "{granted}");
+
+    // And after a person took it away.
+    f.store.sql_for_test(|conn| {
+        conn.execute_batch("DELETE FROM plugin_grant_sources; DELETE FROM grants;")
+    });
+    for (id, agent) in [("module", None), ("ada", Some("ada")), ("bo", Some("bo"))] {
+        f.insert_legacy(id, agent, "invoke", "write", ALL, None);
+    }
+    f.store
+        .revoke_catalog_plugin_access("ada", PACKAGE, "person")
+        .unwrap();
+    for (agent, expected) in [
+        ("ada", PluginAccessState::None),
+        ("bo", PluginAccessState::Granted),
+    ] {
+        assert_eq!(over_all_rows(agent), expected == PluginAccessState::Granted);
+        let state = f.store.catalog_plugin_call_access(CONNECTION, Some(agent));
+        assert_eq!(state.unwrap(), Some(expected), "{agent}");
+    }
+}
+
 #[test]
 fn grant_instance_changes_when_either_grant_row_changes() {
     let f = Fixture::new();

@@ -269,6 +269,25 @@ impl Grants {
         Ok(Self(rows.collect::<rusqlite::Result<_>>()?))
     }
 
+    /// The plugin invoke grants that decide about one Fonso: its own and the
+    /// module's. Each call asks for them, so the many grants of other Fonsos
+    /// are not read. The sources, which decide nothing, are left out.
+    fn read_for_agent(
+        conn: &Connection,
+        connection: &str,
+        agent_id: &str,
+    ) -> rusqlite::Result<Self> {
+        let mut query = conn.prepare_cached(
+            "SELECT grant_id, agent_id, expires_at, risk_ceiling, action_selectors,
+                    NULL, NULL, 1
+             FROM grants
+             WHERE principal=?1 AND connection_id=?2 AND (agent_id IS NULL OR agent_id=?3)
+               AND grantee_principal=?4 AND authority_kind='invoke'",
+        )?;
+        let rows = query.query_map((OWNER, connection, agent_id, PLUGIN_CARRIER), map_grant)?;
+        Ok(Self(rows.collect::<rusqlite::Result<_>>()?))
+    }
+
     /// The plugin invoke grants of every installed plugin, by connection id,
     /// in one query. Each entry holds what [`Self::read`] returns for that
     /// connection without removal rows.
@@ -1455,7 +1474,7 @@ impl PlexusStore {
             };
             let install = map_install(row)?;
             let served = Served::new(&installed_manifest(conn, &install)?);
-            let grants = Grants::read(conn, connection_id, false)?;
+            let grants = Grants::read_for_agent(conn, connection_id, agent_id)?;
             let granted = served.as_ref().is_some_and(|served| {
                 grants.module(served, now_ms()).is_some()
                     && grants.0.iter().any(|grant| {

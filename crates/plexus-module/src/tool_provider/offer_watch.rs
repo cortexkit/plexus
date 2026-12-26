@@ -18,10 +18,7 @@ pub(crate) struct OfferWatch {
 
 impl OfferWatch {
     fn observe(&mut self, state: &ModuleState) -> Result<(), &'static str> {
-        let snapshot = state
-            .runtime
-            .plugin_tools
-            .current_for_offer_watch(state.store());
+        let snapshot = state.runtime.plugin_tools.refresh(state.store());
         if snapshot.unavailable {
             return Err("plugin_tool_snapshot_unavailable");
         }

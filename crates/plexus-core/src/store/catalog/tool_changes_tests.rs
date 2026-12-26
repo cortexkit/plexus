@@ -1195,6 +1195,103 @@ fn an_unchanged_listing_still_withdraws_reservations_of_tools_nobody_may_use() {
     }
 }
 
+#[test]
+fn one_active_tool_is_read_as_the_whole_list_shows_it() {
+    let service = Service::added_server();
+    service.lists(&[read("find"), read("open"), read("search")]);
+    service.lists(&[reshaped(read("find")), read("open"), read("search")]);
+    service.choose("open", Some(true), None);
+    let store = service.store();
+    let listed = store
+        .list_catalog_actions(OWNER, &service.connection)
+        .unwrap();
+    let names: Vec<_> = listed.iter().map(|action| action.name.as_str()).collect();
+    assert_eq!(names, ["search"]);
+    for name in ["find", "open", "search", "unknown"] {
+        assert_eq!(
+            store
+                .active_catalog_action(OWNER, &service.connection, name)
+                .unwrap()
+                .as_ref(),
+            listed.iter().find(|action| action.name == name),
+            "{name}"
+        );
+    }
+    let other = store.active_catalog_action("someone", &service.connection, "search");
+    assert_eq!(other.unwrap(), None);
+}
+
+/// A watch can be resumed while its tool is held. The next listing stops it
+/// again, although it finds the same tools.
+#[test]
+fn an_unchanged_listing_stops_each_watch_of_a_held_tool_once() {
+    let service = Service::added_server();
+    let first = [read("find"), read("open"), read("search")];
+    service.lists(&first);
+    let tools = [
+        reshaped(read("find")),
+        reshaped(read("open")),
+        read("search"),
+    ];
+    service.lists(&tools);
+    assert_eq!(service.row("find").status, "held");
+    assert_eq!(service.row("search").status, "active");
+    // A probe names the first of its actions, and reads the others as well.
+    service.store().sql_for_test(|conn| {
+        conn.execute_batch(
+            r#"INSERT INTO trigger_subscriptions (subscription_id,principal,connection_id,action,
+                 schema_hash,cadence_s,cursor_kind,status,created_at_ms)
+               SELECT w.id, a.principal, a.connection_id, a.name,
+                 CASE WHEN w.pin='' THEN a.schema_hash ELSE w.pin END, 60, w.kind, 'active', 7
+               FROM catalog_actions a JOIN (
+                 SELECT 'held' id, 'find' tool, 'sync_token' kind, '' pin
+                 UNION ALL SELECT 'moved', 'search', 'sync_token', 'sha256:earlier'
+                 UNION ALL SELECT 'running', 'search', 'sync_token', ''
+                 UNION ALL SELECT 'probe-held', 'search', 'probe', 'sha256:probe'
+                 UNION ALL SELECT 'probe-running', 'search', 'probe', 'sha256:probe'
+               ) w ON w.tool=a.name;
+               INSERT INTO probe_subscriptions
+                 (subscription_id,name,actions,script_source,return_schema,rearm,registered_by)
+               VALUES ('probe-held','a','["search","find","open"]','return 1','{}','always','person'),
+                      ('probe-running','b','["search"]','return 1','{}','always','person');"#,
+        )
+    });
+    for _ in 0..2 {
+        service.lists(&tools);
+        let watches: Vec<(String, String, Option<String>)> = service.store().sql_for_test(|conn| {
+            conn.prepare(
+                "SELECT subscription_id, status, suspended_reason FROM trigger_subscriptions
+                     ORDER BY subscription_id",
+            )?
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+            .collect()
+        });
+        let watches: Vec<_> = watches
+            .iter()
+            .map(|(id, status, reason)| (id.as_str(), status.as_str(), reason.as_deref()))
+            .collect();
+        assert_eq!(
+            watches,
+            [
+                ("held", "suspended", Some("quarantined")),
+                ("moved", "suspended", Some("schema_changed")),
+                ("probe-held", "suspended", Some("quarantined")),
+                ("probe-running", "active", None),
+                ("running", "active", None),
+            ]
+        );
+        // One gap for each stopped watch, from the last time it was covered.
+        assert_eq!(
+            service.count("SELECT count(*) FROM trigger_events WHERE kind='gap'"),
+            3
+        );
+        assert_eq!(
+            service.count("SELECT count(*) FROM trigger_events WHERE kind='gap' AND gap_from_ms=7"),
+            3
+        );
+    }
+}
+
 /// A local program that isn't the one the person reviewed is reported again at
 /// every listing until the person decides.
 #[test]
