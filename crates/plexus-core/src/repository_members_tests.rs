@@ -231,7 +231,7 @@ fn a_label_set_by_hand_stays_alone_beside_several_projects() {
         assert_eq!(issue().projects().cloned().collect::<Vec<_>>(), ["alder"]);
         assert_eq!(issue().source.as_deref(), Some("hand"));
         let report = reconcile(&store, &registry, now).unwrap();
-        assert_eq!(report.unconfirmed_hand, [id.clone()]);
+        assert_eq!(report.unconfirmed_hand, std::slice::from_ref(&id));
         assert_eq!(report.changed, 0);
     }
 }
