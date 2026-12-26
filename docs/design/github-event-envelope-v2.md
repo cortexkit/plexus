@@ -98,10 +98,13 @@ redelivery, or publication retry cannot replace it.
 
 A consumer can compare `observed_at` to the activity time (`updated_at`,
 `completed_at`, `published_at`, `submitted_at`, or `created_at`, as appropriate)
-to distinguish delivery delay from old news. For example, an activity-to-observation
-gap greater than six hours indicates an item first observed late; an item observed
-promptly but published six hours later was delayed in delivery and need not be
-dropped as old news. If an older stored event lacks `observed_at`, consumers must
+to see where a delay came from. An item observed promptly but published hours
+later was delayed in delivery. An item whose activity is hours older than its
+observation was first seen late, usually because every computer was off: a poll
+then asks for everything since the last one, and each issue or pull request comes
+once, in its latest state. That isn't old news, and a consumer that drops it loses
+what happened overnight. A new watch starts at the moment it is made and never
+announces what existed before. If an older stored event lacks `observed_at`, consumers must
 handle the missing value rather than treating it as the current time.
 
 ### Normalized v1 notices
