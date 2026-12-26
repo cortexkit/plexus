@@ -80,12 +80,24 @@ fn listing(case: &str, when: &str) -> Value {
     json!({"result": result})
 }
 
-struct Vault(Mutex<Value>);
+struct Vault(Mutex<Value>, Mutex<Option<SlowAnswer>>);
+
+/// Makes the vault's next answer wait: it says when it was asked, and answers
+/// when the test lets it.
+struct SlowAnswer {
+    asked: std::sync::mpsc::Sender<()>,
+    answer: std::sync::mpsc::Receiver<()>,
+}
 
 impl CkcredRoutePeer for Vault {
     fn call(&self, method: &str, params: Value) -> Result<Value, CkcredRouteError> {
         assert_eq!(method, "credential.list_scoped");
         assert_eq!(params, json!({}));
+        let slow = self.1.lock().unwrap().take();
+        if let Some(slow) = slow {
+            slow.asked.send(()).unwrap();
+            let _ = slow.answer.recv_timeout(crate::bounded::HANG_GUARD);
+        }
         Ok(self.0.lock().unwrap().clone())
     }
 }
@@ -601,7 +613,7 @@ impl Rig {
         );
         let approvals = Arc::new(Approvals::default());
         approvals.declare(DECLARED);
-        let vault = Arc::new(Vault(Mutex::new(Value::Null)));
+        let vault = Arc::new(Vault(Mutex::new(Value::Null), Mutex::default()));
         let scratch = Scratch::database("more-access");
         let path = scratch.to_str().unwrap().to_owned();
         let state = module(&path, &endpoint, &approvals, &vault);

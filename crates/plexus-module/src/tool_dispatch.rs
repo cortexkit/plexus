@@ -296,12 +296,32 @@ pub(super) async fn handle_frame(
                 );
                 let queue_deadline = tokio::time::Instant::from_std(budget.deadline)
                     .min(tokio::time::Instant::now() + std::time::Duration::from_secs(5));
-                let Ok(Ok(blocking)) = tokio::time::timeout_at(
+                let queued = tokio::time::timeout_at(
                     queue_deadline,
                     route_bindings.blocking.clone().acquire_owned(),
-                )
-                .await
-                else {
+                );
+                let admitted = tokio::select! {
+                    biased;
+                    reply = flow_plugin::cancelled_in_queue(&state, &binding.mode, &frame, &budget) => Err(reply),
+                    slot = queued => Ok(slot),
+                };
+                let slot = match admitted {
+                    Ok(slot) => slot,
+                    Err(reply) => {
+                        let (version, channel, epoch, correlation) = coordinates;
+                        let _ = send_tool_response(
+                            &writer,
+                            version,
+                            channel,
+                            epoch,
+                            correlation,
+                            reply,
+                        )
+                        .await;
+                        return;
+                    }
+                };
+                let Ok(Ok(blocking)) = slot else {
                     let _ = send_tool_error(
                         &writer,
                         coordinates.0,

@@ -643,21 +643,90 @@ async fn flow_github_read_keeps_its_legacy_reply_bytes() {
     );
 }
 
-/// A read is cut off below Automations' 30-second reply limit, or at the
-/// request's own deadline if that is sooner.
+/// Automations counts its 30 seconds from the moment it sends the request, so
+/// what a read spends in the queue and on checks is part of its 25.
 #[test]
-fn flow_reads_answer_within_25_seconds() {
-    let now = Instant::now();
+fn a_read_counts_its_25_seconds_from_its_arrival() {
+    let (state, transport) = mock_module();
+    install(&state, false);
+    let arrived = |ago| RequestBudget::for_tool(Instant::now().checked_sub(ago).unwrap(), false);
+    let late = call_with_budget(&state, arrived(Duration::from_secs(25)));
+    let error = plugin_error(&late, "request_deadline_exceeded");
+    assert_eq!(error["retryable"], true, "{late}");
+    assert_eq!(error["transmission"], "not_sent", "{late}");
+    // Six seconds leave nineteen, which is plenty for this one.
+    let reply = call_with_budget(&state, arrived(Duration::from_secs(6)));
+    assert_eq!(reply["isError"], false, "{reply}");
     assert_eq!(
-        crate::flow_plugin::read_deadline(now, now + Duration::from_secs(300)),
-        now + Duration::from_secs(25)
+        transport.requests().len(),
+        1,
+        "the late read was never sent"
     );
-    assert_eq!(
-        crate::flow_plugin::read_deadline(now, now + Duration::from_secs(5)),
-        now + Duration::from_secs(5)
-    );
-    // Every tool request carries a cancellation a CANCEL frame can reach.
-    assert!(RequestBudget::for_tool(now, false).cancel.is_some());
+}
+
+/// A read that was cancelled before its call started must not start any more.
+#[test]
+fn a_read_cancelled_before_its_call_is_never_sent() {
+    let (state, transport) = mock_module();
+    install(&state, false);
+    let budget = RequestBudget::for_tool(Instant::now(), false);
+    budget.cancel.as_ref().unwrap().cancel();
+    let reply = call_with_budget(&state, budget);
+    let error = plugin_error(&reply, "cancelled");
+    assert_eq!(error["retryable"], true, "{reply}");
+    assert_eq!(error["transmission"], "not_sent", "{reply}");
+    // Calls on one connection go out one after the other, so an earlier one
+    // would be recorded by now.
+    let next = call_with_budget(&state, RequestBudget::new());
+    assert_eq!(next["isError"], false, "{next}");
+    assert_eq!(transport.requests().len(), 1, "{next}");
+}
+
+/// While all work slots are taken, a CANCEL still gets its answer at once, and
+/// the read doesn't run when a slot is free again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_read_cancelled_in_the_queue_answers_without_a_slot() {
+    let (state, transport) = mock_module();
+    install(&state, false);
+    let routes = flow_route(&state, Some(AGENT), None).await;
+    let slots = routes
+        .blocking
+        .clone()
+        .acquire_many_owned(crate::MAX_BLOCKING_REQUESTS as u32)
+        .await
+        .unwrap();
+    let (writer, mut replies) = tokio::sync::mpsc::channel(4);
+    // The same channel and epoch `flow_route` binds.
+    let frame = |kind, corr, body: &Value| {
+        let flags = Flags::new(false, Priority::Interactive, false);
+        Frame::build(kind, flags, 17, 3, corr, serde_json::to_vec(body).unwrap()).unwrap()
+    };
+    let read = json!({"name": READ_TOOL, "arguments": {"team": "web"}});
+    for frame in [
+        frame(FrameType::Request, 5, &read),
+        frame(FrameType::Cancel, 5, &json!({})),
+    ] {
+        assert!(handle_frame(frame, &writer, &state, &routes).await.unwrap());
+    }
+    let reply = recv_within(
+        replies.recv(),
+        crate::bounded::HANG_GUARD,
+        "the cancelled read",
+    )
+    .await;
+    assert_eq!(reply.header.corr, 5);
+    let reply: Value = serde_json::from_slice(&reply.body).unwrap();
+    let error = plugin_error(&reply, "cancelled");
+    assert_eq!(error["retryable"], true, "{reply}");
+    assert_eq!(error["transmission"], "not_sent", "{reply}");
+
+    // The next read gets a slot only after the cancelled one had its chance.
+    drop(slots);
+    let next = frame(FrameType::Request, 6, &read);
+    handle_frame(next, &writer, &state, &routes).await.unwrap();
+    let next = recv_within(replies.recv(), crate::bounded::HANG_GUARD, "the next read").await;
+    assert_eq!(next.header.corr, 6);
+    assert_eq!(transport.requests().len(), 1);
 }
 
 /// A read still waiting on the vendor at its deadline answers then, says it

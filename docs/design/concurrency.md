@@ -6,7 +6,10 @@ This is plexus's section of the fleet concurrency spec (`subconscious/docs/specs
 
 | Limit | Value | Source |
 |---|---|---|
-| Concurrent tool requests | No plexus-side cap. Each request frame runs on its own task, so one slow call never blocks another or the scheduler. Admission is bounded by the daemon's per-connection limits (fleet spec section 1). | `crates/plexus-module/src/lib.rs` |
+| Requests at the same time | 256, of which one calling module can hold 64. One more is refused with `resource_exhausted` and `retry_after_ms` 1,000. The daemon has its own limits for each connection, which come first. | `MAX_IN_FLIGHT_REQUESTS`, `MAX_PRINCIPAL_REQUESTS`, `crates/plexus-module/src/routes.rs` |
+| Tool requests being worked on | 32. A call that waits for a person's answer on a card gives its work slot back meanwhile. | `MAX_BLOCKING_REQUESTS`, same file |
+| Wait for a work slot | 5 s, then `resource_exhausted`; nothing was sent. The wait counts against the call's own time. | `handle_frame`, `crates/plexus-module/src/tool_dispatch.rs` |
+| Plugin read of a flow | 25 s from the request's arrival, with the wait for a slot and every check in it. CANCEL is answered at once, also during that wait. | `FLOW_READ_LIMIT`, `crates/plexus-module/src/flow_plugin.rs` |
 | `web_search` per caller | 30 calls/min by default (token bucket, starts full, refills over 60 s) | `DEFAULT_PER_CALLER_PER_MINUTE`, `crates/plexus-core/src/web_search/limiter.rs` |
 | `web_search` per backend | 120 calls/min by default, shared by all callers of that backend | `DEFAULT_PER_BACKEND_PER_MINUTE`, same file |
 | `web_search` operator override | 1 to 100,000 per minute, per backend, stored in `web_search_limits`; takes effect on the next search | `MAX_WEB_SEARCH_LIMIT`, `crates/plexus-module/src/ceremony.rs` |
