@@ -1,6 +1,6 @@
 use super::{
     aft_import_selectors, import_handle, invoke_selectors, resolve_repositories,
-    InstallationReader, InventoryHandle, AGENT_NOT_LOCAL, WRITES,
+    InstallationReader, InventoryHandle, AGENT_NOT_LOCAL,
 };
 use crate::github::credential::app_reference;
 use crate::storage::{
@@ -136,9 +136,11 @@ impl AttestedApp<'_> {
                     handle,
                     repositories: Vec::new(),
                     grants: Vec::new(),
-                    module_actions: aft_import_selectors(invoke_selectors(WRITES.iter().copied()))
-                        .into_iter()
-                        .collect(),
+                    module_actions: aft_import_selectors(invoke_selectors(
+                        crate::github::facade::effects::primary_writes(),
+                    ))
+                    .into_iter()
+                    .collect(),
                     policies: Vec::new(),
                 },
                 (!proven).then(|| now.saturating_add(REPROBE_INTERVAL_MS)),

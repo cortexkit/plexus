@@ -4,7 +4,8 @@
 //! a request's shape is accepted. AFT, the repository whose `gh` shim sends
 //! these requests, pins its shim tests to these files, so a vector whose
 //! expectation disagrees with plexus must fail here.
-use plexus_core::github::facade::{effects, request_map};
+use plexus_core::github::bot_action::BotAction;
+use plexus_core::github::facade::request_map;
 use plexus_core::github::resolver::{Binding, ResolvedRepositories};
 use serde_json::Value;
 use std::collections::BTreeSet;
@@ -106,7 +107,7 @@ fn gh_route_request_contract_vectors_match_request_map() {
                 .as_str()
                 .unwrap_or_else(|| panic!("{file}: refused is a code"));
             assert_eq!(
-                outcome.as_ref().map(|mapped| &mapped.request_kind),
+                outcome.as_ref().map(|mapped| mapped.description().name),
                 Err(&code.to_owned()),
                 "{file}"
             );
@@ -118,17 +119,18 @@ fn gh_route_request_contract_vectors_match_request_map() {
             );
             let mapped = outcome.unwrap_or_else(|code| panic!("{file}: refused {code}"));
             assert!(
-                effects::REQUEST_KINDS.contains(&mapped.request_kind.as_str()),
-                "{file}: {} is not a routed kind",
-                mapped.request_kind
+                BotAction::ALL.contains(&mapped.kind),
+                "{file}: {:?} is not a routed kind",
+                mapped.kind
             );
-            accepted_kinds.insert(mapped.request_kind);
+            accepted_kinds.insert(mapped.description().name);
         }
     }
 
-    let missing: Vec<_> = effects::REQUEST_KINDS
+    let missing: Vec<_> = BotAction::ALL
         .iter()
-        .filter(|kind| !accepted_kinds.contains(**kind))
+        .map(|kind| kind.description().name)
+        .filter(|name| !accepted_kinds.contains(name))
         .collect();
     assert!(
         missing.is_empty(),

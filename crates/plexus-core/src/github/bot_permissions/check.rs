@@ -1,8 +1,7 @@
 use super::rules::{Approval, Class, Kind, Operation, OwnershipCheck, Request, Rules};
 use super::suffix::is_suffix_get;
-use crate::github::facade::effects::{
-    effects_for_kind, optional_effect, reads_for_kind, vocabulary_kind, REQUEST_KINDS,
-};
+use crate::github::bot_action::{BotAction, Description, Owner};
+use crate::github::facade::effects::vocabulary_kind;
 use crate::manifest::{ActionBaseline, HttpMethod, HttpOperation};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -220,15 +219,18 @@ fn check_action(
     kinds: &BTreeMap<&str, &Kind>,
     matching: &BTreeSet<&str>,
 ) -> Option<&'static str> {
-    let name = action.action.as_str();
-    if !REQUEST_KINDS.contains(&name) {
+    let Some(bot_action) = BotAction::named(&action.action) else {
         return Some("policy_action_unknown");
-    }
-    let effects = effects_for_kind(name);
-    if action.legs.len() != effects.len()
-        || action.legs.iter().zip(effects).any(|(leg, &effect)| {
-            leg.kind != vocabulary_kind(effect) || leg.optional != optional_effect(name, effect)
-        })
+    };
+    let description = bot_action.description();
+    if action.legs.len() != description.writes.len()
+        || action
+            .legs
+            .iter()
+            .zip(description.writes)
+            .any(|(leg, effect)| {
+                leg.kind != vocabulary_kind(effect.action) || leg.optional != effect.may_be_left_out
+            })
     {
         return Some("policy_legs_mismatch");
     }
@@ -244,7 +246,7 @@ fn check_action(
         if !matching.contains(leg) || kinds[leg].class == Class::Read {
             return Some("policy_leg_unserved");
         }
-        if !ownership_matches(name, kinds[leg], kinds, matching) {
+        if !ownership_matches(description, kinds[leg], kinds, matching) {
             return Some("policy_ownership_mismatch");
         }
     }
@@ -252,36 +254,38 @@ fn check_action(
 }
 
 fn ownership_matches(
-    action: &str,
+    description: &Description,
     kind: &Kind,
     kinds: &BTreeMap<&str, &Kind>,
     matching: &BTreeSet<&str>,
 ) -> bool {
     use OwnershipCheck::*;
-    let reads = reads_for_kind(action).unwrap_or_default();
+    let reads = description.reads;
     let reads_served = reads
         .iter()
         .all(|read| matching.contains(read) && kinds[*read].class == Class::Read);
-    let enforced = match action {
-        "comment_edit" => OwnComment,
-        "comment_edit_last" => OwnLastComment,
-        "issue_edit" => OwnIssue,
-        "pr_ready" | "pr_draft" | "pr_edit" | "pr_enqueue" | "pr_dequeue" => OwnPullRequest,
-        "stack_create" | "stack_add" => OwnPullRequests,
-        "stack_unstack" => OwnStackPullRequests,
-        "resolve_thread" => OwnThreadPullRequest,
-        "unresolve_thread" => ThreadInRepository,
-        _ => return kind.ownership.is_none() && reads_served,
+    let enforced = match description.owner {
+        Owner::Anybody => return kind.ownership.is_none() && reads_served,
+        Owner::OwnComment => OwnComment,
+        Owner::OwnLastComment => OwnLastComment,
+        Owner::OwnIssue => OwnIssue,
+        Owner::OwnPullRequest => OwnPullRequest,
+        Owner::OwnPullRequests => OwnPullRequests,
+        Owner::OwnStackPullRequests => OwnStackPullRequests,
+        Owner::OwnThreadPullRequest => OwnThreadPullRequest,
+        Owner::ThreadInRepository => ThreadInRepository,
     };
     let Some(ownership) = &kind.ownership else {
         return false;
     };
-    let expected_reads = match (enforced, ownership.check) {
-        // Selecting the App's latest comment also proves the selected comment
-        // belongs to the App. The weaker check of the rules needs only the item read.
-        (OwnLastComment, OwnComment) => &reads[1..],
-        (actual, floor) if actual == floor => reads,
-        _ => return false,
+    // Selecting the App's latest comment also proves it belongs to the App.
+    // The weaker rule needs only the item read.
+    let expected_reads = if enforced == OwnLastComment && ownership.check == OwnComment {
+        &reads[1..]
+    } else if enforced == ownership.check {
+        reads
+    } else {
+        return false;
     };
     ownership.reads == expected_reads && reads_served
 }

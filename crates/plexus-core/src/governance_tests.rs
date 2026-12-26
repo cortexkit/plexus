@@ -1531,7 +1531,10 @@ fn claimed_facade_reservation<T: Transport>(
                 claim_owner: owner.into(),
                 effect_index: 0,
             },
-            crate::github::facade::effects::OwnershipProof::new("reaction", vec![]),
+            crate::github::facade::effects::OwnershipProof::new(
+                crate::github::bot_action::BotAction::Reaction,
+                vec![],
+            ),
         ))
         .expect("facade receipt reservation")
 }
@@ -1687,7 +1690,10 @@ fn receipt_claim_is_private_and_never_enters_transport_args() {
             claim_owner: "worker".into(),
             effect_index: 0,
         },
-        crate::github::facade::effects::OwnershipProof::new("reaction", vec![]),
+        crate::github::facade::effects::OwnershipProof::new(
+            crate::github::bot_action::BotAction::Reaction,
+            vec![],
+        ),
     );
     let reservation = engine.authorize(request).expect("facade reservation");
     assert_eq!(reservation.receipt.as_ref().unwrap().claim_owner, "worker");

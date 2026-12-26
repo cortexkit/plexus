@@ -1,6 +1,6 @@
 //! Closed translation from the shim's speech vocabulary to governed catalog actions.
-use crate::github::facade::effects;
-use crate::github::resolver::{self, RequestKind, ResolvedRepositories};
+use crate::github::bot_action::{BotAction, Description, Nested, Number, RequestShape, RunShape};
+use crate::github::resolver::{self, ResolvedRepositories};
 use serde_json::{Map, Value};
 
 /// The reactions a bot request may place: GitHub's full set, and the same
@@ -12,13 +12,17 @@ pub const REACTIONS: &[&str] = &[
 
 #[derive(Debug, Clone)]
 pub struct MappedRequest {
-    pub request_kind: String,
-    pub action: &'static str,
-    pub reads: &'static [&'static str],
+    pub kind: BotAction,
     pub canonical: Value,
     pub fingerprint: String,
     pub approval_id: Option<String>,
     pub args: Value,
+}
+
+impl MappedRequest {
+    pub fn description(&self) -> &'static Description {
+        self.kind.description()
+    }
 }
 
 /// A pull request request arrives in the shim's nested shape,
@@ -79,11 +83,11 @@ const SHIM_ENVELOPE_FIELDS: [&str; 5] = [
     "metadata",
 ];
 
-fn check_envelope(object: &Map<String, Value>, kind: &str) -> Result<(), String> {
+fn check_envelope(object: &Map<String, Value>, allow_author_scope: bool) -> Result<(), String> {
     for field in object.keys() {
         if !matches!(field.as_str(), "action" | "repository" | "target" | "body")
             && !SHIM_ENVELOPE_FIELDS.contains(&field.as_str())
-            && !(kind == "pr_edit" && field == "author_scope")
+            && !(allow_author_scope && field == "author_scope")
         {
             return Err(format!("request_field_forbidden{{field: {field}}}"));
         }
@@ -100,25 +104,25 @@ const MAX_WORKFLOW_NAME_BYTES: usize = 255;
 
 /// Which cancel this is. The forced one is an action of its own, so a bot can
 /// be allowed the ordinary cancel alone.
-fn cancel_kind(object: &Map<String, Value>) -> &'static str {
+fn cancel_kind(object: &Map<String, Value>) -> BotAction {
     let force = object.get("body").and_then(|body| body.get("force"));
     if force == Some(&Value::Bool(true)) {
-        "github.actions.run.force_cancel"
+        BotAction::RunForceCancel
     } else {
-        "github.actions.run.cancel"
+        BotAction::RunCancel
     }
 }
 
 /// Which run request this is. `gh run rerun` is three GitHub calls behind one
 /// command, told apart by `target.job_id` and `body.failed`.
-fn rerun_kind(object: &Map<String, Value>) -> (&'static str, RequestKind) {
+fn rerun_kind(object: &Map<String, Value>) -> BotAction {
     let member = |part: &str, field: &str| object.get(part).and_then(|part| part.get(field));
     if member("target", "job_id").is_some() {
-        ("github.actions.job.rerun", RequestKind::JobRerun)
+        BotAction::JobRerun
     } else if member("body", "failed") == Some(&Value::Bool(true)) {
-        ("github.actions.run.rerun_failed", RequestKind::RunRerun)
+        BotAction::RunRerunFailed
     } else {
-        ("github.actions.run.rerun", RequestKind::RunRerun)
+        BotAction::RunRerun
     }
 }
 
@@ -127,10 +131,10 @@ fn rerun_kind(object: &Map<String, Value>) -> (&'static str, RequestKind) {
 /// named here, so a misspelled flag is refused instead of silently ignored.
 fn workflow_run_args(
     object: &Map<String, Value>,
-    kind: &str,
+    shape: RunShape,
 ) -> Result<Map<String, Value>, String> {
     let forbidden = |field: &str| format!("request_field_forbidden{{field: {field}}}");
-    check_envelope(object, kind)?;
+    check_envelope(object, false)?;
     let target = object
         .get("target")
         .and_then(Value::as_object)
@@ -140,16 +144,13 @@ fn workflow_run_args(
         Some(body) => body.as_object().ok_or_else(|| forbidden("body"))?,
         None => &empty,
     };
-    let (id, allowed): (&str, &[&str]) = match kind {
-        "github.actions.run.cancel" | "github.actions.run.force_cancel" => ("run_id", &["force"]),
-        "github.actions.run.rerun" | "github.actions.run.rerun_failed" => {
-            ("run_id", &["failed", "debug"])
-        }
+    let (id, allowed): (&str, &[&str]) = match shape {
+        RunShape::Cancel => ("run_id", &["force"]),
+        RunShape::Rerun => ("run_id", &["failed", "debug"]),
         // One job is repeated whether or not it failed, so `failed` has no
         // meaning beside `job_id`.
-        "github.actions.job.rerun" => ("job_id", &["debug"]),
-        "github.actions.workflow.dispatch" => ("workflow", &["ref", "inputs"]),
-        _ => unreachable!("closed workflow run kinds"),
+        RunShape::JobRerun => ("job_id", &["debug"]),
+        RunShape::Dispatch => ("workflow", &["ref", "inputs"]),
     };
     // With both ids this names the one that doesn't belong.
     if let Some(field) = target.keys().find(|field| *field != id) {
@@ -159,7 +160,7 @@ fn workflow_run_args(
         return Err(forbidden(field));
     }
     let mut args = Map::new();
-    if kind == "github.actions.workflow.dispatch" {
+    if shape == RunShape::Dispatch {
         let workflow = target
             .get("workflow")
             .filter(|workflow| valid_workflow(workflow))
@@ -228,9 +229,10 @@ fn valid_workflow_inputs(inputs: &Value) -> bool {
 
 /// These nested wire shapes have no caller-supplied transport arguments. Even
 /// fields ignored by the transport are refused so a typo cannot appear to work.
-fn check_nested(object: &Map<String, Value>, kind: &str) -> Result<(), String> {
-    check_envelope(object, kind)?;
-    if kind == "pr_edit" && object.get("author_scope").and_then(Value::as_str) != Some("own") {
+fn check_nested(object: &Map<String, Value>, shape: Nested) -> Result<(), String> {
+    check_envelope(object, shape == Nested::PrEdit)?;
+    if shape == Nested::PrEdit && object.get("author_scope").and_then(Value::as_str) != Some("own")
+    {
         return Err("request_field_forbidden{field: author_scope}".into());
     }
     let target = object
@@ -238,7 +240,7 @@ fn check_nested(object: &Map<String, Value>, kind: &str) -> Result<(), String> {
         .and_then(Value::as_object)
         .ok_or("request_field_forbidden{field: target}")?;
     let empty = Map::new();
-    let fields = if kind == "pr_dequeue" {
+    let fields = if shape == Nested::PrDequeue {
         if object.contains_key("body") {
             return Err("request_field_forbidden{field: body}".into());
         }
@@ -249,18 +251,17 @@ fn check_nested(object: &Map<String, Value>, kind: &str) -> Result<(), String> {
             .and_then(Value::as_object)
             .ok_or("request_field_forbidden{field: body}")?
     };
-    let (targets, allowed): (&[&str], &[&str]) = match kind {
+    let (targets, allowed): (&[&str], &[&str]) = match shape {
         // Changing a PR's base retargets what it merges into, which is not
         // speech, so pr edit admits only title and body.
-        "pr_edit" => (&["number"], &["title", "body"]),
-        "pr_enqueue" => (&["number"], &["expected_head_sha"]),
-        "pr_dequeue" => (&["number"], &[]),
-        "review_reply" => (&["number", "comment_id"], &["body"]),
-        "resolve_thread" | "unresolve_thread" => (&["thread_id"], &[]),
-        "stack_create" => (&[], &["pull_requests"]),
-        "stack_add" => (&["stack_number"], &["pull_requests"]),
-        "stack_unstack" => (&["stack_number"], &[]),
-        _ => unreachable!("closed nested request kinds"),
+        Nested::PrEdit => (&["number"], &["title", "body"]),
+        Nested::PrEnqueue => (&["number"], &["expected_head_sha"]),
+        Nested::PrDequeue => (&["number"], &[]),
+        Nested::ReviewReply => (&["number", "comment_id"], &["body"]),
+        Nested::ReviewThread => (&["thread_id"], &[]),
+        Nested::StackCreate => (&[], &["pull_requests"]),
+        Nested::StackAdd => (&["stack_number"], &["pull_requests"]),
+        Nested::StackUnstack => (&["stack_number"], &[]),
     };
     for field in target.keys() {
         if !targets.contains(&field.as_str()) {
@@ -285,13 +286,13 @@ fn check_nested(object: &Map<String, Value>, kind: &str) -> Result<(), String> {
             return Err(format!("request_field_forbidden{{field: {field}}}"));
         }
     }
-    if kind == "pr_edit" && fields.is_empty() {
+    if shape == Nested::PrEdit && fields.is_empty() {
         return Err("request_field_forbidden{field: body}".into());
     }
-    if kind == "review_reply" && !fields.contains_key("body") {
+    if shape == Nested::ReviewReply && !fields.contains_key("body") {
         return Err("request_field_forbidden{field: body}".into());
     }
-    if kind == "pr_enqueue"
+    if shape == Nested::PrEnqueue
         && !fields
             .get("expected_head_sha")
             .and_then(Value::as_str)
@@ -299,12 +300,12 @@ fn check_nested(object: &Map<String, Value>, kind: &str) -> Result<(), String> {
     {
         return Err("request_field_forbidden{field: expected_head_sha}".into());
     }
-    if matches!(kind, "pr_enqueue" | "pr_dequeue")
+    if matches!(shape, Nested::PrEnqueue | Nested::PrDequeue)
         && positive_id(target.get("number"), "number")? > i32::MAX as u64
     {
         return Err("request_field_forbidden{field: number}".into());
     }
-    if matches!(kind, "stack_create" | "stack_add") {
+    if matches!(shape, Nested::StackCreate | Nested::StackAdd) {
         let valid = fields
             .get("pull_requests")
             .and_then(Value::as_array)
@@ -358,97 +359,73 @@ pub fn map(
             return Err("request_field_forbidden{field: number}".into());
         }
     }
-    let (kind, allowed_kind) = match (
+    let kind = match (
         action,
         verb,
         object.get("edit_last").and_then(Value::as_bool),
     ) {
-        (Some("issue comment" | "pr comment"), _, Some(true)) => {
-            ("comment_edit_last", RequestKind::CommentEdit)
-        }
-        (Some("issue comment" | "pr comment"), _, _) => ("comment", RequestKind::Comment),
-        (Some("pr review"), _, _) => ("pr_review", RequestKind::PrReview),
-        (Some("issue reaction" | "pr reaction"), _, _) => ("reaction", RequestKind::Reaction),
-        (Some("issue create"), _, _) => ("issue_create", RequestKind::IssueCreate),
-        (Some("pr create"), _, _) => ("pr_create", RequestKind::PrCreate),
-        (Some("issue edit"), _, _) => ("issue_edit", RequestKind::IssueEdit),
-        (Some("pr edit"), _, _) => ("pr_edit", RequestKind::PrEdit),
-        (Some("pr enqueue"), _, _) => ("pr_enqueue", RequestKind::PrEnqueue),
-        (Some("pr dequeue"), _, _) => ("pr_dequeue", RequestKind::PrDequeue),
-        (Some("api:POST:/repos/*/*/pulls/*/comments/*/replies"), _, _) => {
-            ("review_reply", RequestKind::ReviewReply)
-        }
-        (Some("graphql resolvereviewthread"), _, _) => {
-            ("resolve_thread", RequestKind::ReviewThread)
-        }
-        (Some("graphql unresolvereviewthread"), _, _) => {
-            ("unresolve_thread", RequestKind::ReviewThread)
-        }
-        (Some("api:POST:/repos/*/*/stacks"), _, _) => ("stack_create", RequestKind::StackCreate),
-        (Some("api:POST:/repos/*/*/stacks/*/add"), _, _) => ("stack_add", RequestKind::StackAdd),
-        (Some("api:POST:/repos/*/*/stacks/*/unstack"), _, _) => {
-            ("stack_unstack", RequestKind::StackUnstack)
-        }
-        (Some("run cancel"), _, _) => (cancel_kind(object), RequestKind::RunCancel),
+        (Some("issue comment" | "pr comment"), _, Some(true)) => BotAction::CommentEditLast,
+        (Some("issue comment" | "pr comment"), _, _) => BotAction::Comment,
+        (Some("pr review"), _, _) => BotAction::PrReview,
+        (Some("issue reaction" | "pr reaction"), _, _) => BotAction::Reaction,
+        (Some("issue create"), _, _) => BotAction::IssueCreate,
+        (Some("pr create"), _, _) => BotAction::PrCreate,
+        (Some("issue edit"), _, _) => BotAction::IssueEdit,
+        (Some("pr edit"), _, _) => BotAction::PrEdit,
+        (Some("pr enqueue"), _, _) => BotAction::PrEnqueue,
+        (Some("pr dequeue"), _, _) => BotAction::PrDequeue,
+        (Some("api:POST:/repos/*/*/pulls/*/comments/*/replies"), _, _) => BotAction::ReviewReply,
+        (Some("graphql resolvereviewthread"), _, _) => BotAction::ResolveThread,
+        (Some("graphql unresolvereviewthread"), _, _) => BotAction::UnresolveThread,
+        (Some("api:POST:/repos/*/*/stacks"), _, _) => BotAction::StackCreate,
+        (Some("api:POST:/repos/*/*/stacks/*/add"), _, _) => BotAction::StackAdd,
+        (Some("api:POST:/repos/*/*/stacks/*/unstack"), _, _) => BotAction::StackUnstack,
+        (Some("run cancel"), _, _) => cancel_kind(object),
         (Some("run rerun"), _, _) => rerun_kind(object),
-        (Some("workflow run"), _, _) => (
-            "github.actions.workflow.dispatch",
-            RequestKind::WorkflowDispatch,
-        ),
-        (Some("api:PATCH:/repos/*/*/issues/comments/*"), _, _) => {
-            ("comment_edit", RequestKind::CommentEdit)
-        }
-        (_, Some("issue close" | "pr close"), _) => ("close", RequestKind::Close),
-        (_, Some("issue reopen" | "pr reopen"), _) => ("reopen", RequestKind::Reopen),
+        (Some("workflow run"), _, _) => BotAction::WorkflowDispatch,
+        (Some("api:PATCH:/repos/*/*/issues/comments/*"), _, _) => BotAction::CommentEdit,
+        (_, Some("issue close" | "pr close"), _) => BotAction::Close,
+        (_, Some("issue reopen" | "pr reopen"), _) => BotAction::Reopen,
         (_, Some("pr ready"), _) => {
             if object["undo"] == true {
-                ("pr_draft", RequestKind::PrReady)
+                BotAction::PrDraft
             } else {
-                ("pr_ready", RequestKind::PrReady)
+                BotAction::PrReady
             }
         }
         _ => return Err("request_kind_unmapped".into()),
     };
-    // The catalog action and pre-dispatch reads come from the effects table so
-    // the imported agent grants and this map cannot disagree about a kind.
-    let (Some(catalog_action), Some(reads)) =
-        (effects::primary_action(kind), effects::reads_for_kind(kind))
-    else {
-        return Err("request_kind_unmapped".into());
-    };
-    if kind == "close" || kind == "reopen" {
-        if object
-            .get("comment")
-            .is_some_and(|comment| !comment.is_string())
-        {
-            return Err("request_field_forbidden{field: comment}".into());
-        }
-        for field in ["body", "title"] {
-            if object.contains_key(field) {
-                return Err(format!("request_field_forbidden{{field: {field}}}"));
+    let description = kind.description();
+    let run_args = match description.shape {
+        RequestShape::Close | RequestShape::Reopen => {
+            if object
+                .get("comment")
+                .is_some_and(|comment| !comment.is_string())
+            {
+                return Err("request_field_forbidden{field: comment}".into());
             }
+            for field in ["body", "title"] {
+                if object.contains_key(field) {
+                    return Err(format!("request_field_forbidden{{field: {field}}}"));
+                }
+            }
+            None
         }
-    }
-    if kind == "pr_create" {
-        check_pr_create(object)?;
-    }
-    if matches!(
-        kind,
-        "pr_edit"
-            | "pr_enqueue"
-            | "pr_dequeue"
-            | "review_reply"
-            | "resolve_thread"
-            | "unresolve_thread"
-            | "stack_create"
-            | "stack_add"
-            | "stack_unstack"
-    ) {
-        check_nested(object, kind)?;
-    }
-    let run_args = effects::is_workflow_run_kind(kind)
-        .then(|| workflow_run_args(object, kind))
-        .transpose()?;
+        RequestShape::PrCreate => {
+            check_pr_create(object)?;
+            None
+        }
+        RequestShape::Nested(shape) => {
+            check_nested(object, shape)?;
+            None
+        }
+        RequestShape::Run(shape) => Some(workflow_run_args(object, shape)?),
+        RequestShape::Speech
+        | RequestShape::Reaction
+        | RequestShape::IssueEdit
+        | RequestShape::PrReview
+        | RequestShape::PrReady => None,
+    };
     if object.get("body").is_some_and(|body| !body.is_object()) {
         return Err("request_field_forbidden{field: body}".into());
     }
@@ -511,58 +488,69 @@ pub fn map(
             return Err(format!("request_field_forbidden{{field: {field}}}"));
         }
     }
-    if kind == "close" {
-        body.insert("state".into(), Value::String("closed".into()));
-        if let Some(reason) = body.remove("reason") {
-            body.insert("state_reason".into(), reason);
-        }
-    } else if kind == "reopen" {
-        body.insert("state".into(), Value::String("open".into()));
-    } else if kind == "pr_review" {
-        // GitHub files a review with no event as PENDING, a draft only its
-        // author can see, so a posted review must name one of the three events.
-        if !matches!(
-            body.get("event").and_then(Value::as_str),
-            Some("COMMENT" | "APPROVE" | "REQUEST_CHANGES")
-        ) {
-            return Err("request_field_forbidden{field: event}".into());
-        }
-    } else if kind == "reaction" {
-        // Nothing validates the catalog's args_schema at dispatch, and the REST
-        // transport sends every argument, so the reaction vocabulary is
-        // enforced here, before any vendor call.
-        if !body
-            .get("content")
-            .and_then(Value::as_str)
-            .is_some_and(|content| REACTIONS.contains(&content))
-        {
-            return Err("request_field_forbidden{field: reaction}".into());
-        }
-    } else if kind == "issue_edit" {
-        for field in [
-            "labels",
-            "assignees",
-            "add_labels",
-            "remove_labels",
-            "add_assignees",
-            "remove_assignees",
-        ] {
-            if body.get(field).is_some_and(|value| {
-                !value
-                    .as_array()
-                    .is_some_and(|items| items.iter().all(Value::is_string))
-            }) {
-                return Err(format!("request_field_forbidden{{field: {field}}}"));
+    match description.shape {
+        RequestShape::Close => {
+            body.insert("state".into(), Value::String("closed".into()));
+            if let Some(reason) = body.remove("reason") {
+                body.insert("state_reason".into(), reason);
             }
         }
-        // Changing state here would bypass the close and reopen kinds, with
-        // their reason and comment rules; milestone is not part of the shim's
-        // issue-edit shape or the edit_issue schema.
-        for field in ["state", "milestone"] {
-            if body.contains_key(field) {
-                return Err(format!("request_field_forbidden{{field: {field}}}"));
+        RequestShape::Reopen => {
+            body.insert("state".into(), Value::String("open".into()));
+        }
+        RequestShape::PrReview => {
+            // GitHub files a review with no event as PENDING, a draft only its
+            // author can see, so a posted review must name one of the three events.
+            if !matches!(
+                body.get("event").and_then(Value::as_str),
+                Some("COMMENT" | "APPROVE" | "REQUEST_CHANGES")
+            ) {
+                return Err("request_field_forbidden{field: event}".into());
             }
         }
+        RequestShape::Reaction => {
+            // Nothing validates the catalog's args_schema at dispatch, and the REST
+            // transport sends every argument, so the reaction vocabulary is
+            // enforced here, before any vendor call.
+            if !body
+                .get("content")
+                .and_then(Value::as_str)
+                .is_some_and(|content| REACTIONS.contains(&content))
+            {
+                return Err("request_field_forbidden{field: reaction}".into());
+            }
+        }
+        RequestShape::IssueEdit => {
+            for field in [
+                "labels",
+                "assignees",
+                "add_labels",
+                "remove_labels",
+                "add_assignees",
+                "remove_assignees",
+            ] {
+                if body.get(field).is_some_and(|value| {
+                    !value
+                        .as_array()
+                        .is_some_and(|items| items.iter().all(Value::is_string))
+                }) {
+                    return Err(format!("request_field_forbidden{{field: {field}}}"));
+                }
+            }
+            // Changing state here would bypass the close and reopen kinds, with
+            // their reason and comment rules; milestone is not part of the shim's
+            // issue-edit shape or the edit_issue schema.
+            for field in ["state", "milestone"] {
+                if body.contains_key(field) {
+                    return Err(format!("request_field_forbidden{{field: {field}}}"));
+                }
+            }
+        }
+        RequestShape::Speech
+        | RequestShape::PrCreate
+        | RequestShape::PrReady
+        | RequestShape::Nested(_)
+        | RequestShape::Run(_) => {}
     }
     if let Some(number) = request
         .pointer("/target/number")
@@ -572,20 +560,10 @@ pub fn map(
             .as_u64()
             .or_else(|| number.as_str().and_then(|s| s.parse().ok()))
             .ok_or("request_field_forbidden{field: number}")?;
-        // The review endpoint addresses the pull request as pull_number.
-        let field = if matches!(
-            kind,
-            "pr_review"
-                | "pr_ready"
-                | "pr_draft"
-                | "pr_edit"
-                | "review_reply"
-                | "pr_enqueue"
-                | "pr_dequeue"
-        ) {
-            "pull_number"
-        } else {
-            "issue_number"
+        // The same target field addresses issues and PRs on different routes.
+        let field = match description.number {
+            Number::Issue => "issue_number",
+            Number::PullRequest => "pull_number",
         };
         body.insert(field.into(), Value::from(parsed));
     }
@@ -605,12 +583,10 @@ pub fn map(
             Value::from(positive_id(Some(number), "stack_number")?),
         );
     }
-    let args = resolver::mapped_args(resolved, repository, &Value::Object(body), allowed_kind)
+    let args = resolver::mapped_args(resolved, repository, &Value::Object(body), kind)
         .map_err(|_| "repository_unbound")?;
     Ok(MappedRequest {
-        request_kind: kind.into(),
-        action: catalog_action,
-        reads,
+        kind,
         canonical,
         fingerprint,
         approval_id: request

@@ -1432,7 +1432,7 @@ impl crate::github::facade::gates::GateStore for PlexusStore {
                 None
             },
             "invoke",
-            mapped.action,
+            mapped.description().write,
             now_ms(),
             None,
         );
@@ -1440,13 +1440,13 @@ impl crate::github::facade::gates::GateStore for PlexusStore {
             .catalog_action(
                 &connection.principal,
                 &connection.connection_id,
-                mapped.action,
+                mapped.description().write,
             )
             .ok()
             .flatten()
             .map(|action| action.risk)
             .unwrap_or_else(|| "read".into());
-        match scoped_grant_refusal(grant.as_ref(), mapped.action, &risk, now_ms()) {
+        match scoped_grant_refusal(grant.as_ref(), mapped.description().write, &risk, now_ms()) {
             Some(GrantDenial::Expired) => Cause::Expired,
             Some(GrantDenial::ActionSelector) => Cause::ActionSelector,
             Some(GrantDenial::RiskCeiling) => Cause::RiskCeiling,
@@ -1470,7 +1470,7 @@ impl crate::github::facade::gates::GateStore for PlexusStore {
         let request = AuthorizationRequest::new(
             caller,
             &handle.connection_id,
-            mapped.action,
+            mapped.description().write,
             mapped.args.clone(),
         )
         .with_bound_agent(agent, &handle.app_handle_id);
@@ -1496,20 +1496,20 @@ impl crate::github::facade::gates::GateStore for PlexusStore {
                 },
             )
         };
-        let module_grant = rows
-            .iter()
-            .any(|row| selector(row, None) && row.grant.authorizes(mapped.action, now_ms()));
+        let module_grant = rows.iter().any(|row| {
+            selector(row, None) && row.grant.authorizes(mapped.description().write, now_ms())
+        });
         let agent_grant = rows.iter().any(|row| selector(row, Some(agent)));
         // The 1:1 agent-to-handle row and repository binding carry repository scope.
         // The agent grant's selectors narrow the request-kind dimension on that handle.
-        let pair_allowed = rows
-            .iter()
-            .any(|row| selector(row, Some(agent)) && row.grant.authorizes(mapped.action, now_ms()));
+        let pair_allowed = rows.iter().any(|row| {
+            selector(row, Some(agent)) && row.grant.authorizes(mapped.description().write, now_ms())
+        });
         let action = self
             .catalog_action(
                 &handle.connection_principal,
                 &handle.connection_id,
-                mapped.action,
+                mapped.description().write,
             )
             .map_err(|_| "store_failure")?
             .ok_or("request_kind_unmapped")?;
@@ -1530,7 +1530,7 @@ impl crate::github::facade::gates::GateStore for PlexusStore {
             .map_err(|_| "store_failure")?
             .ok_or("store_failure")?;
         let (agent_grant_generation, module_grant_generation) = seams
-            .grant_generations(&connection, caller, agent, mapped.action)
+            .grant_generations(&connection, caller, agent, mapped.description().write)
             .map_err(|_| "store_failure")?;
         let policy_effect_hash = crate::governance::policy_effect_hash(
             module_policy.as_deref(),
@@ -1627,7 +1627,7 @@ impl PlexusStore {
             let existing = load(conn)?;
             if let Some(row) = &existing {
                 if row.request_fingerprint != mapped.fingerprint { return Ok(Claim::PayloadMismatch); }
-                if let Some(outcome) = crate::github::facade::vendor_band::recover_completed(row, &mapped.request_kind) {
+                if let Some(outcome) = crate::github::facade::vendor_band::recover_completed(row, mapped.kind) {
                     conn.execute("UPDATE github_bot_receipt SET state='completed',outcome=?3,claim_owner=NULL,claim_lease_expires_at=NULL,updated_at=?4 WHERE agent_id=?1 AND request_nonce=?2",
                         params![agent, nonce, outcome.to_string(), now])?;
                     return Ok(Claim::Replay(load(conn)?.expect("completed receipt")));
@@ -1676,13 +1676,13 @@ impl PlexusStore {
             let approval = if ask_first {
                 let schema_hash: String = conn.query_row(
                     "SELECT schema_hash FROM catalog_actions WHERE principal=?1 AND connection_id=?2 AND name=?3",
-                    params![handle.connection_principal, handle.connection_id, mapped.action], |row| row.get(0))?;
+                    params![handle.connection_principal, handle.connection_id, mapped.description().write], |row| row.get(0))?;
                 let mut candidates = Vec::new();
                 if let Some(id) = mapped.approval_id.as_deref() {
                     let row = conn.query_row("SELECT request_id,agent_id,status,args_snapshot FROM action_requests
                         WHERE principal=?1 AND connection_id=?2 AND request_id=?3 AND action=?4
                         AND args_hash=?5 AND schema_hash=?6",
-                        params![handle.connection_principal, handle.connection_id, id, mapped.action, mapped.fingerprint, schema_hash],
+                        params![handle.connection_principal, handle.connection_id, id, mapped.description().write, mapped.fingerprint, schema_hash],
                         |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?))).optional()?;
                     candidates.extend(row);
                 } else {
@@ -1691,7 +1691,7 @@ impl PlexusStore {
                         AND expires_at>?6 AND (agent_id IS NULL OR agent_id<>?7 OR NOT EXISTS (
                             SELECT 1 FROM github_bot_receipt WHERE action_request_id=action_requests.request_id))
                         ORDER BY CASE status WHEN 'pending' THEN 0 ELSE 1 END,created_at_ms")?;
-                    let rows = statement.query_map(params![handle.connection_principal, handle.connection_id, mapped.action, mapped.fingerprint, schema_hash, now, agent],
+                    let rows = statement.query_map(params![handle.connection_principal, handle.connection_id, mapped.description().write, mapped.fingerprint, schema_hash, now, agent],
                         |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?, row.get::<_, String>(2)?, row.get::<_, String>(3)?)))?;
                     for row in rows { candidates.push(row?); }
                 }
@@ -1743,7 +1743,7 @@ impl PlexusStore {
                     conn.execute("INSERT INTO action_requests (request_id,principal,connection_id,action,args_snapshot,
                         args_hash,schema_hash,requester,status,expires_at,created_at_ms,agent_id)
                         VALUES (?1,?2,?3,?4,?5,?6,?7,?11,'pending',?8,?9,?10)",
-                        params![id, handle.connection_principal, handle.connection_id, mapped.action,
+                        params![id, handle.connection_principal, handle.connection_id, mapped.description().write,
                             mapped.canonical.to_string(), mapped.fingerprint, schema_hash, now.saturating_add(BOT_QUESTION_MS), now, agent,
                             requester])?;
                     id

@@ -1101,8 +1101,8 @@ fn g3_shim_request_kinds_map_to_one_write_and_fixed_reads() {
     for (contents, action, reads) in fixtures {
         let request: Value = serde_json::from_str(contents).unwrap();
         let mapped = request_map::map(&request, &resolved, "cortexkit/aft").unwrap();
-        assert_eq!(mapped.action, action, "{request}");
-        assert_eq!(mapped.reads, reads, "{request}");
+        assert_eq!(mapped.description().write, action, "{request}");
+        assert_eq!(mapped.description().reads, reads, "{request}");
         assert_eq!(mapped.args["owner"], "cortexkit");
         assert_eq!(mapped.args["repo"], "aft");
         assert!(mapped.args.get("metadata").is_none());
