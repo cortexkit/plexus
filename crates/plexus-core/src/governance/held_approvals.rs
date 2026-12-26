@@ -5,8 +5,8 @@ use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 
 use crate::consent_card::{
-    own_cards::answered_at, preview, preview_digest_matches, withdrawn_for_lost_preview,
-    ApprovalsNow, CardPreview,
+    own_cards::{answered_at, execution_used},
+    preview, preview_digest_matches, withdrawn_for_lost_preview, ApprovalsNow, CardPreview,
 };
 use crate::email::Account;
 use crate::manifest::TargetKind;
@@ -61,6 +61,12 @@ pub(super) struct RetriedApproval {
     card: Option<(CallScope, String)>,
 }
 
+fn matches_card(request: &ActionRequestRecord, id: &str, record: &Value) -> bool {
+    record["elicitation_id"] == id
+        && record["kind"] == "consent"
+        && record["args_digest"] == request.args_hash
+}
+
 impl RetriedApproval {
     pub(super) fn of(request: &ActionRequestRecord) -> Self {
         Self {
@@ -101,6 +107,49 @@ where
         }
         let _restore = Restore(hook);
         wait()
+    }
+
+    /// A yes in SQLite may predate an execution still recorded on the card.
+    /// Read the card before dispatching an approval recorded in an earlier call.
+    pub(super) fn check_recorded_card(&self, request: &ActionRequestRecord) -> Result<(), Denial> {
+        let Some((scope, id)) = approving_card(request) else {
+            return Ok(());
+        };
+        let unavailable = || Denial::ConsentUnavailable {
+            action: request.action.clone(),
+        };
+        let place = self
+            .card_of(request)
+            .map(|(place, _)| place)
+            .unwrap_or_else(|| crate::storage::open_questions::CardPlace {
+                id: id.clone(),
+                scope,
+            });
+        let record = self
+            .consent_cards
+            .as_ref()
+            .ok_or_else(unavailable)?
+            .reach(&place, crate::consent_card::CONSENT_GET)
+            .map_err(|_| unavailable())?;
+        if !matches_card(request, &id, &record) {
+            return Err(unavailable());
+        }
+        self.refuse_used_card(request, &id, &record)
+    }
+
+    fn refuse_used_card(
+        &self,
+        request: &ActionRequestRecord,
+        id: &str,
+        record: &Value,
+    ) -> Result<(), Denial> {
+        if execution_used(record) {
+            self.store
+                .recover_consumed_approval(request, id, record["execution"] == "executed")
+                .map_err(|_| Denial::StoreFailure)?;
+            return Err(Denial::Policy(PolicyDenial::ApprovalConsumed));
+        }
+        Ok(())
     }
 
     /// Re-authorize an approved request in full and dispatch it through the
@@ -900,15 +949,13 @@ where
             .elicitation_id
             .as_deref()
             .ok_or(Denial::StoreFailure)?;
-        if record["elicitation_id"] != id
-            || record["kind"] != "consent"
-            || record["args_digest"] != request.args_hash
-        {
+        if !matches_card(&request, id, &record) {
             self.audit_approval_resolution(&request, &request.requester, "consent_unavailable");
             return Err(Denial::ConsentUnavailable {
                 action: request.action,
             });
         }
+        self.refuse_used_card(&request, id, &record)?;
         if record["state"] != "answered" && !matches!(self.caller, Caller::Nobody) {
             // The person said "always" on another card, and that answered this
             // question as well.

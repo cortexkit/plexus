@@ -137,3 +137,11 @@ impl ConsentCards {
 pub(crate) fn answered_at(record: &Value, now: i64) -> i64 {
     record["answered_at_ms"].as_i64().unwrap_or(now).min(now)
 }
+
+/// A lost reply can represent a send just as much as a confirmed execution.
+pub(crate) fn execution_used(record: &Value) -> bool {
+    matches!(
+        record["execution"].as_str(),
+        Some(EXECUTED | OUTCOME_UNKNOWN)
+    )
+}
