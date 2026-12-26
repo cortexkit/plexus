@@ -417,7 +417,7 @@ fn an_approval_dispatches_only_with_the_digest_of_the_held_arguments_preview() {
     let held = plugin
         .engine
         .store()
-        .matching_consent_request(&send("hello"))
+        .matching_consent_request(&send("hello"), crate::storage::now_ms())
         .unwrap()
         .unwrap();
     assert_eq!(held.request_id, id);

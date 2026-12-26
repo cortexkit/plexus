@@ -407,7 +407,16 @@ async fn cingulate_module_fixture() {
                 .all(|option| option["effect"] == "grant"));
             assert_eq!(options.last().unwrap()["id"], params["default"]);
             assert_eq!(options.last().unwrap()["effect"], "decline");
-            let id = format!("el_{}", cards.len() + 1);
+            // The same key in the same session refreshes the open card.
+            let open = cards
+                .iter()
+                .find(|(_, card)| {
+                    behavior["missing"] != true
+                        && card["state"] == "pending"
+                        && card["dedup_key"] == params["dedup_key"]
+                })
+                .map(|(id, _)| id.clone());
+            let id = open.unwrap_or_else(|| format!("el_{}", cards.len() + 1));
             let mut record = params.clone();
             // Approvals keeps a temporary preview's text out of every read and
             // records only its digest.
@@ -707,7 +716,7 @@ impl Fixture {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn files_redacted_scoped_card_with_requester_ref_and_carrier_dedup_key() {
+async fn files_redacted_scoped_card_with_requester_ref_and_the_fonsos_dedup_key() {
     let f = Fixture::new().await;
     let mut request = f.request("original", "hello");
     let token = format!("ghp_{}", "Z".repeat(36));
@@ -720,7 +729,11 @@ async fn files_redacted_scoped_card_with_requester_ref_and_carrier_dedup_key() {
     let body = &f.ops(CONSENT_REQUEST)[0];
     let row = &f.rows()[0];
     assert_eq!(body["requester_ref"], row.request_id);
-    assert_eq!(body["dedup_key"], format!("{CARRIER}:original"));
+    // The key names the Fonso's call, so another chat or program of the same
+    // Fonso finds the open card. The call's own key plays no part in it.
+    let key = body["dedup_key"].as_str().unwrap();
+    assert!(key.starts_with("call:sha256:"), "{key}");
+    assert!((86_300_000..=86_400_000).contains(&body["expires_in_ms"].as_i64().unwrap()));
     assert_eq!(body["preview"]["text"], "note: [withheld]\ntext: hello");
     assert_eq!(
         body["options"][1],
@@ -963,7 +976,11 @@ async fn pending_recall_resumes_wait_and_can_be_withdrawn_by_its_new_key() {
     );
     assert_eq!(f.ops(CONSENT_AWAIT).len(), 1);
     assert_eq!(f.ops(CONSENT_DETACH).len(), 2);
-    assert_eq!(f.ops(CONSENT_REQUEST).len(), 1);
+    // Filing the card again tells Approvals that a call waits for it once more.
+    let filed = f.ops(CONSENT_REQUEST);
+    assert_eq!(filed.len(), 2);
+    assert_eq!(filed[0]["dedup_key"], filed[1]["dedup_key"]);
+    assert_eq!(f.rows()[0].elicitation_id.as_deref(), Some(id.as_str()));
     let scope = head();
     let answer = f
         .engine

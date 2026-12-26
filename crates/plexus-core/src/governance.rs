@@ -9,6 +9,9 @@ mod gates;
 mod held_approvals;
 mod lasting_choice;
 pub use lasting_choice::{OtherComputers, PersonsComputers};
+mod open_questions;
+use open_questions::Caller;
+pub use open_questions::SettledCall;
 #[cfg(test)]
 mod plugin_tests;
 mod reservation;
@@ -198,6 +201,9 @@ pub struct AuthorizationRequest {
     /// The sign-in has none of the permissions that the plugin declares. The
     /// call is judged up to the policy and goes no further.
     no_permission: bool,
+    /// The tool's name for a call whose carrier reads `late_results`. Such a
+    /// call doesn't wait for the person: it's kept, and its result comes later.
+    held_program_tool: Option<String>,
 }
 
 /// Authority claimed by an interactive call an agent or operator made.
@@ -296,7 +302,7 @@ pub const AUTHORITY_POLL: &str = "poll";
 pub const AUTHORITY_EVENTS_CONSUME: &str = "events_consume";
 
 impl AuthorizationRequest {
-    fn routing_context(&self) -> Value {
+    pub(crate) fn routing_context(&self) -> Value {
         let mut routing = serde_json::json!({"repository": self.resolved_repository, "tool": self.diagnostic_tool, "supports_per_call_approval": self.supports_per_call_approval});
         if let Some(run_id) = &self.plugin_run_id {
             routing["plugin_run_id"] = serde_json::json!(run_id);
@@ -351,6 +357,7 @@ impl AuthorizationRequest {
             service_asked: false,
             unlisted_tool: false,
             no_permission: false,
+            held_program_tool: None,
         }
     }
 
@@ -1837,6 +1844,8 @@ where
     github_agent_registry: Option<Arc<dyn crate::agent_registry::AgentRegistry>>,
     grant_revoke_gate: Option<Arc<crate::permissions::GrantRevokeGate>>,
     connector_usage_owner: Option<crate::usage::Attribution>,
+    /// Who gets the outcome of an approved call that this engine sends.
+    caller: Caller,
     /// Confirms an authorized write's target is still current before it is
     /// sent; see [`Self::with_freshness_check`].
     freshness_check: Option<FreshnessCheck>,
@@ -1936,6 +1945,7 @@ where
             github_agent_registry: self.github_agent_registry.clone(),
             grant_revoke_gate: self.grant_revoke_gate.clone(),
             connector_usage_owner: self.connector_usage_owner.clone(),
+            caller: self.caller.clone(),
             freshness_check: self.freshness_check.clone(),
             now_ms: Arc::clone(&self.now_ms),
         }
@@ -1969,6 +1979,7 @@ where
             github_agent_registry: None,
             grant_revoke_gate: None,
             connector_usage_owner: None,
+            caller: Caller::Waits,
             freshness_check: None,
             now_ms: Arc::new(crate::storage::now_ms),
         }
@@ -2156,10 +2167,11 @@ where
     /// Close the cards of requests that the store ended by itself, because the
     /// service changed the tool or an approval ran out unused. Closing one also
     /// wakes the call that waits for it.
-    fn close_cards_of_ended_requests(&self, budget_expired: &impl Fn() -> bool) {
+    pub fn close_cards_of_ended_requests(&self, budget_expired: &impl Fn() -> bool) {
         if self.consent_cards.is_none() {
             return;
         }
+        self.close_cards_left_open(budget_expired);
         while !budget_expired() {
             match self.store.take_card_withdrawal() {
                 Ok(Some(request)) => self.withdraw_consent_card(&request),
@@ -3057,7 +3069,7 @@ where
     ) -> Result<ActionRequestRecord, Denial> {
         let request = self.request_for_approval(principal, request_id, decider)?;
         if RequestStatus::of(&request.status) != RequestStatus::Pending
-            || request.expires_at <= self.now_ms()
+            || request.is_over(self.now_ms())
         {
             return Err(Denial::Policy(undecidable_reason(&request)));
         }
@@ -3211,7 +3223,7 @@ where
             let waited = RetriedApproval::of(&request);
             let principal = request.principal.clone();
             let request_id = request.request_id.clone();
-            if request.expires_at <= self.now_ms() {
+            if request.is_over(self.now_ms()) {
                 // The approval lapsed while held: nothing will ever send it.
                 self.retire_waiting_approval(&waited, SCOPE_UNVERIFIABLE);
                 tracing::warn!(
@@ -3323,7 +3335,8 @@ where
 
     /// Withdraw the call a `tool.withdraw` request names (see
     /// [`crate::withdraw::withdraw_call`]), and retract its consent card when
-    /// the withdrawal took effect.
+    /// the withdrawal took effect. The card of a held program's call stays: its
+    /// Fonso can still use the answer.
     pub fn withdraw_call(
         &self,
         call: &crate::withdraw::WithdrawCall<'_>,
@@ -3336,6 +3349,9 @@ where
             // the named carrier (the module that made the call), or under the
             // caller itself when it named no carrier; look that request up.
             let carrier = call.carrier.unwrap_or(call.caller);
+            if self.store.was_held(carrier, call.call_key)? {
+                return Ok(answer);
+            }
             match self.store.keyed_action_request(carrier, call.call_key) {
                 Ok(Some(request)) => self.withdraw_consent_card(&request),
                 Ok(None) => {}
@@ -3350,6 +3366,12 @@ where
             }
         }
         Ok(answer)
+    }
+
+    /// Whether this call was once answered with `held`. A store that can't be
+    /// read answers no.
+    pub fn was_held(&self, carrier: &str, call_key: &str) -> bool {
+        self.store.was_held(carrier, call_key).unwrap_or(false)
     }
 
     /// Run an agent's invoke and record credential-backed vendor dispatches.
@@ -3370,7 +3392,7 @@ where
     fn finished_read_card(&self, held: &ActionRequestRecord) -> Result<bool, Denial> {
         let finished = match RequestStatus::of(&held.status) {
             RequestStatus::Consumed | RequestStatus::Expired => true,
-            RequestStatus::Pending | RequestStatus::Approved => held.expires_at <= self.now_ms(),
+            RequestStatus::Pending | RequestStatus::Approved => held.is_over(self.now_ms()),
             _ => false,
         };
         // A catalog row's risk follows the person's own label for the tool,
@@ -3440,10 +3462,16 @@ where
                     .keyed_action_request(&request.principal, key)
                     .map_err(|_| Denial::StoreFailure)?
                 {
+                    // Another program of the same Fonso can have taken the
+                    // request over, and this call still waits for it.
                     let same_scope = held
                         .scope
                         .as_ref()
-                        .is_some_and(|bound| scope.same_session(&bound.to_call_scope()));
+                        .is_some_and(|bound| scope.same_session(&bound.to_call_scope()))
+                        || self
+                            .store
+                            .is_held_in(&request.principal, key, scope)
+                            .map_err(|_| Denial::StoreFailure)?;
                     if !held.holds_args(&request.args)
                         || held.connection_id != request.connection_id
                         || held.action != request.action
@@ -3464,7 +3492,7 @@ where
             if request.has_consent_scope() {
                 let held = self
                     .store
-                    .matching_consent_request(&request)
+                    .matching_consent_request(&request, self.now_ms())
                     .map_err(|_| Denial::StoreFailure)?;
                 // Sending the same read again does no harm, so a card that has
                 // had its use must not refuse it for the rest of the session.
@@ -3491,12 +3519,12 @@ where
                         ));
                     }
                     let id = held.elicitation_id.as_deref().ok_or(Denial::StoreFailure)?;
-                    match cards.get(scope, id) {
+                    match self.read_card(cards, &held, scope, id) {
                         // The approval lapsed, so this is a new call. A lapsed
                         // row can hide that the person declined, which only
                         // the card says; that answer still stands.
                         Ok(record) if finished_read && !crate::consent_card::declined(&record) => {}
-                        Ok(mut record) => {
+                        Ok(record) => {
                             if RequestStatus::of(&held.status) == RequestStatus::Consumed {
                                 return Err(self.audited_refusal(
                                     &request,
@@ -3515,13 +3543,18 @@ where
                                     ));
                                 }
                             }
+                            let held = self.take_over(held, &request)?;
                             if record["state"] == "pending" {
-                                record =
-                                    self.wait_for_consent(cards, scope, id, deadline).map_err(
-                                        |error| self.consent_route_denial(&request.action, &error),
-                                    )?;
+                                let program = request.program_call();
+                                return self.join_open_card(cards, held, program, scope, deadline);
                             }
                             return self.finish_consent_until(held, scope, record, deadline);
+                        }
+                        // The card isn't needed any more once its yes is
+                        // written down.
+                        Err(_) if self.has_recorded_yes(&held) => {
+                            let held = self.take_over(held, &request)?;
+                            return self.send_recorded_yes(held);
                         }
                         // Approvals says "not owner" for a card that it has
                         // forgotten altogether, for example after it went back to
@@ -3531,7 +3564,13 @@ where
                         }) if matches!(
                             code.as_str(),
                             "elicitation_not_found" | "elicitation_not_owner"
-                        ) => {}
+                        ) =>
+                        {
+                            // Nobody can answer the old one any more. If the
+                            // new card belongs to the same request, filing it
+                            // takes this back.
+                            self.leave_question(&held);
+                        }
                         Err(error) => {
                             return Err(self.audited_refusal(
                                 &request,
@@ -3543,6 +3582,7 @@ where
             }
         }
         let scope = request.scope.clone();
+        let program = request.program_call();
         let confirmed = self
             .consent_cards
             .as_ref()
@@ -3579,7 +3619,7 @@ where
                         return Err(denial);
                     }
                 }
-                let Some(id) = stored.elicitation_id.as_deref() else {
+                if stored.elicitation_id.is_none() {
                     self.audit_approval_resolution(
                         &stored,
                         &stored.requester,
@@ -3588,7 +3628,7 @@ where
                     return Err(Denial::ConsentUnavailable {
                         action: stored.action,
                     });
-                };
+                }
                 let (Some(cards), Some(scope)) = (&self.consent_cards, scope) else {
                     self.audit_approval_resolution(
                         &stored,
@@ -3599,10 +3639,7 @@ where
                         action: stored.action,
                     });
                 };
-                let record = self
-                    .wait_for_consent(cards, &scope, id, deadline)
-                    .map_err(|error| self.consent_route_denial(&stored.action, &error))?;
-                self.finish_consent_until(stored, &scope, record, deadline)
+                self.wait_or_keep(cards, stored, program, &scope, deadline)
             }
             Err(denial) => Err(denial),
         }

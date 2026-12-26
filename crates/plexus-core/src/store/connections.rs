@@ -191,6 +191,7 @@ pub(super) fn revoke_connection_on_conn(
              WHERE principal = ?1 AND connection_id = ?2 AND status = 'issued'",
             (principal, connection_id),
         )?;
+        open_questions::end_unfounded_questions_on_conn(conn)?;
     }
     Ok(changed != 0)
 }

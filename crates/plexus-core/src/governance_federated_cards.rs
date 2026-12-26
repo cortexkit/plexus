@@ -167,9 +167,9 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             if preview_digest.is_some()
                 && crate::consent_card::withdrawn_for_lost_preview(&reply)
                 && self.caller_still_waits(deadline)
-                && reply["expires_at_ms"]
-                    .as_i64()
-                    .is_some_and(|expires| expires > self.now_ms())
+                && reply["expires_at_ms"].as_i64().is_some_and(|ends| {
+                    !open_questions::is_over(ends, APPROVAL_TTL_MS, self.now_ms())
+                })
                 && request
                     .federated_caller
                     .as_ref()

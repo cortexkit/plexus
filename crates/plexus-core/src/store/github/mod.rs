@@ -56,6 +56,9 @@ pub struct AgentGithubHandle {
     pub repositories: Vec<String>,
 }
 
+/// How long the approval of a bot's request may take.
+const BOT_QUESTION_MS: i64 = 300_000;
+
 impl PlexusStore {
     pub(crate) fn github_handle_agents(&self) -> Result<Vec<String>, StoreError> {
         self.inner.with_read(|conn| {
@@ -72,6 +75,8 @@ impl PlexusStore {
         let changed = self.inner.with_overview_write(|conn| {
             let changed = conn.execute("UPDATE github_app_handle SET status='disabled',proven_at=NULL WHERE agent_id=?1
                 AND (status<>'disabled' OR app_handle_id IN (SELECT app_handle_id FROM github_attested_probe))", [agent])?;
+            // Those with a card first, so that it's closed, too.
+            crate::storage::open_questions::end_questions_of_agent_on_conn(conn, agent)?;
             conn.execute("UPDATE action_requests SET status='denied' WHERE agent_id=?1 AND status IN ('pending','approved')", [agent])?;
             Ok(changed != 0)
         })?;
@@ -1645,7 +1650,7 @@ impl PlexusStore {
                         "SELECT status,expires_at FROM action_requests WHERE principal=?1 AND request_id=?2",
                         params![handle.connection_principal, row.action_request_id],
                         |row| Ok((row.get(0)?, row.get(1)?)))?;
-                    let refusal = if expires_at <= now || status == "expired" { Some("approval_expired") }
+                    let refusal = if crate::storage::open_questions::is_over(expires_at, BOT_QUESTION_MS, now) || status == "expired" { Some("approval_expired") }
                         else if status == "denied" { Some("approval_denied") } else { None };
                     if let Some(code) = refusal {
                         conn.execute("UPDATE github_bot_receipt SET state='refused',refusal_code=?3,
@@ -1739,7 +1744,7 @@ impl PlexusStore {
                         args_hash,schema_hash,requester,status,expires_at,created_at_ms,agent_id)
                         VALUES (?1,?2,?3,?4,?5,?6,?7,?11,'pending',?8,?9,?10)",
                         params![id, handle.connection_principal, handle.connection_id, mapped.action,
-                            mapped.canonical.to_string(), mapped.fingerprint, schema_hash, now.saturating_add(300_000), now, agent,
+                            mapped.canonical.to_string(), mapped.fingerprint, schema_hash, now.saturating_add(BOT_QUESTION_MS), now, agent,
                             requester])?;
                     id
                 }

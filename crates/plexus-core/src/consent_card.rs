@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 
 use crate::scope::CallScope;
 use crate::secret_input::contains_secret_input;
-use crate::storage::{ActionRequestRecord, PlexusStore};
+use crate::storage::PlexusStore;
 
 pub const CONTROL_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
 
@@ -258,6 +258,7 @@ pub mod preview;
 pub use preview::CardPreview;
 pub(crate) mod email;
 pub mod keep;
+pub(crate) mod own_cards;
 pub mod sign_in;
 
 /// End the prompt with why a card comes for a call that otherwise runs by
@@ -533,7 +534,7 @@ impl ConsentCards {
             .ok_or(ElicitationCallError::Transport)?
             .to_string();
         store
-            .set_action_request_elicitation_id(principal, parked.request_id, &id)
+            .card_filed(principal, parked.request_id, &id, scope)
             .map_err(|_| ElicitationCallError::Transport)?;
         Ok(id)
     }
@@ -677,42 +678,6 @@ impl ConsentCards {
                 );
             std::thread::sleep(pause);
         }
-    }
-
-    pub fn withdraw(&self, request: &ActionRequestRecord) {
-        let (Some(id), Some(scope)) = (request.elicitation_id.as_deref(), request.scope.as_ref())
-        else {
-            return;
-        };
-        if let Err(error) = self.route.call_scoped(
-            &scope.to_call_scope(),
-            CONSENT_WITHDRAW,
-            json!({"elicitation_id": id}),
-            CONTROL_RPC_TIMEOUT,
-        ) {
-            tracing::warn!(
-                target: "consent",
-                card_id = %id,
-                error = %error.code(),
-                "could not withdraw consent card"
-            );
-        }
-    }
-
-    pub(crate) fn report_execution(
-        &self,
-        scope: &CallScope,
-        id: &str,
-        execution: &str,
-    ) -> Result<(), ElicitationCallError> {
-        self.route
-            .call_scoped(
-                scope,
-                CONSENT_REPORT_EXECUTION,
-                json!({"elicitation_id": id, "execution": execution}),
-                CONTROL_RPC_TIMEOUT,
-            )
-            .map(|_| ())
     }
 }
 

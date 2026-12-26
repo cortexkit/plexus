@@ -526,6 +526,7 @@ where
                 .map(|call| (call, Some(&self.safety_settings)))
                 .or_else(|| targeted_call.as_ref().map(|call| (call, None))),
             target_rules: reservation.target_rule_check.as_ref(),
+            held_call: self.caller.program(),
         })
     }
 

@@ -835,6 +835,9 @@ impl PlexusStore {
                 Some((effect, expires_at)),
             )?],
         )?;
+        if effect == "block" {
+            open_questions::end_unfounded_questions_on_conn(conn)?;
+        }
         Ok(policy)
     }
 
@@ -1195,6 +1198,7 @@ impl PlexusStore {
             let plugin =
                 super::catalog_plugins::grant_on_plugin_install_on_conn(conn, principal, grant_id)?;
             let applied = self.revoke_grant_on_conn(conn, principal, grant_id, actor, audit)?;
+            open_questions::end_unfounded_questions_on_conn(conn)?;
             Ok((applied, applied && plugin))
         })
     }

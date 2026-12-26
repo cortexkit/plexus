@@ -866,6 +866,7 @@ impl PlexusStore {
                 )?;
                 self.withdraw_allows_for_changed_tool(conn, principal, connection, name)?;
             }
+            crate::storage::open_questions::end_unfounded_questions_on_conn(conn)?;
             Ok(Some((change, listing, tools_differ)))
         })?;
         let Some((change, listing, tools_differ)) = accepted else {
@@ -1285,7 +1286,8 @@ pub(in crate::storage) fn write_tool_choice(
     } else {
         None
     };
-    suspend_subscriptions_for_action(conn, principal, connection, name, reason, now)
+    suspend_subscriptions_for_action(conn, principal, connection, name, reason, now)?;
+    crate::storage::open_questions::end_unfounded_questions_on_conn(conn)
 }
 
 struct CurrentTool {
