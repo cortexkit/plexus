@@ -205,18 +205,27 @@ impl CingulateStandIn {
                             request["principal"],
                             json!({"kind":"reserved","module_id":"plexus"})
                         );
-                        assert_eq!(request["scope"]["kind"], "federated");
-                        assert_eq!(
-                            request["scope"]["owner"],
-                            json!({"kind":"reserved","module_id":"callosum"})
-                        );
-                        assert_eq!(request["scope"]["parent_state"], "linked");
+                        // Plexus's own route has no scope.
+                        if !request["scope"].is_null() {
+                            assert_eq!(request["scope"]["kind"], "federated");
+                            assert_eq!(
+                                request["scope"]["owner"],
+                                json!({"kind":"reserved","module_id":"callosum"})
+                            );
+                            assert_eq!(request["scope"]["parent_state"], "linked");
+                        }
                         let route = (
                             request["route_channel"].as_u64().unwrap() as u16,
                             request["epoch"].as_u64().unwrap() as u32,
                         );
                         state.binds.insert(route, request);
                         json!({"op":"route.bind"})
+                    } else if state.binds[&(frame.header.channel, frame.header.epoch)]["scope"]
+                        .is_null()
+                    {
+                        // As an Approvals that doesn't know what is asked there.
+                        assert_ne!(request["method"], "consent.request");
+                        json!({"error":{"code":"unknown_method","message":"not in this fixture"}})
                     } else {
                         let bind = state
                             .binds

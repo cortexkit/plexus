@@ -348,6 +348,14 @@ async fn search(route: &mut (TcpStream, (u16, u32)), query: &str) -> Frame {
     .await
 }
 
+/// After a "no", a search that can't ask goes on only once the Tracker has
+/// allowed another one.
+async fn allow_again(budget: &Peer, route: &mut (TcpStream, (u16, u32)), turn: usize) {
+    budget.set_answer(Some(sample("verdict-allow")));
+    let body = federated_body(search(route, &format!("allowed again {turn}")).await);
+    assert!(body.get("result").is_some(), "{body}");
+}
+
 fn capture(name: &str, body: &[u8]) -> bool {
     let Some(dir) = std::env::var_os("PLEXUS_REGENERATE_SEARCH_BUDGET_CAPTURES") else {
         return false;
@@ -924,6 +932,13 @@ async fn search_budget_verdict_controls_provider_key_reads() {
     wait_for_verdict(&ready_service, &engine, "after reconnect").await;
     assert_eq!(wire.counts(), (2, 2, 2));
 
+    // After a "no", a search that can't ask goes on only once the Tracker has
+    // allowed another one.
+    budget.set_answer(Some(sample("verdict-allow")));
+    let allowed = json!({"query":"allowed again"});
+    assert!(ready_service
+        .search(&engine, "direct", allowed.as_object().unwrap())
+        .is_ok());
     budget.set_answer(None);
     let before = budget.calls("budget.verdict").len();
     let slow = json!({"query":"a verdict that never settles"});
@@ -1491,6 +1506,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
             3,
         ),
     ] {
+        allow_again(&budget, &mut head, expected_outages).await;
         budget.set_refusal(error);
         budget.set_answer(answer);
         for n in 0..2 {
@@ -1508,8 +1524,11 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         assert_eq!(warning_count(RECOVERY), initial_outages + expected_outages);
     }
 
-    // Let the four unchecked searches report before replacing the stand-in.
-    budget.wait_usage(initial_probes + 11).await;
+    allow_again(&budget, &mut head, 4).await;
+
+    // Let the four unchecked searches and the three allowed ones report before
+    // replacing the stand-in.
+    budget.wait_usage(initial_probes + 14).await;
     let mut verdicts = budget.calls("budget.verdict");
     let absent_reads = warning_count(TRACKER_ABSENT);
     drop(budget);
