@@ -681,11 +681,15 @@ async fn a_new_customers_key_alone_leads_to_a_stored_event() {
     role.hold().await;
 
     assert!(eventually(WAIT, || module.watches("active") == 4).await);
+    // The hub gives each position back, and with it the time of its poll. That has
+    // to be over before the watches are made due again.
     let polled = || {
         let watches = store.list_subscriptions(OWNER, None, None).unwrap();
         watches
             .iter()
             .all(|watch| watch.last_success_at_ms.is_some())
+            && store.pending_fleet_watch_edits(1).unwrap().is_empty()
+            && store.pending_fleet_watch_cursors(1).unwrap().is_empty()
     };
     assert!(eventually(WAIT, polled).await);
     assert!(store.list_events(OWNER, None, None).unwrap().is_empty());
