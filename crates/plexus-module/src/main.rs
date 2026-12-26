@@ -10,8 +10,14 @@ use std::process::ExitCode;
 /// cannot be read, must say why there too.
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    if args.next().is_some_and(|arg| arg == "doctor") {
-        return plexus_module::doctor::run(&args.collect::<Vec<_>>());
+    match args.next().as_deref() {
+        Some(command) if command == "doctor" => {
+            return plexus_module::doctor::run(&args.collect::<Vec<_>>());
+        }
+        Some(command) if command == "restore" => {
+            return plexus_module::restore::run(&args.collect::<Vec<_>>());
+        }
+        _ => {}
     }
     // Choose the process default before any client builds a rustls config:
     // rustls cannot pick automatically when the local bus also enables ring.

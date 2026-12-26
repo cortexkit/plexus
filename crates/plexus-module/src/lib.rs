@@ -124,6 +124,8 @@ pub mod relay;
 mod remaining_tool_guard;
 mod reply_guard;
 mod request_execution;
+#[doc(hidden)]
+pub mod restore;
 pub mod role_lease;
 #[cfg(test)]
 mod role_lease_tests;

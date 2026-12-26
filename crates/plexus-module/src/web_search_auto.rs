@@ -295,6 +295,9 @@ impl Reconciler {
         let complete = lists_category(reply, CATEGORY);
         self.retries.retain(|key, _| active.contains_key(key));
         let store = state.store();
+        for key in present.keys() {
+            store.reconcile_restored_search_key(OWNER, key)?;
+        }
         let recorded = store.auto_search_connections(OWNER)?;
         for row in &recorded {
             if row.revoked_at_ms.is_some() {
@@ -316,7 +319,9 @@ impl Reconciler {
                 .as_ref()
                 .is_some_and(|connection| connection.status == "revoked")
                 || (connection.is_none() && row.appended_at_ms.is_some());
-            let removed = complete && !present.contains_key(&row.key);
+            let removed = complete
+                && !present.contains_key(&row.key)
+                && !store.restored_key_pending(&row.key.credential_id)?;
             if removed || person_revoked {
                 if let Some(id) = store.revoke_auto_search_connection(
                     OWNER,

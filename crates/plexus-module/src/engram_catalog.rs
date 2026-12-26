@@ -114,6 +114,27 @@ enum WriteOutcome {
 
 static NEXT_TEMP_FILE: AtomicU64 = AtomicU64::new(0);
 
+#[derive(serde::Deserialize)]
+pub(crate) struct PortableEntry {
+    pub entry_id: String,
+    pub path: String,
+    pub mechanism: String,
+    class: String,
+}
+
+pub(crate) fn portable_entries() -> Vec<PortableEntry> {
+    #[derive(serde::Deserialize)]
+    struct Catalog {
+        entries: Vec<PortableEntry>,
+    }
+    serde_json::from_slice::<Catalog>(CATALOG_BYTES)
+        .expect("the embedded backup catalog is valid")
+        .entries
+        .into_iter()
+        .filter(|entry| entry.class == "portable")
+        .collect()
+}
+
 pub(crate) fn data_directory(descriptor: &StorageDescriptor) -> Option<PathBuf> {
     let StorageBackend::Sqlite { path } = &descriptor.backend else {
         return None;
