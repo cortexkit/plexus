@@ -172,7 +172,11 @@ resource filters. The capability takes its title and summary from `ck.json`
 and its guide from the `skills/<folder>/SKILL.md` file named in `body.capability`.
 Connection IDs stay `plugin-<scope>__<slug>`. Changing only the packaging does
 not revoke existing access; the update check compares against the stored
-manifest's address, sign-in and tool policy.
+manifest's address, sign-in, tool policy and resource filters. A plugin installed
+in the old format can have such filters. An update that drops or loosens one asks
+again who may use the plugin, and its review names the tools with fewer limits
+(`also_changed: ["inputs"]`). The values that the person allowed for a filter stay
+while the new version has that filter.
 
 ## Vendor approval requests during a call
 

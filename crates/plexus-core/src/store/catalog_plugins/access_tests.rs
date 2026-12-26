@@ -506,46 +506,117 @@ fn authority_preserving_v1_v2_v1_uses_distinct_ids_and_carries_original_sources(
     assert_eq!(audit_rows, 6);
 }
 
+/// The plugin with these filters. Its tools are the same whatever they are.
+fn filtered(
+    digest: &str,
+    required: &[&str],
+    optional: &[&str],
+    write_enabling: &[&str],
+) -> ReviewedPlugin {
+    let mut plugin = reviewed(PACKAGE, "ck__alpha", digest, false);
+    let mut manifest = plugin.manifest.json;
+    manifest["resource_filters"] = json!({
+        "required": required, "optional": optional, "write_enabling": write_enabling,
+    });
+    let properties: serde_json::Map<_, _> = ["team", "workspace", "page", "section", "document"]
+        .into_iter()
+        .map(|key| (key.to_owned(), json!({"type":"string"})))
+        .collect();
+    manifest["actions_baseline"][1]["input_schema"]["properties"] = json!(properties);
+    plugin.manifest = ingest_value(manifest).unwrap();
+    plugin
+}
+
 #[test]
-fn upgrade_reseeds_connection_filters_from_the_new_reviewed_manifest() {
+fn an_update_takes_the_new_filters_and_keeps_what_the_person_limited_further() {
     let f = Fixture::new();
-    let install = |version, required: &[&str], write_enabling: &[&str]| {
-        let mut plugin = reviewed(PACKAGE, "ck__alpha", version, false);
-        let mut manifest = plugin.manifest.json;
-        manifest["resource_filters"] = json!({
-            "required": required,
-            "optional": [],
-            "write_enabling": write_enabling,
-        });
-        let properties: serde_json::Map<_, _> = required
-            .iter()
-            .chain(write_enabling)
-            .map(|&key| (key.to_owned(), json!({"type":"string"})))
-            .collect();
-        manifest["actions_baseline"][1]["input_schema"]["properties"] = json!(properties);
-        plugin.manifest = ingest_value(manifest).unwrap();
+    let install = |version: &str, required: &[&str], write_enabling: &[&str]| {
+        let plugin = filtered(version, required, &[], write_enabling);
         f.store
             .apply_catalog_plugins(version, &[plugin], &BTreeSet::new())
             .unwrap();
+        let connection = f.store.connection(OWNER, CONNECTION).unwrap().unwrap();
+        connection.resource_filters
+    };
+    let configure = |filters: serde_json::Value| {
+        assert!(matches!(
+            f.store
+                .configure_connection_filters(OWNER, CONNECTION, &filters)
+                .unwrap(),
+            crate::storage::ConfigureOutcome::Configured(_)
+        ));
     };
     install("v1", &["team"], &["page"]);
-    assert!(matches!(
-        f.store
-            .configure_connection_filters(
-                OWNER,
-                CONNECTION,
-                &json!({"write_enabling":["page"], "values":{"page":["old"]}}),
-            )
-            .unwrap(),
-        crate::storage::ConfigureOutcome::Configured(_)
-    ));
-
-    install("v2", &["workspace"], &["document", "section"]);
-    let connection = f.store.connection(OWNER, CONNECTION).unwrap().unwrap();
+    configure(json!({"write_enabling":["page"], "values":{"page":["old"]}}));
+    let both = json!({
+        "required":["team","workspace"], "write_enabling":["page","section"],
+        "values":{"page":["old"]},
+    });
     assert_eq!(
-        connection.resource_filters,
+        install("v2", &["team", "workspace"], &["page", "section"]),
+        both
+    );
+
+    // Without any filter for writes, nothing is written. That stays off.
+    configure(json!({"write_enabling":[], "values":{"page":["old"]}}));
+    assert_eq!(
+        install("v3", &["team", "workspace"], &["page", "section"])["write_enabling"],
+        json!([])
+    );
+    // With fewer than the plugin asks for, more is written. The update ends that.
+    configure(json!({"write_enabling":["page"], "values":{"page":["old"]}}));
+    assert_eq!(
+        install("v4", &["team", "workspace"], &["page", "section"]),
+        both
+    );
+
+    // A value for a filter that is gone has nothing to limit.
+    assert_eq!(
+        install("v5", &["workspace"], &["document", "section"]),
         json!({"required":["workspace"], "write_enabling":["document","section"]})
     );
+}
+
+#[test]
+fn an_update_that_loosens_a_filter_ends_access() {
+    use LoosenedFilters::{AllTools, Writes};
+    type Filters<'a> = [&'a [&'a str]; 3];
+    let full: Filters = [&["team"], &["section"], &["page"]];
+    let cases: [(Filters, Filters, Option<LoosenedFilters>); 9] = [
+        (full, full, None),
+        (full, [&["team", "document"], &["section"], &["page"]], None),
+        // Now needed for every call, so for a write, too.
+        (full, [&["team", "page"], &["section"], &[]], None),
+        (full, [&[], &["section"], &["page"]], Some(AllTools)),
+        (full, [&[], &["section", "team"], &["page"]], Some(AllTools)),
+        // The person may have limited its values.
+        (full, [&["team"], &[], &["page"]], Some(AllTools)),
+        (full, [&["team"], &["section"], &[]], Some(Writes)),
+        (full, [&["team"], &["section"], &["document"]], Some(Writes)),
+        // Its writes were refused until now.
+        ([&[], &[], &[]], [&[], &[], &["page"]], Some(Writes)),
+    ];
+    for (old, new, loosened) in cases {
+        let f = Fixture::new();
+        let version = |digest, [required, optional, writes]: Filters| {
+            filtered(digest, required, optional, writes)
+        };
+        let (old_plugin, new_plugin) = (version("v1", old), version("v2", new));
+        assert_eq!(
+            loosened_filters(&old_plugin.manifest.manifest, &new_plugin.manifest.manifest),
+            loosened,
+            "{old:?} {new:?}"
+        );
+        f.apply_reviewed("install", old_plugin, access("install", false, &["A"]));
+        assert_eq!(f.state("A"), PluginAccessState::Granted);
+        f.apply_reviewed("update", new_plugin, access("update", false, &[]));
+        let expected = if loosened.is_none() {
+            PluginAccessState::Granted
+        } else {
+            PluginAccessState::None
+        };
+        assert_eq!(f.state("A"), expected, "{old:?} {new:?}");
+    }
 }
 
 #[test]
