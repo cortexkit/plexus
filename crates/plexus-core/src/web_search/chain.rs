@@ -384,9 +384,7 @@ impl WebSearchService {
             .web_search_limits(name)
             .ok()?
             .unwrap_or_else(default_limits);
-        self.limiter
-            .try_acquire(name, caller_key, limits, now_ms)
-            .ok()?;
+        self.limiter.acquire(name, caller_key, limits).ok()?;
         audit.search.resolved(&connection, &action);
         let chain = audit.chain.get_or_insert_with(ChainAudit::default);
         chain.attempted = Some(identity);
@@ -926,7 +924,7 @@ impl WebSearchService {
                         .map_err(|_| SkipReason::Unavailable)?
                         .unwrap_or_else(default_limits);
                     self.limiter
-                        .try_acquire(name, &caller_key, limits, now_ms)
+                        .acquire(name, &caller_key, limits)
                         .map_err(|retry| {
                             retry_after = Some(retry_after.map_or(retry, |old| old.min(retry)));
                             SkipReason::RateLimited
@@ -1005,7 +1003,7 @@ impl WebSearchService {
                     .unwrap_or_else(default_limits);
                 if audit.federated.is_none() {
                     self.limiter
-                        .try_acquire(name, &caller_key, limits, now_ms)
+                        .acquire(name, &caller_key, limits)
                         .map_err(|retry| {
                             retry_after = Some(retry_after.map_or(retry, |old| old.min(retry)));
                             SkipReason::RateLimited
@@ -1437,10 +1435,7 @@ impl WebSearchService {
                         agent_id: audit.search.agent_id.clone(),
                     }
                 };
-                if let Err(retry_after_ms) =
-                    self.limiter
-                        .try_acquire(name, &caller_key, limits, self.now_ms())
-                {
+                if let Err(retry_after_ms) = self.limiter.acquire(name, &caller_key, limits) {
                     return try_later(
                         WebSearchRefusal::RateLimited { retry_after_ms },
                         Some(retry_after_ms),

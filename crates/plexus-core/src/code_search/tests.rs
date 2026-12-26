@@ -310,6 +310,36 @@ fn per_caller_and_global_limits_refuse_without_dispatch() {
     assert_eq!(f.transport.requests().len(), 2);
 }
 
+/// Catches a limit that stops refilling for a day after the computer's clock was
+/// a day ahead.
+#[test]
+fn a_limit_refills_after_a_clock_that_was_ahead_is_set_right() {
+    let mut f = Fixture::new();
+    f.grant("direct");
+    let wall = Arc::new(std::sync::atomic::AtomicI64::new(1_790_086_400_000));
+    f.service = CodeSearchService::default();
+    f.service.clock = {
+        let wall = wall.clone();
+        Arc::new(move || wall.load(std::sync::atomic::Ordering::SeqCst))
+    };
+    let limit = |per_minute| {
+        let limits = WebSearchLimits {
+            per_caller_per_minute: per_minute,
+            per_backend_per_minute: per_minute,
+        };
+        f.store.set_web_search_limits(BACKEND, limits).unwrap();
+    };
+    limit(1);
+    f.search("direct", None).unwrap();
+    assert_eq!(f.search("direct", None).unwrap_err().code, "rate_limited");
+
+    wall.store(1_790_000_000_000, std::sync::atomic::Ordering::SeqCst);
+    // One search every six milliseconds.
+    limit(10_000);
+    std::thread::sleep(Duration::from_millis(20));
+    f.search("direct", None).unwrap();
+}
+
 #[test]
 fn audit_records_query_count_and_scoped_agent_as_attribution_only() {
     let f = Fixture::new();

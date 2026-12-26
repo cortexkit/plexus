@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use crate::storage::web_search_store::WebSearchLimits;
 
@@ -53,7 +54,7 @@ impl Bucket {
     /// `capacity`. A capacity lowered by the operator takes effect at once.
     ///
     /// A timestamp older than the last charge refills nothing. A delayed
-    /// caller can supply an old timestamp even if the wall clock never moved;
+    /// caller can supply an old timestamp although the clock never goes back;
     /// re-anchoring would let the next caller refill time already counted.
     fn refill(&mut self, capacity: u32, now_ms: i64) {
         self.capacity = capacity;
@@ -76,29 +77,51 @@ impl Bucket {
 pub struct RateLimiter {
     buckets: Mutex<HashMap<BucketKey, Bucket>>,
     last_pruned_ms: AtomicI64,
+    clock: Arc<dyn Fn() -> i64 + Send + Sync>,
     #[cfg(test)]
     prune_visits: std::sync::atomic::AtomicUsize,
 }
 
 impl Default for RateLimiter {
+    /// Counts from its start with a clock that nobody can set. After a wall
+    /// clock that was a day ahead, no bucket would refill for a day.
     fn default() -> Self {
-        Self {
-            buckets: Mutex::new(HashMap::new()),
-            last_pruned_ms: AtomicI64::new(i64::MIN),
-            #[cfg(test)]
-            prune_visits: std::sync::atomic::AtomicUsize::new(0),
-        }
+        let started = Instant::now();
+        Self::with_clock(Arc::new(move || {
+            i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX)
+        }))
     }
 }
 
 impl RateLimiter {
+    /// Milliseconds come from `clock`, so a test can hold a minute still.
+    pub fn with_clock(clock: Arc<dyn Fn() -> i64 + Send + Sync>) -> Self {
+        Self {
+            buckets: Mutex::new(HashMap::new()),
+            last_pruned_ms: AtomicI64::new(i64::MIN),
+            clock,
+            #[cfg(test)]
+            prune_visits: std::sync::atomic::AtomicUsize::new(0),
+        }
+    }
+
     /// Take one token from the caller's bucket and one from the backend's, or
     /// neither. On refusal, return how long until both could be taken.
     ///
     /// Taking neither on refusal matters: a caller turned away by the backend
     /// cap must not also lose its own allowance, or a busy neighbour would
     /// drain it.
-    pub fn try_acquire(
+    pub fn acquire(
+        &self,
+        backend: &str,
+        caller: &CallerKey,
+        limits: WebSearchLimits,
+    ) -> Result<(), u64> {
+        self.try_acquire(backend, caller, limits, (self.clock)())
+    }
+
+    /// [`Self::acquire`] at a time of this limiter's clock.
+    pub(crate) fn try_acquire(
         &self,
         backend: &str,
         caller: &CallerKey,
@@ -110,8 +133,8 @@ impl RateLimiter {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         let last_pruned_ms = self.last_pruned_ms.load(Ordering::Relaxed);
-        // A clock that stepped back behind the last scan counts as due, so a
-        // backward step cannot postpone pruning for its whole length.
+        // A time before the last scan counts as due, so a clock that went back
+        // cannot postpone pruning for the whole step.
         if buckets.len() > PRUNE_THRESHOLD
             && (now_ms.saturating_sub(last_pruned_ms) >= PRUNE_INTERVAL_MS
                 || now_ms < last_pruned_ms)
@@ -304,6 +327,13 @@ mod tests {
         assert!(limiter
             .try_acquire("exa", &one, limits(3, 100), later + 20_000)
             .is_ok());
+    }
+
+    /// Catches a limiter that measures with the wall clock.
+    #[test]
+    fn a_new_limiter_counts_from_its_start() {
+        let limiter = RateLimiter::default();
+        assert!((0..3_600_000).contains(&(limiter.clock)()));
     }
 
     #[test]

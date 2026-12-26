@@ -253,14 +253,16 @@ pub struct CodeSearchService {
 
 impl Default for CodeSearchService {
     fn default() -> Self {
-        Self::with_clock(Arc::new(crate::storage::now_ms))
+        let mut service = Self::with_clock(Arc::new(crate::storage::now_ms));
+        service.limiter = RateLimiter::default();
+        service
     }
 }
 
 impl CodeSearchService {
     pub fn with_clock(clock: Arc<dyn Fn() -> i64 + Send + Sync>) -> Self {
         Self {
-            limiter: RateLimiter::default(),
+            limiter: RateLimiter::with_clock(clock.clone()),
             clock,
             wait_clock: WaitClock::default(),
         }
@@ -427,7 +429,7 @@ impl CodeSearchService {
                 .map_err(store_failure)?
                 .unwrap_or_else(default_limits);
             self.limiter
-                .try_acquire(
+                .acquire(
                     BACKEND,
                     &if let Some(authority) = &authority {
                         authority
@@ -440,7 +442,6 @@ impl CodeSearchService {
                         }
                     },
                     limits,
-                    now,
                 )
                 .map_err(CodeSearchRefusal::rate_limited)?;
             if let Some(authority) = authority.as_mut() {

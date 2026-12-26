@@ -1122,6 +1122,12 @@ fn quota_admit(
         "DELETE FROM github_actions_quota WHERE reserved_at_ms < ?1",
         [now.saturating_sub(QUOTA_WINDOW_MS)],
     )?;
+    // A time later than now was written while the clock was fast. Such a request
+    // counts for an hour from now, not until an hour after that time.
+    conn.execute(
+        "UPDATE github_actions_quota SET reserved_at_ms = ?1 WHERE reserved_at_ms > ?1",
+        [now],
+    )?;
     let used: i64 = conn.query_row(
         "SELECT COALESCE(SUM(requests), 0) FROM github_actions_quota",
         [],

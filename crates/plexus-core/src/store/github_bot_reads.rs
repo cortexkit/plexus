@@ -72,6 +72,12 @@ impl PlexusStore {
                 "DELETE FROM github_bot_read_ledger WHERE reserved_at_ms <= ?1",
                 [window_start],
             )?;
+            // A time later than now was written while the clock was fast. Such a read counts
+            // for an hour from now, not until an hour after that time.
+            conn.execute(
+                "UPDATE github_bot_read_ledger SET reserved_at_ms = ?1 WHERE reserved_at_ms > ?1",
+                [now],
+            )?;
             let limit: Option<(i64, i64)> = conn
                 .query_row(
                     "SELECT remaining, reset_at_ms FROM github_bot_rate_limit WHERE app_handle_id = ?1",
