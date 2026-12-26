@@ -187,7 +187,21 @@ fn prune_ceremony_history_on_conn(
     let cutoff = now.saturating_sub(retention);
     // An approval that waits for a retry is ended by that retry, which also
     // tells the person's card that nothing was sent.
-    conn.execute("UPDATE action_requests SET status='expired' WHERE (principal,request_id) IN (SELECT principal,request_id FROM action_requests WHERE status IN ('pending','approved') AND expires_at<=?1 AND scope_outcome IS NOT 'approved_waiting' ORDER BY expires_at LIMIT ?2)",(now, CEREMONY_RETENTION_BATCH_ROWS))?;
+    let ended: Vec<(String, bool)> = conn
+        .prepare_cached("UPDATE action_requests SET status='expired' WHERE (principal,request_id) IN (SELECT principal,request_id FROM action_requests WHERE status IN ('pending','approved') AND expires_at<=?1 AND scope_outcome IS NOT 'approved_waiting' ORDER BY expires_at LIMIT ?2) RETURNING request_id, COALESCE(decider = ?3 || elicitation_id, 0)")?
+        .query_map(
+            (now, CEREMONY_RETENTION_BATCH_ROWS, crate::consent_card::CONSENT_CARD_DECIDER_PREFIX),
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?
+        .collect::<rusqlite::Result<_>>()?;
+    // Where the person approved the call on its card, nothing used the
+    // approval, and the card still has to say so.
+    for (request_id, _) in ended.iter().filter(|(_, approved)| *approved) {
+        conn.execute(
+            "INSERT OR IGNORE INTO upgrade_card_withdrawals (request_id) VALUES (?1)",
+            [request_id],
+        )?;
+    }
     conn.execute("UPDATE binding_tickets SET status='expired' WHERE (principal,ticket_id) IN (SELECT principal,ticket_id FROM binding_tickets WHERE status='issued' AND expires_at<=?1 ORDER BY expires_at LIMIT ?2)",(now, CEREMONY_RETENTION_BATCH_ROWS))?;
     conn.execute("DELETE FROM consent_call_keys WHERE (principal,request_id) IN (SELECT principal,request_id FROM action_requests WHERE status IN ('consumed','denied','expired','cancelled') AND settled_at_ms<?1 ORDER BY settled_at_ms LIMIT ?2)",(cutoff, CEREMONY_RETENTION_BATCH_ROWS))?;
     conn.execute("DELETE FROM action_requests WHERE (principal,request_id) IN (SELECT principal,request_id FROM action_requests WHERE status IN ('consumed','denied','expired','cancelled') AND settled_at_ms<?1 ORDER BY settled_at_ms LIMIT ?2)",(cutoff, CEREMONY_RETENTION_BATCH_ROWS))?;

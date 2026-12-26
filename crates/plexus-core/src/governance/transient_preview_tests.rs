@@ -927,6 +927,106 @@ fn a_card_hears_that_its_approval_ran_out_while_it_waited() {
     assert_cleared(&plugin, &id);
 }
 
+/// The person's answer came when the caller's time was over, so the call wasn't
+/// sent. The approval stays good for a repeat of the call.
+fn approved_too_late() -> (Plugin, String) {
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("hello").with_call_key("call-1"));
+    let row = stored(&plugin, &id);
+    let answer = record(&plugin.approvals.filed()[0], "card-1", "approve");
+    let refused = plugin
+        .engine
+        .clone()
+        .with_dispatch_guard(Arc::new(|_| Some(Denial::RequestDeadlineExceeded)))
+        .finish_consent(row, &agent_scope("agent-a", false), answer)
+        .unwrap_err();
+    assert_eq!(refused, Denial::RequestDeadlineExceeded);
+    assert_eq!(stored(&plugin, &id).status, "approved");
+    (plugin, id)
+}
+
+/// The approval's time is over and the minute sweep ends it.
+fn runs_out(plugin: &Plugin, id: &str) {
+    plugin.engine.store().sql_for_test(|conn| {
+        conn.execute("UPDATE action_requests SET expires_at = 1", [])?;
+        Ok(())
+    });
+    plugin
+        .engine
+        .store()
+        .prune_ceremony_history(crate::storage::now_ms(), 30 * 86_400_000)
+        .unwrap();
+    assert_eq!(stored(plugin, id).status, "expired");
+    assert_cleared(plugin, id);
+}
+
+#[test]
+fn a_card_approved_too_late_says_only_what_the_repeated_call_did() {
+    let (plugin, id) = approved_too_late();
+    assert!(plugin.approvals.reports().is_empty());
+    assert_eq!(
+        settle(&plugin, &id, "approve").unwrap().transmission,
+        TransmissionState::Sent
+    );
+    assert_eq!(plugin.approvals.reports(), told("executed"));
+}
+
+#[test]
+fn a_card_approved_too_late_says_that_nobody_repeated_the_call() {
+    let (plugin, id) = approved_too_late();
+    // The scheduler leaves the approval to the caller.
+    assert_eq!(plugin.engine.retry_waiting_approvals(10), 0);
+    assert!(plugin.approvals.reports().is_empty());
+
+    runs_out(&plugin, &id);
+    for _ in 0..2 {
+        assert_eq!(plugin.engine.retry_waiting_approvals(10), 0);
+        assert_eq!(plugin.approvals.reports(), told("approved_not_executed"));
+    }
+    assert_eq!(sent(&plugin), 0);
+}
+
+/// The store fails to note that an approval waits for the retry. So no retry
+/// finds it, and the sweep has to tell the card.
+#[test]
+fn a_card_hears_of_an_approval_that_no_retry_could_find() {
+    let mut plugin = plugin();
+    let daemon = Arc::new(Daemon::default());
+    daemon.says(Some(ScopeStatus::Live));
+    plugin.engine = plugin.engine.clone().with_scope_reader(daemon.clone());
+    let id = held(&plugin.engine, send("hello"));
+    plugin.engine.store().sql_for_test(|conn| {
+        conn.execute_batch(
+            "CREATE TRIGGER stopped BEFORE UPDATE OF scope_outcome ON action_requests
+             WHEN NEW.scope_outcome = 'approved_waiting'
+             BEGIN SELECT RAISE(ABORT, 'stopped'); END;",
+        )
+    });
+    daemon.says(None);
+    let outcome = settle(&plugin, &id, "approve").unwrap();
+    assert_eq!(outcome.transmission, TransmissionState::NotSent);
+    daemon.says(Some(ScopeStatus::Live));
+    assert_eq!(plugin.engine.retry_waiting_approvals(10), 0);
+    assert!(plugin.approvals.reports().is_empty());
+
+    runs_out(&plugin, &id);
+    assert_eq!(plugin.engine.retry_waiting_approvals(10), 0);
+    assert_eq!(plugin.approvals.reports(), told("approved_not_executed"));
+    assert_eq!(sent(&plugin), 0);
+}
+
+/// Nobody approved this card, so it has nothing to say about a call. It ends by
+/// itself at the same time.
+#[test]
+fn a_card_that_nobody_answered_is_not_told_about_its_end() {
+    let plugin = plugin();
+    let id = held(&plugin.engine, send("hello"));
+    runs_out(&plugin, &id);
+    assert_eq!(plugin.engine.retry_waiting_approvals(10), 0);
+    assert!(plugin.approvals.reports().is_empty());
+    assert!(plugin.approvals.withdrawn.lock().unwrap().is_empty());
+}
+
 #[test]
 fn a_card_hears_that_its_approved_call_was_withdrawn() {
     let (plugin, _, _) = approved_without_an_answer("call-1");
