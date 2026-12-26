@@ -1,12 +1,14 @@
-//! Changes that a person confirms only when they loosen something.
+//! Changes that a person confirms only when they loosen something or take a
+//! permission away.
 //!
 //! Every program of this user reaches Plexus as `direct`, including a script
 //! that an agent starts in a shell. Such a caller may tighten what the person
-//! set without asking. What it loosens needs the person's confirmation, and
-//! only the stored state can tell the two apart.
+//! set without asking. What it loosens, and what it takes away from somebody,
+//! needs the person's confirmation, and only the stored state can tell whether
+//! a change does either.
 
 use super::*;
-use plexus_core::storage::{LiftedRestriction, LooseningWrite};
+use plexus_core::storage::{ConnectionEnding, LiftedRestriction, LooseningWrite};
 use plexus_core::text::prefix_within_chars;
 use plexus_core::PolicyRecord;
 
@@ -15,12 +17,14 @@ use plexus_core::PolicyRecord;
 /// `confirm_operations`: the daemon always asks the person.
 const APPROVE: &str = "requests.approve";
 const CONFIGURE: &str = "connections.configure";
+const REVOKE: &str = "connections.revoke";
 const SET_PROJECT: &str = "events.set_project";
 
 /// The principal of every program of this user, which owns the operator's data.
 const OWNER: &str = "direct";
 
-/// Run `write`, asking the person first when it would loosen the stored state.
+/// Run `write`, asking the person first when it would loosen the stored state or
+/// end a permission.
 ///
 /// `write` gets the state the person confirmed, or `None` before anyone was
 /// asked, and answers `Err(state)` without changing anything when it needs
@@ -44,7 +48,7 @@ pub(super) async fn ask_if_loosening<S>(
     Ok(blocking_section(|| write(Some(&stored))).unwrap_or_else(|_| changed_while_asking()))
 }
 
-/// The answer to a loosening write in the form [`ask_if_loosening`] expects.
+/// The answer to such a write in the form [`ask_if_loosening`] expects.
 pub(super) fn answer<T, S>(
     result: Result<LooseningWrite<T, S>, cortexkit_store::StoreError>,
     written: impl FnOnce(T) -> Value,
@@ -141,15 +145,66 @@ fn restriction_words(effect: &str) -> &'static str {
     }
 }
 
-pub(super) fn remove_restriction_summary(store: &PlexusStore, policy: &PolicyRecord) -> String {
+pub(super) fn remove_policy_summary(store: &PlexusStore, policy: &PolicyRecord) -> String {
     let phrase = call_phrase(
         store,
         &policy.principal,
         &policy.connection_id,
         &policy.action_selector,
     );
+    if policy.effect == "allow" {
+        return fit(
+            "Remove the setting that lets Fonsos ",
+            &phrase,
+            " without asking",
+        );
+    }
     let words = restriction_words(&policy.effect);
     fit(&format!("Remove the setting that {words} "), &phrase, "")
+}
+
+/// Deleting or revoking a connection, with the number of permissions that end.
+/// `verb` begins the sentence.
+pub(super) fn connection_ending_summary(
+    store: &PlexusStore,
+    verb: &str,
+    connection_id: &str,
+    ending: &ConnectionEnding,
+) -> String {
+    let tail = match ending.permissions.len() {
+        0 => String::new(),
+        1 => ", and with it 1 permission".into(),
+        count => format!(", and with it {count} permissions"),
+    };
+    let name = connection_name(store, connection_id);
+    fit(&format!("{verb} the connection to "), &name, &tail)
+}
+
+/// Taking a label off a connection. `modules` may use the connection only
+/// through that label.
+pub(super) fn remove_label_summary(
+    store: &PlexusStore,
+    connection_id: &str,
+    label: &str,
+    modules: &[&str],
+) -> String {
+    let label = operator_confirmation::label(label, 40, "with this name");
+    let name = connection_name(store, connection_id);
+    let name = operator_confirmation::label(&name, 50, "this connection");
+    fit(
+        &format!("Remove the label {label} from {name}, and with it what "),
+        &modules.join(", "),
+        " may do there",
+    )
+}
+
+pub(super) fn unbind_summary(agent: &str, repository: &str) -> String {
+    let agent = operator_confirmation::label(agent, 60, "this Fonso");
+    fit(
+        &format!("Stop the GitHub bot of {agent} from working in "),
+        repository,
+        "",
+    )
 }
 
 /// The summary for a restriction of `action` that holds back less than the
@@ -250,6 +305,7 @@ fn grouped(number: u32) -> String {
 pub(super) enum LooseningCall {
     Approve(serde_json::Map<String, Value>),
     Configure(serde_json::Map<String, Value>),
+    Revoke(serde_json::Map<String, Value>),
     SetProject(serde_json::Map<String, Value>),
 }
 
@@ -270,6 +326,7 @@ impl LooseningCall {
         match self {
             Self::Approve(arguments) => approve(state, &arguments, route).await,
             Self::Configure(arguments) => configure(state, &arguments, route).await,
+            Self::Revoke(arguments) => revoke(state, &arguments, route).await,
             Self::SetProject(arguments) => set_project(state, &arguments, route).await,
         }
     }
@@ -353,6 +410,33 @@ async fn configure(
                 ),
                 |outcome| configure_outcome_response(Ok(outcome)),
                 configure_failure,
+            )
+        },
+    )
+    .await
+}
+
+/// Revoke a connection, with every permission on it, after the person agrees.
+async fn revoke(
+    state: &Arc<ModuleState>,
+    arguments: &serde_json::Map<String, Value>,
+    route: &operator_confirmation::ConfirmRoute<'_>,
+) -> Result<Value, ModuleError> {
+    let connection_id = match revoke_arguments(arguments) {
+        Ok(connection_id) => connection_id,
+        Err(refusal) => return Ok(refusal),
+    };
+    let store = state.store();
+    ask_if_loosening(
+        state,
+        route,
+        REVOKE,
+        |ending| connection_ending_summary(store, "Revoke", connection_id, ending),
+        |confirmed| {
+            answer(
+                store.revoke_connection_checked(OWNER, connection_id, OWNER, confirmed),
+                |outcome| revoke_outcome_response(state, connection_id, &outcome),
+                revoke_failure,
             )
         },
     )

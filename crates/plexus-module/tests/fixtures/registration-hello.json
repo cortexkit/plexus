@@ -3512,7 +3512,7 @@
             "name": "plexus.admin.label_add"
           },
           {
-            "description": "Remove a connection label immediately, without asking you to verify it's you",
+            "description": "Remove a connection label, after you verify it's you if a module may use the connection only through it",
             "kind": "mutate",
             "name": "plexus.admin.label_remove"
           },

@@ -663,6 +663,69 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
     );
 }
 
+/// The same rule as in the terminal, on every route that may set a policy.
+#[tokio::test]
+async fn asking_first_where_calls_are_blocked_needs_the_person() {
+    let mut rig = Rig::new();
+    let direct = bind_owner(&mut rig, local_bind(Some("alfonso-desktop"))).await;
+    seed_app(rig.state.store(), &direct, SHARED);
+    let stored = |rig: &Rig, action: &str| {
+        let rows = rig.state.store().list_policies("direct", Some(SHARED));
+        let mut rows = rows.unwrap().into_iter();
+        rows.find(|row| row.action_selector == action)
+            .map(|row| row.effect)
+    };
+    for bind in [
+        local_bind(Some("alfonso-desktop")),
+        paired_bind("fed-app", "app"),
+        phone_bind(Some("production")),
+    ] {
+        bind_owner(&mut rig, bind).await;
+        // Blocking asks nobody.
+        assert_eq!(
+            body(&rig.call(SET, policy(SEND, "block")).await)["outcome"],
+            "set"
+        );
+        for answer in [
+            Some(subc_protocol::error_codes::OPERATOR_DECLINED),
+            Some("OPERATOR_UNAVAILABLE"),
+            None,
+        ] {
+            let (id, check, request) = begin_check(&mut rig, SET, policy(SEND, "ask_first")).await;
+            assert_eq!(
+                request["summary"],
+                "Stop blocking calls to send mail with Test Mail; ask first unless you always allowed it"
+            );
+            let reply = answer_check(&mut rig, id, &check, answer).await;
+            match answer {
+                Some(subc_protocol::error_codes::OPERATOR_DECLINED) => {
+                    assert_eq!(body(&reply), json!({"outcome":"declined"}))
+                }
+                Some(_) => refused(&reply, "operator_confirmation_unavailable"),
+                None => assert_eq!(body(&reply), json!({"outcome":"set"})),
+            }
+            let expected = if answer.is_none() {
+                "ask_first"
+            } else {
+                "block"
+            };
+            assert_eq!(stored(&rig, SEND).as_deref(), Some(expected));
+        }
+    }
+
+    // A block of every action counts, too, and one set while the person answers
+    // stays.
+    rig.call(SET, policy("*", "block")).await;
+    let (id, check, _) = begin_check(&mut rig, SET, policy("navigate", "ask_first")).await;
+    rig.state
+        .store()
+        .set_policy("direct", SHARED, "navigate", "block", None)
+        .unwrap();
+    let late = answer_check(&mut rig, id, &check, None).await;
+    refused(&late, "operator_confirmation_unavailable");
+    assert_eq!(stored(&rig, "navigate").as_deref(), Some("block"));
+}
+
 fn decision(store: &PlexusStore, owner: &str, connection: &str, agent: &str, key: &str) {
     let allowed = ("allow", "credential_resolved");
     decided(store, owner, connection, agent, key, allowed);

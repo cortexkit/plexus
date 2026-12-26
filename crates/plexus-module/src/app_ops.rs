@@ -12,7 +12,8 @@ use plexus_core::storage::target_rules::{
     AddRuleOutcome, CoveringDeny, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
 use plexus_core::storage::{
-    AuditActor, AuditRecord, CatalogAction, ConnectionRecord, PolicySummary,
+    AuditActor, AuditRecord, CatalogAction, ConnectionRecord, LiftedRestriction, LooseningWrite,
+    OwnedPolicyOutcome, PolicySummary,
 };
 use plexus_core::targets::{RuleValueError, TargetScope};
 use plexus_core::text::bounded_label;
@@ -672,7 +673,6 @@ impl Request {
     }
 
     async fn set_policy(&self, state: &ModuleState, params: SetPolicy) -> Result<Value, ErrorBody> {
-        use plexus_core::storage::OwnedPolicyOutcome;
         let effect = params.effect.name();
         let (params, expected_manifest) = if effect == "allow" {
             let (params, check) = self
@@ -752,19 +752,75 @@ impl Request {
             {
                 return Ok(json!({"outcome":"declined"}));
             }
-            (params, Some(manifest))
+            (params, manifest)
         } else {
-            (params, None)
+            return self.set_restriction(state, params).await;
         };
+        let written = self
+            .write_policy(state, &params, Some(expected_manifest), None)
+            .await?;
+        policy_reply(written)
+    }
+
+    /// Save an `ask_first` or `block`. The person verifies it first when it holds
+    /// back less than what is set now, for example "ask first" where calls are
+    /// blocked.
+    async fn set_restriction(
+        &self,
+        state: &ModuleState,
+        params: SetPolicy,
+    ) -> Result<Value, ErrorBody> {
+        let lifted = match self.write_policy(state, &params, None, None).await? {
+            LooseningWrite::NeedsCheck(lifted) => lifted,
+            written => return policy_reply(written),
+        };
+        let (action, effect) = (params.action.clone(), params.effect.name());
+        let stored = lifted.clone();
+        let summary = self
+            .store_work(state.store(), move |store| {
+                Ok(loosening::weaker_restriction_summary(
+                    store, &action, effect, None, &stored,
+                ))
+            })
+            .await?;
+        if !self
+            .confirm(
+                Method::SetPolicy,
+                &params.connection_id,
+                &[&params.action],
+                &summary,
+            )
+            .await?
+        {
+            return Ok(json!({"outcome":"declined"}));
+        }
+        let written = self
+            .write_policy(state, &params, None, Some(lifted))
+            .await?;
+        policy_reply(written)
+    }
+
+    /// Save a setting. `expected_manifest` is the one that an `allow` was
+    /// verified with, and `confirmed` holds the restrictions that the person
+    /// agreed to weaken.
+    async fn write_policy(
+        &self,
+        state: &ModuleState,
+        params: &SetPolicy,
+        expected_manifest: Option<AppManifest>,
+        confirmed: Option<Vec<LiftedRestriction>>,
+    ) -> Result<PolicyWrite, ErrorBody> {
+        let effect = params.effect.name();
+        let (connection_id, action) = (params.connection_id.clone(), params.action.clone());
         self.write(state.store(), Method::SetPolicy, move |store, actor| {
-            let connection = operator_connection(store, &params.connection_id)?;
+            let connection = operator_connection(store, &connection_id)?;
             let owner = &connection.principal;
             // The service can call the tool destructive while the person
             // verifies.
             if effect == "allow"
-                && params.action != "*"
+                && action != "*"
                 && store
-                    .destructive_tool_allow_forbidden(owner, &params.connection_id, &params.action)
+                    .destructive_tool_allow_forbidden(owner, &connection_id, &action)
                     .map_err(|error| store_failure(&error))?
             {
                 return Err(destructive_tool_allow_forbidden());
@@ -776,17 +832,18 @@ impl Request {
                     ));
                 }
             }
-            let outcome = store
+            store
                 .set_owned_policy_audited(
                     owner,
-                    &params.connection_id,
-                    &params.action,
+                    &connection_id,
+                    &action,
                     effect,
+                    confirmed.as_ref(),
                     &|_| {
                         let mut audit = AuditRecord::ceremony(
                             owner,
                             None,
-                            Some(&params.connection_id),
+                            Some(&connection_id),
                             "set_policy",
                             "write",
                             None,
@@ -798,13 +855,7 @@ impl Request {
                         audit
                     },
                 )
-                .map_err(|error| store_failure(&error))?;
-            Ok(json!({"outcome": match outcome {
-                OwnedPolicyOutcome::Set => "set",
-                OwnedPolicyOutcome::Unchanged => "unchanged",
-                OwnedPolicyOutcome::ConnectionNotFound => return Err(unknown_connection()),
-                OwnedPolicyOutcome::ActionNotFound => return Err(unknown_action()),
-            }}))
+                .map_err(|error| store_failure(&error))
         })
         .await
     }
@@ -1111,6 +1162,24 @@ struct SetPolicy {
     connection_id: String,
     action: String,
     effect: PolicyEffect,
+}
+
+type PolicyWrite = LooseningWrite<OwnedPolicyOutcome, Vec<LiftedRestriction>>;
+
+fn policy_reply(written: PolicyWrite) -> Result<Value, ErrorBody> {
+    match written {
+        LooseningWrite::Written(OwnedPolicyOutcome::Set) => Ok(json!({"outcome":"set"})),
+        LooseningWrite::Written(OwnedPolicyOutcome::Unchanged) => {
+            Ok(json!({"outcome":"unchanged"}))
+        }
+        LooseningWrite::Written(OwnedPolicyOutcome::ConnectionNotFound) => {
+            Err(unknown_connection())
+        }
+        LooseningWrite::Written(OwnedPolicyOutcome::ActionNotFound) => Err(unknown_action()),
+        LooseningWrite::NeedsCheck(_) | LooseningWrite::Changed => Err(check_unavailable(
+            "the connection's settings changed while waiting for you to verify it's you",
+        )),
+    }
 }
 
 #[derive(Deserialize)]

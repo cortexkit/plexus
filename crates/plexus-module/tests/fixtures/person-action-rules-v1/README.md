@@ -26,7 +26,12 @@ frame loop and a test peer answering `operator.confirm`. Keys use underscores
 in place of dots in operation names. The successful cases pair a request with
 its actual reply. `rules_add` and `rules_add_unchanged` show allow checks;
 `rules_add_deny` narrows access without a check. `policies_set` narrows without
-a check and `policies_set_allow` widens with a check.
+a check and `policies_set_allow` widens with a check. A `block` or `ask_first`
+that holds back less than what is set now asks, too, with the same replies as
+`allow`: `ask_first` where the action, or every action (`*`), is blocked. Its
+summary then reads like "Stop blocking calls to send mail with Test Mail (work);
+ask first unless you always allowed it". If the settings change while the person
+answers, the reply is `operator_confirmation_unavailable` and nothing is saved.
 `rules_add_stopped_by_deny` refuses an allow covered by the new domain deny
 before asking the person to verify and returns the deny's ID in `detail.rule_id`.
 The confirmation summaries use the action wording from the manifest and the

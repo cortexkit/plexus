@@ -533,13 +533,47 @@ async fn desktop_server_tools_require_the_app_stamp_and_presence_only_for_wideni
         .await;
     refused(&unknown, "unknown_tool");
     assert_eq!(body(&unknown)["detail"]["tool"], "no-such-tool");
-    let narrow = rig
-        .call(
-            SET,
-            json!({"connection_id":ID,"tool":"remove","off":true,"label":"write"}),
-        )
-        .await;
-    assert_eq!(narrow.header.ty, FrameType::Response);
+    // The service calls this tool destructive, so it asks each time. A less
+    // strict label needs the person, also from an app that sends no revision.
+    let lower = json!({"connection_id":ID,"tool":"remove","off":true,"label":"write"});
+    let label = |rig: &Rig| {
+        let tools = rig.state.store().server_tools("direct", ID).unwrap();
+        let mut tools = tools.unwrap().into_iter();
+        tools.find(|row| row.name == "remove").unwrap().label
+    };
+    for (answer, kept) in [
+        (
+            Some(subc_protocol::error_codes::OPERATOR_DECLINED),
+            "destructive",
+        ),
+        (Some("OPERATOR_UNAVAILABLE"), "destructive"),
+        (None, "write"),
+    ] {
+        let (id, check, request) = begin_check(&mut rig, SET, lower.clone()).await;
+        assert_eq!(
+            request["summary"],
+            format!("Treat tool \"remove\" on {ID:?} as one that changes data, no longer as destructive")
+        );
+        let reply = answer_check(&mut rig, id, &check, answer).await;
+        match answer {
+            Some(subc_protocol::error_codes::OPERATOR_DECLINED) => {
+                assert_eq!(body(&reply), json!({"outcome":"declined"}))
+            }
+            Some(_) => refused(&reply, "operator_confirmation_unavailable"),
+            None => assert_eq!(body(&reply), json!({"outcome":"updated","tool":"remove"})),
+        }
+        assert_eq!(label(&rig), kept);
+    }
+    // The same label again, and a stricter one, ask nobody.
+    for label in ["write", "destructive"] {
+        let mut narrow = lower.clone();
+        narrow["label"] = json!(label);
+        let narrow = rig.call(SET, narrow).await;
+        assert_eq!(narrow.header.ty, FrameType::Response, "{}", body(&narrow));
+    }
+    let mut stale = lower.clone();
+    stale["revision"] = json!("earlier");
+    refused(&rig.call(SET, stale).await, "tool_revision_changed");
     for mut change in [json!({"label":"read"}), json!({"off":false})] {
         change["connection_id"] = json!(ID);
         change["tool"] = json!("remove");

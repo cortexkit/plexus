@@ -1199,6 +1199,10 @@ fn facade_tool_reply_inner(
         (manifest::CONNECTIONS_TOOL, Some("configure")) => {
             return facade_connections_configure(&call)
         }
+        (manifest::CONNECTIONS_TOOL, Some("revoke")) if principal == Principal::Direct => {
+            *loosening = Some(LooseningCall::Revoke(arguments.clone()));
+            return Ok(LooseningCall::unasked());
+        }
         (manifest::CONNECTIONS_TOOL, Some("revoke")) => return facade_connections_revoke(&call),
         (manifest::CONNECTIONS_TOOL, Some("check" | "inspect")) => {
             return facade_connections_check(&call)

@@ -1075,26 +1075,21 @@ async fn email_policy_allow_is_refused_before_confirmation() {
         .list_policies(OWNER, Some(CONNECTION))
         .unwrap()
         .is_empty());
-    for effect in ["block", "ask_first"] {
-        let reply = f
-            .rig
-            .call(
-                "policies.set",
-                json!({"connection_id":CONNECTION,"action":ACTION,"effect":effect}),
-            )
-            .await;
-        assert_eq!(body(&reply)["outcome"], "set");
-    }
-    let (id, check, _) = app_ops::begin_check(
-        &mut f.rig,
-        "policies.set",
-        json!({"connection_id":CONNECTION,"action":"*","effect":"allow"}),
-    )
-    .await;
+    let block = json!({"connection_id":CONNECTION,"action":ACTION,"effect":"block"});
     assert_eq!(
-        body(&app_ops::answer_check(&mut f.rig, id, &check, None).await)["outcome"],
+        body(&f.rig.call("policies.set", block).await)["outcome"],
         "set"
     );
+    for params in [
+        json!({"connection_id":CONNECTION,"action":ACTION,"effect":"ask_first"}),
+        json!({"connection_id":CONNECTION,"action":"*","effect":"allow"}),
+    ] {
+        let (id, check, _) = app_ops::begin_check(&mut f.rig, "policies.set", params).await;
+        assert_eq!(
+            body(&app_ops::answer_check(&mut f.rig, id, &check, None).await)["outcome"],
+            "set"
+        );
+    }
 }
 
 #[test]
@@ -1640,7 +1635,8 @@ async fn email_send_recordings() {
         let mut setup = Vec::new();
         for (action, effect) in settings {
             let params = json!({"connection_id":CONNECTION,"action":action,"effect":effect});
-            let reply = if effect == "allow" {
+            let unblocks = name == "named_ask_over_wildcard_block" && effect == "ask_first";
+            let reply = if effect == "allow" || unblocks {
                 let (id, check, _) =
                     app_ops::begin_check(&mut case.rig, "policies.set", params.clone()).await;
                 app_ops::answer_check(&mut case.rig, id, &check, None).await

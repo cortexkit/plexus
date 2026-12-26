@@ -93,6 +93,14 @@ pub struct BindingLabels {
     pub grants: Vec<LabelGrant>,
 }
 
+/// What ends when a label leaves a connection: the live permissions that modules
+/// have there only through the label.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LabelRemoval {
+    membership_id: String,
+    pub grants: Vec<LabelGrant>,
+}
+
 const LABEL_GRANT_SELECT: &str = "SELECT g.grant_id,g.principal,g.grantee_principal,g.label,
     g.authority_kind,g.action_selectors,g.expires_at,g.generation,g.created_at_ms,
     (SELECT count(*) FROM connection_labels l JOIN connections c
@@ -138,6 +146,58 @@ fn read_grants(
     ))?;
     let rows = query.query_map((principal, live_at, include_defaults), map_label_grant)?;
     rows.collect()
+}
+
+/// What modules may do on this connection through its labels.
+fn grants_through_labels(
+    conn: &Connection,
+    owner: &str,
+    id: &str,
+) -> rusqlite::Result<Vec<LabelGrant>> {
+    let mut query = conn.prepare(&format!(
+        "{LABEL_GRANT_SELECT} JOIN connection_labels l ON l.principal=g.principal AND l.label=g.label
+         WHERE g.principal=?1 AND l.connection_id=?2
+           AND (g.is_default_search=0 OR l.default_search_action IS NOT NULL)
+         ORDER BY g.label,g.grant_id"
+    ))?;
+    let rows = query.query_map((owner, id), map_label_grant)?;
+    rows.collect()
+}
+
+/// The same without permissions that have ended. A revoked connection has none.
+pub(super) fn live_grants_through_labels(
+    conn: &Connection,
+    owner: &str,
+    id: &str,
+    now: i64,
+) -> rusqlite::Result<Vec<LabelGrant>> {
+    let revoked: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM connections
+             WHERE principal=?1 AND connection_id=?2 AND status='revoked')",
+        (owner, id),
+        |row| row.get(0),
+    )?;
+    if revoked {
+        return Ok(Vec::new());
+    }
+    let mut grants = grants_through_labels(conn, owner, id)?;
+    grants.retain(|grant| grant.expires_at.is_none_or(|end| end > now));
+    Ok(grants)
+}
+
+fn membership_on_conn(
+    conn: &Connection,
+    owner: &str,
+    id: &str,
+    label: &str,
+) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "SELECT membership_id FROM connection_labels
+             WHERE principal=?1 AND connection_id=?2 AND label=?3",
+        (owner, id, label),
+        |row| row.get(0),
+    )
+    .optional()
 }
 
 fn labels_on_conn(conn: &Connection, owner: &str, id: &str) -> rusqlite::Result<BTreeSet<String>> {
@@ -446,25 +506,69 @@ impl PlexusStore {
         })
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     pub fn remove_connection_label(
         &self,
         owner: &str,
         id: &str,
         label: &str,
     ) -> Result<bool, StoreError> {
+        self.inner
+            .with_conn_fenced(|conn| match membership_on_conn(conn, owner, id, label)? {
+                Some(membership) => self.remove_label_on_conn(conn, owner, id, label, membership),
+                None => Ok(false),
+            })
+    }
+
+    /// Take a label off a connection. When a module has a permission there only
+    /// through the label, this needs the removal that the person `confirmed`.
+    /// `Written(false)` when the connection doesn't have the label.
+    pub fn remove_connection_label_checked(
+        &self,
+        owner: &str,
+        id: &str,
+        label: &str,
+        confirmed: Option<&LabelRemoval>,
+    ) -> Result<LooseningWrite<bool, LabelRemoval>, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            let membership_id: Option<String> = conn.query_row(
-                "SELECT membership_id FROM connection_labels WHERE principal=?1 AND connection_id=?2 AND label=?3",
-                (owner, id, label), |row| row.get(0),
-            ).optional()?;
-            let Some(membership_id) = membership_id else { return Ok(false); };
-            let entry = Narrowing::RemoveLabel { principal: owner.into(), connection_id: id.into(),
-                label: label.into(), membership_id, at_ms: now_ms() };
-            let mut audit = AuditRecord::ceremony(owner, None, Some(id), "label_remove", "", None);
-            audit.risk = None;
-            audit.args_redaction_summary = Some(format!("removed label {label}"));
-            self.narrow_label_authority(conn, entry, &audit)
+            let Some(membership) = membership_on_conn(conn, owner, id, label)? else {
+                return Ok(LooseningWrite::Written(false));
+            };
+            let removal = LabelRemoval {
+                membership_id: membership.clone(),
+                grants: live_grants_through_labels(conn, owner, id, now_ms())?
+                    .into_iter()
+                    .filter(|grant| grant.label == label)
+                    .collect(),
+            };
+            let ends = !removal.grants.is_empty();
+            if let Some(refusal) = LooseningWrite::refusal(Some(removal), confirmed, ends) {
+                return Ok(refusal);
+            }
+            self.remove_label_on_conn(conn, owner, id, label, membership)
+                .map(LooseningWrite::Written)
         })
+    }
+
+    fn remove_label_on_conn(
+        &self,
+        conn: &Connection,
+        owner: &str,
+        id: &str,
+        label: &str,
+        membership_id: String,
+    ) -> rusqlite::Result<bool> {
+        let entry = Narrowing::RemoveLabel {
+            principal: owner.into(),
+            connection_id: id.into(),
+            label: label.into(),
+            membership_id,
+            at_ms: now_ms(),
+        };
+        let mut audit = AuditRecord::ceremony(owner, None, Some(id), "label_remove", "", None);
+        audit.risk = None;
+        audit.args_redaction_summary = Some(format!("removed label {label}"));
+        self.narrow_label_authority(conn, entry, &audit)
     }
 
     pub fn revoke_label_grant(
@@ -551,15 +655,7 @@ impl PlexusStore {
         owner: &str,
         id: &str,
     ) -> Result<Vec<LabelGrant>, StoreError> {
-        self.inner.with_read(|conn| {
-            let mut query = conn.prepare(&format!(
-                "{LABEL_GRANT_SELECT} JOIN connection_labels l ON l.principal=g.principal AND l.label=g.label
-                 WHERE g.principal=?1 AND l.connection_id=?2
-                   AND (g.is_default_search=0 OR l.default_search_action IS NOT NULL)
-                 ORDER BY g.label,g.grant_id"
-            ))?;
-            let rows = query.query_map((owner, id), map_label_grant)?;
-            rows.collect()
-        })
+        self.inner
+            .with_read(|conn| grants_through_labels(conn, owner, id))
     }
 }

@@ -392,7 +392,7 @@ fn remove(policy_id: &str) -> Value {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn removing_a_restriction_asks_and_removing_an_allow_does_not() {
+async fn removing_a_policy_asks_and_names_it() {
     let f = Fixture::new("loosening-remove");
     for (effect, action, summary) in [
         (
@@ -404,6 +404,11 @@ async fn removing_a_restriction_asks_and_removing_an_allow_does_not() {
             "ask_first",
             READ,
             "Remove the setting that asks first before letting a Fonso use Mailer for Read_mail",
+        ),
+        (
+            "allow",
+            SEND,
+            "Remove the setting that lets Fonsos send email with Mailer without asking",
         ),
     ] {
         let id = f.policy(action, effect, None);
@@ -435,14 +440,201 @@ async fn removing_a_restriction_asks_and_removing_an_allow_does_not() {
         assert_eq!(gone.reply["result"]["removed"], false);
         assert!(!gone.asked(), "a removed policy needs no check");
     }
-    let id = f.policy(SEND, "allow", None);
+    let id = f.policy(SEND, "allow", Some(1));
     let removed = f.direct(remove(&id), DECLINED).await;
     assert_eq!(
         removed.reply["result"]["removed"], true,
         "{}",
         removed.reply
     );
+    assert!(!removed.asked(), "an allow that has ended permits nothing");
+}
+
+/// Let a module read the mail through a label on the connection.
+fn label(f: &Fixture, label: &str, module: &str) {
+    sql(
+        &f.path,
+        &format!(
+            "INSERT OR IGNORE INTO connection_labels(principal,connection_id,label,membership_id)
+             VALUES ('direct','{MAIL}','{label}','member-{label}')"
+        ),
+    );
+    sql(
+        &f.path,
+        &format!(
+            "INSERT INTO label_grants(grant_id,principal,grantee_principal,label,authority_kind,
+                 action_selectors,created_at_ms)
+             VALUES ('lg_{label}_{module}','direct','reserved:{module}','{label}','invoke',
+                 '[\"{READ}\"]',1)"
+        ),
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn taking_a_label_off_asks_when_a_module_depends_on_it() {
+    const OP: &str = manifest::ADMIN_LABEL_REMOVE_OP;
+    let f = Fixture::new("loosening-label");
+    label(&f, "mailers", "basal");
+    let remove = |label: &str| json!({"method":OP,"params":{"connection_id":MAIL,"label":label}});
+    let before = f.stored();
+    for (answer, code) in [
+        (DECLINED, "operator_confirmation_declined"),
+        (
+            Err("operator_presence_unavailable"),
+            "operator_confirmation_unavailable",
+        ),
+    ] {
+        let refused = f.direct(remove("mailers"), answer).await;
+        assert_eq!(refused.code(), code, "{}", refused.reply);
+        assert_eq!(
+            refused.checks,
+            [(
+                OP.to_owned(),
+                "Remove the label mailers from Mailer, and with it what basal may do there"
+                    .to_owned()
+            )]
+        );
+        assert_eq!(f.stored(), before);
+        assert_eq!(f.refusals(OP, code), 1);
+    }
+    // Another module got a permission while the person read about the first.
+    let late = f
+        .send(Principal::Direct, None, remove("mailers"), Ok(()), || {
+            label(&f, "mailers", "cingulate");
+        })
+        .await;
+    assert_eq!(late.code(), "stale_plan", "{}", late.reply);
+    let labels = || count(&f.path, "SELECT COUNT(*) FROM connection_labels");
+    assert_eq!(labels(), 1);
+    let removed = f.direct(remove("mailers"), Ok(())).await;
+    assert_eq!(
+        removed.checks[0].1,
+        "Remove the label mailers from Mailer, and with it what basal, cingulate may do there"
+    );
+    assert_eq!(removed.reply["result"]["removed"], true);
+    assert_eq!(labels(), 0);
+    let gone = f.direct(remove("mailers"), DECLINED).await;
+    assert_eq!(gone.reply["result"]["removed"], false, "{}", gone.reply);
+    assert!(!gone.asked());
+
+    // Nobody loses anything with this one.
+    label(&f, "unused", "basal");
+    sql(
+        &f.path,
+        "UPDATE label_grants SET expires_at=1 WHERE label='unused'",
+    );
+    let removed = f.direct(remove("unused"), DECLINED).await;
+    assert_eq!(
+        removed.reply["result"]["removed"], true,
+        "{}",
+        removed.reply
+    );
     assert!(!removed.asked());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deleting_a_connection_asks_until_it_is_revoked() {
+    const OP: &str = manifest::ADMIN_DELETE_CONNECTION_OP;
+    let delete =
+        |apply: bool| json!({"method":OP,"params":{"connection_id":MAIL,"dry_run":!apply}});
+    let f = Fixture::new("loosening-delete");
+    let refused = f.direct(delete(true), DECLINED).await;
+    assert_eq!(refused.code(), "connection_has_live_grants");
+    assert!(!refused.asked(), "a deletion that can't happen asks nobody");
+
+    sql(&f.path, "DELETE FROM grants");
+    label(&f, "mailers", "basal");
+    f.policy(SEND, "allow", None);
+    f.policy(READ, "block", None);
+    let before = f.stored();
+    let preview = f.direct(delete(false), DECLINED).await;
+    assert_eq!(preview.reply["result"]["outcome"], "would_delete");
+    assert!(!preview.asked());
+    let refused = f.direct(delete(true), DECLINED).await;
+    assert_eq!(refused.code(), "operator_confirmation_declined");
+    assert_eq!(
+        refused.checks,
+        [(
+            OP.to_owned(),
+            "Delete the connection to Mailer, and with it 2 permissions".to_owned()
+        )]
+    );
+    assert_eq!(f.stored(), before);
+    let late = f
+        .send(Principal::Direct, None, delete(true), Ok(()), || {
+            label(&f, "readers", "cingulate");
+        })
+        .await;
+    assert_eq!(late.code(), "stale_plan", "{}", late.reply);
+    assert!(f.store.connection("direct", MAIL).unwrap().is_some());
+    let deleted = f.direct(delete(true), Ok(())).await;
+    assert_eq!(
+        deleted.checks[0].1,
+        "Delete the connection to Mailer, and with it 3 permissions"
+    );
+    assert_eq!(deleted.reply["result"]["outcome"], "deleted");
+    let gone = f.direct(delete(true), DECLINED).await;
+    assert_eq!(gone.code(), "connection_not_found");
+    assert!(!gone.asked());
+
+    let f = Fixture::new("loosening-delete-revoked");
+    sql(&f.path, "DELETE FROM grants");
+    f.policy(SEND, "allow", None);
+    assert!(f.store.revoke_connection("direct", MAIL).unwrap());
+    let deleted = f.direct(delete(true), DECLINED).await;
+    assert_eq!(
+        deleted.reply["result"]["outcome"], "deleted",
+        "{}",
+        deleted.reply
+    );
+    assert!(!deleted.asked(), "nobody can use a revoked connection");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_revokes_a_connection_only_with_the_person() {
+    const OP: &str = "connections.revoke";
+    let f = Fixture::new("loosening-revoke");
+    let revoke = || json!({"name":"connections","arguments":{"op":"revoke","connection":MAIL}});
+    let before = f.stored();
+    let refused = f.direct(revoke(), DECLINED).await;
+    assert_eq!(refused.code(), "operator_confirmation_declined");
+    assert_eq!(
+        refused.checks,
+        [(
+            OP.to_owned(),
+            "Revoke the connection to Mailer, and with it 3 permissions".to_owned()
+        )]
+    );
+    assert_eq!(f.stored(), before);
+    assert_eq!(f.refusals(OP, "operator_confirmation_declined"), 1);
+    let late = f
+        .send(Principal::Direct, None, revoke(), Ok(()), || {
+            f.policy(SEND, "allow", None);
+        })
+        .await;
+    assert_eq!(late.code(), "stale_plan", "{}", late.reply);
+    let status = || {
+        let row = f.store.connection("direct", MAIL).unwrap();
+        row.unwrap().status
+    };
+    assert_eq!(status(), "active");
+    let revoked = f.direct(revoke(), Ok(())).await;
+    assert_eq!(revoked.reply["result"]["revoked"], true);
+    assert_eq!(status(), "revoked");
+    let again = f.direct(revoke(), DECLINED).await;
+    assert_eq!(again.code(), "connection_not_found", "{}", again.reply);
+    assert!(!again.asked());
+
+    // A module isn't asked; its own permission decides.
+    let aft = Principal::Reserved {
+        module_id: "aft".into(),
+    };
+    let module = f.send(aft, None, revoke(), DECLINED, || {}).await;
+    assert_eq!(module.code(), "connection_admin_required");
+    assert!(!module.asked());
+
+    let declared = manifest::build("plexus").confirm_operations.unwrap();
+    assert!(!declared.iter().any(|op| op == OP));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1069,8 +1261,18 @@ fn a_long_name_still_gives_a_summary_the_daemon_accepts() {
     let weaker = |effect, ends_at, lifted: &[_]| {
         weaker_restriction_summary(&f.store, &action, effect, ends_at, lifted)
     };
+    let mut allow = policy.clone();
+    allow.effect = "allow".into();
     for summary in [
-        remove_restriction_summary(&f.store, &policy),
+        remove_policy_summary(&f.store, &policy),
+        remove_policy_summary(&f.store, &allow),
+        remove_label_summary(
+            &f.store,
+            &policy.connection_id,
+            "mailers",
+            &["a-module"; 40],
+        ),
+        unbind_summary(&"n".repeat(300), &format!("org/{}", "r".repeat(300))),
         weaker("ask_first", None, &now_lifted),
         weaker("ask_first", end, &now_lifted),
         weaker("ask_first", end, &both),
