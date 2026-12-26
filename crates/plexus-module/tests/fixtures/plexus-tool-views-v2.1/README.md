@@ -1,7 +1,8 @@
 # Plexus search tool views and display records v2.1
 
 Captured from the real `tool.catalog`, `tool.views`, `web_search` and
-`github_code_search` handlers. Compared with `plexus-tool-views-v2`, the web search
+`github_code_search` handlers. Compared with the tag
+`plexus-tool-views-v2`, the web search
 schema accepts `resume_id` on its own and `tool.catalog` advertises a 300 s
 reply deadline. The new input schema changes the web search schema identifier
 carried by the view and its start/end records. The GitHub code search pin and
