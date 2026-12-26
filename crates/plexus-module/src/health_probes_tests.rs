@@ -40,7 +40,7 @@ fn repeated_failures_wait_longer_up_to_fifteen_minutes() {
     // Another connection isn't concerned, and a good probe ends the wait.
     let waits = waits_after(5, at);
     assert!(waits.due(&("direct".into(), "other".into()), None, at));
-    finished(&waits, at, Probed::WithoutTraffic);
+    finished(&waits, at, Probed::Local);
     assert!(waits.due(&key(), None, at));
 }
 
@@ -50,7 +50,7 @@ fn a_remote_list_is_read_again_after_fifteen_minutes_or_when_something_says_so()
     let at = Instant::now();
     let listed = || {
         let waits = waits_after(3, at);
-        finished(&waits, at, Probed::RemoteList);
+        finished(&waits, at, Probed::Remote);
         waits
     };
     let waits = listed();
@@ -74,17 +74,17 @@ fn a_remote_list_is_read_again_after_fifteen_minutes_or_when_something_says_so()
         "a new sign-in reads it at once"
     );
     // What was asked before that sign-in and answered after it doesn't count.
-    for probed in [Probed::RemoteList, Probed::Failed] {
+    for probed in [Probed::Remote, Probed::Failed] {
         let waits = listed();
         let slow = waits.begin(key(), at);
         waits.forget("direct", "conn");
         waits.finished(slow, probed);
         assert!(waits.due(&key(), None, at), "nothing was read since");
 
-        finished(&waits, at, Probed::RemoteList);
+        finished(&waits, at, Probed::Remote);
         let slow = waits.begin(key(), at);
         waits.forget("direct", "conn");
-        finished(&waits, at + MINUTE, Probed::RemoteList);
+        finished(&waits, at + MINUTE, Probed::Remote);
         waits.finished(slow, probed);
         assert!(!waits.due(&key(), None, at + 15 * MINUTE));
         assert!(waits.due(&key(), None, at + 16 * MINUTE));
@@ -115,7 +115,7 @@ fn a_remote_list_is_read_again_after_fifteen_minutes_or_when_something_says_so()
         assert!(!waits.due(&key(), None, at + Duration::from_secs(31)));
         assert!(waits.due(&key(), None, at + MINUTE), "{end:?}");
         // It counts for one reading.
-        finished(&waits, at + MINUTE, Probed::RemoteList);
+        finished(&waits, at + MINUTE, Probed::Remote);
         assert!(!waits.due(&key(), None, at + 2 * MINUTE), "{end:?}");
     }
     let waits = listed();
@@ -309,4 +309,63 @@ async fn a_pass_reads_a_remote_list_only_when_its_time_has_come() {
     state.runtime.probe_waits.forget("direct", "conn-probed");
     pass();
     assert_eq!(vendor.list_reads(), 4);
+}
+
+/// Its actions come with Plexus, so all that a probe finds out is whether the
+/// vault still has the credential.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_healthy_rest_connection_is_looked_at_every_fifteen_minutes() {
+    let store = Arc::new(crate::test_support::open_memory_store("probe-rest"));
+    let manifest = plexus_core::ingest_value(crate::test_support::catalog_manifest_value(
+        "exa_rest.jsonc",
+    ))
+    .unwrap();
+    store
+        .upsert_manifest(plexus_core::storage::CATALOG_PRINCIPAL, &manifest)
+        .unwrap();
+    store
+        .insert_connection(
+            "direct",
+            "conn",
+            &manifest.manifest.key,
+            "pending",
+            &json!({}),
+        )
+        .unwrap();
+    let ticket = store
+        .create_binding_ticket("direct", "conn", b"test:probe-rest-handle")
+        .unwrap();
+    store
+        .connect_with_ticket("direct", &ticket.ticket_id)
+        .unwrap()
+        .unwrap();
+    let vault = Arc::new(plexus_core::StubCredentialSource::with_default_success(
+        b"mock-credential".to_vec(),
+    ));
+    let state = ModuleState {
+        health: Arc::new(crate::health::HealthState::new()),
+        runtime: crate::ModuleRuntime::with_stub_credentials_and_mock_transport(
+            store,
+            Arc::clone(&vault),
+            Arc::new(plexus_core::MockTransport::default()),
+        ),
+    };
+    let waits = &state.runtime.probe_waits;
+    let pass = || {
+        let principals = ["direct".to_string()];
+        blocking_section(|| run_health_probes_for(&state, &principals, false, || false));
+        Instant::now()
+    };
+    let probed = pass();
+    assert!(!waits.due(&key(), None, probed + 14 * MINUTE));
+    assert!(waits.due(&key(), None, probed + 15 * MINUTE));
+
+    // A credential that can't be read is tried again in every pass.
+    waits.forget("direct", "conn");
+    vault.set_default_response(plexus_core::StubCredentialResponse::Error(
+        plexus_core::credentials::CredentialError::Transient(
+            plexus_core::credentials::TransientCredentialError::VaultLocked,
+        ),
+    ));
+    assert!(waits.due(&key(), None, pass()));
 }

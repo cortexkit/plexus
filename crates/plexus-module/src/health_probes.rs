@@ -23,12 +23,14 @@ use crate::{blocking_section, health_probe_principals, ModuleState};
 /// Sixty seconds bounds how long a recovered server stays marked as degraded;
 /// no caller depends on a shorter time.
 pub(crate) const HEALTH_PROBE_INTERVAL: Duration = Duration::from_secs(60);
-/// How often the tool list of a remote server is read again while nothing says
-/// that it changed.
+/// How often a service on the network that works is looked at again while
+/// nothing says that it changed.
 ///
-/// Some services answer with hundreds of kilobytes, so reading each list in
-/// every pass takes gigabytes a day. A failed call, a new sign-in, an install
-/// and an app that opens the server's page have the list read sooner.
+/// Some servers answer with a tool list of hundreds of kilobytes, so reading
+/// each list in every pass takes gigabytes a day. A service whose actions come
+/// with Plexus has no list to read, but looking at it fetches its credential
+/// from the vault only to find that it's there. A failed call, a new sign-in,
+/// an install and an app that opens the server's page have it looked at sooner.
 const REMOTE_LIST_INTERVAL: Duration = Duration::from_secs(15 * 60);
 /// The longest wait between two probes of a connection that keeps failing.
 const LONGEST_WAIT: Duration = Duration::from_secs(15 * 60);
@@ -50,7 +52,7 @@ pub(crate) struct ProbeWaits {
 #[derive(Default)]
 struct Waits {
     failing: BTreeMap<Key, Failing>,
-    /// The last complete list of each remote server.
+    /// The last good look at each service on the network.
     listed: BTreeMap<Key, Listed>,
     asked: BTreeSet<Key>,
     /// How often [`ProbeWaits::forget`] was called for a connection.
@@ -79,11 +81,12 @@ struct Failing {
 /// What a probe found out about a server.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Probed {
-    /// A remote server sent its tool list.
-    RemoteList,
-    /// The connection works, and looking again costs no traffic: a local
-    /// server, or a service whose actions come with Plexus.
-    WithoutTraffic,
+    /// A service on the network works. It sent its tool list, or its actions
+    /// come with Plexus and its credential is there.
+    Remote,
+    /// A server on this computer works. Looking again costs little, and finds
+    /// out that its settings or its program changed.
+    Local,
     /// The server was never asked, because the credential, the manifest or the
     /// store couldn't be read, or it answered for an earlier sign-in. That says
     /// nothing about the server.
@@ -273,14 +276,14 @@ impl ProbeWaits {
                     },
                 );
             }
-            Probed::RemoteList => {
+            Probed::Remote => {
                 let listed = Listed {
                     read_at: started,
                     wait: REMOTE_LIST_INTERVAL,
                 };
                 waits.listed.insert(key, listed);
             }
-            Probed::WithoutTraffic | Probed::NotAsked => {}
+            Probed::Local | Probed::NotAsked => {}
         }
     }
 }
@@ -348,11 +351,11 @@ pub(crate) fn read_tools(
     let result = read();
     let probed = match &result {
         Ok(_) => {
-            let remote = state.store().remote_mcp_connections(principal);
+            let remote = state.store().network_connections(principal);
             if remote.is_ok_and(|remote| remote.contains(connection_id)) {
-                Probed::RemoteList
+                Probed::Remote
             } else {
-                Probed::WithoutTraffic
+                Probed::Local
             }
         }
         Err(
