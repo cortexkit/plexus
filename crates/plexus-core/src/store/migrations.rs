@@ -2267,6 +2267,21 @@ END;
 ALTER TABLE event_outbox ADD COLUMN hub_sent_at_ms INTEGER;
 ",
     },
+    // The names that repositories had in earlier lists of CortexKit's GitHub app, in lower case,
+    // each with GitHub's number of the repository that had it last (`github_app.rs`). A folder's
+    // address keeps the old name after a rename. The table starts empty: an older version didn't
+    // note the names that it replaced.
+    Migration {
+        version: 117,
+        statements: "
+CREATE TABLE github_former_names (
+    former_name TEXT PRIMARY KEY NOT NULL,
+    repo_id INTEGER NOT NULL,
+    -- When a list came that didn't have the name for this repository any more.
+    since_ms INTEGER NOT NULL
+);
+",
+    },
 ];
 
 const PLUGIN_CARRIER_MOVE: &str = include_str!("migrations/plugin_carrier_move.sql");

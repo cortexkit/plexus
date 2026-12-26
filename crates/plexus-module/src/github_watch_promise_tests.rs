@@ -232,6 +232,42 @@ async fn what_the_app_brings_is_promised_and_a_release_needs_a_watch() {
     }
 }
 
+/// The app's events carry the present name of a repository, so a flow that waits
+/// for the former one would never see them. It is told, whatever it may follow,
+/// and only the Fonso whose repository it is hears the name.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_former_name_is_refused_instead_of_promised() {
+    let c = Computer::new();
+    c.connect_app();
+    c.sql()
+        .execute_batch(
+            "UPDATE github_app_repositories SET full_name='Outside/Renamed';
+             UPDATE github_app_watches SET repository='Outside/Renamed';
+             INSERT INTO github_former_names VALUES ('outside/repo',101,1)",
+        )
+        .unwrap();
+    let reply = c.ensure("ada", ensure(REPO, 7, tomorrow())).await;
+    refused(&reply, "repository_renamed");
+    assert_eq!(reply["error"]["current_name"], "outside/renamed", "{reply}");
+    let mut promised = existing("issue", json!(7));
+    promised["result"]["repository"] = json!("outside/renamed");
+    assert_eq!(
+        c.ensure("ada", ensure("Outside/Renamed", 7, tomorrow()))
+            .await,
+        promised
+    );
+
+    let not_theirs = c.ensure("lin", ensure(REPO, 7, tomorrow())).await;
+    c.set_down("projects");
+    let unknown = c.ensure("ada", ensure(REPO, 7, tomorrow())).await;
+    for reply in [not_theirs, unknown] {
+        refused(&reply, "repository_renamed");
+        assert!(reply["error"].get("current_name").is_none(), "{reply}");
+    }
+    assert!(c.f.mock.requests().is_empty());
+    assert_eq!(c.count("github_outside_watches"), 0);
+}
+
 /// A second computer of the person knows the shared watches and has no key.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shared_watch_is_promised_on_a_computer_without_a_key() {

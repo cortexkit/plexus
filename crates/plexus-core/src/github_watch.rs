@@ -84,10 +84,13 @@ impl WatchKind {
 }
 
 /// Whether `events_get` shows a Fonso all events of a kind in a repository.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Hears {
     Yes,
     No,
+    /// The repository has another name now, which is only told if the Fonso
+    /// may know it.
+    Renamed(Option<String>),
     /// Agents and Projects didn't say what belongs to the Fonso.
     Unknown,
 }
@@ -159,6 +162,9 @@ pub enum WatchError {
     /// The flow can't get a watch of its own, and Agents and Projects didn't say
     /// whether the Fonso needs one.
     AgentProjectsUnavailable,
+    RepositoryRenamed {
+        current_name: Option<String>,
+    },
     RepositoryNotPublic,
     ItemNotFound,
     Limit,
@@ -178,6 +184,7 @@ impl WatchError {
             Self::InvalidRequest => "invalid_request",
             Self::AgentIdentityRequired => "agent_identity_required",
             Self::AgentProjectsUnavailable => "agent_projects_unavailable",
+            Self::RepositoryRenamed { .. } => "repository_renamed",
             Self::RepositoryNotPublic => "repository_not_public",
             Self::ItemNotFound => "item_not_found",
             Self::Limit => "outside_watch_limit",
@@ -203,6 +210,7 @@ impl WatchError {
             Self::AgentIdentityRequired => "GitHub watches require reserved:basal on a Fonso-stamped flow route.",
             // The same sentence as in the refusal of `events_get`.
             Self::AgentProjectsUnavailable => "could not check which projects this Fonso belongs to; try again later",
+            Self::RepositoryRenamed { .. } => "This GitHub repository has another name now. Its events carry the new name, so ask for that one.",
             Self::RepositoryNotPublic => "The GitHub repository is private, missing, or not confirmed public.",
             Self::ItemNotFound => "The GitHub item was not found.",
             Self::Limit => "Outside GitHub watches are limited to 5 per Fonso and 25 overall.",
@@ -358,9 +366,17 @@ fn ensure<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         return Ok(key.ensure_reply(Some(expiry)));
     }
     let heard = hears(&key.repository, key.kind)?;
-    if heard == Hears::Yes {
-        audited("existing")?;
-        return Ok(key.ensure_reply(None));
+    match &heard {
+        Hears::Yes => {
+            audited("existing")?;
+            return Ok(key.ensure_reply(None));
+        }
+        Hears::Renamed(current_name) => {
+            return Err(WatchError::RepositoryRenamed {
+                current_name: current_name.clone(),
+            })
+        }
+        Hears::No | Hears::Unknown => {}
     }
     create_outside(engine, scope, key, now, expiry).map_err(|error| match error {
         // A repository of the Fonso's own may be private, needs no key here and

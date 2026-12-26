@@ -112,6 +112,10 @@ GitHub. The checks run in this order:
    alone, because CortexKit's GitHub app brings no releases, and a polled watch
    reads one kind. It is a yes exactly when `events_get` shows this Fonso those
    events.
+   A former name of a repository that CortexKit's GitHub app sees is refused with
+   `repository_renamed`. The app's events carry the present name, and a change
+   has one notice, so an automation that waits for the former name would miss it.
+   `current_name` says the present one if the repository belongs to the Fonso.
 3. Everything else gets an outside watch, which is a watch of single items for
    one flow. That includes a repository of another project of the same person,
    whose events only that project's Fonsos see. An outside watch needs a GitHub

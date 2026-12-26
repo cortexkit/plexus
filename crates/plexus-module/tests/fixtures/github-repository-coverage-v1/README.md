@@ -11,6 +11,7 @@ real handler. All names are synthetic.
 | File | What it shows |
 |---|---|
 | `covered.json` | an active watch exists, and `events_get` shows this Fonso its events |
+| `renamed.json` | covered, but the repository has another name on GitHub now: `current_name` |
 | `not-your-project.json` | the repository is in none of the Fonso's projects and not bound to its bot. The name in this sample was typed with a full stop at the end |
 | `several-projects.json` | the Fonso's project has a folder of it, and so does another project; then it belongs to neither, and nobody gets notices |
 | `no-github-sign-in.json` | it is the Fonso's, but neither a GitHub key nor CortexKit's GitHub app can be used; watching starts by itself once the person connects the app or stores a key |
@@ -20,7 +21,15 @@ real handler. All names are synthetic.
 | `refused-projects-unavailable.json` | Agents and Projects didn't answer; the only refusal here that the caller should retry |
 | `refused-needs-fonso.json` | the flow names no Fonso |
 
-The reasons are checked in the order of this table, without `covered`. What comes
+A folder's address keeps the old name after the repository was renamed or moved to
+another owner. If CortexKit's GitHub app is connected and its list on this computer
+had the old name before, both names get the same answer. For the old one, the
+result also has `current_name`, the name that the repository has now, in lower
+case. The events that the app brings carry that name, so a filter has to use it.
+`current_name` can also stand beside a `reason`, but not beside `not_your_project`.
+Without it, no other name is known.
+
+The reasons are checked in the order of this table, without the covered ones. What comes
 through the app counts as covered whatever the key can read. On a computer that
 doesn't watch GitHub itself, `no_github_sign_in` and `repository_not_readable`
 can't be told apart from `not_watched_yet`, which is the answer then. The same

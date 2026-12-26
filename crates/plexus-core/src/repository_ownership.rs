@@ -14,6 +14,7 @@ use serde_json::json;
 use serde_json::Value;
 
 use crate::github_identity::PrefrontalRoutePeer;
+use crate::storage::github_app::FormerNames;
 use crate::storage::{PlexusStore, WatchConsent};
 
 pub const RECONCILE_INTERVAL_MS: i64 = 3_600_000;
@@ -290,12 +291,24 @@ struct Progress {
     answers: Answers,
     /// When the first pass of this round began.
     round_since_ms: Option<i64>,
+    /// What repositories were called before, as the answers count it.
+    former: FormerNames,
 }
 
 impl Progress {
     fn forget_answers(&mut self) {
         self.answers.clear();
         self.round_since_ms = None;
+    }
+
+    /// The next pass knows these former names. An answer is kept under the
+    /// present name and covers the former ones, so with others it may be about
+    /// too few folders, or about one that belongs to another repository now.
+    fn go_by(&mut self, former: &FormerNames) {
+        if self.former != *former {
+            self.forget_answers();
+            self.former = former.clone();
+        }
     }
 
     /// The answers that a pass at `now_ms` needn't ask for.
@@ -360,7 +373,8 @@ impl Progress {
 }
 
 /// Order `items` (sorted by key) to start just after `after`, wrapping round,
-/// so the item at `after` itself comes last.
+/// so the item at `after` itself comes last. It needn't be there any more, for
+/// example because the repository has another name since the last pass.
 fn resume_order<V>(items: &mut [((String, String), V)], after: Option<&(String, String)>) {
     if let Some(after) = after {
         let start = items.partition_point(|(key, _)| key <= after);
@@ -699,7 +713,8 @@ fn sole_owner(
 }
 
 /// Whose each repository is, by its lowercase `(owner, name)`, and whether only
-/// another computer has a checkout of it.
+/// another computer has a checkout of it. An answer that also covers former names
+/// is kept under the present one.
 type Answers = BTreeMap<(String, String), (RemoteResolution, bool)>;
 
 /// The projects that claim each repository, by its lowercase `(owner, name)`.
@@ -715,6 +730,10 @@ struct Projects<'a> {
     resolved: Answers,
     /// The registry was asked about a repository since the budget was looked at.
     asked: bool,
+    /// The former names that count as the present ones. Empty in the pass for
+    /// polled watches: such a watch asks GitHub by the name in the folder's
+    /// address, and GitHub redirects it.
+    former: FormerNames,
 }
 
 impl<'a> Projects<'a> {
@@ -726,6 +745,7 @@ impl<'a> Projects<'a> {
             claimed: None,
             resolved: known,
             asked: false,
+            former: FormerNames::default(),
         }
     }
 
@@ -746,12 +766,18 @@ impl<'a> Projects<'a> {
             .as_ref()
     }
 
+    /// What the projects claim, under the present names. `None` when the project
+    /// list didn't come.
+    fn claims(&mut self) -> Option<Claims> {
+        let claimed = claimed_repositories(self.listed()?);
+        Some(under_present_names(claimed, &self.former))
+    }
+
     /// The projects that have a checkout of a repository, on this computer or
     /// another one. Empty when the project list didn't come.
     fn claimants(&mut self, owner: &str, repo: &str) -> BTreeSet<String> {
         if self.claimed.is_none() {
-            let claimed = self.listed().map(claimed_repositories);
-            self.claimed = claimed;
+            self.claimed = self.claims();
         }
         self.claimed
             .as_ref()
@@ -764,7 +790,8 @@ impl<'a> Projects<'a> {
     /// has a checkout of it. `resolve_remote` answers only for the folders on
     /// this computer, so the project list has to say whose checkout another
     /// computer has. With one project here and another one there, the
-    /// repository belongs to neither, as with two folders here.
+    /// repository belongs to neither, as with two folders here. It is asked by the
+    /// present name, and a folder with a former one counts just the same.
     fn resolve(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
         let name = (owner.to_owned(), repo.to_owned());
         if let Some(known) = self.resolved.get(&name) {
@@ -777,20 +804,45 @@ impl<'a> Projects<'a> {
     }
 
     fn ask(&mut self, owner: &str, repo: &str) -> (RemoteResolution, bool) {
-        match self.registry.resolve_remote(owner, repo) {
-            RemoteResolution::None => {}
-            RemoteResolution::Found(_) if self.claimants(owner, repo).len() > 1 => {
-                return (RemoteResolution::Ambiguous, false);
+        let present = format!("{owner}/{repo}");
+        let mut names = vec![(owner.to_owned(), repo.to_owned())];
+        names.extend(
+            self.former
+                .of(&present)
+                .filter_map(|former| former.split_once('/'))
+                .map(|(owner, repo)| (owner.to_owned(), repo.to_owned())),
+        );
+        let mut here = BTreeSet::new();
+        for (owner, repo) in &names {
+            match self.registry.resolve_remote(owner, repo) {
+                RemoteResolution::None => {}
+                RemoteResolution::Found(project) => {
+                    here.insert(project);
+                }
+                unclear => return (unclear, false),
             }
-            here => return (here, false),
+        }
+        if let Some(project) = here.pop_first() {
+            let several = !here.is_empty() || self.claimants(owner, repo).len() > 1;
+            let resolution = if several {
+                RemoteResolution::Ambiguous
+            } else {
+                RemoteResolution::Found(project)
+            };
+            return (resolution, false);
         }
         let Some(listed) = self.listed() else {
             return (RemoteResolution::None, false);
         };
+        let is_it = |shared: (&str, &str)| {
+            names
+                .iter()
+                .any(|(owner, repo)| shared == (owner.as_str(), repo.as_str()))
+        };
         let mut owners = listed
             .projects
             .iter()
-            .filter(|project| shared_repositories(project).any(|shared| shared == (owner, repo)))
+            .filter(|project| shared_repositories(project).any(is_it))
             .map(|project| &project.project_id);
         let resolution = match (owners.next(), owners.next()) {
             (Some(project), None) => RemoteResolution::Found(project.clone()),
@@ -884,6 +936,22 @@ fn claimed_repositories(reply: &EnumerateReply) -> Claims {
     claimed
 }
 
+/// The same claims, with one on a former name as one on the present name. Two
+/// projects, one with the old address and one with the new one, then claim one
+/// repository together.
+fn under_present_names(claims: Claims, former: &FormerNames) -> Claims {
+    let mut present = Claims::new();
+    for ((owner, repo), projects) in claims {
+        let name = format!("{owner}/{repo}");
+        let key = match former.present(&name).split_once('/') {
+            Some((owner, repo)) => (owner.to_owned(), repo.to_owned()),
+            None => (owner, repo),
+        };
+        present.entry(key).or_default().extend(projects);
+    }
+    present
+}
+
 /// Which of the repositories in `among` (lowercase `owner/name`) belong to one
 /// of `projects` and to no other project, by one reply of the registry. `None`
 /// means that the registry couldn't read a folder of these projects. That must
@@ -919,10 +987,12 @@ pub enum Claim {
 }
 
 /// Which projects claim which repositories, from one reply of the registry, so
-/// that a caller with several repositories asks it once.
+/// that a caller with several repositories asks it once. Each can be asked for by
+/// its present name or a former one.
 pub struct RepositoryClaims {
-    /// Lowercase `(owner, name)`, with at least one project each.
+    /// Lowercase `(owner, name)` as it is now, with at least one project each.
     claimants: Claims,
+    former: FormerNames,
     /// Projects with a folder that the registry couldn't look into. They may
     /// have more repositories than it says.
     unread: BTreeSet<String>,
@@ -930,10 +1000,11 @@ pub struct RepositoryClaims {
 
 impl RepositoryClaims {
     /// `None` when the registry doesn't answer.
-    pub fn read(registry: &dyn RepositoryRegistry) -> Option<Self> {
+    pub fn read(registry: &dyn RepositoryRegistry, former: FormerNames) -> Option<Self> {
         let reply = registry.enumerate()?;
         Some(Self {
-            claimants: claimed_repositories(&reply),
+            claimants: under_present_names(claimed_repositories(&reply), &former),
+            former,
             unread: reply
                 .projects
                 .iter()
@@ -944,7 +1015,8 @@ impl RepositoryClaims {
     }
 
     fn known(&self, repository: &str) -> BTreeSet<String> {
-        repository
+        self.former
+            .present(repository)
             .split_once('/')
             .and_then(|(owner, repo)| self.claimants.get(&(owner.to_owned(), repo.to_owned())))
             .cloned()
@@ -981,10 +1053,11 @@ impl RepositoryClaims {
 /// projects in which the repository may be.
 pub fn claim_on(
     registry: &dyn RepositoryRegistry,
+    former: FormerNames,
     projects: &BTreeSet<String>,
     repository: &str,
 ) -> Option<Claim> {
-    RepositoryClaims::read(registry)?.seen_from(projects, repository)
+    RepositoryClaims::read(registry, former)?.seen_from(projects, repository)
 }
 
 fn folders_unread(reply: &EnumerateReply, projects: &BTreeSet<String>) -> bool {

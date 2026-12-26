@@ -198,7 +198,68 @@ pub(super) fn overview(
     }))
 }
 
-/// Which repositories the app brings notices from on this computer.
+/// Which former names lead to a repository of the app's list. Git goes on working
+/// in a folder after a rename or a transfer, because GitHub redirects the old
+/// address, so the folder's `origin` can name the repository as it was called
+/// before.
+///
+/// All names are lowercase `owner/name`. A name that is in the list now is never
+/// a former one here: whatever has it now is meant.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FormerNames(BTreeMap<String, String>);
+
+impl FormerNames {
+    /// What the repository with this former name is called now. `None` if it
+    /// isn't known as a former name.
+    pub(super) fn current(&self, former: &str) -> Option<&str> {
+        self.0.get(former).map(String::as_str)
+    }
+
+    /// The name that the repository has now, which is `name` itself if nothing
+    /// else is known.
+    pub(crate) fn present<'a>(&'a self, name: &'a str) -> &'a str {
+        self.current(name).unwrap_or(name)
+    }
+
+    /// The former names of the repository that is called `present` now.
+    pub(crate) fn of<'a>(&'a self, present: &'a str) -> impl Iterator<Item = &'a str> {
+        self.0
+            .iter()
+            .filter(move |(_, now)| *now == present)
+            .map(|(former, _)| former.as_str())
+    }
+}
+
+fn former_names(conn: &Connection) -> rusqlite::Result<FormerNames> {
+    conn.prepare(
+        "SELECT f.former_name,lower(r.full_name)
+         FROM github_former_names f JOIN github_app_repositories r USING(repo_id)
+         WHERE f.former_name NOT IN (SELECT lower(full_name) FROM github_app_repositories)",
+    )?
+    .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+    .collect::<rusqlite::Result<_>>()
+    .map(FormerNames)
+}
+
+/// Remember a name that is leaving the list, under the number of the repository
+/// that had it. The number comes back with another name after a rename. After a
+/// transfer that can take a while, because the new owner first has to choose the
+/// repository for the app.
+///
+/// The last repository with a name counts. If an earlier one kept it, a folder
+/// of the later one would be taken for a folder of the earlier one as soon as
+/// the later one isn't in the list.
+fn remember_name(conn: &Connection, gone: &AppRepository, now: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO github_former_names(former_name,repo_id,since_ms) VALUES (lower(?1),?2,?3)
+         ON CONFLICT(former_name) DO UPDATE SET repo_id=excluded.repo_id,since_ms=excluded.since_ms",
+        (&gone.full_name, gone.id, now),
+    )?;
+    Ok(())
+}
+
+/// Which repositories the app brings notices from on this computer. All its
+/// questions can be asked with a former name.
 #[derive(Debug, Default)]
 pub(super) struct AppReach {
     /// The list was read, so a repository that isn't in it wasn't chosen.
@@ -206,18 +267,19 @@ pub(super) struct AppReach {
     /// Every repository of the list as a lowercase `owner/name`, with the
     /// project of the watch that rests on it.
     listed: BTreeMap<String, Option<String>>,
+    pub(super) former: FormerNames,
 }
 
 impl AppReach {
     /// Whether the person chose the repository for the app. Until the list was
     /// read for the first time it counts as chosen: it is a matter of seconds.
     pub(super) fn chosen(&self, repository: &str) -> bool {
-        !self.list_read || self.listed.contains_key(repository)
+        !self.list_read || self.listed.contains_key(self.former.present(repository))
     }
 
     /// The project of the repository's watch.
     pub(super) fn project(&self, repository: &str) -> Option<&str> {
-        self.listed.get(repository)?.as_deref()
+        self.listed.get(self.former.present(repository))?.as_deref()
     }
 }
 
@@ -241,6 +303,7 @@ pub(super) fn reach(
     Ok(Some(AppReach {
         list_read: state.read_at_ms.is_some(),
         listed,
+        former: former_names(conn)?,
     }))
 }
 
@@ -323,6 +386,23 @@ pub(super) fn forget_unused_place(
         (repository, project),
     )?;
     Ok(())
+}
+
+/// Give a watch the name that its repository has now. Where its project has the
+/// repository is known under the name, so that goes along.
+fn rename(conn: &Connection, watch: &AppWatch, name: &str) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE github_app_watches SET repository=?2 WHERE repo_id=?1",
+        (watch.repository_id, name),
+    )?;
+    conn.execute(
+        "INSERT INTO watched_repository_places(repository,project_id,elsewhere,missing_since_ms)
+         SELECT lower(?2),project_id,elsewhere,missing_since_ms FROM watched_repository_places
+         WHERE repository=lower(?1) AND project_id=?3
+         ON CONFLICT(repository,project_id) DO NOTHING",
+        (&watch.repository, name, &watch.project_id),
+    )?;
+    forget_unused_place(conn, &watch.repository, &watch.project_id)
 }
 
 /// The relay lost events, or left out what one of them said. A repository that
@@ -422,7 +502,9 @@ pub(super) fn tell_gap(
 impl PlexusStore {
     /// Take over a complete reading of the app's list. A repository that isn't
     /// in it any more ends at once, because CortexKit sends no event when an
-    /// installation is disconnected there. Returns whether the list changed.
+    /// installation is disconnected there. One with another name keeps its
+    /// watch, and its former name is remembered. Returns whether the list
+    /// changed.
     pub fn replace_github_app_repositories(
         &self,
         listed: &[AppRepository],
@@ -437,6 +519,14 @@ impl PlexusStore {
             let before = read_repositories(conn)?;
             let changed = !before.iter().eq(listed.values().copied());
             if changed {
+                for known in &before {
+                    let same_name = listed
+                        .get(&known.id)
+                        .is_some_and(|now| now.full_name.eq_ignore_ascii_case(&known.full_name));
+                    if !same_name {
+                        remember_name(conn, known, now)?;
+                    }
+                }
                 conn.execute("DELETE FROM github_app_repositories", [])?;
                 let mut insert =
                     conn.prepare("INSERT INTO github_app_repositories VALUES (?1,?2,?3)")?;
@@ -453,10 +543,7 @@ impl PlexusStore {
                             end(conn, &watch, "repository_not_listed")?;
                         }
                         Some(now) if now.full_name != watch.repository => {
-                            conn.execute(
-                                "UPDATE github_app_watches SET repository=?2 WHERE repo_id=?1",
-                                (watch.repository_id, &now.full_name),
-                            )?;
+                            rename(conn, &watch, &now.full_name)?;
                         }
                         Some(_) => {}
                     }
@@ -485,7 +572,9 @@ impl PlexusStore {
         })
     }
 
-    /// The relay's sign-in is gone: forget the list and end the app's watches.
+    /// The relay's sign-in is gone: empty the list and end the app's watches.
+    /// The names stay with the numbers, because whoever connects the app again
+    /// has the same folders, and a repository can get another name meanwhile.
     pub fn clear_github_app(&self) -> Result<(), StoreError> {
         let empty = self.inner.with_read(|conn| {
             conn.query_row(
@@ -502,6 +591,9 @@ impl PlexusStore {
         self.inner.with_overview_write(|conn| {
             for watch in read_watches(conn, "1", [])? {
                 end(conn, &watch, "github_app_disconnected")?;
+            }
+            for known in read_repositories(conn)? {
+                remember_name(conn, &known, now_ms())?;
             }
             conn.execute("DELETE FROM github_app_repositories", [])?;
             conn.execute("DELETE FROM github_app_state", [])?;
@@ -537,6 +629,10 @@ impl PlexusStore {
         self.inner.with_read(read_repositories)
     }
 
+    pub(crate) fn github_app_former_names(&self) -> Result<FormerNames, StoreError> {
+        self.inner.with_read(former_names)
+    }
+
     pub fn github_app_watches(&self) -> Result<Vec<AppWatch>, StoreError> {
         self.inner.with_read(|conn| read_watches(conn, "1", []))
     }
@@ -569,12 +665,20 @@ impl PlexusStore {
                        ON c.principal=s.principal AND c.connection_id=s.connection_id
                      WHERE s.status='active' AND json_valid(s.fixed_args) AND c.credential_binding=?1
                        AND c.app_key IN ('github','github_actions') AND name IS NOT NULL
-                       AND NOT EXISTS (SELECT 1 FROM github_app_watches w
-                           WHERE lower(w.repository)=lower(s.fixed_args->>'owner' || '/' || (s.fixed_args->>'repo')))
                      ORDER BY 1",
                 )?
                 .query_map([&binding], |row| row.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
+            // The key's watch keeps the name in the folder's address, also after
+            // a rename.
+            let former = former_names(conn)?;
+            let by_the_app: BTreeSet<String> = read_watches(conn, "1", [])?
+                .iter()
+                .map(|watch| watch.repository.to_ascii_lowercase())
+                .collect();
+            share
+                .only_by_key
+                .retain(|name| !by_the_app.contains(former.present(name)));
             Ok(share)
         })
     }

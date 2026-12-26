@@ -374,3 +374,183 @@ fn a_second_claim_is_named_also_when_the_claims_come_first() {
     assert_eq!(report.contested, ["org/repo"]);
     assert_eq!(watched(&store), []);
 }
+
+fn list(store: &PlexusStore, repositories: &[(i64, &str)], now: i64) {
+    let repositories: Vec<_> = repositories
+        .iter()
+        .map(|(id, name)| listed(*id, name))
+        .collect();
+    store
+        .replace_github_app_repositories(&repositories, now)
+        .unwrap();
+}
+
+/// GitHub redirects the old address, so git goes on working and nobody changes
+/// the folder's `origin`. The registry goes on naming the old address, too.
+#[test]
+fn a_watch_goes_on_after_a_rename_and_a_transfer() {
+    let (store, _, _) = fixture();
+    list(&store, &[(1, "jonas/shop")], 1);
+    let registry = Registry::empty();
+    set(&registry, vec![project("one", &["jonas/shop"])]);
+    registry.answer("jonas", "shop", found("one"));
+    pass(&store, &registry, 1);
+    let made = store.github_app_watches().unwrap().remove(0);
+
+    // The last one is the first name again.
+    let names = ["Jonas/Store", "firm/store", "jonas/shop"];
+    for (now, name) in (2..).zip(names) {
+        let (owner, repo) = key(name);
+        if name != "jonas/shop" {
+            registry.answer(&owner, &repo, RemoteResolution::None);
+        }
+        list(&store, &[(1, name)], now);
+        let report = pass(&store, &registry, now);
+        assert_eq!((report.changed, report.created), (0, 0), "{name}");
+        assert!(report.contested.is_empty(), "{name}");
+        let mut watch = store.github_app_watches().unwrap().remove(0);
+        assert_eq!(watch.repository, name);
+        watch.repository.clone_from(&made.repository);
+        assert_eq!(watch, made, "{name}");
+    }
+
+    // The registry says nothing about the address that the folder has.
+    list(&store, &[(1, "jonas/store")], 5);
+    registry.answer("jonas", "shop", RemoteResolution::Unavailable);
+    assert_eq!(
+        pass(&store, &registry, 5).stopped,
+        Some(Stopped::unanswered(Some(key("jonas/store"))))
+    );
+    assert_eq!(watched(&store), [pair("jonas/store", "one")]);
+
+    // Nobody has a folder of it any more, under any name.
+    registry.answer("jonas", "shop", RemoteResolution::None);
+    set(&registry, vec![project("one", &[])]);
+    assert_eq!(pass(&store, &registry, 6).changed, 1);
+    assert_eq!(watched(&store), []);
+}
+
+fn key(name: &str) -> (String, String) {
+    let (owner, repo) = name.split_once('/').unwrap();
+    (owner.to_ascii_lowercase(), repo.to_ascii_lowercase())
+}
+
+/// There is no watch that could go on, for example because an older version
+/// ended it, but the name from before is known.
+#[test]
+fn a_renamed_repository_gets_a_watch_where_its_former_name_is_known() {
+    for folder_here in [true, false] {
+        let (store, _, _) = fixture();
+        list(&store, &[(1, "jonas/shop")], 1);
+        list(&store, &[(1, "jonas/store")], 2);
+        let registry = Registry::empty();
+        registry.answer("jonas", "store", RemoteResolution::None);
+        if folder_here {
+            set(&registry, vec![project("one", &["jonas/shop"])]);
+            registry.answer("jonas", "shop", found("one"));
+        } else {
+            set(&registry, vec![project_elsewhere("one", &["jonas/shop"])]);
+            registry.answer("jonas", "shop", RemoteResolution::None);
+        }
+        assert_eq!(pass(&store, &registry, 3).created, 1, "here: {folder_here}");
+        assert_eq!(watched(&store), [pair("jonas/store", "one")]);
+        assert_eq!(pass(&store, &registry, 4).changed, 0, "here: {folder_here}");
+    }
+}
+
+#[test]
+fn the_old_and_the_new_address_are_two_claims_on_one_repository() {
+    let here = |id: &str, name: &str| (project(id, &[name]), found(id));
+    let there = |id: &str, name: &str| (project_elsewhere(id, &[name]), RemoteResolution::None);
+    for second in [
+        here("two", "jonas/store"),
+        there("two", "jonas/store"),
+        there("two", "jonas/shop"),
+    ] {
+        let (store, _, _) = fixture();
+        list(&store, &[(1, "jonas/shop")], 1);
+        let registry = Registry::empty();
+        let (one, answer) = here("one", "jonas/shop");
+        set(&registry, vec![one.clone()]);
+        registry.answer("jonas", "shop", answer);
+        pass(&store, &registry, 1);
+
+        list(&store, &[(1, "jonas/store")], 2);
+        registry.answer("jonas", "store", second.1);
+        // The second folder comes with the rename.
+        set(&registry, vec![one, second.0]);
+        let report = pass(&store, &registry, 2);
+        assert_eq!((report.changed, report.created), (1, 0));
+        assert_eq!(report.contested, ["jonas/store"]);
+        assert_eq!(watched(&store), []);
+    }
+
+    // One project with a folder of each address has the repository alone.
+    let (store, _, _) = fixture();
+    list(&store, &[(1, "jonas/shop")], 1);
+    list(&store, &[(1, "jonas/store")], 2);
+    let registry = Registry::empty();
+    set(
+        &registry,
+        vec![project("one", &["jonas/shop", "jonas/store"])],
+    );
+    registry.answer("jonas", "shop", found("one"));
+    registry.answer("jonas", "store", found("one"));
+    assert_eq!(pass(&store, &registry, 3).created, 1);
+    assert_eq!(watched(&store), [pair("jonas/store", "one")]);
+}
+
+/// GitHub redirects a former name only until somebody uses it again.
+#[test]
+fn another_repository_with_the_former_name_is_the_one_a_folder_means() {
+    let (store, _, _) = fixture();
+    list(&store, &[(1, "jonas/shop")], 1);
+    let registry = Registry::empty();
+    set(&registry, vec![project("one", &["jonas/shop"])]);
+    registry.answer("jonas", "shop", found("one"));
+    registry.answer("jonas", "store", RemoteResolution::None);
+    pass(&store, &registry, 1);
+    list(&store, &[(1, "jonas/store")], 2);
+    pass(&store, &registry, 2);
+    assert_eq!(watched(&store), [pair("jonas/store", "one")]);
+
+    list(&store, &[(1, "jonas/store"), (2, "jonas/shop")], 3);
+    let report = pass(&store, &registry, 3);
+    assert_eq!((report.changed, report.created), (1, 1));
+    assert_eq!(watched(&store), [pair("jonas/shop", "one")]);
+    assert_eq!(store.github_app_watches().unwrap()[0].repository_id, 2);
+
+    // The person takes the new one out of the app's choice. It still has the
+    // name, so the folder doesn't go back to the first one.
+    list(&store, &[(1, "jonas/store")], 4);
+    pass(&store, &registry, 4);
+    assert_eq!(watched(&store), []);
+}
+
+/// Each answer takes the whole budget, so the first one is kept for the passes
+/// after it. It was given before the repository had another name for a while.
+#[test]
+fn an_answer_from_before_a_rename_is_asked_for_again() {
+    let (store, _, _) = fixture();
+    let listed = [(1, "jonas/shop"), (2, "jonas/tool")];
+    list(&store, &listed, 1);
+    let registry = Registry::empty();
+    set(
+        &registry,
+        vec![
+            project("one", &["jonas/shop", "jonas/tool"]),
+            project("two", &["jonas/store"]),
+        ],
+    );
+    registry.answer("jonas", "shop", found("one"));
+    registry.answer("jonas", "tool", found("one"));
+    registry.answer("jonas", "store", found("two"));
+    let mut progress = Progress::default();
+    pass_from(&store, &registry, 1, &mut progress, 2);
+    assert_eq!(watched(&store), [pair("jonas/shop", "one")]);
+
+    list(&store, &[(1, "jonas/store"), listed[1]], 2);
+    list(&store, &listed, 3);
+    pass_from(&store, &registry, 3, &mut progress, 2);
+    assert_eq!(watched(&store), []);
+}

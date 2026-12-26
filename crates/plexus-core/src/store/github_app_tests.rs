@@ -1380,6 +1380,14 @@ fn a_refused_keys_share_is_what_the_app_does_not_bring() {
     assert!(share.connections.contains("direct/conn-github"));
     assert_eq!(share.only_by_key, ["org/only-key"]);
     assert!(!share.waits);
+    // The key goes on with the name in the folder's address.
+    store
+        .replace_github_app_repositories(&[listed(REPO, "org/renamed")], 3)
+        .unwrap();
+    assert_eq!(
+        store.github_key_share().unwrap().only_by_key,
+        ["org/only-key"]
+    );
     assert!(store.active_subscription_schedule().unwrap().is_some());
 
     sql(&store, "UPDATE connections SET status='auth_required'");
@@ -1431,4 +1439,165 @@ fn the_relays_events_about_the_list_ask_for_a_new_reading() {
         );
     }
     assert!(!changes_app_repositories(&issue_event(1, 1)));
+}
+
+/// Every name leads to the repository that had it last, and only while no other
+/// one in the list has it.
+#[test]
+fn a_former_name_belongs_to_the_repository_that_had_it_last() {
+    let store = store();
+    let list = |repositories: &[(i64, &str)], now: i64| {
+        let repositories: Vec<_> = repositories
+            .iter()
+            .map(|(id, name)| listed(*id, name))
+            .collect();
+        store
+            .replace_github_app_repositories(&repositories, now)
+            .unwrap();
+    };
+    let known = || -> Vec<(String, String)> {
+        let names = store.github_app_former_names().unwrap();
+        names.0.into_iter().collect()
+    };
+    let pair = |former: &str, present: &str| (former.to_owned(), present.to_owned());
+
+    list(&[(REPO, "Org/One")], 1);
+    list(&[(REPO, "org/one")], 2);
+    assert_eq!(known(), [], "another spelling is the same name");
+    list(&[(REPO, "Org/Two")], 3);
+    list(&[(REPO, "firm/three")], 4);
+    assert_eq!(
+        known(),
+        [pair("org/one", "firm/three"), pair("org/two", "firm/three")]
+    );
+    let names = store.github_app_former_names().unwrap();
+    assert_eq!(
+        names.of("firm/three").collect::<Vec<_>>(),
+        ["org/one", "org/two"]
+    );
+    assert_eq!(names.present("org/other"), "org/other");
+
+    // Back to the first name.
+    list(&[(REPO, "org/one")], 5);
+    assert_eq!(
+        known(),
+        [pair("firm/three", "org/one"), pair("org/two", "org/one")]
+    );
+    // Two repositories change their names with each other.
+    list(&[(REPO, "org/one"), (8, "org/eight")], 6);
+    list(&[(REPO, "org/eight"), (8, "org/one")], 7);
+    assert_eq!(
+        known(),
+        [
+            pair("firm/three", "org/eight"),
+            pair("org/two", "org/eight")
+        ]
+    );
+    // The later one had this name last, although it has left the list since.
+    list(&[(REPO, "org/eight")], 8);
+    assert_eq!(
+        known(),
+        [
+            pair("firm/three", "org/eight"),
+            pair("org/two", "org/eight")
+        ]
+    );
+
+    // A transfer often takes the repository out of the list until the new owner
+    // has chosen it, and the app can be disconnected meanwhile.
+    list(&[], 9);
+    assert_eq!(known(), []);
+    list(&[(REPO, "firm/nine")], 10);
+    assert!(known().contains(&pair("org/eight", "firm/nine")));
+    store.clear_github_app().unwrap();
+    assert_eq!(known(), []);
+    list(&[(REPO, "firm/ten")], 11);
+    assert!(known().contains(&pair("firm/nine", "firm/ten")));
+    assert!(known().contains(&pair("org/two", "firm/ten")));
+}
+
+/// Where a project has a repository decides how soon its watch ends. That is
+/// known under the name, so it follows the rename.
+#[test]
+fn a_rename_takes_along_where_the_project_has_the_repository() {
+    let store = watching();
+    store
+        .note_repository_place("org/repo", "project", false)
+        .unwrap();
+    store
+        .replace_github_app_repositories(&[listed(REPO, "Org/Renamed")], 3)
+        .unwrap();
+    let places = "SELECT count(*) FROM watched_repository_places";
+    assert_eq!(number(&store, places), 1);
+    assert_eq!(
+        number(
+            &store,
+            &format!("{places} WHERE repository='org/renamed' AND elsewhere=0")
+        ),
+        1
+    );
+    // The key's watch still goes by the former name.
+    let store = watching();
+    poll(&store);
+    sql(
+        &store,
+        "UPDATE trigger_subscriptions SET made_for_key=1, project_id='project'",
+    );
+    store
+        .note_repository_place("org/repo", "project", false)
+        .unwrap();
+    store
+        .replace_github_app_repositories(&[listed(REPO, "org/renamed")], 3)
+        .unwrap();
+    assert_eq!(number(&store, places), 2);
+}
+
+/// The list and its watches come from the version before. The next reading then
+/// finds the new name, as if this version had read the list from the start.
+#[test]
+fn migration_117_knows_the_first_rename_after_the_update() {
+    let scratch = crate::test_scratch::Scratch::database("former-names-migration");
+    let descriptor = plexus_store_descriptor(scratch.to_str().unwrap());
+    let index = crate::storage::MIGRATIONS
+        .iter()
+        .position(|migration| migration.version == 117)
+        .unwrap();
+    let before = cortexkit_store::open_sqlite(&descriptor).unwrap();
+    before
+        .migrate("plexus", &crate::storage::MIGRATIONS[..index])
+        .unwrap();
+    before
+        .with_conn_fenced(|conn| {
+            conn.execute_batch(
+                "INSERT INTO github_app_repositories VALUES (7,'jonas/shop',42);
+                 INSERT INTO github_app_state(id,read_at_ms) VALUES (1,1);
+                 INSERT INTO github_app_watches
+                     VALUES (7,'jonas/shop','project','github-app:7',1,NULL);",
+            )
+        })
+        .unwrap();
+    drop(before);
+
+    let store = PlexusStore::open(&descriptor).unwrap();
+    assert_eq!(
+        store.github_app_former_names().unwrap(),
+        FormerNames::default()
+    );
+    let watch = store.github_app_watches().unwrap().remove(0);
+    store
+        .replace_github_app_repositories(&[listed(REPO, "jonas/store")], 5)
+        .unwrap();
+    let names = store.github_app_former_names().unwrap();
+    assert_eq!(names.present("jonas/shop"), "jonas/store");
+    assert_eq!(
+        number(&store, "SELECT since_ms FROM github_former_names"),
+        5
+    );
+    assert_eq!(
+        store.github_app_watches().unwrap(),
+        [AppWatch {
+            repository: "jonas/store".into(),
+            ..watch
+        }]
+    );
 }

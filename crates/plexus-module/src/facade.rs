@@ -2472,8 +2472,15 @@ fn github_watch_reply(
     use plexus_core::github_watch::{self, WatchError};
 
     let refusal = |error: WatchError| {
-        json!({"error":{"code":error.code(),
-        "message":error.message(),"transmission":"not_sent","retryable":error.retryable()}})
+        let mut reply = json!({"error":{"code":error.code(),
+        "message":error.message(),"transmission":"not_sent","retryable":error.retryable()}});
+        if let WatchError::RepositoryRenamed {
+            current_name: Some(name),
+        } = &error
+        {
+            reply["error"]["current_name"] = json!(name);
+        }
+        reply
     };
     let agent = plexus_core::scope::basal_flow_read_agent(principal, scope)
         .filter(|_| *mode == CallMode::Flow);
