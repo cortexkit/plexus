@@ -161,10 +161,6 @@ preview or --apply. Inspect list-grants/list-policies before changing authority.
 Transport exit 2 means no daemon connection was made; exit 3 means the outcome
 is unknown after submission. Inspect state before retrying an exit-3 operation.
 
-    Omit --agent for the module-only (SQL NULL) key, not all Fonsos.
-    Email addresses are trimmed and lowercased. Phone identifiers are only trimmed.
-    Add/remove previews and applied changes are audited. Approval never adds an entry.
-
 issue-ticket --app <key> --actions a,b,c|'*' [--credential-id <id>]
              [--risk read|write|destructive] [--connection <id>] [--instance-url <url>]
    Supply a vault credential id. Omit it when the

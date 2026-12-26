@@ -157,8 +157,8 @@ what happened before it was made.
 
 ## Taking the role
 
-The operator moves the role with `ck roles take watch.github` on the computer
-that should watch GitHub. Plexus never takes it: Entorhinal's `role.take` is
+The operator moves the role with `ck roles take watch.github --reason "…"` on
+the computer that should watch GitHub. Plexus never takes it: Entorhinal's `role.take` is
 Direct-only, asks for Verify it's you, and refuses `reserved:plexus`.
 
 ## Health
