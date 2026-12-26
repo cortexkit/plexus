@@ -1,6 +1,6 @@
 //! Durable exchange of immutable GitHub event snapshots between computers.
 
-use super::{event_outbox, new_id, PlexusStore, StoreError};
+use super::{event_outbox, fleet_watches, new_id, PlexusStore, StoreError};
 use event_outbox::{EventHeaders, KeyedEventIdentity};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
@@ -208,7 +208,8 @@ impl PlexusStore {
 
     /// Queue the events again that the hub took and that didn't come back.
     /// Whoever has such an event already knows it by its key. Returns how many
-    /// there are.
+    /// there are. One that is too old to be news gets no notice any more; a
+    /// restored store or an older version can have left it.
     ///
     /// The hub delivers in order, so an event counts as lost only if a later one
     /// was delivered (`note_hub_delivery`). While nothing comes at all, the way
@@ -233,6 +234,18 @@ impl PlexusStore {
             return Ok(0);
         }
         self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                &format!(
+                    "UPDATE {WITHOUT_NOTICE} SET hub_phase=2,published_at_ms=?2,
+                         published_v2_at_ms=COALESCE(published_v2_at_ms,?2)
+                     WHERE {UNRETURNED} AND created_at_ms<?3"
+                ),
+                (
+                    before,
+                    now,
+                    now.saturating_sub(fleet_watches::SENT_AGAIN_FOR_MS),
+                ),
+            )?;
             conn.execute(
                 &format!("UPDATE {WITHOUT_NOTICE} SET hub_phase=0 WHERE {UNRETURNED}"),
                 [before],

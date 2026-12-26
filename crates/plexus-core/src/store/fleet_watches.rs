@@ -69,9 +69,10 @@ pub(super) fn repair_local_watch_suspensions(store: &SqliteStore) -> Result<(), 
     Ok(())
 }
 
-/// How old an event may be that a computer sends again to a new hub, for the
-/// computers that hadn't fetched it from the old one.
-const RESENT_TO_A_NEW_HUB_MS: i64 = 7 * 86_400_000;
+/// How old an event may be that is sent to the hub again: to a new hub, for the
+/// computers that hadn't fetched it from the old one, or because it never came
+/// back. A notice says when it goes out, so an older one would pass for news.
+pub(super) const SENT_AGAIN_FOR_MS: i64 = 7 * 86_400_000;
 
 pub struct WatchEdit {
     pub serial: i64,
@@ -359,9 +360,9 @@ impl PlexusStore {
             conn.execute(
                 "UPDATE event_outbox SET hub_phase=0
                  WHERE (hub_phase=1 OR (hub_phase=2 AND from_hub=0 AND hub_omitted_bodies=0
-                         AND digest_v1 IS NOT '' AND created_at_ms>=?1))
+                         AND digest_v1 IS NOT '')) AND created_at_ms>=?1
                    AND EXISTS (SELECT 1 FROM trigger_events e WHERE e.event_id=event_outbox.event_id)",
-                [now.saturating_sub(RESENT_TO_A_NEW_HUB_MS)],
+                [now.saturating_sub(SENT_AGAIN_FOR_MS)],
             )?;
             Ok((true, -isize::try_from(cleared).unwrap_or(isize::MAX)))
         })

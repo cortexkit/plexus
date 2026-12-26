@@ -511,7 +511,7 @@ fn an_event_is_sent_again_ten_minutes_after_the_hub_took_it() {
         .inner
         .with_conn_fenced(|conn| {
             conn.execute_batch(&format!(
-                "UPDATE event_outbox SET created_at_ms=1, hub_sent_at_ms={0};
+                "UPDATE event_outbox SET created_at_ms={0}-3600000, hub_sent_at_ms={0};
                  -- An older version doesn't say when it sent an event.
                  UPDATE event_outbox SET created_at_ms={0}, hub_sent_at_ms=NULL
                      WHERE event_key='{1}';
@@ -538,6 +538,56 @@ fn an_event_is_sent_again_ten_minutes_after_the_hub_took_it() {
     store.mark_hub_published(&pending()).unwrap();
     let soon = store.requeue_unreturned_hub_events(now + 5 * 60_000);
     assert_eq!(soon.unwrap(), 0);
+}
+
+/// An older version, or a restored store, can have left an event waiting for
+/// weeks. Its notice would tell it as something that happens now.
+#[test]
+fn an_event_that_waited_for_a_week_is_not_told_any_more() {
+    let store = store();
+    subscription(&store, "a", "ordered_timestamp");
+    let keys: Vec<String> = (1..=2).map(|number| format!("{number:064x}")).collect();
+    for (number, key) in keys.iter().enumerate() {
+        commit(
+            &store,
+            "a",
+            &[input(&json!({"number": number}), key, &headers("p"))],
+        );
+    }
+    store.mark_hub_published(&keys).unwrap();
+    let now = crate::now_ms();
+    let days = |days: i64| now - days * 86_400_000;
+    let set = |key: &str, created: i64| {
+        store
+            .inner
+            .with_conn_fenced(|conn| {
+                conn.execute(
+                    "UPDATE event_outbox SET created_at_ms=?2, hub_sent_at_ms=NULL WHERE event_key=?1",
+                    (key, created),
+                )
+            })
+            .unwrap()
+    };
+    set(&keys[0], days(8));
+    set(&keys[1], days(6));
+    store.note_hub_delivery(now);
+    assert_eq!(store.requeue_unreturned_hub_events(now).unwrap(), 1);
+    let pending = store.pending_hub_events(10).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].event_key, keys[1]);
+    assert!(store.drain_event_outbox(10).unwrap().is_empty());
+    // It doesn't keep its row for ever either: a published one can be pruned.
+    let waiting: i64 = store
+        .inner
+        .with_read(|conn| {
+            conn.query_row(
+                "SELECT count(*) FROM event_outbox WHERE published_at_ms IS NULL",
+                [],
+                |row| row.get(0),
+            )
+        })
+        .unwrap();
+    assert_eq!(waiting, 1);
 }
 
 /// A notice says the same as the stored event, whatever the store has of the
