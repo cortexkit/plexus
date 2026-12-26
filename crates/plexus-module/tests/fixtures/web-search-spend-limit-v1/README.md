@@ -11,6 +11,11 @@ same fields under `structuredContent` and names the code in `errorCode`.
 Only the pending verdict includes a card and is retryable. Every fixture is
 the response frame's JSON body followed by one newline.
 
+`verdict.request.json` is the question that Plexus asks before a paid search.
+`credential_id` is the vault's name of the key that will pay, the same as
+`auth_selection` in the usage report, so that a limit for one key and its free
+amount count. Only `request_id` is replaced by an example.
+
 `budget-vectors/` contains the unmodified subset of the `budget/v1` vectors
 used by the stand-in and the test, from `cortexkit-role-budget` 0.1.0 at commons
 commit `94224008c8aaf2513f81bdbe4a2224c5938ebc3f` (`budget-v1`).
@@ -23,5 +28,5 @@ cargo test --locked -p plexus-module --features plexus-module/test-support --tes
 
 To capture new bodies, point `PLEXUS_REGENERATE_SEARCH_BUDGET_CAPTURES` at an
 existing scratch directory and run the same test. It writes the response
-bodies and two outbound budget request bodies there. Review the differences
+bodies and the outbound budget request bodies there. Review the differences
 before replacing the pinned response bodies and updating `SHA256SUMS`.

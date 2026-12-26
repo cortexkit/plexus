@@ -358,6 +358,20 @@ fn capture(name: &str, body: &[u8]) -> bool {
     true
 }
 
+/// The question to the Spending Tracker, as the module sends it. Only its id
+/// differs from call to call.
+fn assert_verdict_request_sample(call: &Value) {
+    let name = "verdict.request.json";
+    let mut request = json!({"method": call["method"], "params": call["params"]});
+    let id = request["params"]["request_id"].take();
+    assert!(id.as_str().unwrap().starts_with("plexus:ws:"), "{id}");
+    request["params"]["request_id"] = json!("plexus:ws:example-attempt");
+    if !capture(name, request.to_string().as_bytes()) {
+        let expected: Value = serde_json::from_slice(&fs::read(fixture(name)).unwrap()).unwrap();
+        assert_eq!(request, expected);
+    }
+}
+
 fn assert_reply_sample(frame: Frame, name: &str, v1: bool, detail: Value) {
     let reply: Value = serde_json::from_slice(&frame.body).unwrap();
     assert_eq!(frame.header.ty, FrameType::Response);
@@ -1276,9 +1290,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         "neither refusal is cached"
     );
     let calls = budget.calls("budget.verdict");
-    assert_eq!(calls[1]["params"]["agent_id"], "example-alfonso");
-    assert_eq!(calls[1]["params"]["project_id"], "example-project");
-    assert_eq!(calls[1]["params"]["est_cost_nanos"], 10_000_000);
+    assert_verdict_request_sample(&calls[1]);
 
     for (field, value) in [
         ("scope", "workspace"),
