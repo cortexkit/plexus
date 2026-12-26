@@ -377,7 +377,6 @@ fn paid_search_reports_each_possible_dispatch_without_a_verdict_owner() {
         ),
     ] {
         let (engine, transport) = super::super::super::tests::granted_exa_engine("paid-usage");
-        order(&engine, &["exa"]);
         transport.set_response(response);
         let service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
             .with_router(Arc::new(Metered(FakeRouter::ranked(vec![RouteRef::new(
@@ -608,10 +607,7 @@ fn spending_exempt_searches_skip_verdicts_but_hosted_keyed_searches_still_report
             )]),
             "own server with key" => {
                 add_connection(&engine, "private-search", provider, Some("direct"));
-                order(&engine, &[provider]);
-                service = service
-                    .with_stored_order_router_for_test()
-                    .with_chain_backend(Arc::new(SearxngRestBackend));
+                service = service.with_chain_backend(Arc::new(SearxngRestBackend));
             }
             "fixed endpoint without key" => {
                 let mut manifest = crate::manifest::catalog_fixture("tavily_rest.jsonc");

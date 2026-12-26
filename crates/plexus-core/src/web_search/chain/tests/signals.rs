@@ -5,7 +5,6 @@ use crate::rest_api::{RestConfig, RestTransport};
 fn declared_rest_attempt(status: u16, signal: ErrorSignal) {
     let (fixture, _) =
         super::super::super::super::tests::granted_exa_engine("declared-rest-signal");
-    order(&fixture, &["exa"]);
     let body = r#"{"error":{"code":"REVIEWED"},"detail":"private vendor wording"}"#;
     let (endpoint, server) = crate::test_http::FixedRequestServer::start_with_deadline(
         1,
@@ -28,7 +27,7 @@ fn declared_rest_attempt(status: u16, signal: ErrorSignal) {
         credentials.clone(),
         Arc::new(RestTransport::new(config)),
     );
-    let service = service();
+    let service = service(&["exa"]);
     let result = service.search(
         &engine,
         "direct",
@@ -108,7 +107,6 @@ fn declared_rest_success_cannot_emit_error_signals_and_serves_results() {
     ] {
         let (fixture, _) =
             super::super::super::super::tests::granted_exa_engine("declared-rest-success-signal");
-        order(&fixture, &["exa"]);
         let body = json!({"results":[{
             "url":"https://example.org/weather", "title":"Weather", "text":"Forecast"
         }]});
@@ -147,7 +145,7 @@ fn declared_rest_success_cannot_emit_error_signals_and_serves_results() {
         );
         let credentials = Arc::new(ReportingCredentials::default());
         let engine = GovernanceEngine::new(fixture.store().clone(), credentials.clone(), transport);
-        let service = service();
+        let service = service(&["exa"]);
         let result = service.search(
             &engine,
             "direct",

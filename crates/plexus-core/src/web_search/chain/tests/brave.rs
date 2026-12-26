@@ -131,7 +131,6 @@ fn recorded_search(record: &str) -> Recorded {
             .args_schema
             .clone(),
     );
-    order(&fixture, &["brave"]);
     // Complete durable setup first. Admission then follows the server's lifetime,
     // so preparation before dispatch cannot expire its listener.
     let received = Arc::new(Mutex::new(String::new()));
@@ -161,9 +160,11 @@ fn recorded_search(record: &str) -> Recorded {
         vault.clone(),
         Arc::new(RestTransport::new(config)),
     );
-    let service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test()
-        .with_chain_backend(Arc::new(BraveRestBackend));
+    let service = searching(
+        WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
+            .with_chain_backend(Arc::new(BraveRestBackend)),
+        &["brave"],
+    );
     let result = service.search(
         &engine,
         "direct",

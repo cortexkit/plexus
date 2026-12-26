@@ -89,9 +89,11 @@ fn connect(store: &PlexusStore, schema: Value) {
 }
 
 fn kagi_service() -> WebSearchService {
-    WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test()
-        .with_chain_backend(Arc::new(KagiRestBackend))
+    searching(
+        WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
+            .with_chain_backend(Arc::new(KagiRestBackend)),
+        &["kagi"],
+    )
 }
 
 struct Recorded {
@@ -129,7 +131,6 @@ fn recorded_success() -> Recorded {
             .args_schema
             .clone(),
     );
-    order(&fixture, &["kagi"]);
     // Complete durable setup first. Admission then follows the server's lifetime,
     // so preparation before dispatch cannot expire its listener.
     let received = Arc::new(Mutex::new(String::new()));

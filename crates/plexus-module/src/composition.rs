@@ -533,7 +533,9 @@ impl ModuleRuntime {
             endpoint_override: None,
             connect_built_ins: false,
             web_search: Arc::new(
-                WebSearchService::production().with_stored_order_router_for_test(),
+                WebSearchService::production().with_router(
+                    plexus_core::web_search::routing::fake::FakeRouter::in_table_order(),
+                ),
             ),
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
             search_declarations: None,
@@ -627,7 +629,9 @@ impl ModuleRuntime {
             app_import_wake: Default::default(),
             route_facts: Default::default(),
             web_search: Arc::new(
-                WebSearchService::production().with_stored_order_router_for_test(),
+                WebSearchService::production().with_router(
+                    plexus_core::web_search::routing::fake::FakeRouter::in_table_order(),
+                ),
             ),
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
             search_declarations: None,

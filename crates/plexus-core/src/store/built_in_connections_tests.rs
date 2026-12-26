@@ -152,7 +152,6 @@ fn only_a_pinned_action_finishes_and_only_label_holders_are_told_to_wait() {
     assert_eq!(audits.len(), 1);
     assert_eq!(audits[0].actor, "plexus");
     assert_eq!(audits[0].connection_id.as_deref(), Some(GREP.connection_id));
-    assert_eq!(store.web_search_order().unwrap(), None);
 }
 
 /// A database backup may be older than the connection, and says nothing about

@@ -38,20 +38,19 @@ impl Transport for TimeoutTransport {
     }
 }
 
-fn clocked_service(now: &Arc<AtomicI64>) -> WebSearchService {
+fn clocked_service(now: &Arc<AtomicI64>, names: &[&str]) -> WebSearchService {
     let clock = now.clone();
     let mut service = WebSearchService::with_clock(
         Arc::new(ExaRestBackend),
         Arc::new(move || clock.load(Ordering::SeqCst)),
-    )
-    .with_stored_order_router_for_test();
+    );
     for name in ["tavily", "brave", "deepseek", "jina", "kagi"] {
         service = service.with_chain_backend(Arc::new(TestBackend {
             name,
             preparations: Arc::new(AtomicUsize::new(0)),
         }));
     }
-    service
+    searching(service, names)
 }
 
 fn delayed_engine(
@@ -83,9 +82,8 @@ fn delayed_engine(
 fn fast_vault_and_thirty_second_timeout_admit_tavily() {
     let (fixture, _) = super::super::super::tests::granted_exa_engine("deadline-fast-vault");
     add_connection(&fixture, "tavily", "tavily", Some("direct"));
-    order(&fixture, &["exa", "tavily"]);
     let now = Arc::new(AtomicI64::new(NOW));
-    let service = clocked_service(&now);
+    let service = clocked_service(&now, &["exa", "tavily"]);
     let (engine, vault, transport) = delayed_engine(&fixture, &now, 1);
     let response = service
         .search(
@@ -117,9 +115,8 @@ fn slow_vault_and_timeout_stop_later_providers_without_spending() {
             )
             .unwrap();
     }
-    order(&fixture, &["exa", "tavily", "brave"]);
     let now = Arc::new(AtomicI64::new(NOW));
-    let service = clocked_service(&now);
+    let service = clocked_service(&now, &["exa", "tavily", "brave"]);
     let (engine, vault, transport) = delayed_engine(&fixture, &now, 30_000);
     let result = service.search(
         &engine,
@@ -181,9 +178,8 @@ fn exactly_sixty_five_seconds_remaining_is_admitted() {
     for vault_ms in [24_999, 25_000, 25_001] {
         let (fixture, _) = super::super::super::tests::granted_exa_engine("deadline-boundary");
         add_connection(&fixture, "tavily", "tavily", Some("direct"));
-        order(&fixture, &["exa", "tavily"]);
         let now = Arc::new(AtomicI64::new(NOW));
-        let service = clocked_service(&now);
+        let service = clocked_service(&now, &["exa", "tavily"]);
         let (engine, _, transport) = delayed_engine(&fixture, &now, vault_ms);
         let result = service.search(
             &engine,
@@ -229,12 +225,11 @@ fn after_deadline_no_further_attempt_starts() {
         [],
     )
     .unwrap();
-    order(
-        &fixture,
-        &["exa", "tavily", "brave", "deepseek", "jina", "kagi"],
-    );
     let now = Arc::new(AtomicI64::new(NOW));
-    let service = clocked_service(&now);
+    let service = clocked_service(
+        &now,
+        &["exa", "tavily", "brave", "deepseek", "kagi", "jina"],
+    );
     service
         .chain_cooldowns
         .lock()
@@ -254,8 +249,8 @@ fn after_deadline_no_further_attempt_starts() {
         Err(unavailable(&[
             ("brave", SkipReason::ConnectionUnusable),
             ("deepseek", SkipReason::Capability),
-            ("jina", SkipReason::NotGranted),
             ("kagi", SkipReason::Ambiguous),
+            ("jina", SkipReason::NotGranted),
             ("exa", SkipReason::Unavailable),
             ("tavily", SkipReason::Deadline),
         ])),
@@ -269,7 +264,6 @@ fn after_deadline_no_further_attempt_starts() {
 fn budget_starts_at_walk_entry_not_the_earlier_search_timestamp() {
     let (fixture, _) = super::super::super::tests::granted_exa_engine("deadline-entry-clock");
     add_connection(&fixture, "tavily", "tavily", Some("direct"));
-    order(&fixture, &["exa", "tavily"]);
     let now = Arc::new(AtomicI64::new(NOW));
     let clock = now.clone();
     let reads = AtomicUsize::new(0);
@@ -283,11 +277,11 @@ fn budget_starts_at_walk_entry_not_the_earlier_search_timestamp() {
             clock.load(Ordering::SeqCst)
         }),
     )
-    .with_stored_order_router_for_test()
     .with_chain_backend(Arc::new(TestBackend {
         name: "tavily",
         preparations: Arc::new(AtomicUsize::new(0)),
     }));
+    let service = searching(service, &["exa", "tavily"]);
     let (engine, _, transport) = delayed_engine(&fixture, &now, 1);
     assert_eq!(
         service
@@ -314,9 +308,8 @@ fn policy_and_cooldown_precede_the_first_deadline_stop() {
         .store()
         .set_policy("direct", "tavily", "search", "ask_first", None)
         .unwrap();
-    order(&fixture, &["exa", "tavily", "brave", "jina"]);
     let now = Arc::new(AtomicI64::new(NOW));
-    let service = clocked_service(&now);
+    let service = clocked_service(&now, &["exa", "tavily", "brave", "jina"]);
     service
         .chain_cooldowns
         .lock()

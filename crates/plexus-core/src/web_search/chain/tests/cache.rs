@@ -46,20 +46,19 @@ impl WebSearchBackend for InstanceBackend {
     }
 }
 
-fn cache_service(now: &Arc<AtomicI64>) -> WebSearchService {
+fn cache_service(now: &Arc<AtomicI64>, names: &[&str]) -> WebSearchService {
     let clock = now.clone();
     let mut service = WebSearchService::with_clock(
         Arc::new(ExaRestBackend),
         Arc::new(move || clock.load(Ordering::SeqCst)),
-    )
-    .with_stored_order_router_for_test();
+    );
     for name in ["tavily", "brave"] {
         service = service.with_chain_backend(Arc::new(TestBackend {
             name,
             preparations: Arc::new(AtomicUsize::new(0)),
         }));
     }
-    service.with_chain_backend(Arc::new(InstanceBackend {
+    service = service.with_chain_backend(Arc::new(InstanceBackend {
         instances: [
             ("sx-a", "https://search-a.example/"),
             // The same instance as sx-a, spelled differently.
@@ -67,7 +66,8 @@ fn cache_service(now: &Arc<AtomicI64>) -> WebSearchService {
             ("sx-b", "https://search-b.example/"),
         ]
         .into(),
-    }))
+    }));
+    searching(service, names)
 }
 
 fn search_as(
@@ -130,15 +130,14 @@ fn searxng_instances_do_not_share_entries() {
     add_connection(&engine, "sx-a", "searxng", Some("direct"));
     add_connection(&engine, "sx-a-again", "searxng", Some("third"));
     add_connection(&engine, "sx-b", "searxng", Some("other"));
-    order(&engine, &["searxng"]);
     // One search per caller per minute. A cached answer from another SearXNG
-    // instance is not served, and the search goes on down the provider
-    // order. If that refused cache hit had already used up the caller's one
-    // search, the caller would have none left for the real search.
+    // instance is not served, and the search goes on to the providers. If that
+    // refused cache hit had already used up the caller's one search, the caller
+    // would have none left for the real search.
     limit(&engine, "searxng", 1, 3);
     transport.set_response(one_result());
     let now = Arc::new(AtomicI64::new(NOW));
-    let service = cache_service(&now);
+    let service = cache_service(&now, &["searxng"]);
 
     let first = search_as(&service, &engine, "direct", "weather report").unwrap();
     assert_eq!((first.backend.as_str(), first.cached), ("searxng", false));
@@ -171,9 +170,8 @@ fn searxng_instances_do_not_share_entries() {
 fn a_searxng_connection_without_an_instance_is_never_cached() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("cache-searxng-none");
     add_connection(&engine, "sx-unknown", "searxng", Some("direct"));
-    order(&engine, &["searxng"]);
     transport.set_response(one_result());
-    let service = cache_service(&Arc::new(AtomicI64::new(NOW)));
+    let service = cache_service(&Arc::new(AtomicI64::new(NOW)), &["searxng"]);
     for _ in 0..2 {
         assert!(
             !search_as(&service, &engine, "direct", "weather report")
@@ -188,11 +186,10 @@ fn a_searxng_connection_without_an_instance_is_never_cached() {
 fn failed_cached_read_policy_then_walk_charges_no_more_than_a_miss() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("cache-read-policy");
     add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["exa", "tavily"]);
     limit(&engine, "exa", 2, 2);
     limit(&engine, "tavily", 2, 2);
     transport.set_response(one_result());
-    let service = cache_service(&Arc::new(AtomicI64::new(NOW)));
+    let service = cache_service(&Arc::new(AtomicI64::new(NOW)), &["exa", "tavily"]);
     assert_eq!(
         search_as(&service, &engine, "direct", "weather report")
             .unwrap()
@@ -257,9 +254,8 @@ fn failed_cached_read_policy_then_walk_charges_no_more_than_a_miss() {
 fn ask_first_on_the_serving_provider_makes_the_hit_a_miss() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("cache-ask-first");
     add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["exa", "tavily"]);
     transport.set_response(one_result());
-    let service = cache_service(&Arc::new(AtomicI64::new(NOW)));
+    let service = cache_service(&Arc::new(AtomicI64::new(NOW)), &["exa", "tavily"]);
     assert!(
         !search_as(&service, &engine, "direct", "weather report")
             .unwrap()
@@ -286,9 +282,8 @@ fn quarantined_or_unusable_serving_connection_makes_the_hit_a_miss() {
             &format!("cache-standing-{scenario}"),
         );
         let sql = rusqlite::Connection::open(&*path).unwrap();
-        order(&engine, &["exa"]);
         transport.set_response(one_result());
-        let service = cache_service(&Arc::new(AtomicI64::new(NOW)));
+        let service = cache_service(&Arc::new(AtomicI64::new(NOW)), &["exa"]);
         assert!(search_as(&service, &engine, "direct", "weather report").is_ok());
         let reason = if scenario == "quarantined" {
             sql.execute(
@@ -314,39 +309,11 @@ fn quarantined_or_unusable_serving_connection_makes_the_hit_a_miss() {
 }
 
 #[test]
-fn provider_removed_from_the_order_makes_the_hit_a_miss() {
-    let (engine, transport) = super::super::super::tests::granted_exa_engine("cache-order");
-    add_connection(&engine, "brave", "brave", Some("direct"));
-    add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["brave", "tavily"]);
-    transport.set_response(one_result());
-    let service = cache_service(&Arc::new(AtomicI64::new(NOW)));
-    assert_eq!(
-        search_as(&service, &engine, "direct", "weather report")
-            .unwrap()
-            .backend,
-        "brave"
-    );
-    let hit = search_as(&service, &engine, "direct", "weather report").unwrap();
-    assert_eq!((hit.backend.as_str(), hit.cached), ("brave", true));
-
-    order(&engine, &["tavily"]);
-    let walked = search_as(&service, &engine, "direct", "weather report").unwrap();
-    assert_eq!(
-        (walked.backend.as_str(), walked.cached),
-        ("tavily", false),
-        "a provider removed from the order must not answer from its cached entry"
-    );
-    assert_eq!(connection_ids(&transport), ["brave", "tavily"]);
-}
-
-#[test]
 fn a_tavily_only_caller_on_an_exa_entry_misses_and_is_served_by_tavily() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("cache-tavily-only");
     add_connection(&engine, "tavily", "tavily", Some("other"));
-    order(&engine, &["exa", "tavily"]);
     transport.set_response(one_result());
-    let service = cache_service(&Arc::new(AtomicI64::new(NOW)));
+    let service = cache_service(&Arc::new(AtomicI64::new(NOW)), &["exa", "tavily"]);
     assert_eq!(
         search_as(&service, &engine, "direct", "weather report")
             .unwrap()
@@ -361,9 +328,8 @@ fn a_tavily_only_caller_on_an_exa_entry_misses_and_is_served_by_tavily() {
 #[test]
 fn an_ambiguous_caller_misses_the_hit() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("cache-ambiguous");
-    order(&engine, &["exa"]);
     transport.set_response(one_result());
-    let service = cache_service(&Arc::new(AtomicI64::new(NOW)));
+    let service = cache_service(&Arc::new(AtomicI64::new(NOW)), &["exa"]);
     assert!(search_as(&service, &engine, "direct", "weather report").is_ok());
     add_connection(&engine, "exa-two", "exa", Some("direct"));
     assert_eq!(
@@ -377,7 +343,6 @@ fn an_ambiguous_caller_misses_the_hit() {
 fn a_hit_reports_its_provider_ignores_cooldown_and_allowance_and_audits_its_connection() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("cache-hit");
     add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["exa", "tavily"]);
     engine
         .store()
         .set_web_search_allowance("tavily", 1)
@@ -393,7 +358,7 @@ fn a_hit_reports_its_provider_ignores_cooldown_and_allowance_and_audits_its_conn
             one_result(),
         ],
     );
-    let service = cache_service(&Arc::new(AtomicI64::new(NOW)));
+    let service = cache_service(&Arc::new(AtomicI64::new(NOW)), &["exa", "tavily"]);
     let served = search_as(&service, &engine, "direct", "weather report").unwrap();
     assert_eq!((served.backend.as_str(), served.cached), ("tavily", false));
     assert_eq!(
@@ -443,11 +408,10 @@ fn a_hit_reports_its_provider_ignores_cooldown_and_allowance_and_audits_its_conn
 #[test]
 fn a_rate_refused_hit_is_a_miss_and_the_walk_charges_once() {
     let (engine, transport) = super::super::super::tests::granted_exa_engine("cache-rate");
-    order(&engine, &["exa"]);
     limit(&engine, "exa", 1, 10);
     transport.set_response(one_result());
     let now = Arc::new(AtomicI64::new(NOW));
-    let service = cache_service(&now);
+    let service = cache_service(&now, &["exa"]);
     assert!(search_as(&service, &engine, "direct", "weather report").is_ok());
     assert_eq!(
         search_as(&service, &engine, "direct", "weather report"),
@@ -488,7 +452,6 @@ fn each_attempt_writes_its_own_row_pair_and_the_call_row_names_the_right_connect
     // the provider that answered.
     let (engine, transport) = super::super::super::tests::granted_exa_engine("cache-audit-served");
     add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["exa", "tavily"]);
     transport.set_response_sequence_for_method(
         "search",
         "",
@@ -500,7 +463,7 @@ fn each_attempt_writes_its_own_row_pair_and_the_call_row_names_the_right_connect
             one_result(),
         ],
     );
-    let service = cache_service(&Arc::new(AtomicI64::new(NOW)));
+    let service = cache_service(&Arc::new(AtomicI64::new(NOW)), &["exa", "tavily"]);
     assert!(search_as(&service, &engine, "direct", "weather report").is_ok());
     assert_eq!(
         (rows_for(&engine, "exa"), rows_for(&engine, "tavily")),
@@ -521,12 +484,11 @@ fn each_attempt_writes_its_own_row_pair_and_the_call_row_names_the_right_connect
     // Both fail: the call row takes the last attempted provider's connection.
     let (engine, transport) = super::super::super::tests::granted_exa_engine("cache-audit-failed");
     add_connection(&engine, "tavily", "tavily", Some("direct"));
-    order(&engine, &["exa", "tavily"]);
     transport.set_response(MockResponse::VendorError {
         code: "http_503".into(),
         message: "unavailable".into(),
     });
-    let service = cache_service(&Arc::new(AtomicI64::new(NOW)));
+    let service = cache_service(&Arc::new(AtomicI64::new(NOW)), &["exa", "tavily"]);
     assert!(search_as(&service, &engine, "direct", "weather report").is_err());
     assert_eq!(
         (rows_for(&engine, "exa"), rows_for(&engine, "tavily")),

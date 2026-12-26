@@ -165,5 +165,6 @@ The health report's `webSearch` section shows:
 
 There is no provider order and no Exa compatibility path: every search takes
 the routed walk above. The table `web_search_order` of earlier versions is
-still in the database, but nothing reads or writes it. Allowance and limit
-commands work as before.
+still in the database, but nothing reads or writes it. A person can still set
+a provider's monthly allowance (`set-web-search-allowance`) and the calls per
+minute (`set-web-search-limit`).

@@ -82,13 +82,14 @@ fn connect(engine: &Engine, schema: Value) {
             expires_at: None,
         })
         .unwrap();
-    order(engine, &["zai"]);
     store.set_web_search_allowance("zai", 10).unwrap();
 }
-fn service() -> WebSearchService {
-    WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test()
-        .with_chain_backend(Arc::new(ZaiMcpBackend::default()))
+fn service(names: &[&str]) -> WebSearchService {
+    searching(
+        WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
+            .with_chain_backend(Arc::new(ZaiMcpBackend::default())),
+        names,
+    )
 }
 fn run<C: CredentialSource, T: crate::transport::Transport>(
     service: &WebSearchService,
@@ -173,7 +174,7 @@ fn recorded_with_setup_delay(
         vault.clone(),
         Arc::new(McpRemoteTransport::new(config)),
     );
-    let service = service();
+    let service = service(&["zai"]);
     let result = run(
         &service,
         &engine,
@@ -342,7 +343,7 @@ fn capability_skips_filters_and_missing_reviewed_query_without_side_effects() {
         let (engine, transport) =
             super::super::super::tests::granted_exa_engine(&format!("zai-skip-{name}"));
         connect(&engine, schema);
-        let service = service();
+        let service = service(&["zai"]);
         assert_eq!(
             run(&service, &engine, args),
             Err(unavailable(&[("zai", SkipReason::Capability)])),
@@ -427,9 +428,11 @@ fn quarantined_zai_never_reaches_schema_hook() {
         action.quarantine_reason.as_deref(),
         Some("schema_changed_requires_review")
     );
-    let service = WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test()
-        .with_chain_backend(Arc::new(HookTrap));
+    let service = searching(
+        WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
+            .with_chain_backend(Arc::new(HookTrap)),
+        &["zai"],
+    );
     assert_eq!(
         run(&service, &engine, json!({"query":"weather report"})),
         Err(unavailable(&[("zai", SkipReason::Quarantined)]))

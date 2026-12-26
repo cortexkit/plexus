@@ -454,14 +454,10 @@ pub struct WebSearchService {
     /// When plexus last added a route to its routing declaration, on this
     /// service's clock; see [`routing::DECLARATION_GRACE_MS`].
     routes_added_at_ms: std::sync::atomic::AtomicI64,
-    /// Test services choose providers in stored order through an in-process
-    /// router, so tests written for ordered searches keep their meaning.
-    #[cfg(any(test, feature = "test-support"))]
-    stored_order_router: bool,
 }
 
 /// What the one `web_search` audit row of a call records: the fields every
-/// search row has, plus the provider walk of an ordered search.
+/// search row has, plus the walk over the providers.
 struct CallAudit {
     federated: Option<federated::SearchAuthorization>,
     budget_attribution: Option<budget::Attribution>,
@@ -496,8 +492,6 @@ impl WebSearchService {
             routing_describe: Default::default(),
             route_fact_publisher: None,
             routes_added_at_ms: std::sync::atomic::AtomicI64::new(i64::MIN),
-            #[cfg(any(test, feature = "test-support"))]
-            stored_order_router: false,
             backend,
             limiter: RateLimiter::default(),
             cache: ResultCache::default(),
@@ -571,16 +565,6 @@ impl WebSearchService {
             Some(publisher) => routing::drain_route_facts(store, publisher, limit).await,
             None => Ok(0),
         }
-    }
-
-    /// A test service that, with no router set, chooses providers in the
-    /// stored `web_search_order` (or provider-table order without one)
-    /// through an in-process router, and may search providers that have no
-    /// routing catalog row yet. Production services never do either.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn with_stored_order_router_for_test(mut self) -> Self {
-        self.stored_order_router = true;
-        self
     }
 
     /// Whether this service has a route to routing at all. Without one (the
@@ -894,10 +878,7 @@ impl WebSearchService {
     ) -> Result<&'static str, WebSearchRefusal> {
         let now = (self.clock)();
         let mut first = None;
-        for name in self.search_candidates(store) {
-            let Some(provider) = providers::provider_named(&name) else {
-                continue;
-            };
+        for provider in self.search_candidates() {
             let effect = self
                 .resolve_provider(store, caller, now, true, false, provider)
                 .and_then(|(connection, action)| {

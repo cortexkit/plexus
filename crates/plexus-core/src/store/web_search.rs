@@ -1,4 +1,4 @@
-//! Store access shared by search facades: chain order, monthly allowances,
+//! Store access shared by search facades: monthly allowances,
 //! per-backend rate limits, query audit rows and candidate connections.
 
 use cortexkit_store::StoreError;
@@ -6,7 +6,7 @@ use rusqlite::OptionalExtension;
 
 use super::{default_search, now_ms, AuditRecord, LooseningWrite, PlexusStore};
 use crate::web_search::connection_status_can_search;
-use crate::web_search::providers::{provider_named, PROVIDER_NAMES};
+use crate::web_search::providers::{provider_named, ProviderName, PROVIDER_NAMES};
 
 pub const MAX_WEB_SEARCH_ALLOWANCE: u32 = 10_000_000;
 
@@ -32,15 +32,6 @@ fn validate_provider(provider: &str) -> Result<(), StoreError> {
         return Err(StoreError::Backend("unknown web search provider".into()));
     }
     Ok(())
-}
-
-pub(super) fn order_on_conn(conn: &rusqlite::Connection) -> rusqlite::Result<Option<Vec<String>>> {
-    conn.query_row(
-        "SELECT providers FROM web_search_order WHERE singleton = 1",
-        [],
-        |row| super::parse_json_column(&row.get::<_, String>(0)?),
-    )
-    .optional()
 }
 
 pub(super) fn allowance_on_conn(
@@ -142,50 +133,6 @@ fn write_allowance_on_conn(
 }
 
 impl PlexusStore {
-    /// The operator's ordered names, or None for the Exa compatibility path.
-    pub fn web_search_order(&self) -> Result<Option<Vec<String>>, StoreError> {
-        self.inner.with_read(order_on_conn)
-    }
-
-    /// Replace a nonempty, duplicate-free order and return the replaced order.
-    pub fn set_web_search_order(
-        &self,
-        providers: &[String],
-    ) -> Result<Option<Vec<String>>, StoreError> {
-        if providers.is_empty() {
-            return Err(StoreError::Backend(
-                "web search order must not be empty".into(),
-            ));
-        }
-        let mut seen = std::collections::BTreeSet::new();
-        for provider in providers {
-            validate_provider(provider)?;
-            if !seen.insert(provider) {
-                return Err(StoreError::Backend("duplicate web search provider".into()));
-            }
-        }
-        let json = serde_json::to_string(providers)
-            .map_err(|error| StoreError::Backend(error.to_string()))?;
-        self.inner.with_conn_fenced(|conn| {
-            let previous = order_on_conn(conn)?;
-            conn.execute(
-                "INSERT INTO web_search_order (singleton, providers) VALUES (1, ?1)
-                ON CONFLICT (singleton) DO UPDATE SET providers = excluded.providers",
-                [json],
-            )?;
-            Ok(previous)
-        })
-    }
-
-    /// Return to compatibility mode, returning the order removed by this write.
-    pub fn clear_web_search_order(&self) -> Result<Option<Vec<String>>, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
-            let previous = order_on_conn(conn)?;
-            conn.execute("DELETE FROM web_search_order WHERE singleton = 1", [])?;
-            Ok(previous)
-        })
-    }
-
     pub fn web_search_allowance(&self, provider: &str) -> Result<Option<u32>, StoreError> {
         validate_provider(provider)?;
         self.inner
@@ -453,7 +400,7 @@ impl PlexusStore {
     /// on another, paired computer: its permission is checked elsewhere.
     pub(crate) fn web_search_without_provider(
         &self,
-        searchable: &[String],
+        searchable: &[&ProviderName],
         caller: Option<&str>,
         now_ms: i64,
     ) -> Result<Option<Vec<&'static str>>, StoreError> {
@@ -479,7 +426,7 @@ impl PlexusStore {
                 if !connected.contains(provider.app_key) {
                     continue;
                 }
-                if searchable.iter().any(|name| name == provider.name) {
+                if searchable.contains(&provider) {
                     return Ok(None);
                 }
                 unusable.push(provider.title);

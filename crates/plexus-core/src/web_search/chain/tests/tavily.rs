@@ -104,10 +104,12 @@ fn connect(
         .unwrap();
 }
 
-fn tavily_service() -> WebSearchService {
-    WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-        .with_stored_order_router_for_test()
-        .with_chain_backend(Arc::new(TavilyRestBackend))
+fn tavily_service(names: &[&str]) -> WebSearchService {
+    searching(
+        WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
+            .with_chain_backend(Arc::new(TavilyRestBackend)),
+        names,
+    )
 }
 
 struct Recorded {
@@ -163,7 +165,6 @@ fn recorded_walk(record: &str, providers: &[&str]) -> Recorded {
             .args_schema
             .clone(),
     );
-    order(&fixture, providers);
     // Complete durable setup first. Admission then follows the server's lifetime,
     // so preparation before dispatch cannot expire its listener.
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -203,7 +204,7 @@ fn recorded_walk(record: &str, providers: &[&str]) -> Recorded {
         vault.clone(),
         Arc::new(RestTransport::new(config)),
     );
-    let service = tavily_service();
+    let service = tavily_service(providers);
     let result = service.search(
         &engine,
         "direct",
@@ -366,8 +367,7 @@ fn tavily_mcp_connections_are_not_chain_candidates() {
                 })
                 .unwrap();
         }
-        order(&engine, &["tavily"]);
-        let refusal = search(&tavily_service(), &engine, "direct").unwrap_err();
+        let refusal = search(&tavily_service(&["tavily"]), &engine, "direct").unwrap_err();
         assert!(transport.requests().is_empty(), "nothing is dispatched");
         refusal
     };

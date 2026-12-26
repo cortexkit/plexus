@@ -1,4 +1,4 @@
-//! Every outcome path of web_search (compatibility mode) and code_search,
+//! Every outcome path of web_search with one provider and of code_search,
 //! pinned as the exact error body the agent receives and the exact search
 //! audit row written. The two tools share their governance checks, so this
 //! table is what shows a change to the shared code alters a tool's reply or
@@ -13,6 +13,7 @@ use crate::governance::GovernanceEngine;
 use crate::scope::CallScope;
 use crate::storage::{CatalogActionInput, GrantInput, PlexusStore, CATALOG_PRINCIPAL};
 use crate::test_scratch::Scratch;
+use crate::web_search::routing::fake::FakeRouter;
 use crate::web_search::{ExaRestBackend, WebSearchService};
 use crate::{MockResponse, MockTransport, StubCredentialSource};
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
@@ -182,7 +183,7 @@ impl Fixture {
             store,
             transport,
             web: WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-                .with_stored_order_router_for_test(),
+                .with_router(FakeRouter::preferring(&["exa"])),
             code: CodeSearchService::with_clock(Arc::new(|| NOW)),
             path,
         }

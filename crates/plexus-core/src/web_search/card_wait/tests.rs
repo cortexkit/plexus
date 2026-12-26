@@ -158,7 +158,7 @@ fn unpriced_search_parks_and_resumes_after_reopening_the_store() {
             Arc::new(ExaRestBackend),
             Arc::new(move || time.load(Ordering::SeqCst)),
         )
-        .with_stored_order_router_for_test()
+        .with_router(routing::fake::FakeRouter::preferring(&["exa"]))
         .with_budget_peer(budget::CatalogBudgetPeer::stand_in_with_unpriced_for_test(
             true,
             true,

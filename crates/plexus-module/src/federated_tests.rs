@@ -854,10 +854,9 @@ async fn search_rows_replace_the_placeholder_only_after_backing_gates_pass() {
             value
         }
     }
-    for (tool, subject, ordered) in [
-        ("web_search", "web_search", false),
-        ("web_search", "web_search", true),
-        ("github_code_search", "code_search", false),
+    for (tool, subject) in [
+        ("web_search", "web_search"),
+        ("github_code_search", "code_search"),
     ] {
         let (mut state, store, transport, scratch) =
             super::github_read_frame_tests::imported_runtime();
@@ -912,9 +911,6 @@ async fn search_rows_replace_the_placeholder_only_after_backing_gates_pass() {
                 reconciliation: None,
             })
             .unwrap();
-        if ordered {
-            store.set_web_search_order(&["exa".into()]).unwrap();
-        }
         let db = rusqlite::Connection::open(scratch.as_ref() as &Path).unwrap();
         db.execute("DELETE FROM grants", []).unwrap();
         db.execute("UPDATE connections SET ceiling_risk='read',ceiling_selectors=?1 WHERE connection_id='backing'",[json!([action]).to_string()]).unwrap();

@@ -34,7 +34,7 @@ pub struct CacheKey {
     recency: Option<Recency>,
 }
 
-/// The backend component of every chain-mode key. Any provider in the order
+/// The backend component of every chain-mode key. Any provider
 /// may have served the entry, so the key cannot name one; the entry records
 /// which provider did. No provider is named `chain`, so chain keys never
 /// collide with the compatibility keys, which carry the backend's own name.

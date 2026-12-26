@@ -184,7 +184,6 @@ impl Harness {
             Arc::new(ExaRestBackend),
             Arc::new(move || NOW_MS + wall.load(SeqCst) as i64),
         )
-        .with_stored_order_router_for_test()
         .with_router(Arc::new(PricedRouter(FakeRouter::ranked(vec![
             RouteRef::new("exa", "search"),
         ]))))

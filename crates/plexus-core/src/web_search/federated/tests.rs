@@ -5,6 +5,7 @@ use crate::scope::{ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
 use crate::storage::{CatalogActionInput, CATALOG_PRINCIPAL};
 use crate::test_scratch::Scratch;
 use crate::transport::{MockResponse, MockTransport};
+use crate::web_search::routing::fake::FakeRouter;
 use crate::web_search::{CacheKey, ExaRestBackend, WebSearchQuery, WebSearchService};
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use std::sync::{Arc, Mutex};
@@ -20,7 +21,6 @@ type Engine = GovernanceEngine<StubCredentialSource, MockTransport>;
 #[derive(Clone, Copy, Debug)]
 enum Tool {
     Web,
-    OrderedWeb,
     Code,
 }
 
@@ -144,9 +144,6 @@ impl Fixture {
                 reconciliation: None,
             })
             .unwrap();
-        if matches!(tool, Tool::OrderedWeb) {
-            store.set_web_search_order(&["exa".into()]).unwrap();
-        }
         let db = rusqlite::Connection::open(&*path).unwrap();
         db.execute(
             "UPDATE connections SET ceiling_risk='write', ceiling_selectors=?1",
@@ -172,7 +169,7 @@ impl Fixture {
             .with_scope_reader(reader.clone()),
             db,
             web: WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW))
-                .with_stored_order_router_for_test(),
+                .with_router(FakeRouter::preferring(&["exa"])),
             code: crate::code_search::CodeSearchService::with_clock(Arc::new(|| NOW)),
             tool,
             reader,
@@ -242,7 +239,7 @@ impl Fixture {
 
 #[test]
 fn standing_search_rows_serve_without_local_grants_or_cards() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let f = Fixture::new(tool);
         f.allow();
         assert_eq!(f.search(&caller()), Ok(false), "{tool:?}");
@@ -263,7 +260,7 @@ fn safety_remote_reads_allow_web_and_code_search_even_on_cache_hits() {
     let claim = json!({"kind":"agent","agent_id":"remote"});
     attributes.remote_claim = Some(serde_json::from_value(claim.clone()).unwrap());
     let remote = FederatedCaller::from_attributes(attributes).unwrap();
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let f = Fixture::new(tool);
         assert_eq!(
             f.search(&remote).unwrap_err()["error"]["code"],
@@ -295,7 +292,7 @@ fn safety_remote_reads_allow_web_and_code_search_even_on_cache_hits() {
 
 #[test]
 fn missing_denied_wrong_owner_subject_and_scope_never_serve_cache() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let f = Fixture::new(tool);
         f.cache();
         f.limits(1, 1);
@@ -351,7 +348,7 @@ fn every_non_grant_gate_precedes_row_rate_and_cache() {
         ("UPDATE connections SET ceiling_selectors='[]'", "UPDATE connections SET ceiling_risk='write'", "grant_action_selector"),
         ("UPDATE catalog_actions SET schema_json='{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}'", "UPDATE catalog_actions SET schema_json='{\"type\":\"object\"}'", "argument_undeclared"),
     ];
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         for effect in [None, Some("allow"), Some("deny")] {
             for (mutation, reset, code) in cases {
                 let f = Fixture::new(tool);
@@ -388,7 +385,7 @@ fn every_non_grant_gate_precedes_row_rate_and_cache() {
 
 #[test]
 fn search_policy_block_and_ask_first_refuse_without_cards_or_rate_charge() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         for effect in [None, Some("allow"), Some("deny")] {
             for policy in ["block", "ask_first"] {
                 let f = Fixture::new(tool);
@@ -427,7 +424,7 @@ fn search_policy_block_and_ask_first_refuse_without_cards_or_rate_charge() {
 
 #[test]
 fn a_dispatch_guard_refusal_cannot_serve_cache_or_spend_rate_tokens() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let mut f = Fixture::new(tool);
         f.allow();
         f.cache();
@@ -448,7 +445,7 @@ fn a_dispatch_guard_refusal_cannot_serve_cache_or_spend_rate_tokens() {
 
 #[test]
 fn search_liveness_follows_the_contract_for_both_effects() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         for effect in ["allow", "deny"] {
             for (status, synced, configured, code, retryable) in [
                 (
@@ -513,7 +510,7 @@ fn search_liveness_follows_the_contract_for_both_effects() {
 
 #[test]
 fn caller_identity_buckets_are_separate_and_charged_atomically_with_backend() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let f = Fixture::new(tool);
         f.allow();
         f.cache();
@@ -567,10 +564,8 @@ fn revoke_during_each_held_describe_never_dispatches_or_serves_cache() {
     }
     for (tool, cached, at) in [
         (Tool::Web, true, 1),
-        (Tool::OrderedWeb, true, 1),
         (Tool::Web, false, 1),
         (Tool::Web, false, 2),
-        (Tool::OrderedWeb, false, 2),
         (Tool::Code, false, 1),
         (Tool::Code, false, 2),
     ] {
@@ -613,8 +608,8 @@ fn revoke_during_each_held_describe_never_dispatches_or_serves_cache() {
 }
 
 #[test]
-fn backend_order_is_unchanged_and_one_search_subject_covers_each_backend() {
-    let mut f = Fixture::new(Tool::OrderedWeb);
+fn routing_chooses_the_backend_and_one_search_subject_covers_each_backend() {
+    let mut f = Fixture::new(Tool::Web);
     let mut manifest: Value = serde_json::from_str(
         &subc_jsonc::jsonc_to_json(include_str!("../../../../../catalog/tavily_rest.jsonc"))
             .unwrap(),
@@ -666,10 +661,7 @@ fn backend_order_is_unchanged_and_one_search_subject_covers_each_backend() {
         (["exa", "tavily"], "backing"),
         (["tavily", "exa"], "tavily-backing"),
     ] {
-        f.engine
-            .store()
-            .set_web_search_order(&order.map(str::to_string))
-            .unwrap();
+        f.web = f.web.with_router(FakeRouter::preferring(&order));
         let args = json!({"query":format!("rust async book {expected}")});
         let reply = f
             .web
@@ -692,7 +684,7 @@ fn backend_order_is_unchanged_and_one_search_subject_covers_each_backend() {
 
 #[test]
 fn candidates_use_direct_namespace_and_the_same_ambiguity_and_status_checks() {
-    for tool in [Tool::Web, Tool::OrderedWeb, Tool::Code] {
+    for tool in [Tool::Web, Tool::Code] {
         let f = Fixture::new(tool);
         f.allow();
         let app = if matches!(tool, Tool::Code) {
@@ -737,7 +729,7 @@ fn candidates_use_direct_namespace_and_the_same_ambiguity_and_status_checks() {
             f.search(&caller()).unwrap_err()["error"]["code"],
             // Every web search now takes the routed walk, which reports an
             // ambiguous provider as a skip; code search still refuses it alone.
-            if matches!(tool, Tool::OrderedWeb | Tool::Web) {
+            if matches!(tool, Tool::Web) {
                 "web_search_unavailable"
             } else {
                 "backend_ambiguous"

@@ -183,7 +183,9 @@ impl Fixture {
             credentials,
             web_search: Arc::new(
                 WebSearchService::with_clock(Arc::new(ExaRestBackend), Arc::new(|| NOW_MS))
-                    .with_stored_order_router_for_test(),
+                    .with_router(
+                        plexus_core::web_search::routing::fake::FakeRouter::preferring(&["exa"]),
+                    ),
             ),
             path,
         };
@@ -2938,8 +2940,10 @@ async fn typed_flow_web_search_capability_ref_restores_without_agent_grant() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn typed_flow_web_search_ref_restores_without_an_exa_connection() {
     let mut fixture = Fixture::new("typed-search-tavily");
-    fixture.web_search =
-        Arc::new(WebSearchService::production().with_stored_order_router_for_test());
+    fixture.web_search = Arc::new(
+        WebSearchService::production()
+            .with_router(plexus_core::web_search::routing::fake::FakeRouter::in_table_order()),
+    );
     fixture.sql(&format!(
         "UPDATE connections SET status='revoked' WHERE connection_id='{CONNECTION}'"
     ));
@@ -3626,7 +3630,7 @@ async fn tool_display_writes_the_query_before_search_dispatch() {
                     NOW_MS
                 }),
             )
-            .with_stored_order_router_for_test(),
+            .with_router(plexus_core::web_search::routing::fake::FakeRouter::preferring(&["exa"])),
         );
         let (peer, mut events) = stub(display_catalog(&["occipital"]));
         peer.serve_starts(cortexkit_role_tool_display::MAX_RECORD_BYTES);

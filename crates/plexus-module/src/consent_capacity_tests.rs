@@ -247,7 +247,8 @@ async fn parked_calls_do_not_starve_work(recalled: bool) {
             ),
         );
     runtime.web_search = Arc::new(
-        plexus_core::web_search::WebSearchService::exa().with_stored_order_router_for_test(),
+        plexus_core::web_search::WebSearchService::exa()
+            .with_router(plexus_core::web_search::routing::fake::FakeRouter::preferring(&["exa"])),
     );
     fixture
         .transport

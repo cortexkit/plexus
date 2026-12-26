@@ -1,4 +1,4 @@
-//! Durable vault-key consent and its connection/order association.
+//! Durable vault-key consent and the connection made for each key.
 
 use super::{append_audit_on_conn, now_ms, revoke_connection_on_conn, AuditRecord, PlexusStore};
 use cortexkit_store::StoreError;
@@ -75,8 +75,8 @@ impl PlexusStore {
         })
     }
 
-    /// Append once per key, atomically with its receipt and source audit row.
-    /// The receipt is kept even when the person later drops the order entry.
+    /// Record once per key that its connection is complete, with the audit row
+    /// that names the key.
     pub fn complete_auto_search_connection(
         &self,
         principal: &str,
@@ -96,15 +96,6 @@ impl PlexusStore {
                 |row| row.get(0),
             ).optional()?;
             let Some(id) = id else { return Ok(false) };
-            let mut order = super::web_search_store::order_on_conn(conn)?.unwrap_or_default();
-            if !order.contains(&key.provider) {
-                order.push(key.provider.clone());
-                conn.execute(
-                    "INSERT INTO web_search_order(singleton, providers) VALUES (1, ?1)
-                     ON CONFLICT(singleton) DO UPDATE SET providers=excluded.providers",
-                    [serde_json::to_string(&order).expect("provider names serialize")],
-                )?;
-            }
             conn.execute(
                 "UPDATE web_search_auto_connections SET appended_at_ms=?6
                  WHERE principal=?1 AND provider=?2 AND credential_id=?3 AND incarnation=?4 AND record_version=?5",
