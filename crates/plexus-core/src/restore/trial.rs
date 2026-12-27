@@ -117,8 +117,11 @@ fn write_restore_trial() {
     let output = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/restore-trial");
     let here = output.join("here");
     let prepared = output.join("prepared");
-    fs::create_dir(&output).unwrap();
-    fs::create_dir(&here).unwrap();
+    // CI keeps `target` between runs, and with it the data of the last one.
+    if output.exists() {
+        fs::remove_dir_all(&output).unwrap();
+    }
+    fs::create_dir_all(&here).unwrap();
     fs::create_dir(&prepared).unwrap();
 
     let files = Files::from_catalog("store.db", &restore_data::JOURNALS).unwrap();
