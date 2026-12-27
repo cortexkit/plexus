@@ -1,10 +1,13 @@
 use super::*;
 use plexus_core::storage::catalog_plugins::{LocalServer, LocalServerRecord};
 use plexus_core::storage::{
-    connection_display_name, ServerToolRow, ToolChoice, ToolChoiceLabel, ToolRefusal, ToolRevision,
+    connection_display_name, ServerToolRow, ServerToolsListing, ToolChoice, ToolChoiceLabel,
+    ToolRefusal, ToolRevision,
 };
 
 const MAX_APPROVAL_TOOLS: usize = 1024;
+/// The rest of what the daemon delivers is for the envelope of the reply.
+const MAX_LISTING_BYTES: usize = subc_protocol::MAX_DELIVERED_FRAME_LEN - 64 * 1024;
 /// How a question ends that lowers a tool's label from "destructive" to "write".
 const LOWERED: &str = " as one that changes data, no longer as destructive";
 
@@ -174,6 +177,30 @@ fn rows(store: &PlexusStore, connection: &str) -> Result<Vec<ServerToolRow>, Err
         .map_err(refuse)
 }
 
+/// Shorten the texts of a server that says so much about its tools that the daemon
+/// couldn't deliver the page. All get the same length, so that a person can still
+/// tell the tools apart. What Fonsos read stays whole.
+fn shorten_texts(listing: &mut ServerToolsListing, limit: usize) {
+    for most in [2_000, 500, 100, 0] {
+        if crate::replies::json_fits(&listing, limit) {
+            return;
+        }
+        for row in &mut listing.tools {
+            // Some servers send their description as the title.
+            shorten(&mut row.title, most.max(100));
+            if let Some(description) = &mut row.description {
+                shorten(description, most);
+            }
+        }
+    }
+}
+
+fn shorten(text: &mut String, most: usize) {
+    if let (kept, true) = plexus_core::text::prefix_within_chars(text, most) {
+        *text = format!("{}\u{2026}", kept.trim_end());
+    }
+}
+
 impl Request {
     pub(super) async fn list_tools(
         &self,
@@ -199,6 +226,7 @@ impl Request {
                 row.not_offered = left_out.get(&row.name).map(|tool| tool.reason.code());
             }
         }
+        shorten_texts(&mut listing, MAX_LISTING_BYTES);
         Ok(json!(listing))
     }
 

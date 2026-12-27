@@ -1,7 +1,7 @@
 //! What a Fonso's `tool.catalog` lists when the plugins on the computer have
 //! more tools than one reply can carry.
 
-use super::added_mcp::{install_signed_for, list_tools};
+use super::added_mcp::{install_signed_for, list_tools, reconcile};
 use super::*;
 use crate::call_mode_tests::{bind_route, call_request_frame};
 use crate::facade::plugin_tests::routes;
@@ -358,6 +358,39 @@ async fn a_server_too_big_for_any_reply_is_offered_to_nobody() {
     assert_eq!(rows.len(), 2);
     for row in rows {
         assert_eq!(row["not_offered"], "too_large", "{row}");
+    }
+}
+
+/// The page that says which tools are left out has to open for the biggest
+/// server, too.
+#[tokio::test]
+async fn the_page_of_a_server_with_endless_descriptions_can_be_delivered() {
+    let mut rig = Rig::new();
+    let (id, manifest) = install_signed_for(&rig, "wordy", &[MANY]);
+    let tools: Vec<_> = (0..300)
+        .map(|i| plexus_core::mcp_remote::DiscoveredAction {
+            name: format!("tool{i:03}"),
+            title: None,
+            description: Some(format!("Tool {i:03} {}", "tells \u{e7}ok ".repeat(2_000))),
+            input_schema: schema(10),
+            annotations: json!({"readOnlyHint":true}).as_object().cloned(),
+            output_schema: None,
+        })
+        .collect();
+    reconcile(&rig, &id, &manifest, &tools);
+
+    rig.bind(Some("alfonso-desktop")).await;
+    let reply = rig
+        .call("connections.tools", json!({"connection_id":id}))
+        .await;
+    assert!(reply.body.len() < subc_protocol::MAX_DELIVERED_FRAME_LEN);
+    let page = body(&reply);
+    let rows = page["tools"].as_array().unwrap();
+    assert_eq!(rows.len(), 300);
+    for (i, row) in rows.iter().enumerate() {
+        let text = row["description"].as_str().unwrap();
+        assert!(text.starts_with(&format!("Tool {i:03} tells")), "{text}");
+        assert!(text.ends_with('\u{2026}') && text.chars().count() > 1_900);
     }
 }
 

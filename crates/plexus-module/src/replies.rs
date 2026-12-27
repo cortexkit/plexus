@@ -638,7 +638,7 @@ pub(super) fn bulk_read_reply(reply: Value) -> Value {
     reply
 }
 
-fn json_fits(value: &Value, limit: usize) -> bool {
+pub(super) fn json_fits(value: &impl serde::Serialize, limit: usize) -> bool {
     struct BoundedSize(usize);
     impl std::io::Write for BoundedSize {
         fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {

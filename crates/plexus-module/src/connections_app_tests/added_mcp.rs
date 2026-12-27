@@ -964,6 +964,16 @@ pub(super) fn list_tools(
             output_schema: None,
         })
         .collect();
+    reconcile(rig, connection, manifest, &discovered);
+}
+
+/// The server's list was read and has exactly these tools.
+pub(super) fn reconcile(
+    rig: &Rig,
+    connection: &str,
+    manifest: &plexus_core::AppManifest,
+    discovered: &[DiscoveredAction],
+) {
     rig.state
         .runtime
         .reconciler
@@ -971,7 +981,7 @@ pub(super) fn list_tools(
             "direct",
             &McpConnection::new(connection, &manifest.transport.url),
             manifest,
-            &discovered,
+            discovered,
         )
         .unwrap();
 }
