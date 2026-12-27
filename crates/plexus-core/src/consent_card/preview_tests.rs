@@ -184,6 +184,7 @@ fn the_digest_matches_the_one_approvals_records() {
         cut: false,
         withheld: false,
         notes: Vec::new(),
+        earlier_text: None,
     };
     let reads = sample("requester-reads.json");
     let filed = &reads["file"]["params"]["transient_preview"];
@@ -200,4 +201,31 @@ fn the_digest_matches_the_one_approvals_records() {
         preview.digest().unwrap(),
         cut["requester_get"]["reply"]["result"]["preview_digest"]
     );
+}
+
+/// Service Connections 0.1.0 to 0.1.5 wrote these two sentences differently, and
+/// their cards can be answered after the update.
+#[test]
+fn a_card_in_the_words_of_an_earlier_version_is_recognized() {
+    let card = |text: &str| {
+        let shown = json!({"label": LABEL, "text": text});
+        json!({"preview_digest": jcs::sha256_hex(&jcs::canonicalize(&shown).unwrap())})
+    };
+    let nothing = CardPreview::build(LABEL, &json!({}), &[]).unwrap();
+    for text in ["(no arguments)", "(nothing is sent)"] {
+        assert!(nothing.is_on(&card(text)).unwrap(), "{text}");
+    }
+    assert!(!nothing.is_on(&card("body: hello")).unwrap());
+    assert!(!nothing.is_on(&json!({})).unwrap());
+
+    let long = "x".repeat(100_000);
+    let cut = CardPreview::build(LABEL, &json!({"body": long}), &[]).unwrap();
+    let notice = "Showing the first 80 KiB of 98 KiB\n\nbody: ";
+    let filed = format!("{notice}{}", &long[..TEXT_MAX_BYTES - notice.len()]);
+    assert!(cut.is_on(&card(&filed)).unwrap());
+    assert!(cut.is_on(&card(&cut.text)).unwrap());
+
+    let short = CardPreview::build(LABEL, &json!({"body": "hello"}), &[]).unwrap();
+    assert!(short.is_on(&card("body: hello")).unwrap());
+    assert!(!short.is_on(&card("(no arguments)")).unwrap());
 }

@@ -45,6 +45,10 @@ pub struct CardPreview {
     pub withheld: bool,
     /// Notes generated while the preview is rendered, never read from its text.
     pub notes: Vec<Say>,
+    /// The text as Service Connections 0.1.0 to 0.1.5 wrote it, if it differs.
+    /// Their cards can still be open after an update, and the person's answer
+    /// counts for the text that they read.
+    pub earlier_text: Option<String>,
 }
 
 impl CardPreview {
@@ -57,6 +61,13 @@ impl CardPreview {
     ) -> Result<Self, JcsError> {
         let mut preview = Self::uncut(label, args, targets)?;
         if preview.text.len() > TEXT_MAX_BYTES {
+            preview.earlier_text = Some(cut_to_limit(
+                &preview.text,
+                &format!(
+                    "Showing the first 80 KiB of {} KiB",
+                    preview.text.len().div_ceil(1024)
+                ),
+            ));
             let note = Say::from(Phrase::PreviewIsCut {
                 shown: TEXT_MAX_BYTES as u64,
                 // Rounded to KB, a text that is just too long would read "82 KB of 82 KB".
@@ -78,7 +89,9 @@ impl CardPreview {
     ) -> Result<Self, JcsError> {
         let arguments = Arguments::read(args, targets)?;
         let mut notes = Vec::new();
+        let mut earlier_text = None;
         let mut text = if arguments.lines.is_empty() {
+            earlier_text = Some("(no arguments)".to_owned());
             let note = Say::from(Phrase::SendsNothing);
             let english = note.english.clone();
             notes.push(note);
@@ -97,6 +110,7 @@ impl CardPreview {
             cut: false,
             withheld: arguments.withheld,
             notes,
+            earlier_text,
         })
     }
 
@@ -113,7 +127,26 @@ impl CardPreview {
     /// The digest Approvals records as `preview_digest`: lowercase hex
     /// SHA-256 of the RFC 8785 bytes of `{"label":…,"text":…}`.
     pub fn digest(&self) -> Result<String, JcsError> {
-        Ok(jcs::sha256_hex(&jcs::canonicalize(&self.to_wire())?))
+        self.digest_of(&self.text)
+    }
+
+    fn digest_of(&self, text: &str) -> Result<String, JcsError> {
+        let wire = json!({"label": self.label, "text": text});
+        Ok(jcs::sha256_hex(&jcs::canonicalize(&wire)?))
+    }
+
+    /// Whether a requester read shows that the card had this preview, in the
+    /// words of this version or of an earlier one.
+    pub fn is_on(&self, record: &Value) -> Result<bool, JcsError> {
+        for text in [Some(&self.text), self.earlier_text.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if super::preview_digest_matches(record, &self.digest_of(text)?) {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn heading(&self, tool: &str, plugin: Thing) -> Say {

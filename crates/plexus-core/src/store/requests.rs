@@ -1699,9 +1699,9 @@ impl PlexusStore {
         })
     }
 
-    /// Replace what a pending request offers, when the card about to be filed
-    /// cannot carry everything the stored offer allows as an answer.
-    pub(crate) fn narrow_rule_offer(
+    /// Replace what a pending request offers by what the card that is about to be
+    /// filed offers and shows.
+    pub(crate) fn save_filed_offer(
         &self,
         principal: &str,
         request_id: &str,

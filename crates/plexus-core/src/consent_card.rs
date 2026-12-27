@@ -1464,6 +1464,7 @@ mod tests {
             cut: false,
             withheld: false,
             notes: Vec::new(),
+            earlier_text: None,
         };
         let mut unscoped = parked(&args, &preview, "write");
         unscoped.reads_complete = true;

@@ -135,7 +135,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         // A later catalog read can report different capabilities, and the
         // tool's title can change. Settle the card we actually filed, not a
         // different one for the same arguments.
-        let preview_digest = match &record.rule_offer {
+        let filed_preview = match &record.rule_offer {
             // An older version filed this card with a stored preview, which has
             // no digest.
             Some(offer) if offer.paired_temporary == Some(false) => None,
@@ -144,7 +144,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
                 if let Some(offer) = offer {
                     preview.label = offer.filed_label().into();
                 }
-                Some(preview.digest().map_err(|_| unavailable())?)
+                Some(preview)
             }
         };
         loop {
@@ -154,7 +154,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             // the same call once while its approval window is still open and
             // somebody still waits for it; otherwise the withdrawal below ends
             // the call unsent.
-            if preview_digest.is_some()
+            if filed_preview.is_some()
                 && crate::consent_card::withdrawn_for_lost_preview(&reply)
                 && self.caller_still_waits(deadline)
                 && reply["expires_at_ms"].as_i64().is_some_and(|ends| {
@@ -178,8 +178,8 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
             // The record of a search doesn't say how its card was filed. Approvals
             // names the digest of every temporary preview, so a card without one
             // is from an older version, too.
-            let expected = preview_digest
-                .as_deref()
+            let expected = filed_preview
+                .as_ref()
                 .filter(|_| record.rule_offer.is_some() || reply.get("preview_digest").is_some());
             return self.federated_answer(&record, reply, service, action, expected);
         }
@@ -276,7 +276,7 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         reply: Value,
         service: &str,
         action: &str,
-        preview_digest: Option<&str>,
+        filed_preview: Option<&CardPreview>,
     ) -> Result<(Record, Answer), Denial> {
         let unavailable = || Denial::ConsentUnavailable {
             action: action.into(),
@@ -325,8 +325,8 @@ impl<C: CredentialSource + ?Sized, T: Transport + ?Sized> GovernanceEngine<C, T>
         };
         // An approval counts only for the exact preview built from this call's
         // arguments; Approvals records its digest, never the text.
-        if let Some(expected) = preview_digest {
-            if answer.grants() && !crate::consent_card::preview_digest_matches(&reply, expected) {
+        if let Some(preview) = filed_preview {
+            if answer.grants() && !preview.is_on(&reply).unwrap_or(false) {
                 tracing::warn!(
                     target: "consent",
                     card_id = %id,

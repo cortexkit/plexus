@@ -94,6 +94,11 @@ pub(crate) struct RuleOffer<H = LocalRuleHolder> {
     /// covers it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub preview_label: Option<String>,
+    /// The digest of the text that a local card was filed with. The words around
+    /// the arguments can change while the card is open, with an update or when
+    /// one is undone, and the person's answer counts for the text that they read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview_digest: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email_sender: Option<crate::email::Account>,
     /// Set on every record of a paired computer's call. It says `false` only when an
@@ -257,6 +262,7 @@ impl<H: Clone + PartialEq> RuleOffer<H> {
             declaration_hash: declaration.hash(),
             declares_targets: declaration.targets.is_some(),
             preview_label: None,
+            preview_digest: None,
             email_sender: None,
             paired_temporary: None,
             service_asked: false,
