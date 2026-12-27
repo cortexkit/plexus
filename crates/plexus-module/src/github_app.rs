@@ -391,10 +391,13 @@ impl Schedule {
         store.set_github_app_sign_in(Some(AppSignIn::Connected));
         self.earliest_read = now.saturating_add(PAUSE_MS);
         match github_app_list::read(url, credential.payload()) {
-            Ok(listed) => {
+            Ok(github_app_list::AppRepositoryList {
+                repositories: listed,
+                ended,
+            }) => {
                 self.read_delay = None;
                 self.next_read = now.saturating_add(HOUR_MS + self.spread_ms);
-                match store.replace_github_app_repositories(&listed, now) {
+                match store.replace_github_app_repositories(&listed, &ended, now) {
                     Ok(changed) => {
                         self.listed_since = takeovers;
                         if changed {

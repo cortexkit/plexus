@@ -89,6 +89,7 @@ fn a_chosen_repository_gets_a_watch_for_all_its_projects() {
                 listed(2, "org/shared"),
                 listed(3, "org/nobodys"),
             ],
+            &[],
             1,
         )
         .unwrap();
@@ -126,7 +127,7 @@ fn a_chosen_repository_gets_a_watch_for_all_its_projects() {
 fn another_project_takes_the_watch_over_and_the_first_one_joins_it() {
     let (store, _, _) = fixture();
     store
-        .replace_github_app_repositories(&[listed(1, "org/repo")], 1)
+        .replace_github_app_repositories(&[listed(1, "org/repo")], &[], 1)
         .unwrap();
     let registry = Registry::empty();
     set(&registry, vec![project("one", &["org/repo"])]);
@@ -169,7 +170,7 @@ fn a_second_project_on_another_computer_joins_the_watch() {
     for owner_is_here in [true, false] {
         let (store, _, _) = fixture();
         store
-            .replace_github_app_repositories(&[listed(1, "org/repo")], 1)
+            .replace_github_app_repositories(&[listed(1, "org/repo")], &[], 1)
             .unwrap();
         let registry = Registry::empty();
         let here = project("here", &["org/repo"]);
@@ -195,7 +196,7 @@ fn a_second_project_on_another_computer_joins_the_watch() {
 fn a_disk_that_is_off_and_a_silent_registry_change_nothing() {
     let (store, _, _) = fixture();
     store
-        .replace_github_app_repositories(&[listed(1, "org/repo")], 1)
+        .replace_github_app_repositories(&[listed(1, "org/repo")], &[], 1)
         .unwrap();
     let registry = Registry::empty();
     set(&registry, vec![project("one", &["org/repo"])]);
@@ -230,7 +231,7 @@ fn a_disk_that_is_off_and_a_silent_registry_change_nothing() {
 fn a_repository_of_another_computer_is_gone_after_three_days() {
     let (store, _, _) = fixture();
     store
-        .replace_github_app_repositories(&[listed(1, "org/repo")], 1)
+        .replace_github_app_repositories(&[listed(1, "org/repo")], &[], 1)
         .unwrap();
     let elsewhere = |repositories: Value| {
         let mut entry = project_without_remotes("one");
@@ -274,7 +275,7 @@ fn a_watched_repository_does_not_keep_a_new_one_waiting() {
     ] {
         let (store, _, _) = fixture();
         store
-            .replace_github_app_repositories(&[listed(1, "org/a")], 1)
+            .replace_github_app_repositories(&[listed(1, "org/a")], &[], 1)
             .unwrap();
         let registry = Registry::empty();
         set(&registry, vec![project("one", &["org/a", "org/new"])]);
@@ -284,7 +285,7 @@ fn a_watched_repository_does_not_keep_a_new_one_waiting() {
         assert_eq!(watched(&store), [pair("org/a", "one")]);
 
         store
-            .replace_github_app_repositories(&[listed(1, "org/a"), listed(2, "org/new")], 2)
+            .replace_github_app_repositories(&[listed(1, "org/a"), listed(2, "org/new")], &[], 2)
             .unwrap();
         registry.answer("org", "a", answer);
         let mut progress = Progress::default();
@@ -319,7 +320,7 @@ fn slow_answers_are_asked_for_once_and_the_match_ends() {
             .map(|(name, id)| listed(id, name))
             .collect();
         store
-            .replace_github_app_repositories(&repositories, 1)
+            .replace_github_app_repositories(&repositories, &[], 1)
             .unwrap();
     };
     may_see(2);
@@ -347,7 +348,7 @@ fn list(store: &PlexusStore, repositories: &[(i64, &str)], now: i64) {
         .map(|(id, name)| listed(*id, name))
         .collect();
     store
-        .replace_github_app_repositories(&repositories, now)
+        .replace_github_app_repositories(&repositories, &[], now)
         .unwrap();
 }
 

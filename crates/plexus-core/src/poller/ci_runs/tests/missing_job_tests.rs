@@ -139,6 +139,7 @@ fn a_run_or_a_job_that_came_through_the_app_counts_as_well() {
                     full_name: "OWNER/Repo".into(),
                     installation_id: 42,
                 }],
+                &[],
                 f.now,
             )
             .unwrap();

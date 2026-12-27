@@ -40,11 +40,185 @@ fn listed(id: i64, name: &str) -> AppRepository {
     }
 }
 
+fn ended(login: &str) -> EndedInstallation {
+    EndedInstallation {
+        installation_id: 42,
+        account_login: login.into(),
+        reason: Some(AppDisconnection::AdminLeft),
+        ended_at_ms: 10,
+    }
+}
+
+fn check_coverage(
+    store: &PlexusStore,
+    name: &str,
+) -> Result<Vec<Option<String>>, repository_coverage::Unwatched> {
+    store.github_watching().unwrap().check(name, None, false)
+}
+
+#[test]
+fn the_next_list_without_ended_accounts_replaces_them() {
+    use repository_coverage::Unwatched;
+    let store = store();
+    store
+        .replace_github_app_repositories(&[], &[ended("Org")], 11)
+        .unwrap();
+    assert_eq!(
+        check_coverage(&store, "org/repo"),
+        Err(Unwatched::AccountDisconnected {
+            account: "org".into(),
+            reason: Some(AppDisconnection::AdminLeft),
+        })
+    );
+    store.replace_github_app_repositories(&[], &[], 12).unwrap();
+    assert_eq!(
+        check_coverage(&store, "org/repo"),
+        Err(Unwatched::NotChosen)
+    );
+}
+
+#[test]
+fn a_reconnected_account_is_not_ended_even_if_the_relay_still_reports_it() {
+    use repository_coverage::Unwatched;
+    let store = store();
+    store
+        .replace_github_app_repositories(&[listed(REPO, "New-Org/repo")], &[], 9)
+        .unwrap();
+    let ended = [ended("Old-Org")];
+    store
+        .replace_github_app_repositories(&[], &ended, 11)
+        .unwrap();
+    assert!(matches!(
+        check_coverage(&store, "new-org/another"),
+        Err(Unwatched::AccountDisconnected { .. })
+    ));
+    let mut reconnected = listed(REPO, "NEW-ORG/repo");
+    reconnected.installation_id = 43;
+    store
+        .replace_github_app_repositories(&[reconnected], &ended, 12)
+        .unwrap();
+    assert_eq!(
+        check_coverage(&store, "new-org/another"),
+        Err(Unwatched::NotChosen)
+    );
+    assert_eq!(
+        check_coverage(&store, "new-org/repo"),
+        Err(Unwatched::NotYet)
+    );
+    assert_eq!(
+        check_coverage(&store, "old-org/repo"),
+        Err(Unwatched::NotChosen)
+    );
+}
+
+#[test]
+fn an_ended_installation_uses_the_owner_in_the_previous_repository_list() {
+    use repository_coverage::Unwatched;
+    let store = store();
+    store
+        .replace_github_app_repositories(&[listed(REPO, "New-Org/repo")], &[], 9)
+        .unwrap();
+    store
+        .replace_github_app_repositories(&[], &[ended("Old-Org")], 11)
+        .unwrap();
+    assert_eq!(
+        check_coverage(&store, "new-org/repo"),
+        Err(Unwatched::AccountDisconnected {
+            account: "new-org".into(),
+            reason: Some(AppDisconnection::AdminLeft),
+        })
+    );
+    assert_eq!(
+        check_coverage(&store, "old-org/repo"),
+        Err(Unwatched::NotChosen)
+    );
+}
+
+#[test]
+fn another_reading_of_an_ended_installation_keeps_the_newer_owner() {
+    use repository_coverage::Unwatched;
+    let store = store();
+    store
+        .replace_github_app_repositories(&[listed(REPO, "New-Org/repo")], &[], 9)
+        .unwrap();
+    let mut ended = ended("Old-Org");
+    store
+        .replace_github_app_repositories(&[], std::slice::from_ref(&ended), 11)
+        .unwrap();
+    ended.reason = Some(AppDisconnection::Moved);
+    ended.ended_at_ms = 12;
+    store
+        .replace_github_app_repositories(&[], &[ended], 13)
+        .unwrap();
+    assert_eq!(
+        check_coverage(&store, "new-org/repo"),
+        Err(Unwatched::AccountDisconnected {
+            account: "new-org".into(),
+            reason: Some(AppDisconnection::Moved),
+        })
+    );
+    let overview = serde_json::to_value(store.connections_overview(13, false).unwrap()).unwrap();
+    assert_eq!(
+        overview["github_app"]["ended"],
+        json!([{"account":"new-org","reason":"moved","ended_at_ms":12}])
+    );
+}
+
+#[test]
+fn an_ended_installation_matches_a_transferred_repository_but_not_its_former_owners_other_repos() {
+    use repository_coverage::Unwatched;
+    let store = store();
+    store
+        .replace_github_app_repositories(&[listed(REPO, "Alice/repo")], &[], 8)
+        .unwrap();
+    store
+        .replace_github_app_repositories(&[listed(REPO, "Acme/repo")], &[], 9)
+        .unwrap();
+    let ended = [ended("Acme")];
+    store
+        .replace_github_app_repositories(&[], &ended, 11)
+        .unwrap();
+    store
+        .replace_github_app_repositories(&[], &ended, 12)
+        .unwrap();
+    assert_eq!(
+        check_coverage(&store, "alice/repo"),
+        Err(Unwatched::AccountDisconnected {
+            account: "acme".into(),
+            reason: Some(AppDisconnection::AdminLeft),
+        })
+    );
+    assert_eq!(
+        check_coverage(&store, "alice/another"),
+        Err(Unwatched::NotChosen)
+    );
+    assert_eq!(
+        check_coverage(&store, "elsewhere/repo"),
+        Err(Unwatched::NotChosen)
+    );
+    assert_eq!(
+        store.github_watching().unwrap().current_name("alice/repo"),
+        None
+    );
+}
+
+#[test]
+fn clearing_the_github_app_also_clears_ended_accounts() {
+    use repository_coverage::Unwatched;
+    let store = store();
+    store
+        .replace_github_app_repositories(&[], &[ended("Org")], 11)
+        .unwrap();
+    store.clear_github_app().unwrap();
+    assert!(store.inner.with_read(read_ended).unwrap().is_empty());
+    assert_eq!(check_coverage(&store, "org/repo"), Err(Unwatched::NoSignIn));
+}
+
 /// A store where the app may see `org/repo`, which belongs to a project.
 fn watching() -> PlexusStore {
     let store = store();
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/repo")], 1)
+        .replace_github_app_repositories(&[listed(REPO, "org/repo")], &[], 1)
         .unwrap();
     assert_eq!(
         store
@@ -307,7 +481,7 @@ fn a_repository_without_a_watch_is_not_heard() {
     let store = store();
     let dropped = CommitOutcome::Dropped(DropReason::UnwatchedRepository);
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/repo")], 1)
+        .replace_github_app_repositories(&[listed(REPO, "org/repo")], &[], 1)
         .unwrap();
     // The app may see it, but it belongs to no project.
     assert_eq!(commit(&store, &issue_event(1, 1)), dropped);
@@ -327,7 +501,7 @@ fn an_event_without_a_watch_is_left_open_until_the_watches_are_current() {
     let position = |store: &PlexusStore| store.relay_cursor("github").unwrap().unwrap();
     let store = store();
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/repo")], 1)
+        .replace_github_app_repositories(&[listed(REPO, "org/repo")], &[], 1)
         .unwrap();
     // The number says that this is another repository than the one known by
     // this name, which is the only thing the first event would write.
@@ -383,7 +557,7 @@ fn a_stub_or_a_followed_comment_without_a_watch_is_left_open_too() {
     let unmatched = || {
         let store = store();
         store
-            .replace_github_app_repositories(&[listed(REPO, "org/repo")], 1)
+            .replace_github_app_repositories(&[listed(REPO, "org/repo")], &[], 1)
             .unwrap();
         outside_watch(&store, 12);
         store
@@ -991,7 +1165,11 @@ fn a_gap_is_said_once_with_the_next_event_that_can_say_it() {
     // Whatever the relay had before the first connection was never promised.
     hello(&store, 5, 6, 4);
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/repo"), listed(8, "org/polled")], 1)
+        .replace_github_app_repositories(
+            &[listed(REPO, "org/repo"), listed(8, "org/polled")],
+            &[],
+            1,
+        )
         .unwrap();
     store
         .create_github_app_watch("org/repo", "project", 2)
@@ -1064,7 +1242,7 @@ fn a_first_connection_with_older_events_gone_is_no_gap() {
     ))
     .unwrap();
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/repo")], 1)
+        .replace_github_app_repositories(&[listed(REPO, "org/repo")], &[], 1)
         .unwrap();
     store
         .create_github_app_watch("org/repo", "project", 2)
@@ -1101,7 +1279,11 @@ fn an_overflow_marks_the_repository_it_names_or_all_that_nobody_polls() {
     ] {
         let store = watching();
         store
-            .replace_github_app_repositories(&[listed(REPO, "org/repo"), listed(8, "org/other")], 3)
+            .replace_github_app_repositories(
+                &[listed(REPO, "org/repo"), listed(8, "org/other")],
+                &[],
+                3,
+            )
             .unwrap();
         store
             .create_github_app_watch("org/other", "project", 3)
@@ -1118,18 +1300,22 @@ fn an_overflow_marks_the_repository_it_names_or_all_that_nobody_polls() {
 fn what_leaves_the_list_ends_at_once() {
     let store = watching();
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/renamed"), listed(8, "org/new")], 3)
+        .replace_github_app_repositories(
+            &[listed(REPO, "org/renamed"), listed(8, "org/new")],
+            &[],
+            3,
+        )
         .unwrap();
     assert_eq!(
         store.github_app_watches().unwrap()[0].repository,
         "org/renamed"
     );
     assert!(store
-        .replace_github_app_repositories(&[listed(8, "org/new")], 4)
+        .replace_github_app_repositories(&[listed(8, "org/new")], &[], 4)
         .unwrap());
     assert_eq!(store.github_app_watches().unwrap(), []);
     assert!(!store
-        .replace_github_app_repositories(&[listed(8, "org/new")], 5)
+        .replace_github_app_repositories(&[listed(8, "org/new")], &[], 5)
         .unwrap());
 
     store.note_github_app_list_error("http_502", 6).unwrap();
@@ -1137,7 +1323,7 @@ fn what_leaves_the_list_ends_at_once() {
     assert_eq!((state.repositories, state.read_at_ms), (1, Some(5)));
     assert_eq!(state.error, Some(("http_502".into(), 6)));
     store
-        .replace_github_app_repositories(&[listed(8, "org/new")], 7)
+        .replace_github_app_repositories(&[listed(8, "org/new")], &[], 7)
         .unwrap();
     assert_eq!(store.github_app_list_state().unwrap().error, None);
 }
@@ -1173,14 +1359,14 @@ fn the_overview_names_the_app_and_a_change_wakes_its_readers() {
     assert_eq!(member(&store), Some(json!({"status": "connected"})));
 
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/repo"), listed(8, "org/b")], 1)
+        .replace_github_app_repositories(&[listed(REPO, "org/repo"), listed(8, "org/b")], &[], 1)
         .unwrap();
     store
         .create_github_app_watch("org/repo", "project", 2)
         .unwrap();
     assert_eq!(structure(), before + 3);
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/repo"), listed(8, "org/b")], 3)
+        .replace_github_app_repositories(&[listed(REPO, "org/repo"), listed(8, "org/b")], &[], 3)
         .unwrap();
     assert_eq!(structure(), before + 3, "the same list is no news");
     assert_eq!(
@@ -1232,7 +1418,7 @@ fn another_computer_can_read_the_event_by_its_project() {
 fn the_apps_events_belong_to_all_projects_of_the_watch() {
     let store = store();
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/repo")], 1)
+        .replace_github_app_repositories(&[listed(REPO, "org/repo")], &[], 1)
         .unwrap();
     let projects = ["birch".to_owned(), "cedar".to_owned()].into();
     let projects = WatchProjects::with_label(Some("cedar"), &projects).unwrap();
@@ -1411,7 +1597,7 @@ fn a_refused_keys_share_is_what_the_app_does_not_bring() {
     assert!(!share.waits);
     // The key goes on with the name in the folder's address.
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/renamed")], 3)
+        .replace_github_app_repositories(&[listed(REPO, "org/renamed")], &[], 3)
         .unwrap();
     assert_eq!(
         store.github_key_share().unwrap().only_by_key,
@@ -1481,7 +1667,7 @@ fn a_former_name_belongs_to_the_repository_that_had_it_last() {
             .map(|(id, name)| listed(*id, name))
             .collect();
         store
-            .replace_github_app_repositories(&repositories, now)
+            .replace_github_app_repositories(&repositories, &[], now)
             .unwrap();
     };
     let known = || -> Vec<(String, String)> {
@@ -1554,7 +1740,7 @@ fn a_rename_takes_along_where_the_project_has_the_repository() {
         .note_repository_place("org/repo", "project", false)
         .unwrap();
     store
-        .replace_github_app_repositories(&[listed(REPO, "Org/Renamed")], 3)
+        .replace_github_app_repositories(&[listed(REPO, "Org/Renamed")], &[], 3)
         .unwrap();
     let places = "SELECT count(*) FROM watched_repository_places";
     assert_eq!(number(&store, places), 1);
@@ -1576,7 +1762,7 @@ fn a_rename_takes_along_where_the_project_has_the_repository() {
         .note_repository_place("org/repo", "project", false)
         .unwrap();
     store
-        .replace_github_app_repositories(&[listed(REPO, "org/renamed")], 3)
+        .replace_github_app_repositories(&[listed(REPO, "org/renamed")], &[], 3)
         .unwrap();
     assert_eq!(number(&store, places), 2);
 }
@@ -1614,7 +1800,7 @@ fn migration_117_knows_the_first_rename_after_the_update() {
     );
     let watch = store.github_app_watches().unwrap().remove(0);
     store
-        .replace_github_app_repositories(&[listed(REPO, "jonas/store")], 5)
+        .replace_github_app_repositories(&[listed(REPO, "jonas/store")], &[], 5)
         .unwrap();
     let names = store.github_app_former_names().unwrap();
     assert_eq!(names.present("jonas/shop"), "jonas/store");

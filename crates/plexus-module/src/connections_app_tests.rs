@@ -1025,7 +1025,9 @@ async fn capture_github_app() -> Value {
                     full_name: name.into(),
                     installation_id: 73150,
                 });
-                store.replace_github_app_repositories(&listed, 1).unwrap();
+                store
+                    .replace_github_app_repositories(&listed, &[], 1)
+                    .unwrap();
             }
             3 => {
                 let registry = crate::github_app::tests::registry(&[("example-org", "site")]);
@@ -1052,6 +1054,55 @@ async fn capture_github_app() -> Value {
         member = reply["github_app"].clone();
     }
     assert_eq!(member["status"], "needs_sign_in");
+    overview
+}
+
+async fn capture_ended_github_accounts() -> Value {
+    use plexus_core::storage::github_app::{AppDisconnection, EndedInstallation};
+    let mut rig = Rig::new();
+    let store = rig.state.store().clone();
+    rig.bind(Some("alfonso-desktop")).await;
+    store.replace_github_app_repositories(&[], &[], 10).unwrap();
+    let before = body(&rig.call(OVERVIEW, json!({})).await);
+    let digest = &before["digest"];
+    assert!(before["github_app"].get("ended").is_none());
+    let watch = rig
+        .request(17, 3, json!({"method":WATCH,"params":{"digest":digest}}))
+        .await;
+    store
+        .replace_github_app_repositories(
+            &[],
+            &[
+                EndedInstallation {
+                    installation_id: 73150,
+                    account_login: "sample-team".into(),
+                    reason: None,
+                    ended_at_ms: 20,
+                },
+                EndedInstallation {
+                    installation_id: 73151,
+                    account_login: "example-org".into(),
+                    reason: Some(AppDisconnection::AdminLeft),
+                    ended_at_ms: 30,
+                },
+            ],
+            31,
+        )
+        .unwrap();
+    let frame = rig.frame(watch).await;
+    let overview = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(frame.header.ty, FrameType::StreamData);
+    assert_ne!(&overview["digest"], digest);
+    assert_eq!(body(&frame), json!({"digest":overview["digest"]}));
+    assert_eq!(rig.cancel(watch).await.header.ty, FrameType::StreamEnd);
+    assert_eq!(
+        overview["github_app"],
+        json!({
+            "status":"connected","repositories":0,"watched":0,
+            "ended":[{"account":"example-org","reason":"admin_left","ended_at_ms":30},
+                {"account":"sample-team","ended_at_ms":20}],
+        })
+    );
     overview
 }
 
@@ -1372,6 +1423,10 @@ async fn connections_app_samples() {
         ("overview-two-addresses.json", capture_two_addresses().await),
         ("overview-enabled-for.json", capture_enabled_for().await),
         ("overview-github-app.json", capture_github_app().await),
+        (
+            "overview-github-app-ended.json",
+            capture_ended_github_accounts().await,
+        ),
         (
             "overview-github-purposes.json",
             capture_github_purposes().await,

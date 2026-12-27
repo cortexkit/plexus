@@ -28,6 +28,51 @@ pub struct AppRepository {
     pub installation_id: i64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AppDisconnection {
+    AdminLeft,
+    AppRemoved,
+    Moved,
+    Disconnected,
+}
+
+impl AppDisconnection {
+    pub(crate) fn from_code(code: &str) -> Option<Self> {
+        Some(match code {
+            "admin_left" => Self::AdminLeft,
+            "app_removed" => Self::AppRemoved,
+            "moved" => Self::Moved,
+            "disconnected" => Self::Disconnected,
+            _ => return None,
+        })
+    }
+
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::AdminLeft => "admin_left",
+            Self::AppRemoved => "app_removed",
+            Self::Moved => "moved",
+            Self::Disconnected => "disconnected",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EndedInstallation {
+    pub installation_id: i64,
+    pub account_login: String,
+    pub reason: Option<AppDisconnection>,
+    pub ended_at_ms: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct EndedAccount {
+    account: String,
+    former_names: Vec<String>,
+    reason: Option<AppDisconnection>,
+    ended_at_ms: i64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AppWatch {
     pub repository_id: i64,
@@ -94,6 +139,16 @@ pub(super) struct AppOverview {
     status: &'static str,
     #[serde(flatten)]
     counts: Option<AppCounts>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    ended: Vec<EndedAccountOverview>,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct EndedAccountOverview {
+    account: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+    ended_at_ms: i64,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -137,6 +192,32 @@ fn read_repositories(conn: &Connection) -> rusqlite::Result<Vec<AppRepository>> 
             full_name: row.get(1)?,
             installation_id: row.get(2)?,
         })
+    })?
+    .collect()
+}
+
+fn read_ended(conn: &Connection) -> rusqlite::Result<BTreeMap<i64, EndedAccount>> {
+    conn.prepare(
+        "SELECT installation_id,account,former_names,reason,ended_at_ms FROM github_app_ended",
+    )?
+    .query_map([], |row| {
+        let names: String = row.get(2)?;
+        let reason: Option<String> = row.get(3)?;
+        Ok((
+            row.get(0)?,
+            EndedAccount {
+                account: row.get(1)?,
+                former_names: serde_json::from_str(&names).map_err(|error| {
+                    rusqlite::Error::FromSqlConversionFailure(
+                        2,
+                        rusqlite::types::Type::Text,
+                        Box::new(error),
+                    )
+                })?,
+                reason: reason.as_deref().and_then(AppDisconnection::from_code),
+                ended_at_ms: row.get(4)?,
+            },
+        ))
     })?
     .collect()
 }
@@ -200,12 +281,25 @@ pub(super) fn overview(
     sign_in: Option<AppSignIn>,
 ) -> rusqlite::Result<Option<AppOverview>> {
     let state = list_state(conn)?;
-    Ok(known_sign_in(sign_in, &state).map(|sign_in| AppOverview {
+    let Some(sign_in) = known_sign_in(sign_in, &state) else {
+        return Ok(None);
+    };
+    let mut ended: Vec<_> = read_ended(conn)?
+        .into_values()
+        .map(|row| EndedAccountOverview {
+            account: row.account,
+            reason: row.reason.map(AppDisconnection::code),
+            ended_at_ms: row.ended_at_ms,
+        })
+        .collect();
+    ended.sort_by_key(|row| std::cmp::Reverse(row.ended_at_ms));
+    Ok(Some(AppOverview {
         status: sign_in.as_str(),
         counts: state.read_at_ms.map(|_| AppCounts {
             repositories: state.repositories,
             watched: state.watched,
         }),
+        ended,
     }))
 }
 
@@ -256,6 +350,78 @@ fn former_names(conn: &Connection) -> rusqlite::Result<FormerNames> {
     .map(FormerNames)
 }
 
+fn replace_ended(
+    conn: &Connection,
+    before: &[AppRepository],
+    listed: &BTreeMap<i64, &AppRepository>,
+    ended: &[EndedInstallation],
+) -> rusqlite::Result<bool> {
+    let old = read_ended(conn)?;
+    if old.is_empty() && ended.is_empty() {
+        return Ok(false);
+    }
+    let owner = |repository: &AppRepository| {
+        repository_owner(&repository.full_name).map(str::to_ascii_lowercase)
+    };
+    let connected: BTreeSet<_> = listed.values().filter_map(|row| owner(row)).collect();
+    let aliases = former_names(conn)?;
+    let mut new = BTreeMap::new();
+    for row in ended {
+        let (account, former_names) = if let Some(known) = old.get(&row.installation_id) {
+            (known.account.clone(), known.former_names.clone())
+        } else {
+            // Capture the last known owner and exact aliases before the live list
+            // changes. The relay can keep using the name from installation time.
+            let repositories: BTreeSet<_> = before
+                .iter()
+                .filter(|known| known.installation_id == row.installation_id)
+                .map(|known| known.full_name.to_ascii_lowercase())
+                .collect();
+            let account = repositories
+                .first()
+                .and_then(|name| repository_owner(name))
+                .map(str::to_owned)
+                .unwrap_or_else(|| row.account_login.to_ascii_lowercase());
+            let names = aliases
+                .0
+                .iter()
+                .filter(|(_, current)| repositories.contains(*current))
+                .map(|(former, _)| former.clone())
+                .collect();
+            (account, names)
+        };
+        if !connected.contains(&account) {
+            new.entry(row.installation_id).or_insert(EndedAccount {
+                account,
+                former_names,
+                reason: row.reason,
+                ended_at_ms: row.ended_at_ms,
+            });
+        }
+    }
+    if new == old {
+        return Ok(false);
+    }
+    conn.execute("DELETE FROM github_app_ended", [])?;
+    let mut insert = conn.prepare("INSERT INTO github_app_ended VALUES (?1,?2,?3,?4,?5)")?;
+    for (id, row) in new {
+        let names = serde_json::to_string(&row.former_names)
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(Box::new(error)))?;
+        insert.execute((
+            id,
+            row.account,
+            names,
+            row.reason.map(AppDisconnection::code),
+            row.ended_at_ms,
+        ))?;
+    }
+    Ok(true)
+}
+
+fn repository_owner(repository: &str) -> Option<&str> {
+    repository.split_once('/').map(|(owner, _)| owner)
+}
+
 /// Remember a name that is leaving the list, under the number of the repository
 /// that had it. The number comes back with another name after a rename. After a
 /// transfer that can take a while, because the new owner first has to choose the
@@ -283,6 +449,7 @@ pub(super) struct AppReach {
     /// projects of the watch that rests on it. None without a watch.
     listed: BTreeMap<String, Vec<String>>,
     pub(super) former: FormerNames,
+    ended: Vec<EndedAccount>,
 }
 
 impl AppReach {
@@ -290,6 +457,23 @@ impl AppReach {
     /// read for the first time it counts as chosen: it is a matter of seconds.
     pub(super) fn chosen(&self, repository: &str) -> bool {
         !self.list_read || self.listed.contains_key(self.former.present(repository))
+    }
+
+    pub(super) fn disconnected(
+        &self,
+        repository: &str,
+    ) -> Option<(&str, Option<AppDisconnection>)> {
+        let owner = repository_owner(repository)?;
+        let account = self
+            .ended
+            .iter()
+            .find(|row| row.account == owner)
+            .or_else(|| {
+                self.ended
+                    .iter()
+                    .find(|row| row.former_names.iter().any(|name| name == repository))
+            })?;
+        Some((&account.account, account.reason))
     }
 
     /// The projects of the repository's watch. None without a watch.
@@ -326,6 +510,7 @@ pub(super) fn reach(
         list_read: state.read_at_ms.is_some(),
         listed,
         former: former_names(conn)?,
+        ended: read_ended(conn)?.into_values().collect(),
     }))
 }
 
@@ -543,6 +728,7 @@ impl PlexusStore {
     pub fn replace_github_app_repositories(
         &self,
         listed: &[AppRepository],
+        ended: &[EndedInstallation],
         now: i64,
     ) -> Result<bool, StoreError> {
         let listed: std::collections::BTreeMap<i64, &AppRepository> = listed
@@ -552,6 +738,7 @@ impl PlexusStore {
         self.inner.with_overview_write_if(|conn| {
             let first = list_state(conn)?.read_at_ms.is_none();
             let before = read_repositories(conn)?;
+            let ended_changed = replace_ended(conn, &before, &listed, ended)?;
             let changed = !before.iter().eq(listed.values().copied());
             if changed {
                 for known in &before {
@@ -590,7 +777,7 @@ impl PlexusStore {
                     error_code=NULL,error_at_ms=NULL",
                 [now],
             )?;
-            Ok((changed, changed || first))
+            Ok((changed, changed || first || ended_changed))
         })
     }
 
@@ -615,6 +802,7 @@ impl PlexusStore {
             conn.query_row(
                 "SELECT NOT EXISTS(SELECT 1 FROM github_app_state)
                     AND NOT EXISTS(SELECT 1 FROM github_app_repositories)
+                    AND NOT EXISTS(SELECT 1 FROM github_app_ended)
                     AND NOT EXISTS(SELECT 1 FROM github_app_watches)",
                 [],
                 |row| row.get::<_, bool>(0),
@@ -631,6 +819,7 @@ impl PlexusStore {
                 remember_name(conn, &known, now_ms())?;
             }
             conn.execute("DELETE FROM github_app_repositories", [])?;
+            conn.execute("DELETE FROM github_app_ended", [])?;
             conn.execute("DELETE FROM github_app_state", [])?;
             Ok(())
         })

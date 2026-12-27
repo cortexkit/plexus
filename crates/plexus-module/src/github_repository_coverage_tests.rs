@@ -220,6 +220,26 @@ impl Fixture {
         self.run("INSERT OR REPLACE INTO github_former_names VALUES ('example-org/alpha',0,1)");
     }
 
+    fn end_app_installation(
+        &self,
+        reason: Option<plexus_core::storage::github_app::AppDisconnection>,
+    ) {
+        use plexus_core::storage::github_app::EndedInstallation;
+        self.state
+            .store()
+            .replace_github_app_repositories(
+                &[],
+                &[EndedInstallation {
+                    installation_id: 1,
+                    account_login: "example-org".into(),
+                    reason,
+                    ended_at_ms: 1_798_390_800_000,
+                }],
+                1_798_390_801_000,
+            )
+            .unwrap();
+    }
+
     /// Another computer holds `watch.github`; this one has no GitHub key.
     fn watch_elsewhere(&mut self) {
         struct Elsewhere;
@@ -959,9 +979,46 @@ async fn the_app_asks_for_1_to_100_names() {
     assert_eq!(f.folders.0.lock().unwrap().asked, 0);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn both_replies_omit_an_unknown_disconnection_reason_and_keep_working_polls_covered() {
+    let f = Fixture::new();
+    f.end_app_installation(None);
+    assert_eq!(
+        f.app(json!([ALPHA])).await.1["repositories"][0],
+        json!({
+            "repository": ALPHA, "covered": true,
+        })
+    );
+    let coverage = || {
+        f.call(
+            "basal",
+            Some(basal_flow_scope(Some("ada"))),
+            manifest::GITHUB_READ_TOOL,
+            json!({"action": ACTION, "repository": ALPHA}),
+        )
+    };
+    assert_eq!(coverage().await, json!({"result":{"covered":true}}));
+
+    f.run("DELETE FROM connections");
+    assert_eq!(
+        coverage().await,
+        json!({"result": {
+            "covered": false, "reason": "github_account_disconnected", "account": "example-org",
+        }})
+    );
+    assert_eq!(
+        f.app(json!([ALPHA])).await.1["repositories"][0],
+        json!({
+            "repository": ALPHA, "covered": false, "reason": "github_account_disconnected",
+            "account": "example-org",
+        })
+    );
+}
+
 /// The replies that the Alfonso app is built against.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn app_samples_match_the_handlers_replies() {
+    use plexus_core::storage::github_app::AppDisconnection;
     let watched = Fixture::new();
     for (project, repo) in [
         ("project-1", "beta"),
@@ -981,6 +1038,10 @@ async fn app_samples_match_the_handlers_replies() {
     app_alone.run("DELETE FROM connections");
     app_alone.claim("project-1", "example-org", "beta");
     app_alone.connect_app(&[(ALPHA, Some("project-1"))]);
+    let disconnected = Fixture::new();
+    disconnected.run("DELETE FROM connections");
+    disconnected.claim("project-1", "another-org", "beta");
+    disconnected.end_app_installation(Some(AppDisconnection::AdminLeft));
     let renamed = Fixture::new();
     renamed.run("DELETE FROM connections");
     renamed.rename_alpha(Some("project-1"));
@@ -1020,6 +1081,12 @@ async fn app_samples_match_the_handlers_replies() {
             &refused,
             &[ALPHA],
             &["repository_not_readable"],
+        ),
+        (
+            "account-disconnected.json",
+            &disconnected,
+            &[ALPHA, "another-org/beta"],
+            &["github_account_disconnected", "repository_not_chosen"],
         ),
         (
             "repository-not-chosen.json",
@@ -1063,6 +1130,7 @@ async fn app_samples_match_the_handlers_replies() {
 /// The replies that Automations replays.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn samples_match_the_handlers_replies() {
+    use plexus_core::storage::github_app::AppDisconnection;
     use std::fmt::Write;
     let regenerate =
         std::env::var_os("PLEXUS_REGENERATE_GITHUB_REPOSITORY_COVERAGE_SAMPLES").is_some();
@@ -1077,6 +1145,9 @@ async fn samples_match_the_handlers_replies() {
     let app_alone = Fixture::new();
     app_alone.run("DELETE FROM connections");
     app_alone.connect_app(&[]);
+    let disconnected = Fixture::new();
+    disconnected.run("DELETE FROM connections");
+    disconnected.end_app_installation(Some(AppDisconnection::AdminLeft));
     let shared = Fixture::new();
     shared.claim("project-2", "example-org", "alpha");
     shared.project_2_joins();
@@ -1088,6 +1159,13 @@ async fn samples_match_the_handlers_replies() {
 
     let mut sums = String::new();
     for (name, fixture, agent, repository, expected) in [
+        (
+            "account-disconnected",
+            &disconnected,
+            Some("ada"),
+            ALPHA,
+            "github_account_disconnected",
+        ),
         ("covered", &watched, Some("ada"), ALPHA, "true"),
         (
             "no-github-sign-in",
@@ -1176,6 +1254,8 @@ async fn samples_match_the_handlers_replies() {
         }
         assert_eq!(std::fs::read_to_string(&file).unwrap(), bytes, "{name}");
     }
+    let readme = std::fs::read(directory.join("README.md")).unwrap();
+    writeln!(sums, "{}  README.md", plexus_core::jcs::sha256_hex(&readme)).unwrap();
     let file = directory.join("SHA256SUMS");
     if regenerate {
         std::fs::write(&file, &sums).unwrap();

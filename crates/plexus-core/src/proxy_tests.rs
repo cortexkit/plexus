@@ -125,7 +125,10 @@ fn rest_mcp_and_the_app_list_go_through_the_proxy() {
             &format!("https://{SERVICE}/repositories"),
             b"service-key",
         );
-        assert_eq!(listed, Ok(Vec::new()));
+        assert_eq!(
+            listed,
+            Ok(crate::github_app_list::AppRepositoryList::default())
+        );
         assert_eq!(proxy.take_asked(), [asked_for.as_str()]);
 
         let signed_in = proxy.take_signed_in();
