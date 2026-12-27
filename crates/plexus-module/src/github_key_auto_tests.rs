@@ -1025,9 +1025,11 @@ async fn a_refused_key_asks_for_a_new_one_and_a_replaced_key_is_used_at_once() {
     for row in &overview {
         assert_eq!(row["state"], "auth_required", "{row}");
     }
+    // The pass that reported the key may still be polling the other watches.
+    assert!(scheduler_passes(&module.state.health, 1).await);
     // Polls in the meantime wait. They neither reach GitHub nor suspend.
-    module.polled();
     let refused = github.seen().refused;
+    module.polled();
     assert!(scheduler_passes(&module.state.health, 3).await);
     assert_eq!(github.seen().refused, refused);
     assert_eq!(module.watches("active"), 4);
