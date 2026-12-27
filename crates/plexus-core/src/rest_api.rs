@@ -827,7 +827,8 @@ impl RestTransport {
             prepared_method,
             prepared_path,
             github_facade,
-            config.private_endpoint,
+            // A vendor error for a label operation can quote a label name.
+            config.private_endpoint || crate::github::bot_action::label_facade_leg(&request.action),
             config
                 .error_signals
                 .get(&request.action)

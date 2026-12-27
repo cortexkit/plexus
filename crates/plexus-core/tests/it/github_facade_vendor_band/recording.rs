@@ -301,6 +301,26 @@ impl Recorder {
                 options["already_observed"] == true,
             );
         }
+        if options["labels_on_stranger"] == true {
+            use super::issue_labels;
+            mock_reply(
+                &self.transport,
+                "github.issue.get",
+                issue_labels::stranger(),
+            );
+            mock_reply(
+                &self.transport,
+                "github.label.list",
+                issue_labels::repository_labels(),
+            );
+            for action in BotAction::IssueLabel.description().writes {
+                mock_reply(
+                    &self.transport,
+                    action.action,
+                    issue_labels::response(action.action),
+                );
+            }
+        }
         self.sequence += 1;
         let generated_nonce = format!("recording-{}", self.sequence);
         let nonce = options["request_nonce"]
@@ -355,10 +375,17 @@ impl Recorder {
             );
         }
         let receipt = self.store.github_receipt("agent-fixture", nonce).unwrap();
-        json!({
+        let mut record = json!({
             "mapping":record_mapping(&mapped), "reads":reads, "writes":writes, "reply":result,
-            "receipt_fingerprint": receipt.map(|row| row.request_fingerprint),
-        })
+            "receipt_fingerprint": receipt.as_ref().map(|row| &row.request_fingerprint),
+        });
+        if let Some(plan) = receipt
+            .as_ref()
+            .and_then(|row| row.authority_baseline.get("write_plan"))
+        {
+            record["write_plan"] = plan.clone();
+        }
+        record
     }
 }
 
@@ -406,6 +433,7 @@ fn github_bot_action_recording_matches() {
         accepted,
         BotAction::ALL
             .iter()
+            .filter(|kind| **kind != BotAction::IssueLabel)
             .map(|kind| kind.description().name.to_owned())
             .collect()
     );
@@ -463,6 +491,26 @@ fn github_bot_action_recording_matches() {
         "request_field_forbidden{field: body}"
     );
     records.insert("admission/too-many-write-legs".into(), record);
+
+    let label_edit = json!({"action":"issue edit","repository":"org/repo","target":{"number":42},
+        "body":{"add_labels":["area/api"],"remove_labels":["triaged"]}});
+    let promoted = recorder.record(
+        &label_edit,
+        &json!({"labels_on_stranger":true}),
+        "completed",
+    );
+    assert_eq!(promoted["write_plan"], "issue_label");
+    assert_eq!(
+        promoted["mapping"]["fingerprint"],
+        promoted["receipt_fingerprint"]
+    );
+    records.insert("additional/issue-label-dispatch".into(), promoted);
+
+    for (name, request, reads, writes, reply) in super::issue_labels::reply_samples() {
+        records.insert(format!("additional/{name}"), json!({
+            "mapping":record_mapping(&mapping(&request)), "reply":reply["result"], "reads":reads, "writes":writes,
+        }));
+    }
 
     shared_refusals(&mut recorder, &mut records);
     let mut value = json!(records);

@@ -61,14 +61,19 @@ pub(crate) fn primary_writes() -> impl Iterator<Item = &'static str> {
     BotAction::ALL.iter().map(|kind| kind.description().write)
 }
 
-/// A separate vault permission can add its write and required reads to an
-/// existing grant for the module that carries bot requests.
+/// A separate vault permission can add its writes and required reads to an
+/// existing grant for the module that carries bot requests. Each write of the
+/// action counts, because each one is checked by itself before it's sent.
 pub(crate) fn vault_supplies_carrier_grant(action: &str) -> bool {
     use crate::github::bot_action::Owner;
     BotAction::ALL.iter().any(|kind| {
         let description = kind.description();
-        description.write == action
-            && (description.sent == Sent::Run || description.owner == Owner::Stranger)
+        description.writes.iter().any(|leg| leg.action == action)
+            && (description.sent == Sent::Run
+                || matches!(
+                    description.owner,
+                    Owner::Stranger | Owner::IssueInRepository
+                ))
     })
 }
 
@@ -115,9 +120,13 @@ pub(super) fn plan(mapped: &MappedRequest) -> Vec<(&'static Leg, Value)> {
                     }
                 }
             }
-            LegArgs::AddLabels | LegArgs::AddAssignees | LegArgs::RemoveAssignees => {
+            LegArgs::AddLabels
+            | LegArgs::RemoveLabelsTogether
+            | LegArgs::AddAssignees
+            | LegArgs::RemoveAssignees => {
                 let (from, to) = match leg.args {
                     LegArgs::AddLabels => ("add_labels", "labels"),
+                    LegArgs::RemoveLabelsTogether => ("remove_labels", "labels"),
                     LegArgs::AddAssignees => ("add_assignees", "assignees"),
                     LegArgs::RemoveAssignees => ("remove_assignees", "assignees"),
                     LegArgs::Mapped
@@ -135,4 +144,16 @@ pub(super) fn plan(mapped: &MappedRequest) -> Vec<(&'static Leg, Value)> {
         }
     }
     result
+}
+
+pub(super) fn receipt_effects(legs: &[(&Leg, Value)]) -> Vec<crate::github::receipt::Effect> {
+    legs.iter()
+        .map(|(leg, _)| crate::github::receipt::Effect {
+            effect: leg.action.into(),
+            dispatch_attempted_at: None,
+            request_id: None,
+            outcome: None,
+            comment_deletion: None,
+        })
+        .collect()
 }

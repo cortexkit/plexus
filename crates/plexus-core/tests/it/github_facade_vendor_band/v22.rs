@@ -67,6 +67,15 @@ impl Run {
         headers: &'static str,
         grants: &[(&str, &str)],
     ) -> Self {
+        Self::with_tokens(responses, headers, grants, policy_token())
+    }
+
+    pub(super) fn with_tokens(
+        responses: Vec<(u16, Value)>,
+        headers: &'static str,
+        grants: &[(&str, &str)],
+        tokens: impl plexus_core::github::credential::GithubPolicyTokens + 'static,
+    ) -> Self {
         let (scratch, store, _, _, scope) = setup("v22", grants);
         let sent = Arc::new(Mutex::new(Vec::new()));
         let capture = sent.clone();
@@ -112,7 +121,7 @@ impl Run {
         .with_governance_seams(Arc::new(GithubGovernanceSeams {
             store: store.clone(),
         }))
-        .with_test_github_policy_tokens(policy_token())
+        .with_test_github_policy_tokens(tokens)
         .with_scope_reader(Arc::new(LiveScopeReader(scope.clone())));
         Self {
             store,
@@ -126,6 +135,34 @@ impl Run {
 
     pub(super) fn call(&self, request: &Value) -> Value {
         self.call_at(request, plexus_core::storage::now_ms())
+    }
+
+    pub(super) fn call_with_digest(&self, request: &Value, digest: &Value) -> Value {
+        plexus_core::github::facade::bot_request_scoped_with_preconditions(
+            &self.store,
+            &self.engine,
+            plexus_core::github::AFT_PRINCIPAL,
+            Some(&self.scope),
+            request,
+            "v22-nonce",
+            None,
+            None,
+            Some(digest),
+            "v22-id",
+            "worker",
+            plexus_core::storage::now_ms(),
+        )
+    }
+
+    pub(super) fn receipt(&self) -> plexus_core::github::receipt::Receipt {
+        self.store
+            .github_receipt("agent-fixture", "v22-nonce")
+            .unwrap()
+            .unwrap()
+    }
+
+    pub(super) fn db(&self) -> Connection {
+        Connection::open(self._scratch.path()).unwrap()
     }
 
     fn call_at(&self, request: &Value, now: i64) -> Value {
@@ -1273,6 +1310,14 @@ const NOT_V22_REPLIES: &[(&str, &str)] = &[
     (
         "issue_edit_not_own",
         "issue edit only; AFT's v14 captures already pin it",
+    ),
+    (
+        "consent_unavailable",
+        "the separate issue label permission can't reuse approval for an issue edit",
+    ),
+    (
+        "nonce_in_flight",
+        "switching an issue label receipt requires a still-live claim",
     ),
     (
         "outcome_unknown",

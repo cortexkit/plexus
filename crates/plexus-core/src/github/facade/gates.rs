@@ -1,6 +1,7 @@
 //! Pre-vendor admission. Run these checks in the same order they are recorded in the audit log.
+use crate::github::bot_action::BotAction;
 use crate::github::facade::request_map::{self, MappedRequest};
-use crate::github::receipt::{Claim, Effect, Receipt};
+use crate::github::receipt::{Claim, Effect, Receipt, WritePlan};
 use crate::github::resolver::{self, Binding, ResolvedRepositories};
 use crate::github::vocabulary::{self, ActionBinding};
 use crate::governance::compose_policy_effect;
@@ -514,12 +515,41 @@ pub(super) fn run_scoped_mode(
             },
         );
     }
+    let mut write_plan = WritePlan::Original;
     match store.receipt(&agent, nonce) {
         Ok(Some(mut existing)) => {
             if existing.request_fingerprint != mapped.fingerprint {
                 return reply.refuse("G4", "nonce_payload_mismatch");
             }
             reply.saved_comment = existing.saved_comment().cloned();
+            if terminal_state(&existing.state) {
+                return reply.replay(existing, mapped);
+            }
+            write_plan = match existing.plan() {
+                Ok(plan) => plan,
+                Err(code) => return reply.refuse("G4", code),
+            };
+            if write_plan == WritePlan::IssueLabel {
+                if mapped.kind != BotAction::IssueEdit || !mapped.labels_only() {
+                    return reply.refuse("G4", "store_failure");
+                }
+                mapped.kind = BotAction::IssueLabel;
+            } else if mapped.kind == BotAction::IssueEdit
+                && existing.effects.iter().any(|effect| {
+                    effect.dispatch_attempted_at.is_some()
+                        && BotAction::IssueLabel
+                            .description()
+                            .writes
+                            .iter()
+                            .any(|leg| leg.action == effect.effect)
+                })
+            {
+                // A downgraded process may have replaced the baseline. Its
+                // effect names still show that a different plan was attempted.
+                existing.state = "outcome_unknown".into();
+                existing.outcome = Some(serde_json::json!({"status":"outcome_unknown"}));
+                return reply.replay(existing, mapped);
+            }
             if moved.is_some() && existing.state == "pending_approval" {
                 return reply.refuse("G6", "consent_unavailable");
             }
@@ -573,17 +603,22 @@ pub(super) fn run_scoped_mode(
     }
     // The digest constrains dispatch, not the identity of an existing receipt.
     // Check it after terminal replay but before the call can take a claim.
+    let mut original = mapped.clone();
+    if write_plan == WritePlan::IssueLabel {
+        original.kind = BotAction::IssueEdit;
+    }
     let planned = super::effects::plan(&mapped);
+    let original_legs = super::effects::plan(&original);
     match vocabulary::parse(action_digest) {
         Ok(digest) => {
-            let kinds = mapped
+            let kinds = original
                 .description()
                 .reads
                 .iter()
                 .copied()
-                .chain(planned.iter().map(|(leg, _)| leg.action))
+                .chain(original_legs.iter().map(|(leg, _)| leg.action))
                 .map(super::effects::vocabulary_kind);
-            match vocabulary::check(mapped.description().name, digest, kinds) {
+            match vocabulary::check(original.description().name, digest, kinds) {
                 Ok(binding) => reply.action_binding = Some(binding),
                 Err(code) if digest.is_some() => return reply.refuse("G3", code),
                 // The vault decides about a request without a released action.
@@ -713,26 +748,22 @@ pub(super) fn run_scoped_mode(
         return reply.refuse("G6", format!("policy_blocked{{source: {source}}}"));
     }
     if effect == "ask_first"
-        && (moved.is_some() || scope.is_some_and(|scope| scope.flow_id.is_some()))
+        && (write_plan == WritePlan::IssueLabel
+            || moved.is_some()
+            || scope.is_some_and(|scope| scope.flow_id.is_some()))
     {
         return reply.refuse("G6", "consent_unavailable");
     }
     if let Some(moved) = moved {
         authority.baseline["residence"] = moved.residence();
     }
+    if write_plan == WritePlan::IssueLabel {
+        WritePlan::pin_issue_label(&mut authority.baseline);
+    }
     if planned.is_empty() || planned.len() > 6 {
         return reply.refuse("G3", "request_field_forbidden{field: body}");
     }
-    let effects: Vec<Effect> = planned
-        .into_iter()
-        .map(|(leg, _)| Effect {
-            effect: leg.action.into(),
-            dispatch_attempted_at: None,
-            request_id: None,
-            outcome: None,
-            comment_deletion: None,
-        })
-        .collect();
+    let effects = super::effects::receipt_effects(&planned);
     let claim = match store.claim(
         &agent,
         nonce,

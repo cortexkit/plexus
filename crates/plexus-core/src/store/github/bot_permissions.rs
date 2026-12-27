@@ -346,8 +346,9 @@ fn reconcile_owner_policies(
         |row| row.get(0),
     )?;
     // A bot that an operator set up by hand keeps asking for the writes the
-    // operator didn't name. The run writes are the vault's decision for every
-    // bot, because no operator could have named them.
+    // operator didn't name. Writes with a permission of their own in the vault
+    // are the vault's decision for every bot, because no operator could have
+    // named them.
     for action in writes {
         if vault_imported || vault_supplies_carrier_grant(action) {
             // An exact allow would take precedence over a wildcard. Keep

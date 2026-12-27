@@ -31,6 +31,9 @@ const RELEASES: &[&str] = &[
     include_str!(
         "../../../plexus-module/tests/fixtures/github-vocabulary-v1.6/github-vocabulary.json"
     ),
+    include_str!(
+        "../../../plexus-module/tests/fixtures/github-vocabulary-v1.7/github-vocabulary.json"
+    ),
 ];
 
 #[derive(Deserialize)]
@@ -83,6 +86,14 @@ impl ActionBinding {
 
     pub fn covers(&self, kind: &str) -> bool {
         self.kinds.contains(kind)
+    }
+
+    pub fn requires_explicit_vault_action(&self) -> bool {
+        self.action() == BotAction::IssueLabel.description().name
+    }
+
+    pub fn kinds(&self) -> impl Iterator<Item = &str> {
+        self.kinds.iter().map(String::as_str)
     }
 }
 
@@ -269,7 +280,7 @@ fn coverage_gaps(versions: &[Vocabulary]) -> BTreeMap<&str, BTreeSet<&str>> {
     // A new release must not silently drop one carried by an older release.
     // A denied kind names paths that nobody reads, so no action has it.
     for kind in versions.iter().flat_map(|release| &release.kinds) {
-        if !super::bot_action::moderation_read_only(&kind.kind)
+        if !super::bot_action::facade_read_only(&kind.kind)
             && kind.class != super::bot_permissions::Class::Denied
             && kind
                 .requests

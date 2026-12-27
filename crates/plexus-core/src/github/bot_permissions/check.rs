@@ -270,6 +270,7 @@ fn ownership_matches(
         Owner::OwnLastComment => OwnLastComment,
         Owner::Stranger => StrangersComment,
         Owner::OwnIssue => OwnIssue,
+        Owner::IssueInRepository => IssueInRepository,
         Owner::OwnPullRequest => OwnPullRequest,
         Owner::OwnPullRequests => OwnPullRequests,
         Owner::OwnStackPullRequests => OwnStackPullRequests,

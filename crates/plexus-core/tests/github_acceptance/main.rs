@@ -38,8 +38,10 @@ struct RecordingGithub {
     repository: Mutex<Vec<TransportRequest>>,
     comments: Mutex<Vec<String>>,
     after_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+    after_label_list: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     before_write: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     comment_author: Mutex<Option<String>>,
+    issue_response: Mutex<Option<Value>>,
     response_override: Mutex<Option<TransportResponse>>,
     credential_failure: std::sync::atomic::AtomicBool,
 }
@@ -86,7 +88,13 @@ impl Transport for RecordingGithub {
             "github.issue_comment.get" => {
                 json!({"id":101,"user":{"login":self.comment_author.lock().unwrap().clone().unwrap_or_else(|| "app-fixture[bot]".into()),"type":"Bot"}})
             }
-            "github.issue.get" => json!({"user":{"login":"app-fixture[bot]","type":"Bot"}}),
+            "github.issue.get" => self
+                .issue_response
+                .lock()
+                .unwrap()
+                .clone()
+                .unwrap_or_else(|| json!({"user":{"login":"app-fixture[bot]","type":"Bot"}})),
+            "github.label.list" => json!([{"name":"triage","node_id":"LA_triage"}]),
             _ => {
                 if action == "add_issue_comment" {
                     self.comments
@@ -105,6 +113,11 @@ impl Transport for RecordingGithub {
         self.repository.lock().unwrap().push(request);
         if action == "github.issue_comment.get" || action == "github.issue.get" {
             if let Some(hook) = self.after_read.lock().unwrap().take() {
+                hook();
+            }
+        }
+        if action == "github.label.list" {
+            if let Some(hook) = self.after_label_list.lock().unwrap().take() {
                 hook();
             }
         }
@@ -655,6 +668,49 @@ fn g9_barrier_blocks_edit_last_patch_after_ownership_reads() {
 }
 
 #[test]
+fn issue_label_binding_change_during_label_list_stops_the_switch_and_write() {
+    let f = Fixture::new(&[
+        ("edit_issue", "write"),
+        ("add_issue_labels", "write"),
+        ("github.issue.get", "read"),
+        ("github.label.list", "read"),
+        ("add_labels_to_issue", "write"),
+        ("remove_labels_from_issue", "write"),
+    ]);
+    *f.github.issue_response.lock().unwrap() = Some(json!({
+        "number":42,"node_id":"I_example","repository_url":"https://api.github.com/repos/org/repo",
+        "user":{"login":"ada","type":"User"},"labels":[]
+    }));
+    let store = f.store.clone();
+    *f.github.after_label_list.lock().unwrap() = Some(Box::new(move || {
+        store
+            .bind_github_repo("org/other-repo", "app-fixture")
+            .unwrap();
+    }));
+    let reply = f.request(
+        &json!({"action":"issue edit","repository":"org/repo",
+        "target":{"number":42},"body":{"add_labels":["triage"]}}),
+        "label-barrier",
+    );
+    assert_eq!(
+        reply["result"]["refusal_code"], "stale_authority{dimension: repository_rebound}",
+        "{reply}"
+    );
+    assert_eq!(
+        f.github.actions(),
+        ["github.issue.get", "github.label.list"]
+    );
+    let receipt = f
+        .store
+        .github_receipt("agent-fixture", "label-barrier")
+        .unwrap()
+        .unwrap();
+    assert!(receipt.authority_baseline.get("write_plan").is_none());
+    assert_eq!(receipt.effects[0].effect, "add_issue_labels");
+    assert!(receipt.effects[0].dispatch_attempted_at.is_none());
+}
+
+#[test]
 fn transient_missing_agent_grant_allows_same_nonce_after_minting() {
     let f = Fixture::new(&[("add_issue_comment", "write")]);
     f.db()
@@ -1097,7 +1153,10 @@ fn issue_author_mismatch_is_stored_before_write() {
         told.contains("#42 was opened by someone-else[bot]"),
         "{told}"
     );
-    assert!(told.contains("labels"), "{told}");
+    assert!(
+        told.contains("Labels can be changed on their own"),
+        "{told}"
+    );
     assert_eq!(f.github.actions(), ["github.issue.get"]);
     assert_eq!(
         f.store

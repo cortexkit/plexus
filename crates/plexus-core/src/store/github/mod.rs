@@ -934,6 +934,41 @@ impl PlexusStore {
         })
     }
 
+    /// Replace the effect plan only while the original claim still owns it and
+    /// no effect has been attempted. Both halves change in the same commit.
+    pub(crate) fn switch_github_issue_label_plan(
+        &self,
+        row: &Receipt,
+        owner: &str,
+        baseline: &Value,
+        effects: &[Effect],
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            let effects = serde_json::to_string(effects)
+                .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))?;
+            let changed = conn.execute(
+                "UPDATE github_bot_receipt SET authority_baseline=?4, effects=?5,
+                    action_request_id=NULL, updated_at=?6
+                 WHERE agent_id=?1 AND request_nonce=?2 AND claim_owner=?3
+                   AND state='pending' AND claim_lease_expires_at>?6
+                   AND json_type(authority_baseline, '$.write_plan') IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM json_each(effects)
+                       WHERE json_extract(value, '$.dispatch_attempted_at') IS NOT NULL
+                          OR json_extract(value, '$.outcome') IS NOT NULL)",
+                params![
+                    row.agent_id,
+                    row.request_nonce,
+                    owner,
+                    baseline.to_string(),
+                    effects,
+                    now
+                ],
+            )?;
+            Ok(changed == 1)
+        })
+    }
+
     /// The committed marker is the last operation before transport dispatch.
     /// A resumed worker with an obsolete owner cannot mark or transmit.
     pub fn mark_github_dispatch(
@@ -1612,6 +1647,7 @@ impl PlexusStore {
         lease_seconds: i64,
     ) -> Result<Claim, StoreError> {
         self.inner.with_conn_fenced(|conn| {
+            let issue_label = mapped.kind == crate::github::bot_action::BotAction::IssueLabel;
             if let Some(gate) = agent_move::bot_move_gate(conn, agent)? {
                 return Ok(Claim::MoveBlocked(gate));
             }
@@ -1632,6 +1668,10 @@ impl PlexusStore {
                 }
                 if row.state == "outcome_unknown" || has_uncertain_effect(row) {
                     return Ok(Claim::Unknown(row.clone()));
+                }
+                use crate::github::receipt::WritePlan;
+                if row.plan().ok().map(|plan| plan == WritePlan::IssueLabel) != Some(issue_label) {
+                    return Ok(Claim::InFlight);
                 }
                 if row.state == "pending_approval" {
                     // The claim's residence baseline marks a moved caller.
@@ -1666,6 +1706,9 @@ impl PlexusStore {
                     AND state='pending' AND (claim_lease_expires_at IS NULL OR claim_lease_expires_at<=?6)",
                     params![agent, nonce, owner, expiry, baseline.to_string(), now])?;
                 return Ok(Claim::Owned(load(conn)?.expect("reclaimed receipt")));
+            }
+            if issue_label {
+                return Ok(Claim::InFlight);
             }
             let approval = if ask_first {
                 let schema_hash: String = conn.query_row(

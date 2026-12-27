@@ -4,6 +4,7 @@ use crate::github::bot_permissions::{check_github, vault_view::decode_active};
 use crate::github::control::{self, AgentPermission, Inventory, InventoryHandle};
 use crate::test_scratch::Scratch;
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
+use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -214,6 +215,44 @@ fn a_bot_gets_what_it_lacks_and_keeps_what_an_operator_gave_it() {
     assert_eq!(after.0, bindings);
     assert_eq!(apply(&store, &checked).unchanged_agents, 1);
     assert_eq!(generations(&store, "app-a"), after);
+}
+
+/// Each write is checked by itself before it's sent. If the second one had no
+/// allow policy, a bot that somebody set up by hand could set a label on another
+/// person's issue but not take it off.
+#[test]
+fn a_permission_with_two_writes_allows_both_on_a_bot_set_up_by_hand() {
+    let (_dir, store) = store("bot-two-writes");
+    hand_onboard(&store, "agent-a", "app-a", "org/one", &[]);
+    observe(&store, 1, vec![binding("agent-a", "app-a", &["org/one"])]).unwrap();
+    apply(&store, &served(Some("issue_label")));
+    let writes = ["add_labels_to_issue", "remove_labels_from_issue"];
+    store.sql_for_test(|conn| {
+        for write in writes {
+            let effect: Option<String> = conn
+                .query_row(
+                    "SELECT effect FROM policies WHERE principal='direct' AND action_selector=?1",
+                    [write],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            assert_eq!(effect.as_deref(), Some("allow"), "{write}");
+        }
+        for action in writes
+            .iter()
+            .chain(&["github.issue.get", "github.label.list"])
+        {
+            let held: bool = conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM grants g, json_each(g.action_selectors) s
+                  WHERE g.grantee_principal=?1 AND g.agent_id IS NULL
+                    AND g.authority_kind='invoke' AND g.risk_ceiling='write' AND s.value=?2)",
+                [crate::github::AFT_PRINCIPAL, *action],
+                |row| row.get(0),
+            )?;
+            assert!(held, "{action}");
+        }
+        Ok(())
+    });
 }
 
 #[test]

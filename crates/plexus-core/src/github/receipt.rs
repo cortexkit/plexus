@@ -41,6 +41,28 @@ impl Receipt {
             .iter()
             .find_map(|effect| Some(&effect.comment_deletion.as_ref()?.comment))
     }
+
+    pub(crate) fn plan(&self) -> Result<WritePlan, &'static str> {
+        match self.authority_baseline.get("write_plan") {
+            None => Ok(WritePlan::Original),
+            Some(value) if value == WritePlan::ISSUE_LABEL => Ok(WritePlan::IssueLabel),
+            Some(_) => Err("store_failure"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WritePlan {
+    Original,
+    IssueLabel,
+}
+
+impl WritePlan {
+    pub(crate) const ISSUE_LABEL: &str = "issue_label";
+
+    pub(crate) fn pin_issue_label(baseline: &mut Value) {
+        baseline["write_plan"] = Value::from(Self::ISSUE_LABEL);
+    }
 }
 
 pub(crate) const DELETION_LIMIT_REACHED: &str = "deletion_limit_reached";

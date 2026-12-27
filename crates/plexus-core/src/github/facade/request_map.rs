@@ -20,6 +20,21 @@ pub struct MappedRequest {
 }
 
 impl MappedRequest {
+    pub(super) fn labels_only(&self) -> bool {
+        let fields = self
+            .args
+            .as_object()
+            .expect("mapped arguments are an object");
+        fields.keys().all(|field| {
+            matches!(
+                field.as_str(),
+                "owner" | "repo" | "issue_number" | "add_labels" | "remove_labels"
+            )
+        }) && ["add_labels", "remove_labels"]
+            .iter()
+            .any(|field| fields.contains_key(*field))
+    }
+
     pub fn description(&self) -> &'static Description {
         self.kind.description()
     }

@@ -859,6 +859,22 @@
         }
       },
       {
+        "name": "github.label.list", "risk": "read", "facade_only": true,
+        "http": {
+          "method": "GET", "path": "/repos/{owner}/{repo}/labels",
+          "query_args": ["per_page", "page"],
+          "args_schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "owner": {"type": "string"}, "repo": {"type": "string"},
+              "per_page": {"type": "integer", "minimum": 100, "maximum": 100},
+              "page": {"type": "integer", "minimum": 1, "maximum": 10}
+            },
+            "required": ["owner", "repo", "per_page", "page"]
+          }
+        }
+      },
+      {
         "name": "delete_issue_comment", "risk": "write", "facade_only": true,
         "http": {
           "method": "DELETE", "path": "/repos/{owner}/{repo}/issues/comments/{comment_id}",
@@ -1063,6 +1079,54 @@
             "labels": {"type": "array", "items": {"type": "string"}},
             "assignees": {"type": "array", "items": {"type": "string"}}
           }, "required": ["owner", "repo", "issue_number"]}
+        }
+      },
+      {
+        "name": "add_labels_to_issue", "risk": "write", "facade_only": true,
+        "http": {
+          "method": "POST", "path": "/graphql",
+          "request_constants": {
+            "query": "mutation($labelableId: ID!, $labelIds: [ID!]!) { addLabelsToLabelable(input: {labelableId: $labelableId, labelIds: $labelIds}) { labelable { ... on Issue { id } } } }"
+          },
+          "args_schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "owner": {"type": "string"}, "repo": {"type": "string"},
+              "variables": {
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                  "labelableId": {"type": "string", "minLength": 1},
+                  "labelIds": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"type": "string", "minLength": 1}}
+                },
+                "required": ["labelableId", "labelIds"]
+              }
+            },
+            "required": ["owner", "repo", "variables"]
+          }
+        }
+      },
+      {
+        "name": "remove_labels_from_issue", "risk": "write", "facade_only": true,
+        "http": {
+          "method": "POST", "path": "/graphql",
+          "request_constants": {
+            "query": "mutation($labelableId: ID!, $labelIds: [ID!]!) { removeLabelsFromLabelable(input: {labelableId: $labelableId, labelIds: $labelIds}) { labelable { ... on Issue { id } } } }"
+          },
+          "args_schema": {
+            "type": "object", "additionalProperties": false,
+            "properties": {
+              "owner": {"type": "string"}, "repo": {"type": "string"},
+              "variables": {
+                "type": "object", "additionalProperties": false,
+                "properties": {
+                  "labelableId": {"type": "string", "minLength": 1},
+                  "labelIds": {"type": "array", "minItems": 1, "maxItems": 10, "items": {"type": "string", "minLength": 1}}
+                },
+                "required": ["labelableId", "labelIds"]
+              }
+            },
+            "required": ["owner", "repo", "variables"]
+          }
         }
       },
       {

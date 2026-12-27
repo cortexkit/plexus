@@ -58,6 +58,18 @@ impl Target {
             return None;
         }
         let matches = match self.change {
+            LabelsAdded | LabelRemoved if write.get("variables").is_some() => {
+                if super::issue_labels::node_id(&current, &self.args)?
+                    != write.pointer("/variables/labelableId")?.as_str()?
+                {
+                    return None;
+                }
+                let actual = names(&current["labels"], "node_id")?;
+                let present = self.change == LabelsAdded;
+                strings(write.pointer("/variables/labelIds")?)?
+                    .iter()
+                    .all(|id| actual.contains(id) == present)
+            }
             IssueState => state_matches(write, &current)?,
             Edit(_) => edit_matches(write, &current)?,
             LabelsAdded => {
