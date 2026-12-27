@@ -114,8 +114,10 @@ fn list_rows_match_every_vendored_holder_and_deny_shape_and_label() {
             seed(&store, &sample, "plxf_sample", "", "web_search", "read");
             let result = list(&store, &reader(ScopeStatus::Live, true, true)).unwrap();
             assert_eq!(result.len(), 1);
-            let row = &result[0];
-            assert_eq!(shape(row), shape(&sample));
+            // The vendored rows are older than the texts for apps in other languages.
+            let mut row = result[0].clone();
+            assert!(row.as_object_mut().unwrap().remove("words").is_some());
+            assert_eq!(shape(&row), shape(&sample));
             assert_eq!(row["holder"], sample["holder"]);
             assert_eq!(row["effect"], sample["effect"]);
             assert_eq!(row["card_ref"], sample["card_ref"]);

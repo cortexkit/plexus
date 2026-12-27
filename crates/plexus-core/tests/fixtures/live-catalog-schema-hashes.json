@@ -82,7 +82,10 @@
     "rerun_workflow_run": "sha256:0aaa4a823b8838170a9f6e8d35f6be14d77ff1aa0c4666aa58666bbd99ed53de",
     "rerun_failed_workflow_jobs": "sha256:0aaa4a823b8838170a9f6e8d35f6be14d77ff1aa0c4666aa58666bbd99ed53de",
     "rerun_workflow_job": "sha256:81444f0e69685d39da73ccd353bb84945db6402744911740079a6a870b3105df",
-    "dispatch_workflow": "sha256:3e083fdf0e9175f0619b6e38e99f0dcba812ab73bfbb575ea56f39ebd34ca071"
+    "dispatch_workflow": "sha256:3e083fdf0e9175f0619b6e38e99f0dcba812ab73bfbb575ea56f39ebd34ca071",
+    "github.label.list": "sha256:6f4beabce5d016901db83b3ca0b2622bf139fdac2ed2fda1267d70f92eab243b",
+    "add_labels_to_issue": "sha256:e5bc4578a18e87c9f5de42c4210aeba2861df753f02683ab6d646df9261cd8dc",
+    "remove_labels_from_issue": "sha256:e5bc4578a18e87c9f5de42c4210aeba2861df753f02683ab6d646df9261cd8dc"
   },
   "github_actions": {
     "get_job": "sha256:ff27d1ba019b1bb0a4ed352675f11843b6cb7ca366e6d80bd91b56fd2f0af447",
