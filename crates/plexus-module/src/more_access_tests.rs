@@ -991,7 +991,9 @@ async fn one_card_follows_the_person_from_the_refusal_to_the_access() {
     let card = filed(&rig.approvals);
     let prompt = card["params"]["prompt"].as_str().unwrap();
     assert!(
-        prompt.starts_with("You signed in at Cloudflare, but `zones:read` isn't ticked there yet."),
+        prompt.starts_with(
+            "You signed in at Cloudflare, but this isn't ticked there yet: zones:read."
+        ),
         "{prompt}"
     );
     pin("card-signed-in-without.json", card);
@@ -1306,7 +1308,7 @@ async fn two_fonsos_and_two_permissions_share_one_card() {
     let filing = filed(&rig.approvals);
     assert_eq!(filing["params"]["facts"][0]["value"], "dns:read");
     let prompt = filing["params"]["prompt"].as_str().unwrap();
-    assert!(prompt.contains("yet. Birch wants to use “Search” in Cloudflare. "));
+    assert!(prompt.contains("yet: dns:read. Birch wants to use “Search” in Cloudflare. "));
     assert_eq!(filing["params"]["asked_by"], json!({"agent_id": BIRCH}));
     assert_eq!(filing["params"]["facts"].as_array().unwrap().len(), 3);
     assert_eq!(rig.approvals.states(), ["pending"]);

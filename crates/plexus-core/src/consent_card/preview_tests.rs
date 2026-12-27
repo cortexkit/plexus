@@ -80,7 +80,7 @@ fn short_means_at_most_200_bytes_without_a_line_break() {
     assert_eq!(
         text(args, &[]),
         format!(
-            "{UNSEEN_NOTICE}\n\nc_exact: {exactly}\na_over: {over}\nb_broken: one\ntwo\nd_return: x\\u000dy"
+            "Characters that can't be seen are shown as codes, such as \\u202e.\n\nc_exact: {exactly}\na_over: {over}\nb_broken: one\ntwo\nd_return: x\\u000dy"
         )
     );
 }
@@ -185,6 +185,7 @@ fn the_digest_matches_the_one_approvals_records() {
         text: filed["text"].as_str().unwrap().into(),
         cut: false,
         withheld: false,
+        notes: Vec::new(),
     };
     let reads = sample("requester-reads.json");
     let filed = &reads["file"]["params"]["transient_preview"];

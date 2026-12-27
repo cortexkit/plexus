@@ -160,6 +160,8 @@ Each received GitHub event and its hub stream sequence are committed together. O
 
 **Reasons for apps.** App refusals and connection problems carry typed causes alongside the existing English replies. An app can translate a cause without parsing the old message; install checks send causes only when requested. `ck-plexus --causes` prints the published list offline, and the release carries those same bytes.
 
+**Words on approval cards.** `card_words.rs` makes each piece of English and its facts from the same phrase. Plexus sends those facts alongside the English only when the receiving module opts in, every visible text is covered, and the result fits. The digest that identifies which agents a person can select for each plugin on an install card excludes the facts used for translation. `ck-plexus --causes` publishes the phrase definitions beside the causes.
+
 ## Restoring a backup
 
 `ck-plexus restore` brings a backup back while the module is stopped; core calls it when a lost computer

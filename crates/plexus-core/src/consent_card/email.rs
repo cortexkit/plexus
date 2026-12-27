@@ -1,8 +1,8 @@
 //! Gmail's complete send preview and the Approvals Send-once wire members.
 
-use super::local_options::{Place, HERE_ONLY, LABEL_CHARS};
-use super::preview::{TEXT_MAX_BYTES, UNSEEN_NOTICE};
-use super::{CardPreview, OPTION_APPROVE, OPTION_DENY};
+use super::local_options::{Place, LABEL_CHARS};
+use super::preview::TEXT_MAX_BYTES;
+use super::{CardOption, CardPreview, Phrase, Say, Thing, OPTION_APPROVE, OPTION_DENY};
 use crate::email::{Account, MisleadingText, NAME_CHARS};
 use crate::governance::Denial;
 use crate::manifest::TargetKind;
@@ -23,6 +23,12 @@ const HEADERS: [(&str, &str); 3] = [("to", "To"), ("cc", "Cc"), ("bcc", "Bcc")];
 pub(crate) struct EmailScope<'a> {
     pub(crate) connection_id: &'a str,
     pub(crate) computer: &'a str,
+}
+
+impl EmailScope<'_> {
+    pub(super) fn wire(self) -> Value {
+        json!({"operation": "gmail.send", "connection_id": self.connection_id, "computer": self.computer})
+    }
 }
 
 /// Build the complete email preview and its normalized recipient targets.
@@ -96,8 +102,11 @@ pub(crate) fn build(
     text.push_str("\n\n");
     text.push_str(scalar("body")?);
     let shown = show_unseen(&text);
+    let mut notes = Vec::new();
     if shown != text {
-        text = format!("{shown}\n\n({UNSEEN_NOTICE})");
+        let note = Say::from(Phrase::UnseenCharacters);
+        text = format!("{shown}\n\n({})", note.english);
+        notes.push(note);
     }
     let limit = TEXT_MAX_BYTES;
     if text.len() > limit {
@@ -114,6 +123,7 @@ pub(crate) fn build(
         text,
         cut: false,
         withheld: false,
+        notes,
     };
     Ok((preview, recipients))
 }
@@ -150,11 +160,17 @@ fn shown_mailbox(mailbox: &str, normalized: &str) -> String {
     }
 }
 
-fn choices() -> Value {
-    json!([
-        {"id":OPTION_APPROVE,"label":"Send","effect":"grant","once":true},
-        {"id":OPTION_DENY,"label":"Don't send","effect":"decline"}
-    ])
+pub(super) fn choices() -> Vec<CardOption> {
+    vec![
+        CardOption::new(
+            json!({"id":OPTION_APPROVE,"effect":"grant","once":true}),
+            Phrase::Send,
+        ),
+        CardOption::new(
+            json!({"id":OPTION_DENY,"effect":"decline"}),
+            Phrase::DoNotSend,
+        ),
+    ]
 }
 
 /// The normalized address of a message that goes to exactly one recipient: one
@@ -177,48 +193,51 @@ pub(crate) fn sole_recipient(args: &Value) -> Option<String> {
 /// label could not show the whole address unchanged: the person must read
 /// exactly the address the rule will name.
 pub(crate) fn always_option(address: &str, place: Place) -> Option<Value> {
-    let label = format!("Always allow emails to {address}");
-    let suffix = if place == Place::Unsaid {
-        ""
-    } else {
-        HERE_ONLY
+    always_card_option(address, place).map(CardOption::into_body)
+}
+
+pub(super) fn always_card_option(address: &str, place: Place) -> Option<CardOption> {
+    let phrase = |only_here| Phrase::AlwaysAllowEmails {
+        address: address.into(),
+        only_here,
     };
-    let longest = format!("{label}{suffix}");
+    let longest = phrase(place != Place::Unsaid).english();
     if bounded_label(&longest, LABEL_CHARS).as_ref() != Some(&longest) {
         return None;
     }
-    let mut option =
-        json!({"id":ALWAYS_EXACT, "label":"", "effect":"grant", "require_presence":true});
-    place.say(&mut option, |_| label.clone());
-    Some(option)
+    let option = json!({"id":ALWAYS_EXACT, "effect":"grant", "require_presence":true});
+    Some(place.say(option, |here| phrase(here).into()))
 }
 
 pub(crate) fn apply(body: &mut Value, args: &Value, local: Option<(EmailScope<'_>, &str)>) {
     // Only a local card is worded here. A paired caller's card keeps its prompt,
     // which Approvals reads as an action phrase.
     if let Some((scope, service_label)) = local {
-        body["prompt"] = json!(format!("Send this email with {service_label}?"));
-        body["title"] = json!(format!("Send email with {service_label}"));
+        let plugin = Thing::new("", service_label);
+        body["prompt"] = json!(Phrase::SendThisEmailWith {
+            plugin: plugin.clone()
+        }
+        .english());
+        body["title"] = json!(Phrase::SendEmailWith { plugin }.english());
         // The title already says what happens; "Action" and "Effect" repeat it.
         body["facts"] = json!([]);
-        body["scope"] = json!({
-            "operation": "gmail.send",
-            "connection_id": scope.connection_id,
-            "computer": scope.computer,
-        });
+        body["scope"] = scope.wire();
     }
-    body["options"] = choices();
+    body["options"] = Value::Array(choices().into_iter().map(CardOption::into_body).collect());
     body["default"] = json!(OPTION_DENY);
     if args.get("includeSignature") == Some(&Value::Bool(false)) {
         body["facts"]
             .as_array_mut()
             .expect("card facts array")
-            .push(json!({"label":"Signature", "value":"None added"}));
+            .push(
+                json!({"label":Phrase::Signature.english(), "value":Phrase::NoneAdded.english()}),
+            );
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::local_options::HERE_ONLY;
     use super::*;
 
     #[test]

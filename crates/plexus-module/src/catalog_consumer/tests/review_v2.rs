@@ -12,6 +12,8 @@ use plexus_core::{
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod card_words;
+
 struct SignedPackage {
     pin: Value,
     folder: SignedFolder,

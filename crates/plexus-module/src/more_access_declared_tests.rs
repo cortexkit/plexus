@@ -466,7 +466,7 @@ async fn a_call_without_permission_at_google_brings_the_card() {
     assert_eq!(
         params["facts"],
         json!([
-            {"label":"Missing","value":"Read and change your email, and send email\nSee and change your email settings and filters"},
+            {"label":"Missing","value":"“Read and change your email, and send email” and “See and change your email settings and filters”"},
             {"label":"Counts for","value":"Every Fonso that may use Gmail"},
             {"label":"On that page","value":"Tick the box for each permission; Google may not do it by itself"},
         ])
@@ -563,7 +563,7 @@ async fn a_refusal_of_google_brings_a_card_for_the_plugins_permission() {
     assert_eq!(card["params"]["sign_in"]["scopes"], json!([MODIFY]));
     assert_eq!(
         card["params"]["facts"][0]["value"],
-        "Read and change your email, and send email"
+        "“Read and change your email, and send email”"
     );
     pin_in(CARD_SET, "card-after-google-filed.json", card);
 }
@@ -683,7 +683,10 @@ async fn slack_gets_the_same_card_with_its_own_name() {
     assert_eq!(card["params"]["title"], "Slack needs another permission");
     assert_eq!(card["params"]["sign_in"]["provider"], "slack");
     assert_eq!(card["params"]["sign_in"]["id"], "oauth:slack:team");
-    assert_eq!(card["params"]["facts"][0]["value"], "Send messages as you");
+    assert_eq!(
+        card["params"]["facts"][0]["value"],
+        "“Send messages as you”"
+    );
     pin_in(CARD_SET, "card-filed-slack.json", card);
 }
 

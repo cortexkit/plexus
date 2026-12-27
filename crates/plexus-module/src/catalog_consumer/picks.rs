@@ -1,6 +1,8 @@
 use super::{blobs::CatalogPeer, Accepts, Package, Refusal, ReviewedConnector, SectionPackages};
 use crate::{blocking_section, fleet_guard::writing, ModuleState};
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use cortexkit_causes::Text;
+use plexus_core::card_words::{Names, Phrase, Say};
 use plexus_core::fleet_guard::{new_record_id, offer_sections, PlaceForRecords, PluginDescription};
 use plexus_core::jcs::{canonicalize, sha256_hex};
 use plexus_core::storage::catalog_plugins::{
@@ -286,6 +288,7 @@ pub(crate) async fn picked_names(
 pub(super) struct Offer {
     pub card_picks: Value,
     pub digest: String,
+    pub words: Option<Vec<Text>>,
 }
 
 fn pick_label(label: &str) -> String {
@@ -385,28 +388,21 @@ type Asked<'a> = Vec<(String, &'a Package)>;
 
 /// The question with as many names as fit the label, so that a long list is
 /// never cut in the middle of the sentence.
-fn question_label(titles: &[&str], question: impl Fn(&str) -> String) -> String {
+fn question_label(titles: &[&str], question: impl Fn(Names) -> Phrase) -> Say {
+    let say = |named| {
+        Say::from(question(Names {
+            shown: titles[..named]
+                .iter()
+                .map(|title| super::card_label(title))
+                .collect(),
+            total: titles.len() as u64,
+        }))
+    };
     (1..=titles.len().min(MAX_NAMED_PLUGINS))
         .rev()
-        .map(|named| question(&names(titles, named)))
-        .find(|label| super::card_label(label).len() <= MAX_CARD_LABEL_BYTES)
-        .unwrap_or_else(|| question(&names(titles, 1)))
-}
-
-fn names(titles: &[&str], named: usize) -> String {
-    let mut parts: Vec<_> = titles[..named]
-        .iter()
-        .map(|title| (*title).to_owned())
-        .collect();
-    if titles.len() > named {
-        parts.push(format!("{} more", titles.len() - named));
-    }
-    let last = parts.pop().unwrap_or_default();
-    if parts.is_empty() {
-        last
-    } else {
-        format!("{} and {last}", parts.join(", "))
-    }
+        .map(say)
+        .find(|label| label.english.len() <= MAX_CARD_LABEL_BYTES)
+        .unwrap_or_else(|| say(1))
 }
 
 /// The title that a question names. Familiar display names from two publishers
@@ -430,8 +426,8 @@ pub(crate) fn plugin_title(package: &str, title: &str) -> String {
 
 /// One question of the card, before its options are drawn.
 struct Question<'a> {
-    label: String,
-    note: Option<&'static str>,
+    label: Say,
+    note: Option<String>,
     ticked: BTreeSet<String>,
     packages: Vec<&'a Package>,
 }
@@ -440,7 +436,7 @@ impl<'a> Question<'a> {
     fn new(
         asked: &[(String, &'a Package)],
         ticked: BTreeSet<String>,
-        label: impl Fn(&str) -> String,
+        label: impl Fn(Names) -> Phrase,
     ) -> Self {
         let titles: Vec<_> = asked.iter().map(|(title, _)| title.as_str()).collect();
         Self {
@@ -456,18 +452,20 @@ impl<'a> Question<'a> {
         key: String,
         options: &[Value],
         name_packages: bool,
-    ) -> (Value, PluginPickSection) {
+    ) -> ((Value, Option<Text>), PluginPickSection) {
         let option_ids = options
             .iter()
             .filter_map(|option| option["id"].as_str().map(str::to_owned))
             .collect();
+        let label = pick_label(&self.label.english);
+        let words = self.label.words.filter(|_| label == self.label.english);
         let mut section = json!({
-            "key":key,"kind":"alfonso","label":pick_label(&self.label),
+            "key":key,"kind":"alfonso","label":label,
             "min":0,"max":options.len(),"options":options,
         });
         if let Some(note) = self.note {
             // The note is held to the label's text rules and length cap.
-            section["note"] = json!(pick_label(note));
+            section["note"] = json!(pick_label(&note));
         }
         // In the order of the options, and only Fonsos that can still be picked.
         let preselected: Vec<_> = options
@@ -499,7 +497,7 @@ impl<'a> Question<'a> {
                 .map(|package| (package.name.clone(), package.manifest_sha256.clone()))
                 .collect(),
         };
-        (section, stored)
+        ((section, words), stored)
     }
 }
 
@@ -510,7 +508,7 @@ impl<'a> Question<'a> {
 fn picks_digest(sections: &[Value]) -> Result<String, Refusal> {
     let mut sections = sections.to_vec();
     for section in sections.iter_mut().filter_map(Value::as_object_mut) {
-        for member in ["package", "version", "packages", "grant"] {
+        for member in ["package", "version", "packages", "grant", "words"] {
             section.remove(member);
         }
     }
@@ -736,8 +734,8 @@ pub(super) async fn offer(
     let mut questions: Vec<_> = new
         .into_iter()
         .map(|(ticked, asked)| {
-            Question::new(&asked, ticked, |names| {
-                format!("Which Fonsos may use {names}?")
+            Question::new(&asked, ticked, |plugins| Phrase::WhichFonsosMayUse {
+                plugins,
             })
         })
         .collect();
@@ -748,8 +746,8 @@ pub(super) async fn offer(
         } else {
             BTreeSet::new()
         };
-        Question::new(&asked, ticked, |names| {
-            format!("Which Fonsos may use {names} after this update? Access ends for anyone not picked.")
+        Question::new(&asked, ticked, |plugins| Phrase::WhichFonsosAfterUpdate {
+            plugins,
         })
     }));
     if let Some((title, package, holders)) = keeping {
@@ -759,14 +757,18 @@ pub(super) async fn offer(
         if agents.is_empty() {
             return Ok(None);
         }
-        const KEEPS_ACCESS: &str = "Fonsos that already use it keep their access.";
-        let question = format!("Give more Fonsos access to {title}?");
+        let question = Say::from(Phrase::MoreFonsosMayUse {
+            plugin: super::card_label(&title),
+        });
         // A build that reads section notes shows the reassurance under the
         // question; older builds get both sentences in the label.
         let (label, note) = if accepts.picks_note {
-            (question, Some(KEEPS_ACCESS))
+            (question, Some(Phrase::KeepTheirAccess.english()))
         } else {
-            (format!("{question} {KEEPS_ACCESS}"), None)
+            (
+                Say::sentences([question, Phrase::KeepTheirAccess.into()]),
+                None,
+            )
         };
         questions.push(Question {
             label,
@@ -789,11 +791,12 @@ pub(super) async fn offer(
         Some(place) => offered_grants(store, &questions, &options, &described, &place, fleet)?,
         None => None,
     };
-    let (mut drawn, stored): (Vec<_>, Vec<_>) = questions
+    let (drawn, stored): (Vec<_>, Vec<_>) = questions
         .into_iter()
         .enumerate()
         .map(|(index, question)| question.section(section_key(index), &options, name_packages))
         .unzip();
+    let (mut drawn, words): (Vec<_>, Vec<_>) = drawn.into_iter().unzip();
     if grants.is_none() && accepts.picks_note && fleet.has_other_computers() {
         note_counts_here_only(&mut drawn);
     }
@@ -822,7 +825,16 @@ pub(super) async fn offer(
         })
     })
     .map_err(super::claims::store_read_failure)?;
-    Ok(Some(Offer { card_picks, digest }))
+    let words = if accepts.card_words {
+        words.into_iter().collect()
+    } else {
+        None
+    };
+    Ok(Some(Offer {
+        card_picks,
+        digest,
+        words,
+    }))
 }
 
 pub(super) async fn read_status(
@@ -1013,14 +1025,20 @@ mod question_tests {
     #[test]
     fn a_question_names_three_plugins_and_counts_the_rest() {
         for (titles, expected) in [
-            (&["A"][..], "Use A?"),
-            (&["A", "B"], "Use A and B?"),
-            (&["A", "B", "C"], "Use A, B and C?"),
-            (&["A", "B", "C", "D"], "Use A, B, C and 1 more?"),
-            (&["A", "B", "C", "D", "E"], "Use A, B, C and 2 more?"),
+            (&["A"][..], "Which Fonsos may use A?"),
+            (&["A", "B"], "Which Fonsos may use A and B?"),
+            (&["A", "B", "C"], "Which Fonsos may use A, B and C?"),
+            (
+                &["A", "B", "C", "D"],
+                "Which Fonsos may use A, B, C and 1 more?",
+            ),
+            (
+                &["A", "B", "C", "D", "E"],
+                "Which Fonsos may use A, B, C and 2 more?",
+            ),
         ] {
             assert_eq!(
-                question_label(titles, |names| format!("Use {names}?")),
+                question_label(titles, |plugins| Phrase::WhichFonsosMayUse { plugins }).english,
                 expected
             );
         }
@@ -1031,9 +1049,8 @@ mod question_tests {
         let long = ["A", "B", "C", "D"].map(|title| title.repeat(60));
         let long = long.each_ref().map(String::as_str);
         let warning = " after this update? Access ends for anyone not picked.";
-        let label = question_label(&long, |names| {
-            format!("Which Fonsos may use {names}{warning}")
-        });
+        let label =
+            question_label(&long, |plugins| Phrase::WhichFonsosAfterUpdate { plugins }).english;
         assert_eq!(
             label,
             format!("Which Fonsos may use {} and 3 more{warning}", long[0])

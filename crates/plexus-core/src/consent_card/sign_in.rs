@@ -7,9 +7,9 @@
 //! same card, and any of them being gone must not keep it from being closed.
 
 use super::*;
-use crate::scope_labels::scope_words;
+use crate::card_words::{Names, PermissionHow, Permissions};
+use crate::scope_labels::{scope_words, PermissionWord};
 use crate::storage::access_requests::{AccessRequest, CardSignIn};
-use crate::storage::target_rules::RuleHolder;
 use crate::text::{bounded_label, prefix_within_chars};
 use std::collections::BTreeSet;
 
@@ -57,13 +57,6 @@ pub fn listed_words(provider: &str, scopes: &BTreeSet<String>) -> String {
     }
 }
 
-/// The page's words for the tools, each once and in the quotes that a person
-/// expects around a button's text. They can hold an "or" of their own.
-fn quoted_words(request: &AccessRequest) -> BTreeSet<String> {
-    let tools = request.wanted.values();
-    tools.map(|tool| format!("“{}”", tool.words)).collect()
-}
-
 /// Names separated by commas, with the rest counted when they don't fit:
 /// "a, b and 12 more". The first name is always whole.
 fn listed(names: Vec<String>) -> String {
@@ -88,83 +81,86 @@ fn listed(names: Vec<String>) -> String {
 }
 
 /// One name per line for a fact, with the rest counted when there are too many.
-fn lines(names: impl IntoIterator<Item = String>) -> String {
+fn missing_names(names: impl IntoIterator<Item = String>, separator_chars: usize) -> Names {
     let names: Vec<_> = names.into_iter().collect();
     let mut chars = 0;
     let fit = names
         .iter()
         .take_while(|name| {
-            chars += name.chars().count() + 1;
+            chars += name.chars().count() + separator_chars;
             chars <= LISTED_CHARS
         })
         .count()
         .max(1);
-    let mut shown: Vec<_> = names.iter().take(fit).cloned().collect();
-    if names.len() > shown.len() {
-        shown.push(format!("and {} more", names.len() - shown.len()));
+    Names {
+        total: names.len() as u64,
+        shown: names.into_iter().take(fit).collect(),
     }
-    shown.join("\n")
 }
 
 /// `service` is already a bounded label. Its quotes would end the quoted tool
 /// name beside it, so a tool's title loses them.
-fn quoted(tool: &str) -> String {
+fn tool_name(tool: &str) -> String {
     let tool = bounded_label(tool, 60).unwrap_or_else(|| "a tool".into());
-    format!("“{}”", tool.replace(['“', '”', '"'], "'"))
+    tool.replace(['“', '”', '"'], "'")
 }
 
-fn asker_name(agent_id: &str, labels: &BTreeMap<String, String>) -> String {
-    RuleHolder::Agent(agent_id.into())
-        .local_label(labels.get(agent_id).map(String::as_str))
-        .and_then(|label| bounded_label(&label, 80))
-        .unwrap_or_else(|| "a Fonso".into())
+fn asker_name(agent_id: &str, labels: &BTreeMap<String, String>) -> Option<String> {
+    labels
+        .get(agent_id)
+        .and_then(|label| bounded_label(label, 80))
 }
 
 /// What the first Fonso wants. The others stand in a fact of their own.
-fn wish(request: &AccessRequest, service: &str, labels: &BTreeMap<String, String>) -> String {
+fn wish(request: &AccessRequest, plugin: &Thing, labels: &BTreeMap<String, String>) -> Phrase {
+    let plugin = plugin.clone();
     let Some(first) = request.askers.first() else {
-        return format!("A Fonso wants to use {service}.");
+        return Phrase::AFonsoWantsPlugin { plugin };
     };
-    let name = asker_name(&first.agent_id, labels);
-    let name = name
-        .strip_prefix("a Fonso")
-        .map_or(name.clone(), |rest| format!("A Fonso{rest}"));
-    format!("{name} wants to use {} in {service}.", quoted(&first.tool))
+    let tool = tool_name(&first.tool);
+    match asker_name(&first.agent_id, labels) {
+        Some(mut name) => {
+            if name.starts_with("a Fonso") {
+                name[..1].make_ascii_uppercase();
+            }
+            Phrase::WantsToUseTool {
+                fonso: Thing::new(&first.agent_id, name),
+                tool,
+                plugin,
+            }
+        }
+        None => Phrase::AFonsoWantsTool { tool, plugin },
+    }
 }
 
 /// The Fonsos beside the first one that ran into the same.
-fn also_waiting(request: &AccessRequest, labels: &BTreeMap<String, String>) -> Option<String> {
+fn also_waiting(request: &AccessRequest, labels: &BTreeMap<String, String>) -> Option<Phrase> {
     let others = request
         .askers
         .get(1..)
         .filter(|others| !others.is_empty())?;
-    let mut names: Vec<_> = others
+    let shown: Vec<_> = others
         .iter()
         .take(NAMED_WAITING)
-        .map(|asker| asker_name(&asker.agent_id, labels))
+        .filter_map(|asker| asker_name(&asker.agent_id, labels))
         .collect();
-    let more = others.len() - names.len();
-    if more > 0 {
-        return Some(format!("{} and {more} more", names.join(", ")));
-    }
-    let last = names.pop()?;
-    Some(if names.is_empty() {
-        last
+    let total = others.len() as u64;
+    Some(if shown.is_empty() {
+        Phrase::WaitingCount { count: total }
     } else {
-        format!("{} and {last}", names.join(", "))
+        Phrase::WaitingFonsos {
+            fonsos: Names { shown, total },
+        }
     })
 }
 
-/// What "Don't ask again" does, the same at every service.
-const AFTER_DONT_ASK: &str = "\"Don't ask again\" counts for every Fonso. Tools that need this then leave their lists until you turn asking on again on the plugin's page.";
-
 /// What one kind of sign-in puts on the card. The rest is the same for all.
 struct CardParts {
-    title: String,
-    prompt: String,
-    /// One permission per line, in words where we have any.
-    missing: String,
-    on_that_page: String,
+    title: Phrase,
+    prompt: Say,
+    missing: Say,
+    on_that_page: Phrase,
+    button: Phrase,
     sign_in: Value,
 }
 
@@ -175,50 +171,78 @@ fn hosted_parts(
     request: &AccessRequest,
     kind: CardSignIn,
     host: &str,
-    service: &str,
-    wish: &str,
+    plugin: Thing,
+    wish: Phrase,
 ) -> CardParts {
     let provider = kind.provider();
     // Google's page has a box for each permission. Slack's lists them all and
     // is allowed as a whole.
-    let (given, on_that_page) = if kind == CardSignIn::Google {
+    let service = host.to_owned();
+    let (how, on_that_page) = if kind == CardSignIn::Google {
         (
-            "ticked",
-            "Tick the box for each permission; Google may not do it by itself",
+            PermissionHow::Tick,
+            Phrase::TickEachBox {
+                service: service.clone(),
+            },
         )
     } else {
-        ("allowed", "Choose “Allow”")
+        (PermissionHow::Allow, Phrase::ChooseAllow)
     };
-    let decision =
-        format!("You decide on {host}'s own page, and only there a permission is added.");
-    let missing = listed_words(provider, &request.missing);
-    let missing_lines = lines(
-        request
-            .missing
-            .iter()
-            .map(|scope| scope_words(Some(provider), scope)),
-    );
-    let prompt = if request.signed_in_without {
-        let (words, isnt) = if request.missing.len() == 1 {
-            (format!("“{missing}”"), "isn't")
-        } else {
-            (missing.clone(), "aren't")
-        };
-        format!("You signed in at {host}, but {words} {isnt} {given} there yet. {wish} {decision}")
+    let decision = Phrase::YouDecideThere {
+        service: service.clone(),
+    };
+    let mut shown: Vec<_> = request
+        .missing
+        .iter()
+        .map(|scope| PermissionWord::new(Some(provider), scope))
+        .collect();
+    let all_known = shown.iter().all(|word| word.code.is_some());
+    let total = shown.len() as u64;
+    let mut chars = 0;
+    let fit = shown
+        .iter()
+        .take_while(|word| {
+            chars += word.label.chars().count() + 4;
+            chars <= LISTED_CHARS
+        })
+        .count()
+        .max(1);
+    shown.truncate(fit);
+    let permissions = Permissions { shown, total };
+    let prompt = if request.signed_in_without && !request.missing.is_empty() {
+        [
+            Phrase::SignedInWithoutPermissions {
+                service: service.clone(),
+                permissions: permissions.clone(),
+                how,
+            },
+            wish,
+            decision,
+        ]
     } else {
-        format!("{wish} Your {host} sign-in doesn't allow that yet. {decision}")
+        [
+            wish,
+            Phrase::YourSignInLacksIt {
+                service: service.clone(),
+            },
+            decision,
+        ]
     };
+    let mut missing = Say::from(Phrase::MissingPermissions { permissions });
+    if !all_known {
+        missing.words = None;
+    }
     CardParts {
-        title: if service == host {
-            format!("{service} needs another permission")
+        title: if plugin.name == host {
+            Phrase::NeedsAnotherPermission { plugin }
         } else {
-            format!("{service} needs permission at {host}")
+            Phrase::NeedsPermissionAt { plugin, service }
         },
-        prompt,
-        missing: missing_lines,
-        on_that_page: on_that_page.into(),
+        prompt: Say::sentences(prompt.map(Say::from)),
+        missing,
+        on_that_page,
+        button: Phrase::AddPermission,
         sign_in: json!({
-            "label": "Add permission…",
             "provider": provider,
             "id": request.credential_id,
             "scopes": request.missing,
@@ -248,102 +272,132 @@ pub fn request_body(
     labels: &BTreeMap<String, String>,
     names_asker: bool,
 ) -> Value {
-    let service = bounded_label(&request.service, 80).unwrap_or_else(|| "The service".into());
-    let wish = wish(request, &service, labels);
+    build_card(request, labels, names_asker, "").body
+}
+
+pub(super) fn build_card(
+    request: &AccessRequest,
+    labels: &BTreeMap<String, String>,
+    names_asker: bool,
+    plugin_id: &str,
+) -> CardBody {
+    let plugin = Thing::new(
+        plugin_id,
+        bounded_label(&request.service, 80).unwrap_or_else(|| "The service".into()),
+    );
+    let wish = wish(request, &plugin, labels);
     let hosted = CardSignIn::of(&request.credential_id).and_then(|kind| Some((kind, kind.host()?)));
     let parts = match hosted {
-        Some((kind, host)) => hosted_parts(request, kind, host, &service, &wish),
-        None => mcp_parts(request, &service, &wish),
+        Some((kind, host)) => hosted_parts(request, kind, host, plugin.clone(), wish),
+        None => mcp_parts(request, plugin.clone(), wish),
     };
-    let mut facts = vec![
-        json!({"label": "Missing", "value": parts.missing}),
-        json!({"label": "Counts for", "value": format!("Every Fonso that may use {service}")}),
-        json!({"label": "On that page", "value": parts.on_that_page}),
-    ];
-    if let Some(others) = also_waiting(request, labels) {
-        facts.push(json!({"label": "Also waiting", "value": others}));
-    }
-    let mut body = json!({
+    let mut card = CardBody::new(json!({
         "kind": "consent",
         "dedup_key": card_key(&request.connection_id),
         // A new request replaces an open card about the same connection. The
         // request id lets a retry find only the card it actually filed.
         "scope": {"connection_id": request.connection_id, "request_id": request.request_id},
-        "title": parts.title,
-        "prompt": parts.prompt,
-        "facts": facts,
+        "facts": [],
         "sign_in": parts.sign_in,
-        "options": [
-            {"id": NOT_NOW, "label": "Not now", "effect": "decline"},
-            {"id": DONT_ASK, "label": "Don't ask again", "effect": "decline",
-             "detail": AFTER_DONT_ASK},
-        ],
+        "options": [],
         "default": NOT_NOW,
         "urgency": "normal",
         "on_expiry": "deny",
         "material_damage": false,
         "late_execution": "notify_only",
-        "target": {"kind": "service", "label": service},
-    });
+        "target": {"kind": "service"},
+    }));
+    card.text("title", parts.title);
+    card.text("prompt", parts.prompt);
+    card.fact(Phrase::Missing, parts.missing);
+    card.fact(
+        Phrase::CountsFor,
+        Phrase::EveryFonsoWith {
+            plugin: plugin.clone(),
+        },
+    );
+    card.fact(Phrase::OnThatPage, parts.on_that_page);
+    if let Some(others) = also_waiting(request, labels) {
+        card.fact(Phrase::AlsoWaiting, others);
+    }
+    card.label("sign_in", parts.button);
+    card.label("target", Say::as_written(plugin.name));
+    card.option(CardOption::new(
+        json!({"id": NOT_NOW, "effect": "decline"}),
+        Phrase::NotNow,
+    ));
+    let mut decline = CardOption::new(
+        json!({"id": DONT_ASK, "effect": "decline"}),
+        Phrase::DoNotAskAgain,
+    );
+    decline.detail = Some(Phrase::AfterDoNotAsk.into());
+    card.option(decline);
     // Only for showing: the card stays Service Connections' own.
     if let Some(first) = request.askers.first().filter(|_| names_asker) {
-        body["asked_by"] = json!({"agent_id": first.agent_id});
+        card.body["asked_by"] = json!({"agent_id": first.agent_id});
     }
-    body
+    card
 }
 
 /// A general MCP sign-in at the service itself.
-fn mcp_parts(request: &AccessRequest, service: &str, wish: &str) -> CardParts {
+fn mcp_parts(request: &AccessRequest, plugin: Thing, wish: Phrase) -> CardParts {
     let lacking = request.lacking();
-    let one = lacking.len() == 1;
-    let words = quoted_words(request);
-    let decision =
-        format!("You decide on {service}'s own page, and only there a permission is added.");
+    let service = plugin.name.clone();
+    let decision = Phrase::YouDecideThere {
+        service: service.clone(),
+    };
     // Permissions and tools are looked for at different times after a sign-in,
     // so each is named only once it is known not to be there.
-    let mut not_ticked: Vec<String> = Vec::new();
-    if request.signed_in_without {
-        not_ticked.extend(request.missing.iter().map(|scope| format!("`{scope}`")));
-    }
-    if request.listed_without {
-        not_ticked.extend(words.iter().cloned());
-    }
+    let not_ticked = request
+        .missing
+        .iter()
+        .filter(|_| request.signed_in_without)
+        .cloned()
+        .chain(
+            request
+                .wanted
+                .values()
+                .filter(|_| request.listed_without)
+                .map(|tool| tool.words.clone())
+                .collect::<BTreeSet<_>>(),
+        )
+        .collect::<Vec<_>>();
     let prompt = if not_ticked.is_empty() {
-        format!("{wish} The sign-in doesn't allow that yet. {decision}")
+        [wish, Phrase::SignInLacksIt, decision]
     } else {
-        let isnt = if not_ticked.len() == 1 {
-            "isn't"
-        } else {
-            "aren't"
-        };
-        format!(
-            "You signed in at {service}, but {} {isnt} ticked there yet. {wish} {decision}",
-            listed(not_ticked),
-        )
+        [
+            Phrase::SignedInWithout {
+                service: service.clone(),
+                missing: missing_names(not_ticked, 2),
+            },
+            wish,
+            decision,
+        ]
     };
-    let missing = lines(lacking.iter().cloned());
+    let missing = missing_names(lacking.iter().cloned(), 1);
     let on_that_page = if request.wanted.is_empty() {
-        format!(
-            "Tick the missing {}; {service} may not do it by itself",
-            if one { "permission" } else { "permissions" }
-        )
+        Phrase::TickTheMissing {
+            service,
+            count: lacking.len() as u64,
+        }
     } else {
         // A service that hides tools starts its page anew, so ticking only
         // what is new there would take away the rest.
-        let what = if one {
-            format!("“{missing}”")
+        if lacking.len() == 1 {
+            Phrase::TickAgain {
+                missing: missing.shown[0].clone(),
+            }
         } else {
-            "what is missing".into()
-        };
-        format!("Tick {what}, and again what you allowed before. The page may not remember it.")
+            Phrase::TickAllAgain
+        }
     };
     CardParts {
-        title: format!("{service} needs more access"),
-        prompt,
-        missing,
+        title: Phrase::NeedsMoreAccess { plugin },
+        prompt: Say::sentences(prompt.map(Say::from)),
+        missing: Phrase::MissingNames { names: missing }.into(),
         on_that_page,
+        button: Phrase::AddAccess,
         sign_in: json!({
-            "label": "Add access…",
             "provider": "mcp",
             "id": request.credential_id,
             "resource": request.resource,
@@ -440,8 +494,27 @@ impl ConsentCards {
             .unwrap_or_default();
         let approvals = self.approvals_now();
         let names_asker = approvals.provides(ASKED_BY_CAPABILITY);
-        let mut body = request_body(request, &labels, names_asker);
-        super::add_logo(&approvals, &mut body, store, &request.connection_id);
+        let plugin = if approvals.provides(WORDS_CAPABILITY) {
+            store
+                .catalog_package_of(&request.connection_id)
+                .or_else(|| {
+                    store
+                        .connection(crate::permissions::RULE_OWNER, &request.connection_id)
+                        .ok()
+                        .flatten()
+                        .map(|connection| connection.app_key)
+                })
+        } else {
+            None
+        };
+        let mut card = build_card(
+            request,
+            &labels,
+            names_asker,
+            plugin.as_deref().unwrap_or(""),
+        );
+        super::add_logo(&approvals, &mut card.body, store, &request.connection_id);
+        let body = card.with_words(plugin.is_some());
         let reply = self
             .route
             .call_unscoped(CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
@@ -611,7 +684,7 @@ mod tests {
         one.signed_in_without = true;
         assert_eq!(
             prompt(&one),
-            format!("You signed in at Cloudflare, but `workers:write` isn't ticked there yet. Cedar wants to use “Execute” in Cloudflare. {rest}")
+            format!("You signed in at Cloudflare, but this isn't ticked there yet: workers:write. Cedar wants to use “Execute” in Cloudflare. {rest}")
         );
         let quotes = request(
             &[("birch", "Say “hi”"), ("cedar", "Execute")],
@@ -619,7 +692,7 @@ mod tests {
         );
         assert!(prompt(&quotes).starts_with("Birch wants to use “Say 'hi'” in Cloudflare. "));
         assert!(prompt(&request(&[("unknown-id", "Execute")], missing))
-            .starts_with("A Fonso (unknown-id) wants to use “Execute” in Cloudflare. "));
+            .starts_with("A Fonso wants to use “Execute” in Cloudflare. "));
     }
 
     /// The card's head has room for one Fonso, so the others are a fact.
@@ -685,7 +758,7 @@ mod tests {
         let (prompt, ..) = text(&card);
         assert_eq!(
             prompt,
-            "You signed in at Cloudflare, but “Triage Issues” isn't ticked there yet."
+            "You signed in at Cloudflare, but this isn't ticked there yet: Triage Issues."
         );
 
         // A second tool behind the same choice changes nothing to read.
@@ -697,7 +770,7 @@ mod tests {
         let (prompt, missing, page) = text(&card);
         assert_eq!(
             prompt,
-            "You signed in at Cloudflare, but “Docs or Seer” and “Triage Issues” aren't ticked there yet."
+            "You signed in at Cloudflare, but this isn't ticked there yet: Docs or Seer, Triage Issues."
         );
         assert_eq!(missing, "Docs or Seer\nTriage Issues\nworkers:write");
         assert_eq!(
@@ -708,13 +781,19 @@ mod tests {
         card.listed_without = false;
         assert_eq!(
             text(&card).0,
-            "You signed in at Cloudflare, but `workers:write` isn't ticked there yet."
+            "You signed in at Cloudflare, but this isn't ticked there yet: workers:write."
         );
     }
 
     #[test]
     fn a_long_list_of_permissions_is_shortened_visibly() {
         let list = |names: &[&str]| listed(names.iter().map(|name| (*name).into()).collect());
+        let lines = |names| {
+            Phrase::MissingNames {
+                names: missing_names(names, 1),
+            }
+            .english()
+        };
         assert_eq!(list(&["a"]), "a");
         assert_eq!(list(&["a", "b"]), "a and b");
         assert_eq!(list(&["a", "b", "c"]), "a, b and c");

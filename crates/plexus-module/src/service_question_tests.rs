@@ -2,7 +2,10 @@
 //! server that asks for a confirmation in the middle of the call: the person
 //! gets one card, and the server gets one answer.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::Duration;
 
 use plexus_core::consent_card::{
@@ -58,9 +61,16 @@ fn found() -> Value {
 struct Cards {
     choice: &'static str,
     filed: Mutex<Vec<Value>>,
+    has_words: AtomicBool,
 }
 
 impl ElicitationRoute for Cards {
+    fn module_provides(&self, module: &str, capability: &str) -> bool {
+        module == "cingulate"
+            && capability == "card-words/v1"
+            && self.has_words.load(Ordering::Relaxed)
+    }
+
     fn supports_transient_preview(&self) -> bool {
         true
     }
@@ -196,6 +206,7 @@ fn rig(choice: &'static str, replies: Vec<Value>) -> Rig {
     connection.config.approval_challenge = manifest.manifest.transport.approval_challenge.clone();
     transport.register_config(connection.connection_id, connection.config);
     let cards = Arc::new(Cards {
+        has_words: AtomicBool::new(false),
         choice,
         filed: Mutex::default(),
     });
@@ -283,6 +294,33 @@ impl Rig {
                 (row.outcome, event.to_owned())
             })
             .collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_filing_uses_words_only_when_approvals_declares_them() {
+    for supports in [false, true] {
+        let rig = rig(
+            "approve",
+            vec![declared_question(), declared_question(), found()],
+        );
+        rig.cards.has_words.store(supports, Ordering::Relaxed);
+        let reply = rig.search(scope(None)).await;
+        assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
+        let filed = rig.filed();
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0].get("words").is_some(), supports, "{}", filed[0]);
+        assert_eq!(filed[0]["title"], "Search threads on Gmail");
+        if supports {
+            assert_eq!(
+                filed[0]["words"]["title"]["values"]["plugin"],
+                json!({"id":"mail","name":"Gmail"})
+            );
+            assert_eq!(
+                filed[0]["words"]["prompt"]["of"][2]["code"],
+                "service_asks_too"
+            );
+        }
     }
 }
 

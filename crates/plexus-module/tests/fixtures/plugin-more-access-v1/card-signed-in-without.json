@@ -37,7 +37,7 @@
         "label": "Don't ask again"
       }
     ],
-    "prompt": "You signed in at Cloudflare, but `zones:read` isn't ticked there yet. Cedar wants to use “Execute” in Cloudflare. You decide on Cloudflare's own page, and only there a permission is added.",
+    "prompt": "You signed in at Cloudflare, but this isn't ticked there yet: zones:read. Cedar wants to use “Execute” in Cloudflare. You decide on Cloudflare's own page, and only there a permission is added.",
     "scope": {
       "connection_id": "plugin-cortexkit__cloudflare",
       "request_id": "access-0000000000000000"

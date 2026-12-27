@@ -40,6 +40,7 @@ pub mod boot_clock;
 pub(crate) mod bounded;
 // One copy of the diagnostic-child helpers for every in-crate test module.
 // The integration test binaries include the same file through their own path.
+pub mod card_words;
 pub mod catalog;
 pub mod causes;
 pub mod clock;
