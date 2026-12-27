@@ -3,9 +3,9 @@
 //! that doesn't watch GitHub itself. Which Fonso may see the events is decided
 //! by the caller, with [`shown_to`].
 //!
-//! A caller can ask about one [`WatchKind`], because a repository's events don't
-//! all come the same way: every polled watch reads one kind, and CortexKit's
-//! GitHub app brings no releases. Without a kind every watch counts.
+//! A caller can ask about one [`WatchKind`], because every polled watch reads
+//! only one. A watch of CortexKit's GitHub app brings all of them. Without a kind
+//! every watch counts.
 
 use super::*;
 use crate::github_watch::WatchKind;
@@ -83,7 +83,7 @@ impl GithubWatching {
     /// `owner/name`, also of those that find nothing at the moment.
     pub fn projects(&self, repository: &str, kind: Option<WatchKind>) -> Vec<Option<String>> {
         let mut projects = self.polled_projects(repository, kind);
-        projects.extend(self.app_projects(repository, kind));
+        projects.extend(self.app_projects(repository));
         projects
     }
 
@@ -109,10 +109,7 @@ impl GithubWatching {
     }
 
     /// Empty without a watch of the app.
-    fn app_projects(&self, repository: &str, kind: Option<WatchKind>) -> Vec<Option<String>> {
-        if kind == Some(WatchKind::Release) {
-            return Vec::new();
-        }
+    fn app_projects(&self, repository: &str) -> Vec<Option<String>> {
         let app = self.app.iter();
         app.flat_map(|app| app.projects(repository))
             .cloned()
@@ -129,7 +126,7 @@ impl GithubWatching {
         kind: Option<WatchKind>,
         watched_elsewhere: bool,
     ) -> Result<Vec<Option<String>>, Unwatched> {
-        let app = self.app_projects(repository, kind);
+        let app = self.app_projects(repository);
         match self.working_polls(repository, kind, watched_elsewhere) {
             Ok(polled) => Ok(polled.into_iter().chain(app).collect()),
             Err(reason) if app.is_empty() => Err(reason),

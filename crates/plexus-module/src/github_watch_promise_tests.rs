@@ -194,41 +194,35 @@ async fn another_projects_private_repository_is_refused_at_once() {
     assert_eq!(c.audited(), ["repository_not_public"]);
 }
 
-/// The app brings issues and pull requests, but no releases.
+/// The app brings all three kinds, so nobody needs a key for them.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_the_app_brings_is_promised_and_a_release_needs_a_watch() {
-    let release =
-        || json!({"action":"ensure","repository":REPO,"kind":"release","expires_at_ms":tomorrow()});
+async fn what_the_app_brings_is_promised_without_a_watch_of_its_own() {
     for key in [true, false] {
         let c = Computer::new();
         c.connect_app();
         if !key {
             c.loses_its_key();
         }
-        assert_eq!(
-            c.ensure("ada", ensure(REPO, 7, tomorrow())).await,
-            existing("issue", json!(7)),
-            "key: {key}"
-        );
-        let mut pull_request = ensure(REPO, 8, tomorrow());
-        pull_request["kind"] = json!("pull_request");
-        assert_eq!(
-            c.ensure("ada", pull_request).await,
-            existing("pull_request", json!(8)),
-            "key: {key}"
-        );
-        assert!(c.f.mock.requests().is_empty());
-        let reply = c.ensure("ada", release()).await;
-        if key {
-            assert_eq!(reply["result"]["watch"], "outside", "{reply}");
-            assert_eq!(c.audited(), ["existing", "existing", "outside"]);
-        } else {
-            refused(&reply, "grant_missing");
-            let message = reply["error"]["message"].as_str().unwrap();
-            assert!(message.contains("'Sign-ins & keys'"), "{message}");
-            assert_eq!(c.count("trigger_subscriptions"), 0);
-            assert_eq!(c.audited(), ["existing", "existing", "grant_missing"]);
+        for (kind, number) in [
+            ("issue", json!(7)),
+            ("pull_request", json!(8)),
+            ("release", Value::Null),
+        ] {
+            let mut request = ensure(REPO, 7, tomorrow());
+            request["kind"] = json!(kind);
+            match number.is_null() {
+                true => drop(request.as_object_mut().unwrap().remove("number")),
+                false => request["number"] = number.clone(),
+            }
+            assert_eq!(
+                c.ensure("ada", request).await,
+                existing(kind, number),
+                "key: {key}"
+            );
         }
+        assert!(c.f.mock.requests().is_empty());
+        assert_eq!(c.count("github_outside_watches"), 0);
+        assert_eq!(c.audited(), ["existing"; 3]);
     }
 }
 

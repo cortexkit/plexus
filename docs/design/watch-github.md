@@ -109,8 +109,8 @@ GitHub. The checks run in this order:
    permission on the computer that is asked.
 2. The Fonso hears of the repository anyway: `existing`, and nothing is created.
    This is the verdict of `github.repository.coverage`, but for the asked kind
-   alone, because CortexKit's GitHub app brings no releases, and a polled watch
-   reads one kind. It is a yes exactly when `events_get` shows this Fonso those
+   alone, because a polled watch reads one kind. CortexKit's GitHub app brings
+   all three. It is a yes exactly when `events_get` shows this Fonso those
    events.
    A former name of a repository that CortexKit's GitHub app sees is refused with
    `repository_renamed`. The app's events carry the present name, and a change
