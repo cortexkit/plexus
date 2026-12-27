@@ -17,6 +17,7 @@ use plexus_core::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use subc_protocol::scope::{ScopeAttributes, ScopeKind, ScopeStamp};
 
 #[path = "local_mcp/accept_change.rs"]
 mod accept_change;
@@ -272,6 +273,11 @@ fn local_rig(adapter: &Arc<FakeAdapter>, discover: bool) -> (Scratch, Rig) {
     let descriptor = plexus_core::storage::plexus_store_descriptor(path);
     let mut rig = Rig::with_store(plexus_core::test_scratch::open_store(&descriptor).unwrap());
     let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
+    equip(runtime, adapter, discover);
+    (scratch, rig)
+}
+
+fn equip(runtime: &mut ModuleRuntime, adapter: &Arc<FakeAdapter>, discover: bool) {
     if !discover {
         runtime.offline_added_discovery = true;
         runtime.without_a_role();
@@ -282,7 +288,6 @@ fn local_rig(adapter: &Arc<FakeAdapter>, discover: bool) -> (Scratch, Rig) {
     runtime
         .local_adapter
         .set(Arc::clone(adapter) as Arc<dyn McpRoutePeer>);
-    (scratch, rig)
 }
 
 fn adopt(server: &str, server_digest: &str, picks: &[&str]) -> Value {
@@ -425,6 +430,82 @@ async fn adopting_without_picks_asks_nothing_and_discovers_under_the_lease() {
 
 /// Each refusal is recorded with the request that caused it; nothing is
 /// written for any of them.
+/// The whole way of a Fonso's call, in the runtime that the module really runs
+/// with: a gate that only that runtime has can refuse what every test of a
+/// single part lets through.
+#[tokio::test]
+async fn a_fonsos_program_calls_a_tool_of_an_added_local_server() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig) = local_rig(&adapter, false);
+    let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
+    *runtime = ModuleRuntime::production_without_daemon(runtime.store.clone());
+    equip(runtime, &adapter, false);
+    rig.bind(Some("alfonso-desktop")).await;
+    let reply = rig
+        .call(ADD, adopt(SERVER, &digest(&first_entry()), &[]))
+        .await;
+    assert_eq!(reply.header.ty, FrameType::Response, "{}", body(&reply));
+    probe(&rig).unwrap();
+    let ada = json!({"agent_id":ADA,"package":PACKAGE,"server_digest":digest(&first_entry())});
+    let (id, check, _) = begin_check(&mut rig, crate::plugin_access::GRANT, ada).await;
+    let reply = answer_check(&mut rig, id, &check, None).await;
+    assert_eq!(
+        body(&reply)["result"]["state"],
+        "granted",
+        "{}",
+        body(&reply)
+    );
+    rig.state.runtime.plugin_tools.replace(rig.state.store());
+    // Permissions count once every removal that waited on the bus is applied.
+    let removals = rig
+        .state
+        .runtime
+        .engine
+        .grant_revoke_gate()
+        .unwrap()
+        .begin();
+    removals.completion()();
+
+    let reserved = |id: &str| Principal::Reserved {
+        module_id: id.into(),
+    };
+    let program = ScopeStamp::new(reserved("prefrontal"), "program-1", 1, ScopeKind::Ephemeral)
+        .with_owner_authorized(true)
+        .with_attributes(
+            ScopeAttributes::new()
+                .with_agent_id(Some(ADA.into()))
+                .with_run_id(Some("run-1".into())),
+        );
+    let routes = Arc::new(RouteBindings::new());
+    let bind = crate::call_mode_tests::bind_route_declaring(
+        &rig.state,
+        &routes,
+        reserved("basal"),
+        Some(program),
+        Some(CallMode::Codemode),
+        None,
+    )
+    .await;
+    assert_eq!(bind.header.ty, FrameType::Response, "{:?}", bind.body);
+    let call = |tool: &str| json!({"name":format!("local_acme_files_{tool}"),"arguments":{}});
+    let read = crate::call_mode_tests::call_request(&rig.state, &routes, &call("read_note")).await;
+    assert_eq!(read["isError"], false, "{read}");
+    assert_eq!(read["structuredContent"], json!({"ok":true}), "{read}");
+    // This one asks first, and no Approvals is there to ask.
+    let write =
+        crate::call_mode_tests::call_request(&rig.state, &routes, &call("write_note")).await;
+    assert_eq!(write["errorCode"], "consent_unavailable", "{write}");
+    let sent: Vec<_> = adapter
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|request| request["op"] == "tools/call")
+        .map(|request| request["payload"]["params"]["name"].clone())
+        .collect();
+    assert_eq!(sent, ["read_note"]);
+}
+
 async fn adopt_refusals(rig: &mut Rig, adapter: &FakeAdapter) -> Value {
     let good = digest(&first_entry());
     let mut refusals = serde_json::Map::new();
