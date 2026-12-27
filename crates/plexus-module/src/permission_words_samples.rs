@@ -217,7 +217,11 @@ fn permission_row_words_match_the_recorded_rows() {
         "PLEXUS_REGENERATE_PERMISSION_WORDS",
         vec![
             ("list.json", sample),
-            ("causes.json", serde_json::to_value(&causes).unwrap()),
+            // In the published order, by code: an app's build refuses another one.
+            (
+                "causes.json",
+                serde_json::from_str(&causes.to_json()).unwrap(),
+            ),
         ],
     );
     check_captures(
