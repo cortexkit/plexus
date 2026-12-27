@@ -41,7 +41,10 @@ pub(crate) fn client_builder() -> reqwest::blocking::ClientBuilder {
 /// without a restart. Setting a proxy also keeps reqwest from reading the
 /// variables by its own rules.
 fn builder_through_proxy(tls: rustls::ClientConfig) -> reqwest::blocking::ClientBuilder {
-    reqwest::blocking::Client::builder()
+    let builder = reqwest::blocking::Client::builder();
+    #[cfg(any(test, feature = "test-support"))]
+    let builder = builder.dns_resolver(Arc::new(crate::tests_stay_here::OnlyThisComputer));
+    builder
         .use_preconfigured_tls(tls)
         .proxy(reqwest::Proxy::custom(proxy_for))
         // Not for everybody. An MCP server may answer with an event stream and

@@ -967,6 +967,10 @@ async fn dial(url: &str, credential: &[u8], watcher: &Arc<RoleLease>) -> Result<
     let uri = request.uri();
     let scheme = uri.scheme_str().ok_or(Failure::Reconnecting)?.to_owned();
     let host = uri.host().ok_or(Failure::Reconnecting)?.to_owned();
+    #[cfg(any(test, feature = "test-support"))]
+    if !plexus_core::tests_stay_here::allows(&host) {
+        return Err(Failure::Reconnecting);
+    }
     let port = uri
         .port_u16()
         .unwrap_or(if scheme == "ws" { 80 } else { 443 });

@@ -120,6 +120,8 @@ pub mod test_scratch;
 pub fn log_ownership_test_info() {
     tracing::info!(target: "storage", "plexus-core-ownership-positive-control");
 }
+#[cfg(any(test, feature = "test-support"))]
+pub mod tests_stay_here;
 pub mod text;
 pub mod thread_protection;
 pub mod transport;
