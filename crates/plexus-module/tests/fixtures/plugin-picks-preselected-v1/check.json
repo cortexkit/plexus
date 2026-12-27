@@ -31,7 +31,7 @@
             }
           ]
         },
-        "card_section": "Linear\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+        "card_section": "Linear\nConnects to new.example.test\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
         "facts": [
           {
             "choices": [],
@@ -126,7 +126,7 @@
             }
           ]
         },
-        "card_section": "Linear\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+        "card_section": "Linear\nConnects to new.example.test\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
         "facts": [
           {
             "choices": [],
@@ -216,7 +216,7 @@
             }
           ]
         },
-        "card_section": "Linear\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+        "card_section": "Linear\nConnects to new.example.test\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
         "facts": [
           {
             "choices": [],

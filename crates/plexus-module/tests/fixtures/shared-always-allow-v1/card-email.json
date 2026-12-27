@@ -29,8 +29,8 @@
             }
           },
           "id": "always_exact",
-          "label": "Always allow emails to anna@example.com",
-          "local_label": "Always allow emails to anna@example.com on this computer",
+          "label": "Always allow Cedar to email anna@example.com",
+          "local_label": "Always allow Cedar to email anna@example.com on this computer",
           "require_presence": true
         },
         {

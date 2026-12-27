@@ -103,7 +103,7 @@ If a repository is missing, run `ck health plexus` in a terminal. It names the c
 
 In the Alfonso app, open Settings and choose Service Connections.
 
-Whether you also verify it's you on an approval card is one setting for all of CortexKit: "Verify it's you for approvals" under Approvals. "Always allow emails to …" asks for it in any case.
+Whether you also verify it's you on an approval card is one setting for all of CortexKit: "Verify it's you for approvals" under Approvals. "Always allow … to email …" asks for it in any case.
 
 ### `/audit_retention_days`
 

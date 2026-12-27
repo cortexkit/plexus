@@ -27,8 +27,8 @@ fn text(args: Value, targets: &[TargetDeclaration]) -> String {
 
 #[test]
 fn a_call_without_arguments_says_so() {
-    assert_eq!(text(json!({}), &[]), "(no arguments)");
-    assert_eq!(text(Value::Null, &[]), "(no arguments)");
+    assert_eq!(text(json!({}), &[]), "(nothing is sent)");
+    assert_eq!(text(Value::Null, &[]), "(nothing is sent)");
 }
 
 #[test]
@@ -155,27 +155,25 @@ fn text_at_the_limit_is_kept_whole() {
 }
 
 #[test]
-fn oversized_text_starts_with_the_published_cut_line_and_cuts_on_a_character() {
-    // 209 KiB plus a little, so the full size rounds up to 210 KiB like the sample.
-    let body = "é".repeat((209 * 1024 + 100) / 2);
+fn oversized_text_starts_with_the_cut_line_and_cuts_on_a_character() {
+    let body = "é".repeat(105_000);
     let full = format!("body: {body}");
     let preview = CardPreview::build(LABEL, &json!({"body": body}), &[]).unwrap();
     assert!(preview.cut && !preview.shows_everything());
     let shown = preview.text;
     assert!(shown.len() <= TEXT_MAX_BYTES);
     assert!(shown.len() >= TEXT_MAX_BYTES - 1, "{}", shown.len());
-    let notice = "Showing the first 80 KiB of 210 KiB\n\n";
-    assert!(full.len() > 209 * 1024 && full.len() <= 210 * 1024);
+    let notice =
+        "Not everything is shown here, only the first 82 KB of 210 KB. All of it is sent.\n\n";
     assert_eq!(&shown[..notice.len()], notice);
     assert!(full.starts_with(&shown[notice.len()..]));
 
-    // The cut line and its separator are byte-identical to Approvals' sample.
-    let sample = sample("cut-notice.json");
-    let sample_text = sample["file"]["params"]["transient_preview"]["text"]
-        .as_str()
-        .unwrap();
-    assert_eq!(sample_text.len(), TEXT_MAX_BYTES);
-    assert_eq!(&sample_text[..notice.len()], notice);
+    // One byte too many must not read "82 KB of 82 KB".
+    let body = "x".repeat(TEXT_MAX_BYTES + 1 - "body: ".len());
+    let preview = CardPreview::build(LABEL, &json!({"body": body}), &[]).unwrap();
+    assert!(preview
+        .text
+        .starts_with("Not everything is shown here, only the first 82 KB of 83 KB. "));
 }
 
 #[test]

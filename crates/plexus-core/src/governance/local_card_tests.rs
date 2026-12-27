@@ -229,7 +229,7 @@ fn card_option_ids_effects_labels_and_complete_preview() {
     assert_eq!(option_ids(&body), ["approve", "always_action", "deny"]);
     assert_eq!(
         body["options"][1]["label"],
-        "Always allow this Fonso to do this"
+        "Always allow this Fonso to use this tool"
     );
     let mut scope = agent_scope("agent-a", false);
     scope.owner = "reserved:prefrontal".into();
@@ -246,10 +246,14 @@ fn card_option_ids_effects_labels_and_complete_preview() {
 fn a_tool_labelled_destructive_says_that_it_can_delete() {
     let (engine, cards) = setup(false);
     for (label, prompt, effect) in [
-        ("write", "It changes data in Mail fixture.", "Changes data"),
+        (
+            "write",
+            "This tool changes data in Mail fixture.",
+            "Changes data",
+        ),
         (
             "destructive",
-            "It can delete or overwrite data in Mail fixture and may not be undoable.",
+            "This tool can delete or overwrite data in Mail fixture. That can't always be undone.",
             "Can delete data",
         ),
     ] {
@@ -533,7 +537,7 @@ fn fleet_name_is_cleaned_and_used_without_changing_the_holder() {
     let card = last_card(&cards);
     assert_eq!(
         card["options"][1]["label"],
-        "Always allow ALF Writer to do this"
+        "Always allow ALF Writer to use this tool"
     );
     let send = answer(&engine, request_row(&engine, &id), "always_action").unwrap();
     assert_eq!(send.transmission, TransmissionState::Sent);

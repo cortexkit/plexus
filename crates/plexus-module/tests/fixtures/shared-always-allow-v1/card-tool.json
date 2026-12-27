@@ -37,8 +37,8 @@
             }
           },
           "id": "always_action",
-          "label": "Always allow Cedar to do this",
-          "local_label": "Always allow Cedar to do this on this computer"
+          "label": "Always allow Cedar to use this tool",
+          "local_label": "Always allow Cedar to use this tool on this computer"
         },
         {
           "effect": "decline",
@@ -46,7 +46,7 @@
           "label": "Don't allow"
         }
       ],
-      "prompt": "Allow Save note to run once on Mail with the arguments shown? It changes data in Mail.",
+      "prompt": "Allow Save note to run once on Mail with what is shown here? This tool changes data in Mail.",
       "requester_ref": "req_fixture",
       "target": {
         "id": "@example/plugin-mail",

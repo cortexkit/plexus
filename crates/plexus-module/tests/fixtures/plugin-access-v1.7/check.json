@@ -1,7 +1,7 @@
 {
   "empty_fleet": {
     "result": {
-      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "card_section": "Linear\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
       "ok": true
     }
   },
@@ -43,20 +43,20 @@
           }
         ]
       },
-      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "card_section": "Linear\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
       "ok": true,
       "picks_digest": "5038f0709de84bd8e8498bb8803a402e9c674c8bbeedfd3fdba3b2d272a1041b"
     }
   },
   "two_candidates": {
     "result": {
-      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.\n\nNotion\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "card_section": "Linear\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.\n\nNotion\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
       "ok": true
     }
   },
   "unchanged": {
     "result": {
-      "card_section": "Linear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "card_section": "Linear\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
       "ok": true
     }
   },
@@ -87,7 +87,7 @@
           }
         ]
       },
-      "card_section": "Notion\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.\n\nLinear\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "card_section": "Notion\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.\n\nLinear\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
       "ok": true,
       "picks_digest": "5038f0709de84bd8e8498bb8803a402e9c674c8bbeedfd3fdba3b2d272a1041b"
     }
@@ -119,7 +119,7 @@
           }
         ]
       },
-      "card_section": "Linear issues\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "card_section": "Linear issues\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
       "ok": true,
       "picks_digest": "2d58dce0b3fa20086f6313e798d1fcf910d6d2c7570fc5cf36b583b93a2591ce"
     }
@@ -151,7 +151,7 @@
           }
         ]
       },
-      "card_section": "Linear\nCalls: mcp_remote · new.example.test\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "card_section": "Linear\nConnects to new.example.test\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
       "ok": true,
       "picks_digest": "775cc04a18f8de91eb000f80881017e202d1d2a96532e37024fc6b303e826876"
     }

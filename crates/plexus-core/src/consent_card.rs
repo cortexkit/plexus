@@ -1409,7 +1409,7 @@ mod tests {
         }
         assert_eq!(
             body["prompt"],
-            "Allow Send message to run once on Slack with the arguments shown? It changes data in Slack."
+            "Allow Send message to run once on Slack with what is shown here? This tool changes data in Slack."
         );
     }
 
@@ -1423,10 +1423,10 @@ mod tests {
         assert!(body["transient_preview"].get("complete").is_none());
         let text = body["transient_preview"]["text"].as_str().unwrap();
         assert_eq!(text.len(), preview::TEXT_MAX_BYTES);
-        assert!(text.starts_with("Showing the first 80 KiB of 196 KiB\n\nbody: x"));
+        assert!(text.starts_with("Not everything is shown here, only the first 82 KB of 200 KB. All of it is sent.\n\nbody: x"));
         assert_eq!(
             body["prompt"],
-            "Allow Send message to run once on Slack? Its arguments are too long to show in full. It changes data in Slack."
+            "Allow Send message to run once on Slack? Not everything that will be sent is shown here, because it's too long. This tool changes data in Slack."
         );
     }
 
@@ -1435,7 +1435,7 @@ mod tests {
         let args = json!({"body": "rotate ckh_0123456789abcdef"});
         assert_eq!(
             body(&args, "write")["prompt"],
-            "Allow Send message to run once on Slack with the arguments shown? Something that looks like a password or key is hidden here, but will be sent. It changes data in Slack."
+            "Allow Send message to run once on Slack with what is shown here? Something that looks like a password or key will be sent. It's only hidden here. This tool changes data in Slack."
         );
     }
 

@@ -29,7 +29,7 @@
         {
           "effect": "grant",
           "id": "always_action",
-          "label": "Always allow this Fonso to do this"
+          "label": "Always allow this Fonso to use this tool"
         },
         {
           "effect": "decline",
@@ -37,7 +37,7 @@
           "label": "Don't allow"
         }
       ],
-      "prompt": "Allow Edit to run once on Zeta with the arguments shown? It changes data in Zeta.",
+      "prompt": "Allow Edit to run once on Zeta with what is shown here? This tool changes data in Zeta.",
       "requester_ref": "req_fixture",
       "target": {
         "kind": "service",

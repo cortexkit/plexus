@@ -8,7 +8,7 @@ https://www.googleapis.com/auth/gmail.readonly	Read your email
 https://www.googleapis.com/auth/gmail.settings.basic	See and change your email settings and filters
 # https://developers.google.com/workspace/drive/api/guides/configure-mcp-server
 https://www.googleapis.com/auth/drive.file	Create, see, edit, and delete files you use with this app
-https://www.googleapis.com/auth/drive.readonly	See and download all your stored files
+https://www.googleapis.com/auth/drive.readonly	See and download all your Google Drive files
 # https://developers.google.com/workspace/docs/api/guides/configure-mcp-server
 https://www.googleapis.com/auth/documents	Create, see, edit, and delete your documents
 https://www.googleapis.com/auth/documents.readonly	Read your documents

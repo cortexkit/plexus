@@ -59,7 +59,8 @@ impl CardPreview {
         if preview.text.len() > TEXT_MAX_BYTES {
             let note = Say::from(Phrase::PreviewIsCut {
                 shown: TEXT_MAX_BYTES as u64,
-                total: preview.text.len() as u64,
+                // Rounded to KB, a text that is just too long would read "82 KB of 82 KB".
+                total: preview.text.len().max(TEXT_MAX_BYTES + 1_000) as u64,
             });
             preview.text = cut_to_limit(&preview.text, &note.english);
             preview.notes.insert(0, note);

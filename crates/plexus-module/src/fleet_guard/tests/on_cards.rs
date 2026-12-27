@@ -438,7 +438,7 @@ async fn a_card_stays_the_same_byte_for_byte_while_the_switch_is_off() {
     let card = off.desk.card();
     assert_eq!(
         option(&card, ALWAYS_EXACT),
-        &json!({"id": "always_exact", "label": "Always allow emails to anna@example.com",
+        &json!({"id": "always_exact", "label": "Always allow Cedar to email anna@example.com",
                 "effect": "grant", "require_presence": true})
     );
 }
@@ -448,10 +448,10 @@ async fn a_card_offers_exactly_this_permission_for_all_computers() {
     let rig = CardRig::new("card-offer");
     let card = rig.card_of(rig.save("Milk"));
     let always = option(&card, ALWAYS_ACTION);
-    assert_eq!(always["label"], "Always allow Cedar to do this");
+    assert_eq!(always["label"], "Always allow Cedar to use this tool");
     assert_eq!(
         always["local_label"],
-        "Always allow Cedar to do this on this computer"
+        "Always allow Cedar to use this tool on this computer"
     );
     assert_eq!(always["grant"]["subject_names"], json!({MAIL: "Mail"}));
     let signed = payload(&card, ALWAYS_ACTION);
@@ -473,10 +473,13 @@ async fn a_card_offers_exactly_this_permission_for_all_computers() {
 
     let card = rig.card_of(rig.mail("Anna@Example.com", "Hello"));
     let always = option(&card, ALWAYS_EXACT);
-    assert_eq!(always["label"], "Always allow emails to anna@example.com");
+    assert_eq!(
+        always["label"],
+        "Always allow Cedar to email anna@example.com"
+    );
     assert_eq!(
         always["local_label"],
-        "Always allow emails to anna@example.com on this computer"
+        "Always allow Cedar to email anna@example.com on this computer"
     );
     assert_eq!(always["require_presence"], true);
     let account = format!("{MAIL}:{ME}");
@@ -518,12 +521,12 @@ async fn removals_dated_ahead_keep_lasting_card_choices_here_until_their_time() 
         (
             rig.card_of(rig.save("Milk")),
             ALWAYS_ACTION,
-            "Always allow Cedar to do this",
+            "Always allow Cedar to use this tool",
         ),
         (
             rig.card_of(rig.mail(ANNA, "Hello")),
             ALWAYS_EXACT,
-            "Always allow emails to anna@example.com",
+            "Always allow Cedar to email anna@example.com",
         ),
     ] {
         let always = option(&card, id);
@@ -604,8 +607,8 @@ async fn a_call_that_waits_on_a_card_that_is_out_of_date_hears_to_ask_again() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_choice_that_stays_on_this_computer_says_so() {
     type Change = fn(&CardRig);
-    let here = "Always allow Cedar to do this on this computer";
-    let mail_here = "Always allow emails to anna@example.com on this computer";
+    let here = "Always allow Cedar to use this tool on this computer";
+    let mail_here = "Always allow Cedar to email anna@example.com on this computer";
     let cases: [(&str, Change, bool, bool); 6] = [
         ("everything", |_| {}, true, true),
         (
@@ -686,7 +689,7 @@ async fn a_choice_that_stays_on_this_computer_says_so() {
     let card = rig.card_of(rig.save("Milk"));
     assert_eq!(
         option(&card, ALWAYS_ACTION),
-        &json!({"id": ALWAYS_ACTION, "label": "Always allow Cedar to do this",
+        &json!({"id": ALWAYS_ACTION, "label": "Always allow Cedar to use this tool",
                 "effect": "grant"})
     );
     // An address is never cut, and neither are the words that say where the choice counts.
@@ -943,6 +946,6 @@ async fn a_card_that_is_filed_again_keeps_its_record_until_approvals_cant_take_i
     assert_eq!(grant(&third), None);
     assert_eq!(
         option(&third, ALWAYS_ACTION)["label"],
-        "Always allow Cedar to do this on this computer"
+        "Always allow Cedar to use this tool on this computer"
     );
 }

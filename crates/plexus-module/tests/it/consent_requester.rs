@@ -741,7 +741,7 @@ async fn files_redacted_scoped_card_with_requester_ref_and_the_fonsos_dedup_key(
     );
     assert_eq!(
         body["options"][1],
-        json!({"id":"always_action", "label":"Always allow this Fonso to do this", "effect":"grant"})
+        json!({"id":"always_action", "label":"Always allow this Fonso to use this tool", "effect":"grant"})
     );
     assert_eq!(
         body["facts"][0]["value"],
@@ -1313,7 +1313,7 @@ async fn approval_card_previews_are_recorded_for_the_apps() {
         body["prompt"]
             .as_str()
             .unwrap()
-            .contains("with the arguments shown?")
+            .contains("with what is shown here?")
     };
 
     let f = Fixture::plugin(true).await;

@@ -136,6 +136,19 @@ impl SignInHow {
             Self::None => "none",
         }
     }
+
+    fn english(self) -> &'static str {
+        match self {
+            Self::Oauth => "You sign in on the service's own page",
+            Self::ApiKey => "Needs an API key of yours",
+            Self::None => "Needs no sign-in",
+        }
+    }
+}
+
+/// As the apps round the size that goes with the phrase.
+fn kilobytes(bytes: u64) -> u64 {
+    (bytes + 500) / 1_000
 }
 
 fn here(only_here: bool) -> &'static str {
@@ -161,9 +174,6 @@ macro_rules! spec {
     };
     ($key:literal, sign_in) => {
         StaticValueSpec::choice($key, SignInHow::OPTIONS)
-    };
-    ($key:literal, profile) => {
-        StaticValueSpec::new($key, ValueType::Name).optional()
     };
     ($key:literal, permissions) => {
         StaticValueSpec {
@@ -207,13 +217,6 @@ macro_rules! add {
     };
     ($out:ident, $key:literal, $field:ident, sign_in) => {
         $out.with_value($key, Value::choice($field.code()))
-    };
-    ($out:ident, $key:literal, $field:ident, profile) => {
-        if let Some(name) = $field {
-            $out.with_value($key, Value::name(name))
-        } else {
-            $out
-        }
     };
     ($out:ident, $key:literal, $field:ident, permissions) => {
         $out.with_value($key, $field.value()?)

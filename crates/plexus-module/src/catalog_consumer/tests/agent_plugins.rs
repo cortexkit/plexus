@@ -155,8 +155,8 @@ fn expected_republish_review(slug: &str, title: &str, host: &str, version: &str)
     let need = json!({"provider":"mcp","resource":url});
     json!({"result": {
         "ok": true,
-        "card_section": format!("{title}\nCalls: mcp_remote · {host}\nSign-in: oauth (mcp)\n\
-            Its tools are listed after you connect. Each one asks you first unless the service marks it read-only."),
+        "card_section": format!("{title}\nConnects to {host}\nYou sign in on the service's own page\n\
+            Its tools are listed after you connect. Each one asks you first, unless the service says that it only reads."),
         "needs": [need],
         "facts": [{
             "package": format!("@cortexkit/plugin-{slug}"),
@@ -825,7 +825,7 @@ async fn the_page_warns_about_unasked_tools_only_where_they_exist() {
         );
         let card = reply["result"]["card_section"].as_str().unwrap();
         assert_eq!(
-            card.ends_with("Each one asks you first unless the service marks it read-only."),
+            card.ends_with("Each one asks you first, unless the service says that it only reads."),
             warnings == 0,
             "{card}"
         );

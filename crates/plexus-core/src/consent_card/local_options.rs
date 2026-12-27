@@ -43,7 +43,11 @@ pub(super) fn offered_request_body(
         .map(|name| Thing::new(agent, name));
     if parked.email {
         if let Some(always) = offer.email_rule().and_then(|(_, _, address)| {
-            super::email::always_card_option(address, Place::of(offer, ALWAYS_EXACT))
+            super::email::always_card_option(
+                address,
+                holder.as_ref(),
+                Place::of(offer, ALWAYS_EXACT),
+            )
         }) {
             options.insert(1, always);
         }
@@ -179,7 +183,7 @@ fn rule_options<H: Clone + PartialEq>(
                             )
                             .into();
                     }
-                    format!("Always allow {holder} to do this")
+                    format!("Always allow {holder} to use this tool")
                 }
             };
             Say::english_only(shorten_label(&label, chars) + suffix)

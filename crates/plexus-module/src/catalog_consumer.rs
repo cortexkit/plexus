@@ -962,26 +962,16 @@ fn render_card(package: &str, manifest: &AppManifest) -> Result<Vec<Say>, Refusa
         )
         .with_why(Why::PluginInvalid)
     })?;
-    let (how, profile) = match manifest.auth.mode {
-        AuthMode::Oauth => (
-            SignInHow::Oauth,
-            Some(card_label(
-                &manifest
-                    .auth
-                    .oauth
-                    .as_ref()
-                    .expect("validated OAuth profile")
-                    .profile_id,
-            )),
-        ),
-        AuthMode::ApiKey => (SignInHow::ApiKey, None),
-        AuthMode::None => (SignInHow::None, None),
+    let how = match manifest.auth.mode {
+        AuthMode::Oauth => SignInHow::Oauth,
+        AuthMode::ApiKey => SignInHow::ApiKey,
+        AuthMode::None => SignInHow::None,
         _ => unreachable!("plugin auth was checked against the manifest"),
     };
     let mut card = vec![
         Say::as_written(card_label(&manifest.name)),
         Phrase::CallsService { host }.into(),
-        Phrase::SignInWith { how, profile }.into(),
+        Phrase::SignInWith { how }.into(),
     ];
     review::append_server_tools_card(&mut card, package, manifest);
     Ok(card)

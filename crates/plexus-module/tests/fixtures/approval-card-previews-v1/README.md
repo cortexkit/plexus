@@ -18,7 +18,7 @@ Each file but the last is an agent's call to the server-listed tool
 | `short.json` | Nothing: two short lines. |
 | `many-lines.json` | 1,780 lines, just under the limit of 81,920 bytes. |
 | `long-line.json` | One line of about 20,000 characters without a space. |
-| `cut.json` | A text over the limit. It starts with `Showing the first 80 KiB of <N> KiB` and a blank line. |
+| `cut.json` | A text over the limit. It starts with `Not everything is shown here, only the first 82 KB of <N> KB. All of it is sent.` and a blank line. |
 | `withheld-word.json` | One word that looks like a credential is `[withheld]`; the text around it is shown. |
 | `unseen-characters.json` | Characters that nobody can see are written as codes, and a first line says so. |
 | `reviewed-connection.json` | The same short text for a connection whose actions were reviewed: only the heading is another one, `Will send`. |
@@ -37,9 +37,9 @@ What a reader can rely on:
   `می‌روم`), and both between two letters of an Indic script.
 - `complete: true` means that the text holds everything the call sends. It is
   missing from `cut.json` and `withheld-word.json`.
-- The prompt says "with the arguments shown" unless the text is cut.
+- The prompt says "with what is shown here" unless the text is cut.
 - When a part is `[withheld]`, the prompt adds "Something that looks like a
-  password or key is hidden here, but will be sent."
+  password or key will be sent. It's only hidden here."
 - No option carries `once`.
 
 Regenerate the files and `SHA256SUMS` with:

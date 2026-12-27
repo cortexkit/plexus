@@ -80,8 +80,8 @@ The test also writes and verifies `SHA256SUMS`.
 
 ## The card that offers a lasting rule
 
-`always-allow.json` records the path of the third option, "Always allow emails
-to `<address>`":
+`always-allow.json` records the path of the third option, "Always allow this
+Fonso to email `<address>`":
 
 - `consent_request` is the filed card. Its options are "Send", the new one and
   "Don't send". Only the new option has `require_presence: true`, so "Send"

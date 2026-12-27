@@ -9,7 +9,7 @@ use std::{collections::BTreeSet, fs, path::PathBuf};
 mod archive;
 use archive::package_archive;
 
-const SERVER_LISTED_CARD: &str = "Its tools are listed after you connect. Each one asks you first unless the service marks it read-only.";
+const SERVER_LISTED_CARD: &str = "Its tools are listed after you connect. Each one asks you first, unless the service says that it only reads.";
 
 fn plugin_dir(plugin: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -151,7 +151,7 @@ async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines(
         ),
         (
             "google-drive", "Google Drive", "https://drivemcp.googleapis.com/mcp/v1self",
-            "“Create, see, edit, and delete files you use with this app” and “See and download all your stored files”",
+            "“Create, see, edit, and delete files you use with this app” and “See and download all your Google Drive files”",
         ),
         (
             "google-gmail", "Gmail", "https://gmailmcp.googleapis.com/mcp/v1",
@@ -172,7 +172,7 @@ async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines(
     ] {
         let (tools_line, overrides) = match plugin {
             "google-gmail" => (
-                "Its tools are listed after you connect. Writes ask you first, except for these tools when the service marks them as non-destructive writes: Create draft and Update draft.",
+                "Its tools are listed after you connect. Tools that change data ask you first. If the service says that they don't delete or overwrite anything, these don't ask: Create draft and Update draft.",
                 json!({
                     "send_message":{
                         "risk":"write","ask_first":true,"transient_preview":true,"email_send":true,

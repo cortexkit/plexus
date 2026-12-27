@@ -108,7 +108,7 @@
           }
         ]
       },
-      "card_section": "Alpha\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.\n\nBeta\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+      "card_section": "Alpha\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.\n\nBeta\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
       "facts": [
         {
           "choices": [],

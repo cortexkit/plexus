@@ -31,7 +31,7 @@
         {
           "effect": "grant",
           "id": "always_exact",
-          "label": "Always allow emails to zoe@example.com",
+          "label": "Always allow this Fonso to email zoe@example.com",
           "require_presence": true
         },
         {

@@ -199,8 +199,8 @@ fn code(result: Result<DispatchOutcome, Denial>) -> String {
 }
 
 /// The ordinary prompt of a read, then why this card comes.
-const PROMPT: &str = "Allow Write item to run once on Mail fixture with the arguments shown? \
-     It reads data from Mail fixture and changes nothing. \
+const PROMPT: &str = "Allow Write item to run once on Mail fixture with what is shown here? \
+     This tool reads data from Mail fixture and changes nothing. \
      Mail fixture asks for your confirmation before it answers this.";
 
 #[test]

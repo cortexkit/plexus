@@ -508,7 +508,7 @@ fn local_request_body_keeps_legacy_members_and_sentence() {
         body,
         json!({
             "kind":"consent","title":"List items on Mock app",
-            "prompt":"Allow List items to run once on Mock app with the arguments shown? It reads data from Mock app and changes nothing.",
+            "prompt":"Allow List items to run once on Mock app with what is shown here? This tool reads data from Mock app and changes nothing.",
             "options":[{"id":"approve","label":"Allow once","effect":"grant"},
                 {"id":"deny","label":"Don't allow","effect":"decline"}],
             "default":"deny","urgency":"normal","on_expiry":"deny","material_damage":false,

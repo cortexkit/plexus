@@ -120,7 +120,7 @@ fn tool_samples() -> Vec<(&'static str, Value)> {
     let no_name = captured(&parked(&preview, &args, "write"), &offer, None);
     assert_eq!(
         no_name["options"][1]["local_label"],
-        "Always allow this Fonso to do this on this computer"
+        "Always allow this Fonso to use this tool on this computer"
     );
     vec![
         ("tool-read", read),

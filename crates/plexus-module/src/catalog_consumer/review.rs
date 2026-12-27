@@ -638,7 +638,7 @@ mod tests {
     fn script_warning_uses_the_singular_and_plural_text() {
         assert_eq!(
             script_warning(&script_manifest(&["skills/deploy/scripts/RUN.SH"])).as_deref(),
-            Some("The skill \"deploy\" includes script files. Nothing runs them by itself.")
+            Some("The skill \"deploy\" includes script files. They don't run by themselves, but a Fonso can run them.")
         );
         assert_eq!(
             script_warning(&script_manifest(&[
@@ -647,7 +647,7 @@ mod tests {
                 "skills/deploy/also.runs.PS1",
             ]))
             .as_deref(),
-            Some("These skills include script files: deploy and triage-issue. Nothing runs them by itself.")
+            Some("These skills include script files: deploy and triage-issue. They don't run by themselves, but a Fonso can run them.")
         );
     }
 
@@ -668,7 +668,7 @@ mod tests {
         ];
         assert_eq!(
             script_warning(&script_manifest(&paths)).as_deref(),
-            Some("These skills include script files: a, b, c, d, e, f, g, h and 3 more. Nothing runs them by itself.")
+            Some("These skills include script files: a, b, c, d, e, f, g, h and 3 more. They don't run by themselves, but a Fonso can run them.")
         );
     }
 
@@ -685,7 +685,7 @@ mod tests {
         );
         assert_eq!(
             script_warning(&script_manifest(&["skills/bad\u{202e}/run.py"])).as_deref(),
-            Some("The skill \"bad�\" includes script files. Nothing runs them by itself.")
+            Some("The skill \"bad�\" includes script files. They don't run by themselves, but a Fonso can run them.")
         );
     }
 

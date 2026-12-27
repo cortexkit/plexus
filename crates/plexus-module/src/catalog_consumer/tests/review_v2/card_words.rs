@@ -239,10 +239,7 @@ async fn install_samples() -> Vec<Value> {
     let localized = dispatch(CHECK, &params, &peer, &store, &SampleFleet).await;
     install_words_cover_sections(&localized);
     let card = localized["result"]["card_section"].as_str().unwrap();
-    assert!(
-        card.contains("non-destructive writes: Create draft."),
-        "{card}"
-    );
+    assert!(card.contains("these don't ask: Create draft."), "{card}");
     assert_eq!(card.split("\n\n").count(), 3);
     let mut stripped = localized.clone();
     strip_words(&mut stripped);

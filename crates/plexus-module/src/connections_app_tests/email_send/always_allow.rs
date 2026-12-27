@@ -113,7 +113,7 @@ fn a_card_with_one_recipient_offers_the_always_option_between_send_and_dont_send
         card["options"],
         json!([
             {"id":"approve","label":"Send","effect":"grant","once":true},
-            {"id":"always_exact","label":"Always allow emails to zoe@example.com","effect":"grant","require_presence":true},
+            {"id":"always_exact","label":"Always allow this Fonso to email zoe@example.com","effect":"grant","require_presence":true},
             {"id":"deny","label":"Don't send","effect":"decline"}
         ])
     );

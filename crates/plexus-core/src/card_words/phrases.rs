@@ -7,22 +7,22 @@ phrases! {
         => "tool_on_plugin", "title", "The tool and the plugin it runs on.";
         format!("{tool} on {plugin}");
     AllowToolOnce { tool: String => "tool": Name = tool_name(), plugin: Thing => "plugin": plugin = cedar() }
-        => "allow_tool_once", "sentence", "Ask to run a tool once with the arguments shown.";
-        format!("Allow {tool} to run once on {plugin} with the arguments shown?");
+        => "allow_tool_once", "sentence", "Ask to run a tool once and send what the card shows.";
+        format!("Allow {tool} to run once on {plugin} with what is shown here?");
     AllowToolOnceCut { tool: String => "tool": Name = tool_name(), plugin: Thing => "plugin": plugin = cedar() }
         => "allow_tool_once_cut", "sentence", "Ask to run a tool once when not all arguments fit.";
-        format!("Allow {tool} to run once on {plugin}? Its arguments are too long to show in full.");
+        format!("Allow {tool} to run once on {plugin}? Not everything that will be sent is shown here, because it's too long.");
     SecretIsHidden => "secret_is_hidden", "sentence", "A secret is hidden from the preview but will be sent.";
-        "Something that looks like a password or key is hidden here, but will be sent.".into();
+        "Something that looks like a password or key will be sent. It's only hidden here.".into();
     ReadsOnly { plugin: Thing => "plugin": plugin = cedar() }
         => "reads_only", "sentence", "The effect of a read-only tool.";
-        format!("It reads data from {plugin} and changes nothing.");
+        format!("This tool reads data from {plugin} and changes nothing.");
     ChangesData { plugin: Thing => "plugin": plugin = cedar() }
         => "changes_data", "sentence", "The effect of a tool that changes data.";
-        format!("It changes data in {plugin}.");
+        format!("This tool changes data in {plugin}.");
     CanDeleteData { plugin: Thing => "plugin": plugin = cedar() }
         => "can_delete_data", "sentence", "The effect of a tool that can delete data.";
-        format!("It can delete or overwrite data in {plugin} and may not be undoable.");
+        format!("This tool can delete or overwrite data in {plugin}. That can't always be undone.");
     ServiceAsksToo { plugin: Thing => "plugin": plugin = cedar() }
         => "service_asks_too", "sentence", "The service itself asked the person for confirmation.";
         format!("{plugin} asks for your confirmation before it answers this.");
@@ -44,11 +44,11 @@ phrases! {
     DoNotAllow => "do_not_allow", "button", "Decline the request to run a tool.";
         "Don't allow".into();
     AlwaysAllowThis { fonso: Thing => "fonso": fonso = birch(), only_here: bool => "where": where_ = true }
-        => "always_allow_this", "button", "Let the named Fonso do this again without asking.";
-        format!("Always allow {fonso} to do this{}", here(*only_here));
+        => "always_allow_this", "button", "Let the named Fonso use this tool without asking, whatever it sends.";
+        format!("Always allow {fonso} to use this tool{}", here(*only_here));
     AlwaysAllowThisFonso { only_here: bool => "where": where_ = true }
-        => "always_allow_this_fonso", "button", "Let the Fonso shown with the question do this again without asking.";
-        format!("Always allow this Fonso to do this{}", here(*only_here));
+        => "always_allow_this_fonso", "button", "Let the Fonso shown with the question use this tool without asking, whatever it sends.";
+        format!("Always allow this Fonso to use this tool{}", here(*only_here));
     WillSend => "will_send", "label", "Heading above the tool arguments that will be sent.";
         "Will send".into();
     WhatItSends => "what_it_sends", "label", "Heading on an older call's arguments preview.";
@@ -57,12 +57,12 @@ phrases! {
         => "tool_in_plugin", "label", "Heading above the arguments for a tool listed by its server.";
         format!("{tool} in {plugin}");
     PreviewIsCut { shown: u64 => "shown": Size = 81_920, total: u64 => "total": Size = 85_001 }
-        => "preview_is_cut", "sentence", "How much of a longer preview is shown.";
-        format!("Showing the first {} KiB of {} KiB", shown.div_ceil(1024), total.div_ceil(1024));
+        => "preview_is_cut", "sentence", "Say that the preview is cut, and that the rest is sent, too.";
+        format!("Not everything is shown here, only the first {} KB of {} KB. All of it is sent.", kilobytes(*shown), kilobytes(*total));
     UnseenCharacters => "unseen_characters", "sentence", "Explain why the preview shows codes rather than invisible characters.";
         "Characters that can't be seen are shown as codes, such as \\u202e.".into();
     SendsNothing => "sends_nothing", "sentence", "The tool sends no arguments.";
-        "(no arguments)".into();
+        "(nothing is sent)".into();
 
     SendEmailWith { plugin: Thing => "plugin": plugin = cedar() }
         => "send_email_with", "title", "The plugin used to send the email.";
@@ -74,9 +74,12 @@ phrases! {
         "Send".into();
     DoNotSend => "do_not_send", "button", "Decline to send the displayed email.";
         "Don't send".into();
-    AlwaysAllowEmails { address: String => "address": Name = "cedar@example.com".into(), only_here: bool => "where": where_ = true }
-        => "always_allow_emails", "button", "Allow later emails to the same address without asking.";
-        format!("Always allow emails to {address}{}", here(*only_here));
+    AlwaysAllowEmails { fonso: Thing => "fonso": fonso = birch(), address: String => "address": Name = "cedar@example.com".into(), only_here: bool => "where": where_ = true }
+        => "always_allow_emails", "button", "Let the named Fonso email this address without asking.";
+        format!("Always allow {fonso} to email {address}{}", here(*only_here));
+    AlwaysAllowThisFonsosEmails { address: String => "address": Name = "cedar@example.com".into(), only_here: bool => "where": where_ = true }
+        => "always_allow_this_fonsos_emails", "button", "Let the Fonso shown with the question email this address without asking.";
+        format!("Always allow this Fonso to email {address}{}", here(*only_here));
     Signature => "signature", "label", "The heading of the fact about the email signature.";
         "Signature".into();
     NoneAdded => "none_added", "value", "No signature will be added to the email.";
@@ -133,12 +136,12 @@ phrases! {
         "On that page".into();
     TickEachBox { service: String => "service": Name = "Google".into() }
         => "tick_each_box", "value", "Explain how to grant the permissions on the sign-in page.";
-        format!("Tick the box for each permission; {service} may not do it by itself");
-    ChooseAllow => "choose_allow", "value", "Ask the reader to press Allow on the sign-in page.";
-        "Choose “Allow”".into();
+        format!("Tick the box for each permission; {service} might not do it for you");
+    ChooseAllow => "choose_allow", "value", "Ask the reader to confirm the permissions on the sign-in page.";
+        "Confirm it there".into();
     TickTheMissing { service: String => "service": Name = provider(), count: u64 => "count": Count = 2 }
         => "tick_the_missing", "value", "Explain how to grant the missing permissions on the service's sign-in page.";
-        if *count == 1 { format!("Tick the missing permission; {service} may not do it by itself") } else { format!("Tick the {count} missing permissions; {service} may not do it by itself") };
+        if *count == 1 { format!("Tick the missing permission; {service} might not do it for you") } else { format!("Tick the {count} missing permissions; {service} might not do it for you") };
     TickAgain { missing: String => "missing": Name = "workers:write".into() }
         => "tick_again", "value", "Tick one new item and all previously granted items again.";
         format!("Tick “{missing}”, and again what you allowed before. The page may not remember it.");
@@ -161,19 +164,19 @@ phrases! {
     DoNotAskAgain => "do_not_ask_again", "button", "Decline adding access and stop asking for it.";
         "Don't ask again".into();
     AfterDoNotAsk => "after_do_not_ask", "sentence", "Explain what happens if the person turns off requests for this access.";
-        "\"Don't ask again\" counts for every Fonso. Tools that need this then leave their lists until you turn asking on again on the plugin's page.".into();
+        "\"Don't ask again\" counts for every Fonso. No Fonso sees the tools that need this then, until you turn asking on again on the plugin's page.".into();
 
     CallsService { host: String => "host": Name = "example.com".into() }
         => "calls_service", "label", "Name the remote service host used by the plugin.";
-        format!("Calls: mcp_remote · {host}");
-    SignInWith { how: SignInHow => "how": sign_in = SignInHow::Oauth, profile: Option<String> => "profile": profile = Some("example-oauth".into()) }
-        => "sign_in_with", "label", "The plugin's kind of sign-in, and its profile if it uses OAuth.";
-        match profile { Some(profile) => format!("Sign-in: {} ({profile})", how.code()), None => format!("Sign-in: {}", how.code()) };
+        format!("Connects to {host}");
+    SignInWith { how: SignInHow => "how": sign_in = SignInHow::Oauth }
+        => "sign_in_with", "sentence", "How the person connects the plugin to its service: by signing in on the service's page, with an API key, or not at all.";
+        how.english().into();
     ServerToolsAskFirst => "server_tools_ask_first", "sentence", "After connecting, the service lists its tools; read-only tools don't ask first.";
-        "Its tools are listed after you connect. Each one asks you first unless the service marks it read-only.".into();
+        "Its tools are listed after you connect. Each one asks you first, unless the service says that it only reads.".into();
     ServerToolsWithExceptions { tools: Names => "tools": Names = Names::all(vec![tool_name()]) }
         => "server_tools_with_exceptions", "sentence", "The listed tools can make ordinary changes without asking first.";
-        format!("Its tools are listed after you connect. Writes ask you first, except for these tools when the service marks them as non-destructive writes: {}.", tools.listed());
+        format!("Its tools are listed after you connect. Tools that change data ask you first. If the service says that they don't delete or overwrite anything, these don't ask: {}.", tools.listed());
     SignInAccess { permissions: Permissions => "permissions": permissions = permissions_sample() }
         => "sign_in_access", "label", "Permissions requested at sign-in when we have words for them.";
         format!("Sign-in access: {}", permissions.quoted());
@@ -186,11 +189,11 @@ phrases! {
     NoServiceConnection => "no_service_connection", "sentence", "The plugin you're installing doesn't connect to a service.";
         "Adds no service connection.".into();
     SkillHasScripts { skill: String => "skill": Name = "Cedar review".into() }
-        => "skill_has_scripts", "sentence", "One skill contains script files that aren't run automatically.";
-        format!("The skill \"{skill}\" includes script files. Nothing runs them by itself.");
+        => "skill_has_scripts", "sentence", "One skill contains script files. A Fonso with the skill can run them.";
+        format!("The skill \"{skill}\" includes script files. They don't run by themselves, but a Fonso can run them.");
     SkillsHaveScripts { skills: Names => "skills": Names = Names { shown: vec!["Cedar review".into(), "Birch review".into()], total: 4 } }
-        => "skills_have_scripts", "sentence", "Several skills contain script files that aren't run automatically.";
-        format!("These skills include script files: {}. Nothing runs them by itself.", skills.listed());
+        => "skills_have_scripts", "sentence", "Several skills contain script files. A Fonso with the skills can run them.";
+        format!("These skills include script files: {}. They don't run by themselves, but a Fonso can run them.", skills.listed());
     WhichFonsosMayUse { plugins: Names => "plugins": Names = plugin_names() }
         => "which_fonsos_may_use", "label", "Ask which Fonsos may use the new plugins.";
         format!("Which Fonsos may use {}?", plugins.listed());
@@ -246,29 +249,31 @@ mod translation {
     pub(super) fn translation_forms(phrase: Phrase) -> Vec<(String, Phrase)> {
         use Phrase::*;
         match phrase {
-            AlwaysAllowThis { .. } | AlwaysAllowThisFonso { .. } | AlwaysAllowEmails { .. } => {
-                [false, true]
-                    .into_iter()
-                    .map(|here| {
-                        let mut variant = phrase.clone();
-                        match &mut variant {
-                            AlwaysAllowThis { only_here, .. }
-                            | AlwaysAllowThisFonso { only_here }
-                            | AlwaysAllowEmails { only_here, .. } => *only_here = here,
-                            _ => unreachable!(),
+            AlwaysAllowThis { .. }
+            | AlwaysAllowThisFonso { .. }
+            | AlwaysAllowEmails { .. }
+            | AlwaysAllowThisFonsosEmails { .. } => [false, true]
+                .into_iter()
+                .map(|here| {
+                    let mut variant = phrase.clone();
+                    match &mut variant {
+                        AlwaysAllowThis { only_here, .. }
+                        | AlwaysAllowThisFonso { only_here }
+                        | AlwaysAllowEmails { only_here, .. }
+                        | AlwaysAllowThisFonsosEmails { only_here, .. } => *only_here = here,
+                        _ => unreachable!(),
+                    }
+                    (
+                        if here {
+                            "`where` = `this_computer`"
+                        } else {
+                            "no `where`"
                         }
-                        (
-                            if here {
-                                "`where` = `this_computer`"
-                            } else {
-                                "no `where`"
-                            }
-                            .into(),
-                            variant,
-                        )
-                    })
-                    .collect()
-            }
+                        .into(),
+                        variant,
+                    )
+                })
+                .collect(),
             TickTheMissing { .. } | WaitingCount { .. } => [1, 2]
                 .into_iter()
                 .map(|n| {
@@ -280,30 +285,10 @@ mod translation {
                     (quantity("count", n), variant)
                 })
                 .collect(),
-            SignInWith { profile, .. } => [
-                (
-                    "`how` = `oauth`, with `profile`".into(),
-                    SignInWith {
-                        how: SignInHow::Oauth,
-                        profile,
-                    },
-                ),
-                (
-                    "`how` = `api_key`, no `profile`".into(),
-                    SignInWith {
-                        how: SignInHow::ApiKey,
-                        profile: None,
-                    },
-                ),
-                (
-                    "`how` = `none`, no `profile`".into(),
-                    SignInWith {
-                        how: SignInHow::None,
-                        profile: None,
-                    },
-                ),
-            ]
-            .into(),
+            SignInWith { .. } => [SignInHow::Oauth, SignInHow::ApiKey, SignInHow::None]
+                .into_iter()
+                .map(|how| (format!("`how` = `{}`", how.code()), SignInWith { how }))
+                .collect(),
             SignedInWithoutPermissions {
                 service,
                 permissions,
@@ -347,7 +332,7 @@ mod translation {
                 }
                 .quoted(),
                 Value::Integer(bytes) if wire.code == "preview_is_cut" => {
-                    format!("{} KiB", bytes.div_ceil(1024))
+                    format!("{} KB", kilobytes(bytes))
                 }
                 Value::Integer(1) if wire.code == "tick_the_missing" => continue,
                 Value::Integer(count) => count.to_string(),
@@ -386,8 +371,11 @@ mod tests {
                     let expected = match (key.as_str(), value) {
                         ("where", _) => vec!["on this computer".into()],
                         ("how", Value::String(word)) if word == "tick" => vec!["ticked".into()],
+                        ("how", Value::String(word)) if word == "oauth" => {
+                            vec![SignInHow::Oauth.english().into()]
+                        }
                         ("shown" | "total", Value::Integer(bytes)) => {
-                            vec![format!("{} KiB", bytes.div_ceil(1024))]
+                            vec![format!("{} KB", kilobytes(*bytes))]
                         }
                         (_, Value::Thing { name, .. }) => vec![name.clone().unwrap()],
                         (_, Value::Names { names, total }) => {

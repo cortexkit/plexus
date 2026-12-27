@@ -193,20 +193,41 @@ pub(crate) fn sole_recipient(args: &Value) -> Option<String> {
 /// label could not show the whole address unchanged: the person must read
 /// exactly the address the rule will name.
 pub(crate) fn always_option(address: &str, place: Place) -> Option<Value> {
-    always_card_option(address, place).map(CardOption::into_body)
+    always_card_option(address, None, place).map(CardOption::into_body)
 }
 
-pub(super) fn always_card_option(address: &str, place: Place) -> Option<CardOption> {
-    let phrase = |only_here| Phrase::AlwaysAllowEmails {
-        address: address.into(),
-        only_here,
+/// With a name that leaves no room for the whole address, the label says "this Fonso", as it does
+/// without a name: the card stands beside the call that this Fonso makes.
+pub(super) fn always_card_option(
+    address: &str,
+    fonso: Option<&Thing>,
+    place: Place,
+) -> Option<CardOption> {
+    let named = |only_here| {
+        fonso.map(|fonso| Phrase::AlwaysAllowEmails {
+            fonso: fonso.clone(),
+            address: address.into(),
+            only_here,
+        })
     };
-    let longest = phrase(place != Place::Unsaid).english();
-    if bounded_label(&longest, LABEL_CHARS).as_ref() != Some(&longest) {
-        return None;
-    }
+    let unnamed = |only_here| {
+        Some(Phrase::AlwaysAllowThisFonsosEmails {
+            address: address.into(),
+            only_here,
+        })
+    };
+    let phrase = [&named as &dyn Fn(bool) -> Option<Phrase>, &unnamed]
+        .into_iter()
+        .find(|phrase| {
+            phrase(place != Place::Unsaid).is_some_and(|longest| {
+                let longest = longest.english();
+                bounded_label(&longest, LABEL_CHARS).as_ref() == Some(&longest)
+            })
+        })?;
     let option = json!({"id":ALWAYS_EXACT, "effect":"grant", "require_presence":true});
-    Some(place.say(option, |here| phrase(here).into()))
+    Some(place.say(option, |here| {
+        phrase(here).expect("the label was found above").into()
+    }))
 }
 
 pub(crate) fn apply(body: &mut Value, args: &Value, local: Option<(EmailScope<'_>, &str)>) {
@@ -409,7 +430,7 @@ mod tests {
 
     #[test]
     fn the_always_option_shows_the_whole_address_or_is_left_out() {
-        let prefix = "Always allow emails to ";
+        let prefix = "Always allow this Fonso to email ";
         let fits = "a".repeat(200 - prefix.len());
         assert_eq!(
             always_option(&fits, Place::Unsaid).unwrap(),

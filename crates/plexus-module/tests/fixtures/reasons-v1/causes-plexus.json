@@ -842,7 +842,7 @@
     {
       "code": "allow_tool_once",
       "as": "sentence",
-      "about": "Ask to run a tool once with the arguments shown.",
+      "about": "Ask to run a tool once and send what the card shows.",
       "values": [
         {
           "name": "plugin",
@@ -890,11 +890,16 @@
     {
       "code": "always_allow_emails",
       "as": "button",
-      "about": "Allow later emails to the same address without asking.",
+      "about": "Let the named Fonso email this address without asking.",
       "values": [
         {
           "name": "address",
           "type": "name"
+        },
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
         },
         {
           "name": "where",
@@ -909,7 +914,7 @@
     {
       "code": "always_allow_this",
       "as": "button",
-      "about": "Let the named Fonso do this again without asking.",
+      "about": "Let the named Fonso use this tool without asking, whatever it sends.",
       "values": [
         {
           "name": "fonso",
@@ -929,8 +934,27 @@
     {
       "code": "always_allow_this_fonso",
       "as": "button",
-      "about": "Let the Fonso shown with the question do this again without asking.",
+      "about": "Let the Fonso shown with the question use this tool without asking, whatever it sends.",
       "values": [
+        {
+          "name": "where",
+          "type": "choice",
+          "options": [
+            "this_computer"
+          ],
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "always_allow_this_fonsos_emails",
+      "as": "button",
+      "about": "Let the Fonso shown with the question email this address without asking.",
+      "values": [
+        {
+          "name": "address",
+          "type": "name"
+        },
         {
           "name": "where",
           "type": "choice",
@@ -990,7 +1014,7 @@
     {
       "code": "choose_allow",
       "as": "value",
-      "about": "Ask the reader to press Allow on the sign-in page."
+      "about": "Ask the reader to confirm the permissions on the sign-in page."
     },
     {
       "code": "counts_for",
@@ -1209,7 +1233,7 @@
     {
       "code": "preview_is_cut",
       "as": "sentence",
-      "about": "How much of a longer preview is shown.",
+      "about": "Say that the preview is cut, and that the rest is sent, too.",
       "values": [
         {
           "name": "shown",
@@ -1394,8 +1418,8 @@
     },
     {
       "code": "sign_in_with",
-      "as": "label",
-      "about": "The plugin's kind of sign-in, and its profile if it uses OAuth.",
+      "as": "sentence",
+      "about": "How the person connects the plugin to its service: by signing in on the service's page, with an API key, or not at all.",
       "values": [
         {
           "name": "how",
@@ -1405,11 +1429,6 @@
             "api_key",
             "none"
           ]
-        },
-        {
-          "name": "profile",
-          "type": "name",
-          "optional": true
         }
       ]
     },
@@ -1524,7 +1543,7 @@
     {
       "code": "skill_has_scripts",
       "as": "sentence",
-      "about": "One skill contains script files that aren't run automatically.",
+      "about": "One skill contains script files. A Fonso with the skill can run them.",
       "values": [
         {
           "name": "skill",
@@ -1535,7 +1554,7 @@
     {
       "code": "skills_have_scripts",
       "as": "sentence",
-      "about": "Several skills contain script files that aren't run automatically.",
+      "about": "Several skills contain script files. A Fonso with the skills can run them.",
       "values": [
         {
           "name": "skills",

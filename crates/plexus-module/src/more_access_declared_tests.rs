@@ -468,7 +468,7 @@ async fn a_call_without_permission_at_google_brings_the_card() {
         json!([
             {"label":"Missing","value":"“Read and change your email, and send email” and “See and change your email settings and filters”"},
             {"label":"Counts for","value":"Every Fonso that may use Gmail"},
-            {"label":"On that page","value":"Tick the box for each permission; Google may not do it by itself"},
+            {"label":"On that page","value":"Tick the box for each permission; Google might not do it for you"},
         ])
     );
     assert_eq!(

@@ -818,7 +818,7 @@ async fn connectorless_plugin_discloses_script_skills_in_the_fact_and_card() {
     let package = SignedPackage::without_connector(name, "1.0.0")
         .with_files(&["skills/deploy/scripts/run.sh"]);
     let reply = check(&memory_store(), &[&package], Some(json!("compact/v2"))).await;
-    let warning = "The skill \"deploy\" includes script files. Nothing runs them by itself.";
+    let warning = "The skill \"deploy\" includes script files. They don't run by themselves, but a Fonso can run them.";
     let fact = only_fact(&reply);
     assert_eq!(fact["connector"], Value::Null);
     assert_eq!(fact["warnings"], json!([warning]));
@@ -881,7 +881,7 @@ async fn update_names_all_script_skills_in_the_new_version_without_changing_acce
     )
     .await;
     let warning =
-        "These skills include script files: deploy and triage-issue. Nothing runs them by itself.";
+        "These skills include script files: deploy and triage-issue. They don't run by themselves, but a Fonso can run them.";
     let mut fact = only_fact(&reply).clone();
     assert_eq!(fact["warnings"], json!([warning]));
     assert_eq!(fact["asks"], false);
@@ -989,7 +989,7 @@ async fn compact_shipped_gmail_first_install_discloses_draft_exemptions() {
         ])
     );
     let card = reply["result"]["card_section"].as_str().unwrap();
-    assert!(card.contains("non-destructive writes: Create draft and Update draft."));
+    assert!(card.contains("these don't ask: Create draft and Update draft."));
     assert_eq!(fact["warnings"], json!(["Some tools run without asking you when the service marks them as ordinary changes: Create draft, Update draft."]));
 }
 

@@ -21,7 +21,7 @@
         }
       ]
     },
-    "card_section": "Linear issues\nCalls: mcp_remote · mcp.linear.app\nSign-in: none\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+    "card_section": "Linear issues\nConnects to mcp.linear.app\nNeeds no sign-in\nIts tools are listed after you connect. Each one asks you first, unless the service says that it only reads.",
     "ok": true,
     "picks_digest": "bcac0b4440494616ec0b52f7f33ed49a9e2d21e87aa31f223ad3b341f7b1a69d"
   }

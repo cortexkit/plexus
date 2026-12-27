@@ -17,7 +17,7 @@
       },
       {
         "label": "On that page",
-        "value": "Tick the missing permission; Cloudflare may not do it by itself"
+        "value": "Tick the missing permission; Cloudflare might not do it for you"
       }
     ],
     "kind": "consent",
@@ -31,7 +31,7 @@
         "label": "Not now"
       },
       {
-        "detail": "\"Don't ask again\" counts for every Fonso. Tools that need this then leave their lists until you turn asking on again on the plugin's page.",
+        "detail": "\"Don't ask again\" counts for every Fonso. No Fonso sees the tools that need this then, until you turn asking on again on the plugin's page.",
         "effect": "decline",
         "id": "dont_ask",
         "label": "Don't ask again"

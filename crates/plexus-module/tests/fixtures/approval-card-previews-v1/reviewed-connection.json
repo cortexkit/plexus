@@ -27,7 +27,7 @@
     {
       "effect": "grant",
       "id": "always_action",
-      "label": "Always allow this Fonso to do this"
+      "label": "Always allow this Fonso to use this tool"
     },
     {
       "effect": "decline",
@@ -35,7 +35,7 @@
       "label": "Don't allow"
     }
   ],
-  "prompt": "Allow Post a message to run once on Mock Chat with the arguments shown? It changes data in Mock Chat.",
+  "prompt": "Allow Post a message to run once on Mock Chat with what is shown here? This tool changes data in Mock Chat.",
   "requester_ref": "req_fixture",
   "target": {
     "kind": "service",

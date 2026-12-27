@@ -382,8 +382,8 @@ async fn a_read_the_service_questions_runs_once_after_one_card() {
     assert_eq!(filed[0]["title"], "Search threads on Gmail");
     assert_eq!(
         filed[0]["prompt"],
-        "Allow Search threads to run once on Gmail with the arguments shown? \
-         It reads data from Gmail and changes nothing. \
+        "Allow Search threads to run once on Gmail with what is shown here? \
+         This tool reads data from Gmail and changes nothing. \
          Gmail asks for your confirmation before it answers this."
     );
     assert!(!filed[0].to_string().contains("PRIVATE_CANARY"));
