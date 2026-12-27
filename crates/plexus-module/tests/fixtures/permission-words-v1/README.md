@@ -2,9 +2,11 @@
 
 `list.json` is a `permissions.list` reply with invented rows. Together they
 exercise every permission-row phrase in the published `causes.json`. `en.ftl`
-gives the English. The examples include destinations, shared permissions waiting
-to count, and rows that have no words because a name was shortened, the bot's
-login is unknown, or too many repositories are bound to it.
+gives the English. Among them are permissions for one address or
+one website, permissions for several computers that this computer doesn't use
+yet because it's still catching up with the others (`problem`), and rows without
+words: a name was shortened, the bot's login is unknown, or too many
+repositories are bound to it.
 
 A row with words has an entry for its heading, its line, and its problem text
 if present. `as_written` means to use the name already on the row. If any entry

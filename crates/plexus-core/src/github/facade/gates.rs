@@ -544,8 +544,9 @@ pub(super) fn run_scoped_mode(
                             .any(|leg| leg.action == effect.effect)
                 })
             {
-                // A downgraded process may have replaced the baseline. Its
-                // effect names still show that a different plan was attempted.
+                // An older version may have replaced the stored authority baseline,
+                // and with it the note of the plan. The effect names still show
+                // that a write of the other plan was attempted.
                 existing.state = "outcome_unknown".into();
                 existing.outcome = Some(serde_json::json!({"status":"outcome_unknown"}));
                 return reply.replay(existing, mapped);
