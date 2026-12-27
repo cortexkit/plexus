@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 /// Why nobody hears about a repository that belongs to a project. The first
 /// that applies counts, in this order. Versions before other projects could join
 /// a watch also gave `several_projects`, before all of these.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unwatched {
     /// Neither a GitHub watching connection nor CortexKit's GitHub app can be
     /// used. Watching starts by itself once the app is connected, or the
@@ -24,6 +24,11 @@ pub enum Unwatched {
     /// Only CortexKit's GitHub app can be used, and the person didn't choose
     /// this repository for it.
     NotChosen,
+    /// The relay reports that the GitHub app's connection to this account ended.
+    AccountDisconnected {
+        account: String,
+        reason: Option<github_app::AppDisconnection>,
+    },
     /// GitHub refuses the repository to the sign-in, as health reports it.
     NotReadable,
     /// No active watch exists now, for example because the project's folder was
@@ -32,10 +37,11 @@ pub enum Unwatched {
 }
 
 impl Unwatched {
-    pub fn code(self) -> &'static str {
+    pub fn code(&self) -> &'static str {
         match self {
             Self::NoSignIn => "no_github_sign_in",
             Self::NotChosen => "repository_not_chosen",
+            Self::AccountDisconnected { .. } => "github_account_disconnected",
             Self::NotReadable => "repository_not_readable",
             Self::NotYet => "not_watched_yet",
         }
@@ -148,12 +154,19 @@ impl GithubWatching {
         // nobody polls anything, the app can be all that the other one has.
         let another_signs_in = (watched_elsewhere || self.signed_in_elsewhere)
             && (self.app.is_none() || !self.polled.is_empty());
-        let chosen = self.app.as_ref().map(|app| app.chosen(repository));
+        let app = self.app.as_ref();
+        let chosen = app.map(|app| app.chosen(repository));
         if !another_signs_in {
             if !self.signed_in {
                 return Err(match chosen {
                     None => Unwatched::NoSignIn,
-                    Some(false) => Unwatched::NotChosen,
+                    Some(false) => app.and_then(|app| app.disconnected(repository)).map_or(
+                        Unwatched::NotChosen,
+                        |(account, reason)| Unwatched::AccountDisconnected {
+                            account: account.to_owned(),
+                            reason,
+                        },
+                    ),
                     Some(true) => Unwatched::NotYet,
                 });
             }

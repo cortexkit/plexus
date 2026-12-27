@@ -1,6 +1,6 @@
 use super::*;
 use crate::test_http::FixedRequestServer;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 const SAMPLES: &str = include_str!("../tests/fixtures/github-app-relay-v1/repositories.jsonl");
 
@@ -34,7 +34,7 @@ fn reply(sample: &Value) -> String {
 
 /// Read against a server that gives these replies in turn. Returns the request
 /// lines it got as well.
-fn read_with(replies: Vec<String>) -> (Result<Vec<AppRepository>, AppListError>, Vec<String>) {
+fn read_with(replies: Vec<String>) -> (Result<AppRepositoryList, AppListError>, Vec<String>) {
     let (sender, requests) = std::sync::mpsc::channel();
     let (url, server) =
         FixedRequestServer::start(replies.len(), "relay list", move |index, request| {
@@ -64,7 +64,10 @@ fn all_pages_make_one_list() {
     };
     assert_eq!(
         listed.unwrap(),
-        [row(812345678, 73150), row(812345681, 73153)]
+        AppRepositoryList {
+            repositories: vec![row(812345678, 73150), row(812345681, 73153)],
+            ended: vec![],
+        }
     );
     assert!(requests[0].starts_with("GET /v1/relay/github/repositories HTTP/1.1"));
     assert!(requests[0]
@@ -77,7 +80,61 @@ fn all_pages_make_one_list() {
         "{}",
         requests[1]
     );
-    assert_eq!(read_with(vec![reply(&sample("empty"))]).0, Ok(vec![]));
+    assert_eq!(
+        read_with(vec![reply(&sample("empty"))]).0,
+        Ok(AppRepositoryList::default())
+    );
+}
+
+fn page(body: Value) -> String {
+    reply(&json!({"status": 200, "body": body.to_string()}))
+}
+
+#[test]
+fn bad_ended_rows_do_not_spoil_the_repository_list() {
+    let at = "2026-12-27T17:00:00.123Z";
+    let valid = json!({"installation_id":43,"account_login":"Acme-Org","reason":"admin_left","at":at,"extra":false});
+    let (listed, _) = read_with(vec![page(json!({
+        "repositories":[{"id":1,"full_name":"live-org/repo","installation_id":1}],
+        "ended":[false, {}, {"installation_id":"42","account_login":"acme","at":at},
+            {"installation_id":0,"account_login":"acme","at":at},
+            {"installation_id":-1,"account_login":"acme","at":at},
+            {"installation_id":42,"account_login":"acme/two","at":at},
+            {"installation_id":42,"account_login":"acme--two","at":at},
+            {"installation_id":42,"account_login":"acme","at":"yesterday"}, valid,
+            {"installation_id":44,"account_login":"beta","reason":"new-reason","at":at},
+            {"installation_id":45,"account_login":"gamma","reason":null,"at":at}]
+    }))]);
+    let listed = listed.unwrap();
+    assert_eq!(listed.repositories[0].full_name, "live-org/repo");
+    assert_eq!(
+        listed
+            .ended
+            .iter()
+            .map(|row| row.installation_id)
+            .collect::<Vec<_>>(),
+        [43, 44, 45]
+    );
+    assert_eq!(listed.ended[0].account_login, "Acme-Org");
+    assert_eq!(listed.ended[0].reason, Some(AppDisconnection::AdminLeft));
+    assert_eq!(listed.ended[0].ended_at_ms, 1_798_390_800_123);
+    assert_eq!(listed.ended[1].reason, None);
+    assert_eq!(listed.ended[2].reason, None);
+}
+
+#[test]
+fn only_the_last_page_reports_up_to_fifty_ended_installations() {
+    let ended = |id| json!({"installation_id":id,"account_login":format!("org-{id}"),"at":"2026-12-27T17:00:00Z"});
+    let (listed, _) = read_with(vec![
+        page(json!({"repositories":[],"ended":[ended(200)],"cursor":"next"})),
+        page(json!({"repositories":[],"ended":(1..=51).map(ended).collect::<Vec<_>>()})),
+    ]);
+    let listed = listed.unwrap();
+    assert!(listed
+        .ended
+        .iter()
+        .map(|row| row.installation_id)
+        .eq(1..=50));
 }
 
 #[test]

@@ -1,0 +1,30 @@
+{
+  "reply": {
+    "body": {
+      "repositories": [
+        {
+          "account": "example-org",
+          "covered": false,
+          "disconnected": "admin_left",
+          "reason": "github_account_disconnected",
+          "repository": "example-org/alpha"
+        },
+        {
+          "covered": false,
+          "reason": "repository_not_chosen",
+          "repository": "another-org/beta"
+        }
+      ]
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.coverage",
+    "params": {
+      "repositories": [
+        "example-org/alpha",
+        "another-org/beta"
+      ]
+    }
+  }
+}

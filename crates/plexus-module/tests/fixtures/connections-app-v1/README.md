@@ -55,6 +55,10 @@ recorded frames, not additional fields on the wire.
   an hour. The whole member is absent without a sign-in; a client must read an
   unknown `status` as one it doesn't know. A change of any of them changes the
   digest, so `connections.watch` reports it.
+- `overview-github-app-ended.json`: `github_app.ended` names the accounts whose
+  app connections ended, newest first by `ended_at_ms`. `reason` is present only
+  when the relay gave a known reason. With no ended accounts, `ended` is omitted.
+  A change to this list changes the digest even when both counts stay the same.
 - `overview-problems.json`: the body of `connections.overview {}` on a computer
   whose proxy doesn't answer and whose network inspects connections. While a row
   is `degraded` because its service couldn't be used for one of these causes, it

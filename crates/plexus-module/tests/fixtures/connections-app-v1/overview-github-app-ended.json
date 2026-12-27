@@ -1,0 +1,22 @@
+{
+  "bots": [],
+  "connections": [],
+  "digest": "sha256:a1cd7c3a917eca9fca0f6a48e2808c0a7f77e05ba36bc5484d7d3b571cd79115",
+  "github_app": {
+    "ended": [
+      {
+        "account": "example-org",
+        "ended_at_ms": 30,
+        "reason": "admin_left"
+      },
+      {
+        "account": "sample-team",
+        "ended_at_ms": 20
+      }
+    ],
+    "repositories": 0,
+    "status": "connected",
+    "watched": 0
+  },
+  "search": []
+}

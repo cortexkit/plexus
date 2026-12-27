@@ -2383,6 +2383,17 @@ CREATE TABLE web_search_spend_memory (
     state TEXT NOT NULL
 );",
     },
+    Migration {
+        version: 128,
+        statements: "
+CREATE TABLE github_app_ended (
+    installation_id INTEGER PRIMARY KEY,
+    account TEXT NOT NULL,
+    former_names TEXT NOT NULL,
+    reason TEXT,
+    ended_at_ms INTEGER NOT NULL
+);",
+    },
 ];
 
 /// The steps after which the version before can go on with the store, so that
@@ -2409,6 +2420,11 @@ const HARMLESS: &[HarmlessStep] = &[
         version: 127,
         because: "The table only remembers what the local Spending Tracker said. An older \
                   program can ignore it without losing changes to rules or searches.",
+    },
+    HarmlessStep {
+        version: 128,
+        because: "An older program can ignore ended GitHub app installations. The next \
+                  repository list refreshes what the relay reports about them.",
     },
 ];
 

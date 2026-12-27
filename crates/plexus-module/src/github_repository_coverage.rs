@@ -86,7 +86,11 @@ fn coverage(
         Ok(answer) => {
             let mut reply = match answer.verdict {
                 Ok(()) => json!({"result": {"covered": true}}),
-                Err(reason) => not_covered(reason),
+                Err(reason) => {
+                    let mut reply = not_covered(reason.code());
+                    reason.add_disconnection(&mut reply["result"]);
+                    reply
+                }
             };
             add_current_name(&mut reply["result"], answer.current_name.as_deref());
             Ok(reply)
@@ -169,7 +173,7 @@ pub(super) fn hears(
 /// What one Fonso may know about a repository.
 struct Answer {
     /// The reason stands where its notices don't reach the Fonso.
-    verdict: Result<(), &'static str>,
+    verdict: Result<(), Reason>,
     /// What the repository is called now, if it was asked for by a former name.
     current_name: Option<String>,
 }
@@ -214,7 +218,7 @@ fn for_fonso(
             // It isn't said either what somebody else's repository is called now.
             Ok(Claim::NotTheirs) => {
                 return Ok(Answer {
-                    verdict: Err("not_your_project"),
+                    verdict: Err(Reason::NotYourProject),
                     current_name: None,
                 })
             }
@@ -224,7 +228,7 @@ fn for_fonso(
     let elsewhere = runtime.watch_github.held_elsewhere();
     let verdict = watched(&watching, repository, kind, shown_to_them, elsewhere);
     Ok(Answer {
-        verdict: verdict.map(|_| ()).map_err(Unwatched::code),
+        verdict: verdict.map(|_| ()).map_err(Reason::Unwatched),
         current_name: watching.current_name(repository).map(str::to_owned),
     })
 }
@@ -255,11 +259,12 @@ fn watched(
 /// The most repositories in one `github.coverage` call.
 pub(super) const MAX_REPOSITORIES: usize = 100;
 
-/// Why the app hears that a repository isn't covered, or may not be.
+/// Why a repository isn't covered, or may not be.
 enum Reason {
     /// Not of the form `owner/name`.
     InvalidName,
     NoProject,
+    NotYourProject,
     /// Agents and Projects didn't say whose it is.
     Unknown,
     Unwatched(Unwatched),
@@ -270,8 +275,18 @@ impl Reason {
         match self {
             Self::InvalidName => "invalid_name",
             Self::NoProject => "no_project",
+            Self::NotYourProject => "not_your_project",
             Self::Unknown => "unknown",
             Self::Unwatched(reason) => reason.code(),
+        }
+    }
+
+    fn add_disconnection(&self, reply: &mut Value) {
+        if let Self::Unwatched(Unwatched::AccountDisconnected { account, reason }) = self {
+            reply["account"] = json!(account);
+            if let Some(reason) = reason {
+                reply["disconnected"] = json!(reason.code());
+            }
         }
     }
 }
@@ -318,11 +333,15 @@ pub(super) fn for_app(runtime: &ModuleRuntime, asked: &[String]) -> Result<Value
 fn app_row(asked: &str, verdict: Result<(), Reason>) -> Value {
     match verdict {
         Ok(()) => json!({"repository": asked, "covered": true}),
-        Err(reason) => json!({
-            "repository": asked,
-            "covered": (!matches!(reason, Reason::Unknown)).then_some(false),
-            "reason": reason.code(),
-        }),
+        Err(reason) => {
+            let mut row = json!({
+                "repository": asked,
+                "covered": (!matches!(reason, Reason::Unknown)).then_some(false),
+                "reason": reason.code(),
+            });
+            reason.add_disconnection(&mut row);
+            row
+        }
     }
 }
 

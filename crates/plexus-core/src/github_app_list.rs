@@ -2,10 +2,12 @@
 //! see for this account.
 
 use crate::http_support::{client_builder, connect_problem, read_body_bounded, response_throttle};
-use crate::storage::github_app::AppRepository;
+use crate::poller::iso8601::parse_to_millis;
+use crate::storage::github_app::{AppDisconnection, AppRepository, EndedInstallation};
 use crate::storage::relay::is_repository_name;
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use serde::Deserialize;
+use serde_json::Value;
 use std::time::{Duration, Instant};
 use zeroize::Zeroizing;
 
@@ -19,6 +21,13 @@ const MAX_BODY: usize = 1024 * 1024;
 /// A page has up to 100 repositories. More pages than this mean that the
 /// cursor goes round in circles.
 const MAX_PAGES: usize = 500;
+const MAX_ENDED: usize = 50;
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct AppRepositoryList {
+    pub repositories: Vec<AppRepository>,
+    pub ended: Vec<EndedInstallation>,
+}
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum AppListError {
@@ -34,6 +43,7 @@ pub enum AppListError {
 struct Page {
     repositories: Vec<Row>,
     cursor: Option<String>,
+    ended: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -47,9 +57,40 @@ fn failed(code: &str) -> AppListError {
     AppListError::Failed(code.into())
 }
 
-/// The complete list, or nothing: a part of it would look like repositories
-/// that were taken away. It blocks, so don't call it on an async worker.
-pub fn read(url: &str, credential: &[u8]) -> Result<Vec<AppRepository>, AppListError> {
+fn is_github_login(login: &str) -> bool {
+    !login.is_empty()
+        && login.len() <= 39
+        && !login.starts_with('-')
+        && !login.ends_with('-')
+        && !login.contains("--")
+        && login
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+}
+
+fn ended_installation(row: &Value) -> Option<EndedInstallation> {
+    let installation_id = row.get("installation_id")?.as_i64().filter(|id| *id > 0)?;
+    let login = row
+        .get("account_login")?
+        .as_str()
+        .filter(|login| is_github_login(login))?;
+    let ended_at_ms = parse_to_millis(row.get("at")?.as_str()?)?;
+    let reason = row
+        .get("reason")
+        .and_then(Value::as_str)
+        .and_then(AppDisconnection::from_code);
+    Some(EndedInstallation {
+        installation_id,
+        account_login: login.to_owned(),
+        reason,
+        ended_at_ms,
+    })
+}
+
+/// The complete repository list, or nothing: a part of it would look like
+/// repositories that were taken away. Only the last page reports ended
+/// installations. It blocks, so don't call it on an async worker.
+pub fn read(url: &str, credential: &[u8]) -> Result<AppRepositoryList, AppListError> {
     let mut bearer = Zeroizing::new(b"Bearer ".to_vec());
     bearer.extend_from_slice(credential);
     let mut bearer = HeaderValue::from_bytes(&bearer).map_err(|_| AppListError::Refused)?;
@@ -110,7 +151,21 @@ pub fn read(url: &str, credential: &[u8]) -> Result<Vec<AppRepository>, AppListE
             });
         }
         match page.cursor {
-            None => return Ok(repositories),
+            None => {
+                let ended = page
+                    .ended
+                    .as_ref()
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter_map(ended_installation)
+                    .take(MAX_ENDED)
+                    .collect();
+                return Ok(AppRepositoryList {
+                    repositories,
+                    ended,
+                });
+            }
             Some(next) if cursor.as_ref() == Some(&next) => break,
             next => cursor = next,
         }

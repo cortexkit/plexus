@@ -313,6 +313,7 @@ fn the_apps_watch_and_the_polled_ones_decide_the_same() {
                 full_name: "Example/App".into(),
                 installation_id: 42,
             }],
+            &[],
             now,
         )
         .unwrap();
@@ -374,6 +375,7 @@ fn watches_under_the_old_and_the_new_name_have_the_projects_of_both() {
                     full_name: name.into(),
                     installation_id: 42,
                 }],
+                &[],
                 at,
             )
             .unwrap();
