@@ -1,5 +1,8 @@
+use crate::card_words::Thing;
 use crate::federated::canonicalize_claim;
-use crate::permissions::ListError;
+use crate::permissions::{
+    paired_search_words, paired_service_words, write_row_words, ListError, SearchCapability,
+};
 use crate::scope::{ScopeReader, ScopeStatus};
 use crate::storage::{parse_json_column, PlexusStore};
 use crate::thread_protection::protect_current_thread;
@@ -243,13 +246,10 @@ impl Row {
         if let Some(claim) = claim.claim {
             holder["claim"] = json!(claim);
         }
-        let (subject, scope): (String, String) = match (self.owner.as_str(), self.subject.as_str())
-        {
-            ("", "web_search") => ("Web search".into(), "search the web".into()),
-            ("", "code_search") => (
-                crate::code_search::DISPLAY_LABEL.into(),
-                "search public code".into(),
-            ),
+        let deny = self.effect == "deny";
+        let (subject, scope) = match (self.owner.as_str(), self.subject.as_str()) {
+            ("", "web_search") => paired_search_words(SearchCapability::Web, deny),
+            ("", "code_search") => paired_search_words(SearchCapability::Code, deny),
             _ => {
                 let connection =
                     store
@@ -260,24 +260,19 @@ impl Row {
                             )
                         })?;
                 let subject = crate::consent_card::service_label(store, &connection.app_key);
-                let verb = if self.scope == "read" {
-                    "read from"
-                } else {
-                    "make changes in"
-                };
-                let scope = format!("{verb} {subject}");
-                (subject, scope)
+                let plugin = Thing::new(&self.subject, &subject);
+                paired_service_words(plugin, self.scope == "read", deny)
             }
         };
         let mut wire = json!({
             "id": self.id, "holder": holder, "module": "plexus",
-            "subject_label": subject, "scope": self.scope,
-            "scope_label": if self.effect == "deny" { format!("never {scope}") } else { scope },
+            "scope": self.scope,
             "granted_at_ms": self.granted_at_ms, "card_ref": self.card_ref,
         });
-        if self.effect == "deny" {
+        if deny {
             wire["effect"] = json!("deny");
         }
+        write_row_words(&mut wire, subject, scope.into(), None);
         Ok(wire)
     }
 }

@@ -15,7 +15,7 @@ use crate::fleet_guard::unasked::{email_digest, ListedTool};
 use crate::manifest::{ingest_value, AppManifest, IngestedManifest};
 use crate::permissions::{
     apply_durable_fleet_revoke, apply_durable_revoke, list_rules, list_shared_email, revoke,
-    signed_row, DurableRevokeOutcome, FleetRevokeRequest, NeedsCheck, RevokeOutcome, RuleDateZone,
+    signed_row, DurableRevokeOutcome, FleetRevokeRequest, NeedsCheck, RevokeOutcome,
 };
 use crate::test_scratch::Scratch;
 
@@ -303,7 +303,7 @@ impl Rig {
     fn page(&self) -> Vec<Value> {
         let (store, now) = (&self.store, now_ms());
         let access = crate::permissions::list(store, None, now).unwrap();
-        let rules = list_rules(store, None, NeedsCheck::LeftOut, now, RuleDateZone::Utc).unwrap();
+        let rules = list_rules(store, None, NeedsCheck::LeftOut, now).unwrap();
         let email = list_shared_email(store, None, now).unwrap();
         let denies = crate::permissions::list_shared_denies(store, None, None, now).unwrap();
         access
@@ -327,14 +327,7 @@ impl Rig {
 
     /// The ids of the shared rows on the Permissions page.
     fn listed(&self) -> Vec<String> {
-        let rules = list_rules(
-            &self.store,
-            None,
-            NeedsCheck::LeftOut,
-            now_ms(),
-            RuleDateZone::Utc,
-        )
-        .unwrap();
+        let rules = list_rules(&self.store, None, NeedsCheck::LeftOut, now_ms()).unwrap();
         let email = list_shared_email(&self.store, None, now_ms()).unwrap();
         rules
             .iter()
@@ -716,14 +709,7 @@ fn a_dont_allow_wins_and_the_permission_is_shown_without_effect() {
     let of_mail = rig.email_matches(CEDAR, ME, &[ANNA]);
     let no = format!("fleet-deny:{}", id(12));
     assert_eq!(denied(&of_mail), Some(no.as_str()));
-    let rules = list_rules(
-        &rig.store,
-        None,
-        NeedsCheck::LeftOut,
-        now_ms(),
-        RuleDateZone::Utc,
-    )
-    .unwrap();
+    let rules = list_rules(&rig.store, None, NeedsCheck::LeftOut, now_ms()).unwrap();
     assert!(rules[0]
         .stopped_by()
         .unwrap()
@@ -757,14 +743,7 @@ fn a_dont_allow_wins_and_the_permission_is_shown_without_effect() {
     };
     assert!(!rig.cedar_runs("save_issue"));
     assert_eq!(rig.sends(ME, &[ANNA]), None);
-    let rules = list_rules(
-        &rig.store,
-        Some(CEDAR),
-        NeedsCheck::LeftOut,
-        now_ms(),
-        RuleDateZone::Utc,
-    )
-    .unwrap();
+    let rules = list_rules(&rig.store, Some(CEDAR), NeedsCheck::LeftOut, now_ms()).unwrap();
     let shared = rules.iter().find(|row| row.is_shared()).unwrap();
     assert_eq!(shared.stopped_by(), Some(here.as_str()));
     let email = list_shared_email(&rig.store, Some(CEDAR), now_ms()).unwrap();
@@ -941,14 +920,7 @@ fn removing_it_everywhere_names_its_grant_and_row() {
     let spec = GrantSpec::new(1, vec![rig.tool(CEDAR, "save_issue")], now() - 1_000);
     rig.deliver(&spec.sign());
     rig.sign(2, vec![rig.tool(CEDAR, "close_issue")]);
-    let rules = list_rules(
-        &rig.store,
-        None,
-        NeedsCheck::LeftOut,
-        now_ms(),
-        RuleDateZone::Utc,
-    )
-    .unwrap();
+    let rules = list_rules(&rig.store, None, NeedsCheck::LeftOut, now_ms()).unwrap();
     let row = rules
         .iter()
         .find(|row| row.rule().rule.action == "save_issue")
@@ -1075,7 +1047,7 @@ fn the_record_behind_a_row_comes_with_the_account_by_name() {
     let wire = row.to_wire(Some("Cedar"));
     assert_eq!(
         wire["scope_label"],
-        "Cedar may send email from me@example.com to anna@example.com"
+        "Cedar may send email from me@example.com to anna@example.com without asking"
     );
     assert_eq!(wire["subject_label"], "Desk");
     assert!(wire.get("email_scope").is_none());
@@ -1126,6 +1098,7 @@ fn a_permission_that_is_catching_up_stays_on_the_page_and_says_so() {
     let mut expected = before.clone();
     for row in expected.iter_mut().filter(|row| row["effect"] != "deny") {
         row["problem"] = problem.clone();
+        row["words"]["problem"] = json!({"code":"row_catching_up", "module":"plexus"});
     }
     assert_eq!(rig.page(), expected);
     let stopped = before.iter().filter(|row| row.get("stopped_by").is_some());
@@ -1139,12 +1112,7 @@ fn a_permission_that_is_catching_up_stays_on_the_page_and_says_so() {
         crate::storage::catalog_plugins::PluginAccessState::None
     );
     // The page of the plugin has no place for it.
-    let rules = crate::permissions::list_connection_rules(
-        &rig.store,
-        CONNECTION,
-        now_ms(),
-        RuleDateZone::Utc,
-    );
+    let rules = crate::permissions::list_connection_rules(&rig.store, CONNECTION, now_ms());
     assert!(rules.unwrap().is_empty());
     for row in &before {
         let id = row["id"].as_str().unwrap();

@@ -407,6 +407,8 @@ mod route_format_tests;
 mod remaining_tool_guard_tests;
 
 #[cfg(test)]
+mod permission_words_samples;
+#[cfg(test)]
 mod permissions_tests;
 
 #[cfg(test)]

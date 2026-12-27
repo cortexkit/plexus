@@ -189,8 +189,24 @@
             "id": "plxe_fixture_exact",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to zoe@example.com",
-            "subject_label": "Gmail"
+            "scope_label": "agent-mail may send email from fixture@example.test to zoe@example.com without asking",
+            "subject_label": "Gmail",
+            "words": {
+              "scope_label": {
+                "code": "row_may_email",
+                "module": "plexus",
+                "values": {
+                  "address": "zoe@example.com",
+                  "from": "fixture@example.test",
+                  "place": "exact",
+                  "who": {
+                    "id": "agent-mail",
+                    "name": "agent-mail"
+                  }
+                }
+              },
+              "subject_label": "as_written"
+            }
           },
           {
             "agent_id": "agent-mail",
@@ -220,8 +236,24 @@
             "id": "plxe_fixture_domain",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to anyone at example.com",
-            "subject_label": "Gmail"
+            "scope_label": "agent-mail may send email from fixture@example.test to anyone at example.com without asking",
+            "subject_label": "Gmail",
+            "words": {
+              "scope_label": {
+                "code": "row_may_email",
+                "module": "plexus",
+                "values": {
+                  "address": "example.com",
+                  "from": "fixture@example.test",
+                  "place": "everyone_at",
+                  "who": {
+                    "id": "agent-mail",
+                    "name": "agent-mail"
+                  }
+                }
+              },
+              "subject_label": "as_written"
+            }
           },
           {
             "agent_id": "agent-mail",
@@ -250,8 +282,23 @@
             "id": "plxe_fixture_anyone",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to anyone",
-            "subject_label": "Gmail"
+            "scope_label": "agent-mail may send email from fixture@example.test to anyone without asking",
+            "subject_label": "Gmail",
+            "words": {
+              "scope_label": {
+                "code": "row_may_email",
+                "module": "plexus",
+                "values": {
+                  "from": "fixture@example.test",
+                  "place": "anyone",
+                  "who": {
+                    "id": "agent-mail",
+                    "name": "agent-mail"
+                  }
+                }
+              },
+              "subject_label": "as_written"
+            }
           },
           {
             "agent_id": "agent-mail",
@@ -282,8 +329,24 @@
             "id": "plxe_fixture_block",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may not send email from fixture@example.test to block@example.com",
-            "subject_label": "Gmail"
+            "scope_label": "agent-mail may not send email from fixture@example.test to block@example.com",
+            "subject_label": "Gmail",
+            "words": {
+              "scope_label": {
+                "code": "row_may_not_email",
+                "module": "plexus",
+                "values": {
+                  "address": "block@example.com",
+                  "from": "fixture@example.test",
+                  "place": "exact",
+                  "who": {
+                    "id": "agent-mail",
+                    "name": "agent-mail"
+                  }
+                }
+              },
+              "subject_label": "as_written"
+            }
           }
         ]
       }
@@ -768,8 +831,24 @@
               "id": "plxe_fixture_gmail-personal",
               "module": "plexus",
               "scope": "email_send",
-              "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to zoe@example.com",
-              "subject_label": "Gmail"
+              "scope_label": "agent-mail may send email from fixture@example.test to zoe@example.com without asking",
+              "subject_label": "Gmail",
+              "words": {
+                "scope_label": {
+                  "code": "row_may_email",
+                  "module": "plexus",
+                  "values": {
+                    "address": "zoe@example.com",
+                    "from": "fixture@example.test",
+                    "place": "exact",
+                    "who": {
+                      "id": "agent-mail",
+                      "name": "agent-mail"
+                    }
+                  }
+                },
+                "subject_label": "as_written"
+              }
             }
           ]
         }
@@ -813,8 +892,24 @@
               "id": "plxe_fixture_gmail-personal",
               "module": "plexus",
               "scope": "email_send",
-              "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to zoe@example.com",
-              "subject_label": "Gmail"
+              "scope_label": "agent-mail may send email from fixture@example.test to zoe@example.com without asking",
+              "subject_label": "Gmail",
+              "words": {
+                "scope_label": {
+                  "code": "row_may_email",
+                  "module": "plexus",
+                  "values": {
+                    "address": "zoe@example.com",
+                    "from": "fixture@example.test",
+                    "place": "exact",
+                    "who": {
+                      "id": "agent-mail",
+                      "name": "agent-mail"
+                    }
+                  }
+                },
+                "subject_label": "as_written"
+              }
             },
             {
               "agent_id": "agent-mail",
@@ -844,8 +939,24 @@
               "id": "plxe_fixture_gmail-work",
               "module": "plexus",
               "scope": "email_send",
-              "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to zoe@example.com",
-              "subject_label": "Gmail"
+              "scope_label": "agent-mail may send email from fixture@example.test to zoe@example.com without asking",
+              "subject_label": "Gmail",
+              "words": {
+                "scope_label": {
+                  "code": "row_may_email",
+                  "module": "plexus",
+                  "values": {
+                    "address": "zoe@example.com",
+                    "from": "fixture@example.test",
+                    "place": "exact",
+                    "who": {
+                      "id": "agent-mail",
+                      "name": "agent-mail"
+                    }
+                  }
+                },
+                "subject_label": "as_written"
+              }
             }
           ]
         }

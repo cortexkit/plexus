@@ -1077,13 +1077,7 @@ mod tests {
             .unwrap();
         let now = now_ms();
         let access = crate::permissions::list(&store, Some("ada"), now).unwrap()[0].to_wire();
-        let rules = crate::permissions::list_connection_rules(
-            &store,
-            ID,
-            now,
-            crate::permissions::RuleDateZone::Local,
-        )
-        .unwrap();
+        let rules = crate::permissions::list_connection_rules(&store, ID, now).unwrap();
         let mut names = RuleNames::default();
         names.agents.insert("ada".into(), "Ada".into());
         let target = store.added_mcp_target(ID).unwrap().unwrap();
@@ -1126,13 +1120,7 @@ mod tests {
             )
             .unwrap();
         let now = now_ms();
-        let rows = crate::permissions::list_connection_rules(
-            &store,
-            ID,
-            now,
-            crate::permissions::RuleDateZone::Local,
-        )
-        .unwrap();
+        let rows = crate::permissions::list_connection_rules(&store, ID, now).unwrap();
         let crate::storage::LooseningWrite::NeedsCheck(ending) = store
             .plan_delete_connection_confirmation(OWNER, ID)
             .unwrap()

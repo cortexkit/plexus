@@ -40,6 +40,7 @@ use sha2::{Digest, Sha256};
 
 use cortexkit_fleet_guard::Scope;
 
+use crate::card_words::{Names, Phrase, Say, Thing};
 use crate::storage::catalog_plugins::{
     Install, PluginPairChange, OWNER as PLUGIN_OWNER, PLUGIN_CARRIER,
 };
@@ -47,7 +48,7 @@ use crate::storage::fleet_guard::catching_up::{catching_up_on_conn, waiting_on_c
 use crate::storage::fleet_guard::{FleetRevokeRef, FleetRow};
 use crate::storage::permissions_store::{LiveAgentGrant, LiveModuleGrant};
 use crate::storage::target_rules::{
-    RevokeRuleOutcome, RuleDisplayDate, RuleEffect, RuleHolder, RuleOrigin, RuleTarget, TargetRule,
+    RevokeRuleOutcome, RuleEffect, RuleHolder, RuleOrigin, RuleTarget, TargetRule,
 };
 use crate::storage::{AuditActor, AuditRecord, PlexusStore, CATALOG_PRINCIPAL};
 use crate::text::bounded_label;
@@ -55,8 +56,11 @@ use crate::text::bounded_label;
 mod history;
 mod row_kind;
 mod shared;
-pub use history::email_rule_row;
+#[cfg(any(test, feature = "test-support"))]
+pub mod word_samples;
+mod words;
 pub(crate) use history::{connection_removal_rows, grant_removal_rows, plugin_grant_removal_rows};
+pub use history::{email_rule_row, email_rule_scope_label};
 pub use row_kind::{LocalRule, RowKind};
 pub(crate) use shared::{account_name, plugin_titles_on_conn, subject_names_on_conn};
 pub use shared::{
@@ -64,6 +68,10 @@ pub use shared::{
     LIFT_REQUIRED, LIFT_REQUIRED_MESSAGE,
 };
 use shared::{HeldBack, SharedRule};
+pub use words::limit_list_words;
+use words::without_words_if;
+pub(crate) use words::write_row_words;
+pub(crate) use words::{paired_search_words, paired_service_words};
 
 /// The capability a module declares to serve `permissions.list` and
 /// `permissions.revoke`.
@@ -335,9 +343,7 @@ impl PluginAccessRow {
             "agent_id": self.agent_id,
             "holder": {"kind": "agent", "agent_id": self.agent_id},
             "module": MODULE,
-            "subject_label": self.title,
             "scope": PLUGIN_ACCESS_SCOPE,
-            "scope_label": format!("Can use {}.", self.title),
             "granted_at_ms": self.granted_at_ms,
         });
         if let Some(expires_at_ms) = self.expires_at_ms {
@@ -346,9 +352,18 @@ impl PluginAccessRow {
         if let Some(fleet) = &self.fleet {
             wire["fleet"] = json!(fleet);
         }
-        if let Some(held_back) = self.held_back {
-            held_back.mark(&mut wire);
-        }
+        let problem = self
+            .held_back
+            .and_then(|held_back| held_back.mark(&mut wire));
+        write_row_words(
+            &mut wire,
+            Say::as_written(&self.title),
+            Phrase::RowCanUsePlugin {
+                plugin: Thing::new(&self.package, &self.title),
+            }
+            .into(),
+            problem,
+        );
         wire
     }
 }
@@ -482,60 +497,73 @@ impl ListedRow {
             Self::PluginAccess(row) => return row.to_wire(),
             Self::Module(row) => row,
             Self::GithubBotDefault(row) => {
-                return json!({
+                let mut wire = json!({
                     "id": row.id,
                     "holder": {"kind": "module", "module_id": "basal"},
                     "module": MODULE,
-                    "subject_label": row.login,
                     "scope": GITHUB_BOT_DEFAULT_SCOPE,
-                    "scope_label": format!("Read issues and comments, and add reactions, as {}", row.login),
                     "granted_at_ms": row.created_at_ms,
-                })
+                });
+                write_row_words(
+                    &mut wire,
+                    Say::as_written(&row.login),
+                    Phrase::RowBotDefault {
+                        bot: row.login.clone(),
+                    }
+                    .into(),
+                    None,
+                );
+                return wire;
             }
             Self::Label(id, grant) => {
-                let kind = match grant.authority_kind.as_str() {
-                    "invoke" => "invoke",
-                    "poll" => "poll",
-                    "events_consume" => "consume events for",
+                let actions = grant.action_selectors.len() as u64;
+                let connections = grant.connection_count as u64;
+                let scope = match grant.authority_kind.as_str() {
+                    "invoke" => Phrase::RowLabelUse {
+                        actions,
+                        connections,
+                    },
+                    "poll" => Phrase::RowLabelCheck { connections },
+                    "events_consume" => Phrase::RowLabelEvents { connections },
                     _ => unreachable!("label grants have a checked authority kind"),
                 };
-                let actions = grant.action_selectors.len();
-                let connections = grant.connection_count;
                 let mut wire = json!({
                     "id": id,
                     "holder": {"kind":"module", "module_id":grant.module_id()},
                     "module": MODULE,
-                    "subject_label": format!("{} connections", grant.label),
                     "scope": format!("label_{}", grant.authority_kind),
-                    "scope_label": format!("Can {kind} {actions} named action{} across {connections} connection{}.",
-                        if actions == 1 { "" } else { "s" }, if connections == 1 { "" } else { "s" }),
                     "granted_at_ms": grant.created_at_ms,
                 });
                 if let Some(expires_at) = grant.expires_at {
                     wire["expires_at_ms"] = json!(expires_at);
                 }
+                write_row_words(
+                    &mut wire,
+                    Phrase::RowConnections {
+                        label: grant.label.clone(),
+                    }
+                    .into(),
+                    scope.into(),
+                    None,
+                );
                 return wire;
             }
         };
         let (subject, scope) = match row.capability {
-            SearchCapability::Web => ("Web search", "Can search the web."),
-            SearchCapability::Code => (
-                crate::code_search::DISPLAY_LABEL,
-                "Can search public code on GitHub.",
-            ),
+            SearchCapability::Web => (Phrase::RowWebSearch, Phrase::RowCanSearchWeb),
+            SearchCapability::Code => (Phrase::RowCodeSearch, Phrase::RowCanSearchCode),
         };
         let mut wire = json!({
             "id": row.id,
             "holder": {"kind": "module", "module_id": row.module_id},
             "module": MODULE,
-            "subject_label": subject,
             "scope": row.capability.scope(),
-            "scope_label": scope,
             "granted_at_ms": row.granted_at_ms,
         });
         if let Some(expires_at_ms) = row.expires_at_ms {
             wire["expires_at_ms"] = json!(expires_at_ms);
         }
+        write_row_words(&mut wire, subject.into(), scope.into(), None);
         wire
     }
 }
@@ -550,38 +578,43 @@ pub(crate) fn joined(items: &[String]) -> String {
 }
 
 impl PermissionRow {
-    fn login(&self) -> &str {
+    fn phrases(&self) -> (Phrase, Phrase) {
         // Agent grants are minted only on GitHub App handle connections. A
         // handle removed while its grants stay live has no login left to show.
-        self.bot_login.as_deref().unwrap_or("an unknown GitHub bot")
-    }
-
-    /// What the row covers, for display.
-    fn subject_label(&self) -> String {
-        let login = self.login();
-        match self.capability {
-            Capability::Speak if self.repositories.is_empty() => format!("Speak as {login}"),
-            Capability::Speak => format!("Speak as {login} on {}", joined(&self.repositories)),
-            Capability::OpenIssues => format!("Open issues as {login}"),
-            Capability::OpenPullRequests => format!("Open pull requests as {login}"),
-        }
-    }
-
-    /// One plain sentence that tells the operator what the row lets the agent
-    /// do.
-    fn scope_label(&self) -> String {
-        let login = self.login();
-        let what = match self.capability {
-            Capability::Speak => {
-                "can comment, review, react, edit, close and reopen issues and pull requests"
-            }
-            Capability::OpenIssues => "can open new issues",
-            Capability::OpenPullRequests => "can open new pull requests",
-        };
-        if self.repositories.is_empty() {
-            format!("{login} {what}. No repository is bound to it now.")
-        } else {
-            format!("{login} {what} on {}.", joined(&self.repositories))
+        let bot = self
+            .bot_login
+            .clone()
+            .unwrap_or_else(|| "an unknown GitHub bot".into());
+        let repositories = Names::all(self.repositories.clone());
+        let heading_bot = bot.clone();
+        match (self.capability, self.repositories.is_empty()) {
+            (Capability::Speak, true) => (
+                Phrase::RowBotSpeakHeading { bot: heading_bot },
+                Phrase::RowBotSpeak { bot },
+            ),
+            (Capability::Speak, false) => (
+                Phrase::RowBotSpeakOnHeading {
+                    bot: heading_bot,
+                    repositories: repositories.clone(),
+                },
+                Phrase::RowBotSpeakOn { bot, repositories },
+            ),
+            (Capability::OpenIssues, true) => (
+                Phrase::RowBotIssuesHeading { bot: heading_bot },
+                Phrase::RowBotIssues { bot },
+            ),
+            (Capability::OpenIssues, false) => (
+                Phrase::RowBotIssuesOnHeading { bot: heading_bot },
+                Phrase::RowBotIssuesOn { bot, repositories },
+            ),
+            (Capability::OpenPullRequests, true) => (
+                Phrase::RowBotPullRequestsHeading { bot: heading_bot },
+                Phrase::RowBotPullRequests { bot },
+            ),
+            (Capability::OpenPullRequests, false) => (
+                Phrase::RowBotPullRequestsOnHeading { bot: heading_bot },
+                Phrase::RowBotPullRequestsOn { bot, repositories },
+            ),
         }
     }
 
@@ -592,14 +625,19 @@ impl PermissionRow {
             "agent_id": self.agent_id,
             "holder": {"kind": "agent", "agent_id": self.agent_id},
             "module": MODULE,
-            "subject_label": self.subject_label(),
             "scope": self.capability.scope(),
-            "scope_label": self.scope_label(),
             "granted_at_ms": self.granted_at_ms,
         });
         if let Some(expires_at_ms) = self.expires_at_ms {
             row["expires_at_ms"] = json!(expires_at_ms);
         }
+        let (subject, scope) = self.phrases();
+        write_row_words(
+            &mut row,
+            subject.into(),
+            without_words_if(scope.into(), self.bot_login.is_none()),
+            None,
+        );
         row
     }
 }
@@ -907,17 +945,14 @@ pub struct RuleRow {
     /// The signed permission behind it, when it counts on several computers.
     shared: Option<SharedRule>,
     stopped_by: Option<String>,
-    subject_label: String,
-    connection: String,
-    action: String,
-    words: Option<String>,
-    answer_date: Option<String>,
-}
-
-/// A date zone set by the module, not by a permissions request.
-pub enum RuleDateZone {
-    Local,
-    Utc,
+    heading: Thing,
+    heading_tool: String,
+    plugin: Thing,
+    tool: String,
+    reviewed_action: Option<String>,
+    heading_cut: bool,
+    tool_cut: bool,
+    reviewed_cut: bool,
 }
 
 const ACTIONS_WITHOUT_SETTING: &str = "actions without their own setting";
@@ -1010,9 +1045,8 @@ pub fn list_rules(
     agent_id: Option<&str>,
     needs_check: NeedsCheck,
     now: i64,
-    zone: RuleDateZone,
 ) -> Result<Vec<RuleRow>, StoreError> {
-    display_rules(store, agent_id, None, needs_check, now, zone)
+    display_rules(store, agent_id, None, needs_check, now)
 }
 
 /// Read the operator's live rules for a single connection, using Permissions wording.
@@ -1020,16 +1054,8 @@ pub fn list_connection_rules(
     store: &PlexusStore,
     connection: &str,
     now: i64,
-    zone: RuleDateZone,
 ) -> Result<Vec<RuleRow>, StoreError> {
-    display_rules(
-        store,
-        None,
-        Some(connection),
-        NeedsCheck::LeftOut,
-        now,
-        zone,
-    )
+    display_rules(store, None, Some(connection), NeedsCheck::LeftOut, now)
 }
 
 fn display_rules(
@@ -1038,30 +1064,18 @@ fn display_rules(
     connection: Option<&str>,
     needs_check: NeedsCheck,
     now: i64,
-    zone: RuleDateZone,
 ) -> Result<Vec<RuleRow>, StoreError> {
     let mut connections = BTreeMap::new();
     let mut rows = Vec::new();
-    let zone = match zone {
-        RuleDateZone::Local => "localtime",
-        RuleDateZone::Utc => "+00:00",
-    };
-    let rules = store.list_target_rules_for_display(RULE_OWNER, connection, now, zone)?;
+    let rules = store.list_target_rules(RULE_OWNER, connection)?;
     let stopped_by = store.stopped_rules(RULE_OWNER, connection)?;
-    let undated = |rule| {
-        let date = RuleDisplayDate {
-            date: None,
-            current_year: None,
-        };
-        (rule, date)
-    };
     let shared = shared::tool_rules(store, connection, needs_check, now)?;
     let rules = rules.into_iter().map(|rule| (rule, None)).chain(
         shared
             .into_iter()
-            .map(|(rule, shared)| (undated(rule), Some(shared))),
+            .map(|(rule, shared)| (rule, Some(shared))),
     );
-    for ((rule, date), mut shared) in rules {
+    for (rule, mut shared) in rules {
         if let Some(agent_id) = agent_id {
             let matches = match &rule.rule.holder {
                 RuleHolder::Agent(id) => id == agent_id,
@@ -1102,7 +1116,6 @@ fn display_rules(
             .or_else(|| shared.as_mut()?.stopped_by.take());
         rows.push(display_rule(
             rule,
-            &date,
             manifest.as_deref(),
             display_name,
             catalog_action.as_ref(),
@@ -1115,7 +1128,6 @@ fn display_rules(
 
 fn display_rule(
     rule: TargetRule,
-    date: &RuleDisplayDate,
     manifest: Option<&crate::manifest::AppManifest>,
     display_name: &str,
     catalog_action: Option<&crate::storage::CatalogAction>,
@@ -1127,65 +1139,62 @@ fn display_rule(
     let name = manifest
         .as_ref()
         .map_or(rule.connection_id.as_str(), |manifest| &manifest.name);
-    let connection = bounded_label(name, 36)
-        .unwrap_or_else(|| "connection".into())
-        .replace('“', "‘")
-        .replace('”', "’");
-    let (action, words, subject_action) = if rule.rule.action == "*" {
-        (
-            "any action".into(),
-            None,
-            rule_short_title(&rule.rule.action, "", None),
-        )
-    } else {
-        let name = &rule.rule.action;
-        let label = catalog_action.map_or_else(
-            || Cow::Borrowed(name.as_str()),
-            |action| crate::governance::action_label(action, name),
-        );
-        let words = manifest.as_ref().and_then(|manifest| {
-            manifest
-                .actions_baseline
-                .iter()
-                .find(|action| &action.name == name)?
-                .words
-                .as_ref()
-        });
-        let title = bounded_label(label.as_ref(), 200).unwrap_or_else(|| "the action".into());
-        let words_to = words.and_then(|words| bounded_label(&words.to, 200));
-        let subject_action = action_short_title(&rule.rule.action, &title, words_to.as_deref());
-        (
-            bounded_label(label.as_ref(), 36).unwrap_or_else(|| "the action".into()),
-            words.and_then(|words| bounded_label(&words.to, 70)),
-            subject_action,
-        )
-    };
+    let (plugin_name, plugin_cut) = words::limited_name(name, 36, "connection");
+    let plugin = Thing::new(&rule.connection_id, plugin_name);
+    let heading = Thing::new(&rule.connection_id, display_name);
+    let (tool, heading_tool, reviewed_action, heading_cut, tool_cut, reviewed_cut) =
+        if rule.rule.action == "*" {
+            (String::new(), String::new(), None, false, plugin_cut, false)
+        } else {
+            let name = &rule.rule.action;
+            let label = catalog_action.map_or_else(
+                || Cow::Borrowed(name.as_str()),
+                |action| crate::governance::action_label(action, name),
+            );
+            let words = manifest.as_ref().and_then(|manifest| {
+                manifest
+                    .actions_baseline
+                    .iter()
+                    .find(|action| &action.name == name)?
+                    .words
+                    .as_ref()
+            });
+            let (title, title_cut) = words::limited_name(&label, 200, "the action");
+            let heading_words =
+                words.and_then(|words| crate::text::bounded_label_with_cut(&words.to, 200));
+            let heading_cut = heading_words.as_ref().map_or(title_cut, |(_, cut)| *cut);
+            let heading_tool = action_short_title(
+                &rule.rule.action,
+                &title,
+                heading_words.as_ref().map(|(label, _)| label.as_str()),
+            );
+            let (tool, tool_cut) = words::limited_name(&label, 36, "the action");
+            let reviewed =
+                words.and_then(|words| crate::text::bounded_label_with_cut(&words.to, 70));
+            let (reviewed_action, reviewed_cut) =
+                reviewed.map_or((None, false), |(label, cut)| (Some(label), cut));
+            (
+                tool.replace('“', "‘").replace('”', "’"),
+                heading_tool,
+                reviewed_action,
+                heading_cut,
+                plugin_cut || tool_cut,
+                reviewed_cut,
+            )
+        };
     RuleRow {
         stopped_by,
         rule,
         shared,
-        subject_label: format!("{display_name}: {subject_action}"),
-        connection,
-        action,
-        words,
-        answer_date: format_rule_date(date),
+        heading,
+        heading_tool,
+        plugin,
+        tool,
+        reviewed_action,
+        heading_cut,
+        tool_cut,
+        reviewed_cut,
     }
-}
-
-fn format_rule_date(date: &RuleDisplayDate) -> Option<String> {
-    const MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let date_text = date.date.as_deref()?;
-    let (year, month_day) = date_text.split_once('-')?;
-    let (month, day) = month_day.split_once('-')?;
-    let month = MONTHS.get(month.parse::<usize>().ok()?.checked_sub(1)?)?;
-    let day = day.parse::<u8>().ok()?;
-    Some(if date.current_year.as_deref() == Some(year) {
-        format!("{day} {month}")
-    } else {
-        format!("{day} {month} {year}")
-    })
 }
 
 impl RuleRow {
@@ -1242,9 +1251,7 @@ impl RuleRow {
             "id": self.rule.rule_id,
             "module": MODULE,
             "holder": holder,
-            "subject_label": self.subject_label,
             "scope": scope,
-            "scope_label": self.scope_label(&name),
             "granted_at_ms": self.rule.created_at_ms,
         });
         // Permissions v1 treats an omitted effect as a grant.
@@ -1260,12 +1267,20 @@ impl RuleRow {
         if let Some(id) = self.stopped_by() {
             row["stopped_by"] = json!(id);
         }
-        if let Some(shared) = &self.shared {
+        let problem = if let Some(shared) = &self.shared {
             row["fleet"] = json!(shared.fleet);
-            if let Some(held_back) = shared.held_back {
-                held_back.mark(&mut row);
-            }
-        }
+            shared
+                .held_back
+                .and_then(|held_back| held_back.mark(&mut row))
+        } else {
+            None
+        };
+        write_row_words(
+            &mut row,
+            self.subject(),
+            self.scope(fleet_label, peer_name),
+            problem,
+        );
         row
     }
 
@@ -1281,46 +1296,8 @@ impl RuleRow {
             })
     }
 
-    pub fn scope_label(&self, holder: &str) -> String {
-        let rule = &self.rule.rule;
-        let suffix = self
-            .answer_date
-            .as_deref()
-            .map(|date| format!(", from your answer on {date}"))
-            .unwrap_or_default();
-        let sentence_holder = uppercase_first(holder);
-        let subject = match (&rule.holder, rule.effect) {
-            (RuleHolder::AnyLocal, RuleEffect::Deny) => "No Fonso may".into(),
-            (_, effect) => {
-                let name =
-                    bounded_label(&sentence_holder, 48).unwrap_or_else(|| "This caller".into());
-                let modal = if effect == RuleEffect::Allow {
-                    "may"
-                } else {
-                    "may not"
-                };
-                format!("{name} {modal}")
-            }
-        };
-        let action = self
-            .words
-            .clone()
-            .unwrap_or_else(|| format!("use “{}” for {}", self.connection, self.action));
-        let mut phrase = format!("{subject} {action}");
-        if let RuleTarget::Target { kind, scope, value } = &rule.target {
-            let separator = if self.words.is_some() { " " } else { " — " };
-            // Shorten the destination, not the words that distinguish a
-            // wider rule from an exact rule.
-            let fixed = kind.format_rule_value(*scope, "").chars().count();
-            let room = 200usize.saturating_sub(
-                phrase.chars().count() + separator.chars().count() + suffix.chars().count() + fixed,
-            );
-            if let Some(target) = bounded_label(value, room) {
-                phrase.push_str(separator);
-                phrase.push_str(&kind.format_rule_value(*scope, &target));
-            }
-        }
-        crate::text::shorten_label(&format!("{phrase}{suffix}"), 200)
+    pub fn scope_label(&self, fleet_label: Option<&str>, peer_name: Option<&str>) -> String {
+        self.scope(fleet_label, peer_name).english
     }
 }
 
@@ -1975,9 +1952,8 @@ mod tests {
     #[test]
     fn a_permission_names_the_dont_allow_that_stops_it() {
         use crate::storage::target_rules::NewTargetRule;
-        let mut row = RuleRow {
-            shared: None,
-            rule: TargetRule {
+        let mut row = display_rule(
+            TargetRule {
                 rule_id: "plxr_allow".into(),
                 connection_id: "connection".into(),
                 rule: NewTargetRule {
@@ -1989,13 +1965,12 @@ mod tests {
                 },
                 created_at_ms: 0,
             },
-            stopped_by: Some("plxr_deny".into()),
-            subject_label: "Send".into(),
-            connection: "Mail".into(),
-            action: "send".into(),
-            words: None,
-            answer_date: None,
-        };
+            None,
+            "Mail",
+            None,
+            None,
+            Some("plxr_deny".into()),
+        );
         assert_eq!(row.to_wire(None, None)["stopped_by"], "plxr_deny");
         row.stopped_by = None;
         assert!(row.to_wire(None, None).get("stopped_by").is_none());
@@ -2339,6 +2314,10 @@ mod plugin_tests {
                 "id": A_ROW, "agent_id": "A", "holder": {"kind":"agent", "agent_id":"A"},
                 "module": "plexus", "subject_label": "Alpha connector", "scope": "plugin_access",
                 "scope_label": "Can use Alpha connector.", "granted_at_ms": 4, "expires_at_ms": 60,
+                "words": {
+                    "subject_label":"as_written",
+                    "scope_label":{"module":"plexus", "code":"row_can_use_plugin", "values":{"plugin":{"id":PACKAGE,"name":"Alpha connector"}}},
+                },
             })
         );
         let non_plugin = json!([
@@ -2353,6 +2332,10 @@ mod plugin_tests {
                 "id": "plx_7088dcd2fb8edd65f70b1979", "holder": {"kind":"module", "module_id":"reader"},
                 "module": "plexus", "subject_label": "GitHub code search", "scope": "code_search",
                 "scope_label": "Can search public code on GitHub.", "granted_at_ms": 6,
+                "words": {
+                    "subject_label":{"module":"plexus", "code":"row_code_search"},
+                    "scope_label":{"module":"plexus", "code":"row_can_search_code"},
+                },
             },
         ]);
         let expected = serde_json::to_vec(&non_plugin).unwrap();
@@ -2366,6 +2349,7 @@ mod plugin_tests {
         let mut updated = before[0].clone();
         updated["subject_label"] = json!("Alpha tools");
         updated["scope_label"] = json!("Can use Alpha tools.");
+        updated["words"]["scope_label"]["values"]["plugin"]["name"] = json!("Alpha tools");
         assert_eq!(after[0], updated);
         assert_eq!(serde_json::to_vec(&after[1..]).unwrap(), expected);
         assert_eq!(list_wire(&store, Some("A"), 55), [updated]);

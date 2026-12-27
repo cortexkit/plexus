@@ -76,6 +76,10 @@ pub fn is_variation_selector(ch: char) -> bool {
 /// A nonblank, single-line operator label. Strip characters that can split
 /// or reorder the line before measuring it in Unicode scalar values.
 pub fn bounded_label(text: &str, max_chars: usize) -> Option<String> {
+    bounded_label_with_cut(text, max_chars).map(|(label, _)| label)
+}
+
+pub(crate) fn bounded_label_with_cut(text: &str, max_chars: usize) -> Option<(String, bool)> {
     let clean: String = text
         .chars()
         .map(|ch| {
@@ -93,7 +97,10 @@ pub fn bounded_label(text: &str, max_chars: usize) -> Option<String> {
     if clean.is_empty() || max_chars == 0 {
         return None;
     }
-    Some(shorten_label(clean, max_chars))
+    Some((
+        shorten_label(clean, max_chars),
+        clean.chars().count() > max_chars,
+    ))
 }
 
 /// `text` with every character that nobody could see written as its code, such

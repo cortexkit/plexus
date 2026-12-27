@@ -92,8 +92,24 @@
             "id": "plxe_fixture_always_exact",
             "module": "plexus",
             "scope": "email_send",
-            "scope_label": "a Fonso (agent-mail) may send email from fixture@example.test to zoe@example.com",
-            "subject_label": "Gmail"
+            "scope_label": "agent-mail may send email from fixture@example.test to zoe@example.com without asking",
+            "subject_label": "Gmail",
+            "words": {
+              "scope_label": {
+                "code": "row_may_email",
+                "module": "plexus",
+                "values": {
+                  "address": "zoe@example.com",
+                  "from": "fixture@example.test",
+                  "place": "exact",
+                  "who": {
+                    "id": "agent-mail",
+                    "name": "agent-mail"
+                  }
+                }
+              },
+              "subject_label": "as_written"
+            }
           }
         ]
       }

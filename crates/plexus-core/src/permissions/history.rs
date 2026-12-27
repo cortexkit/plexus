@@ -81,13 +81,8 @@ pub(crate) fn connection_removal_rows(
     if owner != RULE_OWNER {
         return Ok(rows);
     }
-    let local_rules = PlexusStore::target_rules_for_display_on_conn(
-        conn,
-        owner,
-        Some(connection),
-        now,
-        "localtime",
-    )?;
+    let local_rules =
+        crate::storage::target_rules::live_rules_on_conn(conn, owner, Some(connection), None)?;
     let stopped = stopped_rules_on_conn(conn, owner, Some(connection))?;
     let record = PlexusStore::connection_on_conn(conn, owner, connection)?;
     let (manifest, display_name) = match record {
@@ -115,7 +110,7 @@ pub(crate) fn connection_removal_rows(
             effect == RuleEffect::Allow && actions.iter().any(|a| tools.contains(a))
         })
     };
-    for (rule, date) in local_rules {
+    for rule in local_rules {
         if !matches_tools(rule.rule.effect, std::slice::from_ref(&rule.rule.action)) {
             continue;
         }
@@ -127,7 +122,6 @@ pub(crate) fn connection_removal_rows(
         let stopped_by = stopped.get(&rule.rule_id).cloned();
         let row = display_rule(
             rule,
-            &date,
             manifest.as_ref(),
             &display_name,
             action.as_ref(),
@@ -160,20 +154,10 @@ pub fn email_rule_row(rule: &EmailRule, computer: &str, fleet_label: Option<&str
     let holder = RuleHolder::Agent(rule.agent_id.clone())
         .local_label(fleet_label)
         .expect("an email rule holder is local");
-    let modal = if rule.effect == RuleEffect::Allow {
-        "may"
-    } else {
-        "may not"
-    };
-    let scope_label = format!(
-        "{holder} {modal} send email from {} to {}",
-        rule.account.address,
-        rule.recipients.label()
-    );
     let mut row = json!({
         "id":rule.rule_id, "module":MODULE, "agent_id":rule.agent_id,
         "holder":{"kind":"agent", "agent_id":rule.agent_id, "label":holder},
-        "subject_label":"Gmail", "scope":"email_send", "scope_label":scope_label,
+        "scope":"email_send",
         "granted_at_ms": rule.created_at_ms,
         "email_scope": {"method":"gmail", "computer":computer, "connection_id":rule.connection_id, "account":rule.account,
             "from":[rule.account.address], "recipients":rule.recipients},
@@ -181,5 +165,26 @@ pub fn email_rule_row(rule: &EmailRule, computer: &str, fleet_label: Option<&str
     if rule.effect == RuleEffect::Deny {
         row["effect"] = json!("deny");
     }
+    write_row_words(
+        &mut row,
+        Say::as_written("Gmail"),
+        email_scope(rule, fleet_label),
+        None,
+    );
     row
+}
+
+/// The email rule's sentence, also used to confirm removing it.
+pub fn email_rule_scope_label(rule: &EmailRule, fleet_label: Option<&str>) -> String {
+    email_scope(rule, fleet_label).english
+}
+
+fn email_scope(rule: &EmailRule, fleet_label: Option<&str>) -> Say {
+    super::words::email_scope(
+        &rule.agent_id,
+        fleet_label,
+        &rule.account.address,
+        &rule.recipients,
+        rule.effect,
+    )
 }

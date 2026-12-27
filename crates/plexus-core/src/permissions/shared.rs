@@ -15,7 +15,11 @@ use cortexkit_store::StoreError;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
-use super::{joined, uppercase_first, ListedRow, NeedsCheck, RowKind, MODULE, RULE_ALL_ACTIONS};
+use super::{
+    joined, uppercase_first, write_row_words, ListedRow, NeedsCheck, RowKind, MODULE,
+    RULE_ALL_ACTIONS,
+};
+use crate::card_words::{Phrase, Say};
 use crate::fleet_guard::unasked::What;
 use crate::fleet_guard::SignedGrant;
 use crate::manifest::TargetKind;
@@ -235,17 +239,14 @@ pub(super) enum HeldBack {
 }
 
 impl HeldBack {
-    /// Say it in the row, in the form that all CortexKit modules use.
-    pub(super) fn mark(self, row: &mut Value) {
+    /// A check is app state. Catching up also has text the person reads.
+    pub(super) fn mark(self, row: &mut Value) -> Option<Say> {
         match self {
-            Self::CatchingUp => {
-                row["problem"] = json!({
-                    "reason": "catching_up",
-                    "text": "Doesn't count yet: this computer is still catching up with your \
-                             other computers. Until then, you're asked.",
-                });
+            Self::CatchingUp => Some(Phrase::RowCatchingUp.into()),
+            Self::NeedsCheck => {
+                row["waiting"] = json!({"reason": "needs_check"});
+                None
             }
-            Self::NeedsCheck => row["waiting"] = json!({"reason": "needs_check"}),
         }
     }
 }
@@ -389,10 +390,14 @@ impl SharedEmailRow {
     }
 
     /// The same sentence as for an email rule of this computer.
-    pub fn scope_label(&self, holder: &str) -> String {
+    pub fn scope_label(&self, fleet_label: Option<&str>) -> String {
+        self.scope(fleet_label).english
+    }
+
+    fn scope(&self, fleet_label: Option<&str>) -> Say {
         let (account, to) =
             fleet_allows::email_parts(&self.allow).expect("only permissions for email are here");
-        format!("{holder} may send email from {account} to {}", to.label())
+        super::words::email_scope(self.agent_id(), fleet_label, account, to, RuleEffect::Allow)
     }
 
     /// The row as `permissions.list` sends it. It names no sign-in of this computer.
@@ -406,18 +411,23 @@ impl SharedEmailRow {
             "module": MODULE,
             "agent_id": agent_id,
             "holder": {"kind": "agent", "agent_id": agent_id, "label": holder},
-            "subject_label": self.subject,
             "scope": "email_send",
-            "scope_label": self.scope_label(&holder),
             "granted_at_ms": self.signed_at_ms,
             "fleet": self.fleet,
         });
         if let Some(id) = &self.stopped_by {
             row["stopped_by"] = json!(id);
         }
-        if self.catching_up {
-            HeldBack::CatchingUp.mark(&mut row);
-        }
+        let problem = self
+            .catching_up
+            .then(|| HeldBack::CatchingUp.mark(&mut row))
+            .flatten();
+        write_row_words(
+            &mut row,
+            Say::as_written(&self.subject),
+            self.scope(fleet_label),
+            problem,
+        );
         row
     }
 }

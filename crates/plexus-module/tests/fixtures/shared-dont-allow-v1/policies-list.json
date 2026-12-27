@@ -67,7 +67,7 @@
           "kind": "agent"
         },
         "id": "plxr_fixture",
-        "scope_label": "A Fonso (agent_cedar) may use “Mail” for Save note",
+        "scope_label": "agent_cedar may use “Save note” in Mail without asking",
         "stopped_by": "fleet-deny:00000000000000000000000000000004:2aa7f0a484b0114c",
         "title": "Save_note"
       }

@@ -161,11 +161,6 @@ pub struct TargetRule {
     pub created_at_ms: i64,
 }
 
-pub(crate) struct RuleDisplayDate {
-    pub(crate) date: Option<String>,
-    pub(crate) current_year: Option<String>,
-}
-
 const RULE_COLUMNS: &str =
     "rule_id,connection_id,holder_kind,holder_id,action,kind,scope,value,effect,made_by,created_at_ms";
 
@@ -512,38 +507,6 @@ impl PlexusStore {
     ) -> Result<Vec<TargetRule>, StoreError> {
         self.inner
             .with_read(|conn| live_rules_on_conn(conn, owner, connection, None))
-    }
-
-    /// Project the card's date and the current year in the same time zone.
-    /// The caller selects the SQLite modifier, not the route request.
-    pub(crate) fn list_target_rules_for_display(
-        &self,
-        owner: &str,
-        connection: Option<&str>,
-        now: i64,
-        zone: &str,
-    ) -> Result<Vec<(TargetRule, RuleDisplayDate)>, StoreError> {
-        self.inner.with_read(|conn| {
-            Self::target_rules_for_display_on_conn(conn, owner, connection, now, zone)
-        })
-    }
-
-    pub(crate) fn target_rules_for_display_on_conn(
-        conn: &Connection,
-        owner: &str,
-        connection: Option<&str>,
-        now: i64,
-        zone: &str,
-    ) -> rusqlite::Result<Vec<(TargetRule, RuleDisplayDate)>> {
-        conn.prepare(&format!(
-                "SELECT {RULE_COLUMNS},
-                    CASE WHEN substr(made_by,1,5)='card:' THEN date(created_at_ms / 1000.0,'unixepoch',?3) END,
-                    strftime('%Y',?2 / 1000.0,'unixepoch',?3)
-                  FROM target_rules WHERE owner=?1 AND revoked_at_ms IS NULL
-                    AND (?4 IS NULL OR connection_id=?4) ORDER BY rule_id"
-             ))?.query_map((owner, now, zone, connection), |row| {
-                Ok((read_rule(row)?, RuleDisplayDate { date: row.get(11)?, current_year: row.get(12)? }))
-            })?.collect()
     }
 
     /// Read live rules once for the call. Target winners follow the input
@@ -1119,7 +1082,7 @@ fn read_rule(row: &Row<'_>) -> rusqlite::Result<TargetRule> {
     })
 }
 
-pub(super) fn live_rules_on_conn(
+pub(crate) fn live_rules_on_conn(
     conn: &Connection,
     owner: &str,
     connection: Option<&str>,

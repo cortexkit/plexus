@@ -159,6 +159,44 @@ fn here(only_here: bool) -> &'static str {
     }
 }
 
+/// A tool rule's destination always has an address or host.
+#[derive(Clone, Debug)]
+pub enum RowDestination {
+    Exact(String),
+    Subdomains(String),
+    EveryoneAt(String),
+}
+
+impl RowDestination {
+    fn facts(&self) -> (&'static str, &str) {
+        match self {
+            Self::Exact(address) => ("exact", address),
+            Self::Subdomains(host) => ("subdomains", host),
+            Self::EveryoneAt(domain) => ("everyone_at", domain),
+        }
+    }
+}
+
+impl fmt::Display for RowDestination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Exact(address) => f.write_str(address),
+            Self::Subdomains(host) => write!(f, "{host} and its subdomains"),
+            Self::EveryoneAt(domain) => write!(f, "anyone at {domain}"),
+        }
+    }
+}
+
+impl crate::email::Recipients {
+    fn row_facts(&self) -> (&'static str, Option<&str>) {
+        match self {
+            Self::Exact(address) => ("exact", Some(address)),
+            Self::Domain(domain) => ("everyone_at", Some(domain)),
+            Self::Anyone => ("anyone", None),
+        }
+    }
+}
+
 macro_rules! spec {
     ($key:literal, plugin) => {
         StaticValueSpec::thing($key, "plugin")
@@ -183,6 +221,33 @@ macro_rules! spec {
     };
     ($key:literal, $kind:ident) => {
         StaticValueSpec::new($key, ValueType::$kind)
+    };
+}
+
+// Some facts share one Rust value so a phrase can't name a kind of destination
+// without supplying its address, or supply an address for every recipient.
+macro_rules! specs {
+    (@acc [$($out:expr,)*]) => { &[$($out,)*] };
+    (@acc [$($out:expr,)*] $key:literal: destination, $($rest:tt)*) => {
+        specs!(@acc [$($out,)*
+            StaticValueSpec::choice($key, &["exact", "subdomains", "everyone_at"]),
+            StaticValueSpec::new("address", ValueType::Name),
+        ] $($rest)*)
+    };
+    (@acc [$($out:expr,)*] $key:literal: optional_destination, $($rest:tt)*) => {
+        specs!(@acc [$($out,)*
+            StaticValueSpec::choice($key, &["exact", "subdomains", "everyone_at"]).optional(),
+            StaticValueSpec::new("address", ValueType::Name).optional(),
+        ] $($rest)*)
+    };
+    (@acc [$($out:expr,)*] $key:literal: recipient, $($rest:tt)*) => {
+        specs!(@acc [$($out,)*
+            StaticValueSpec::choice($key, &["exact", "everyone_at", "anyone"]),
+            StaticValueSpec::new("address", ValueType::Name).optional(),
+        ] $($rest)*)
+    };
+    (@acc [$($out:expr,)*] $key:literal: $kind:ident, $($rest:tt)*) => {
+        specs!(@acc [$($out,)* spec!($key, $kind),] $($rest)*)
     };
 }
 
@@ -221,6 +286,28 @@ macro_rules! add {
     ($out:ident, $key:literal, $field:ident, permissions) => {
         $out.with_value($key, $field.value()?)
     };
+    ($out:ident, $key:literal, $field:ident, Quote) => {
+        $out.with_value($key, Value::quote($field))
+    };
+    ($out:ident, $key:literal, $field:ident, destination) => {{
+        let (place, address) = $field.facts();
+        $out.with_value($key, Value::choice(place))
+            .with_value("address", Value::name(address))
+    }};
+    ($out:ident, $key:literal, $field:ident, optional_destination) => {
+        match $field {
+            Some(destination) => add!($out, $key, destination, destination),
+            None => $out,
+        }
+    };
+    ($out:ident, $key:literal, $field:ident, recipient) => {{
+        let (place, address) = $field.row_facts();
+        let phrase = $out.with_value($key, Value::choice(place));
+        match address {
+            Some(address) => phrase.with_value("address", Value::name(address)),
+            None => phrase,
+        }
+    }};
 }
 
 // Every variant declares the English, the wire values and their published types together.
@@ -232,7 +319,7 @@ macro_rules! phrases {
 
         pub(crate) const DEFINITIONS: &[StaticPhraseDefinition] = &[
             $( StaticPhraseDefinition::new($code, $position, $about)
-                .with_values(&[ $( $( spec!($key, $kind) ),+ )? ]), )+
+                .with_values(specs!(@acc [] $( $( $key: $kind, )+ )?)), )+
         ];
 
         impl Phrase {
@@ -262,11 +349,12 @@ macro_rules! phrases {
         #[cfg(any(test, feature = "test-support"))]
         pub fn translation_rows() -> Vec<(&'static str, &'static str, String, String)> {
             let mut rows = Vec::new();
-            $( let sample = Phrase::$variant $( { $( $field: $sample ),+ } )?;
+            $( if !$code.starts_with("row_") {
+                let sample = Phrase::$variant $( { $( $field: $sample ),+ } )?;
                 for (form, phrase) in translation_forms(sample) {
                     rows.push(($code, $position, form, translation_english(phrase)));
                 }
-            )+
+            } )+
             rows
         }
     }

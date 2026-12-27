@@ -13,8 +13,30 @@
               "id": "plxr_fixture_wildcard",
               "module": "plexus",
               "scope": "action_rule",
-              "scope_label": "Any Fonso may use “Test Mail” for any action",
-              "subject_label": "Test Mail (work): All actions"
+              "scope_label": "Any Fonso may use all tools in Test Mail without asking",
+              "subject_label": "Test Mail (work): All actions",
+              "words": {
+                "scope_label": {
+                  "code": "row_may_use_all_any",
+                  "module": "plexus",
+                  "values": {
+                    "plugin": {
+                      "id": "shared",
+                      "name": "Test Mail"
+                    }
+                  }
+                },
+                "subject_label": {
+                  "code": "row_all_tools",
+                  "module": "plexus",
+                  "values": {
+                    "plugin": {
+                      "id": "shared",
+                      "name": "Test Mail (work)"
+                    }
+                  }
+                }
+              }
             }
           ]
         }
@@ -82,7 +104,7 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture_wildcard",
-            "scope_label": "Any Fonso may use “Test Mail” for any action",
+            "scope_label": "Any Fonso may use all tools in Test Mail without asking",
             "title": "All actions"
           }
         ]

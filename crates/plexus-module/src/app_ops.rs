@@ -8,7 +8,7 @@ use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 use plexus_core::manifest::{ActionWords, AppManifest, TargetKind};
 use plexus_core::permissions::{
     self as core_permissions, action_short_title, action_verb_phrase, rule_short_title,
-    rule_verb_phrase, RuleDateZone, RuleRow, SharedDenyRow,
+    rule_verb_phrase, RuleRow, SharedDenyRow,
 };
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, CoveringDeny, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
@@ -676,13 +676,8 @@ impl Request {
                     .into_iter()
                     .map(|row| (row.action_selector.clone(), row))
                     .collect();
-                let rules = core_permissions::list_connection_rules(
-                    store,
-                    connection,
-                    now,
-                    RuleDateZone::Local,
-                )
-                .map_err(|error| store_failure(&error))?;
+                let rules = core_permissions::list_connection_rules(store, connection, now)
+                    .map_err(|error| store_failure(&error))?;
                 let shared =
                     core_permissions::list_shared_denies(store, None, Some(connection), now)
                         .map_err(|error| store_failure(&error))?;
@@ -1448,7 +1443,7 @@ fn policy_rule_row(
     peer_name: Option<&str>,
 ) -> Value {
     let label = row.holder_label(fleet_label, peer_name);
-    let scope_label = row.scope_label(&label);
+    let scope_label = row.scope_label(fleet_label, peer_name);
     let rule = row.rule();
     let detail = &rule.rule;
     let holder = match &detail.holder {

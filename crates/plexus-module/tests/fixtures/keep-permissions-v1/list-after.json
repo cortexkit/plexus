@@ -22,7 +22,20 @@
           "module": "plexus",
           "scope": "plugin_access",
           "scope_label": "Can use Mail.",
-          "subject_label": "Mail"
+          "subject_label": "Mail",
+          "words": {
+            "scope_label": {
+              "code": "row_can_use_plugin",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "@example/plugin-mail",
+                  "name": "Mail"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         },
         {
           "agent_id": "agent_cedar",
@@ -44,7 +57,20 @@
           "module": "plexus",
           "scope": "plugin_access",
           "scope_label": "Can use Mail.",
-          "subject_label": "Mail"
+          "subject_label": "Mail",
+          "words": {
+            "scope_label": {
+              "code": "row_can_use_plugin",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "@example/plugin-mail",
+                  "name": "Mail"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         },
         {
           "agent_id": "agent_cedar",
@@ -66,7 +92,20 @@
           "module": "plexus",
           "scope": "plugin_access",
           "scope_label": "Can use Post.",
-          "subject_label": "Post"
+          "subject_label": "Post",
+          "words": {
+            "scope_label": {
+              "code": "row_can_use_plugin",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "@example/plugin-post",
+                  "name": "Post"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         },
         {
           "agent_id": "agent_cedar",
@@ -88,8 +127,36 @@
           "id": "fleet-allow:00000000000000000000000000000002:f2da86d789a9ae49",
           "module": "plexus",
           "scope": "action_rule",
-          "scope_label": "Cedar may use “Mail” for Save note",
-          "subject_label": "Mail: Save note"
+          "scope_label": "Cedar may use “Save note” in Mail without asking",
+          "subject_label": "Mail: Save note",
+          "words": {
+            "scope_label": {
+              "code": "row_may_use_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "plugin-example__mail",
+                  "name": "Mail"
+                },
+                "tool": "Save note",
+                "who": {
+                  "id": "agent_cedar",
+                  "name": "Cedar"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "plugin-example__mail",
+                  "name": "Mail"
+                },
+                "tool": "Save note"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent_birch",
@@ -111,8 +178,24 @@
           "id": "fleet-allow:00000000000000000000000000000001:1778cc0c115fa69e",
           "module": "plexus",
           "scope": "email_send",
-          "scope_label": "Birch may send email from me@example.com to anna@example.com",
-          "subject_label": "Mail"
+          "scope_label": "Birch may send email from me@example.com to anna@example.com without asking",
+          "subject_label": "Mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_email",
+              "module": "plexus",
+              "values": {
+                "address": "anna@example.com",
+                "from": "me@example.com",
+                "place": "exact",
+                "who": {
+                  "id": "agent_birch",
+                  "name": "Birch"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ]
     }

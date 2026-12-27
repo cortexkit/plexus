@@ -300,7 +300,7 @@ fn a_differently_named_search_action_is_covered_without_a_second_row() {
     assert_eq!(after[0].id(), before[0].id());
     assert_eq!(
         after[0].to_wire()["scope_label"],
-        "Can invoke 2 named actions across 2 connections."
+        "Can use 2 actions on 2 connections."
     );
 
     assert!(store

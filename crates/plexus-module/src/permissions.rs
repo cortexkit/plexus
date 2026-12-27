@@ -9,12 +9,9 @@
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use plexus_core::permissions::{
-    self as core_permissions, LocalRule, NeedsCheck, RevokeOutcome, RowKind, RuleDateZone,
+    self as core_permissions, LocalRule, NeedsCheck, RevokeOutcome, RowKind,
 };
-use plexus_core::storage::{
-    email_rules::EmailRule,
-    target_rules::{RuleEffect, RuleHolder},
-};
+use plexus_core::storage::target_rules::{RuleEffect, RuleHolder};
 use std::collections::BTreeSet;
 
 pub(super) const OPERATOR_REQUIRED: &str = "permissions_operator_required";
@@ -123,7 +120,7 @@ pub(super) async fn run(
             route.route.version,
             Arc::clone(&route.bindings.control_replies),
         );
-        return Ok(list_reply(state, agent_id, now, RuleDateZone::Local, &fleet, reader).await);
+        return Ok(list_reply(state, agent_id, now, &fleet, reader).await);
     }
     let id = match string_param(params, "id") {
         Ok(Some(id)) => id,
@@ -283,12 +280,12 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
                     let holder = RuleHolder::Agent(rule.agent_id.clone())
                         .local_label(fleet.as_deref())
                         .expect("an email rule holder is local");
-                    let scope = email_rule_label(&rule, &holder);
+                    let scope = core_permissions::email_rule_scope_label(&rule, fleet.as_deref());
                     Ok(RevokeCheck::Device(denial_summary(&scope, Some(&holder))))
                 }
                 (Some(false), Some(rule)) => {
                     let agent = agent_name(state, &rule.agent_id).await;
-                    let scope = email_rule_label(&rule, &agent);
+                    let scope = core_permissions::email_rule_scope_label(&rule, Some(&agent));
                     Ok(RevokeCheck::Revoke(format!(
                         "Remove: {}",
                         label(&scope, 192, "this standing email rule")
@@ -302,15 +299,9 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
             let read = blocking_section(|| {
                 let revoked = store.target_rule_revoked("direct", id)?;
                 let rule = if revoked == Some(false) {
-                    core_permissions::list_rules(
-                        store,
-                        None,
-                        NeedsCheck::LeftOut,
-                        now,
-                        RuleDateZone::Local,
-                    )?
-                    .into_iter()
-                    .find(|row| row.rule().rule_id == id)
+                    core_permissions::list_rules(store, None, NeedsCheck::LeftOut, now)?
+                        .into_iter()
+                        .find(|row| row.rule().rule_id == id)
                 } else {
                     None
                 };
@@ -329,7 +320,7 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
                         None => None,
                     };
                     let holder = rule.holder_label(fleet.as_deref(), None);
-                    let scope = rule.scope_label(&holder);
+                    let scope = rule.scope_label(fleet.as_deref(), None);
                     Ok(RevokeCheck::Device(denial_summary(&scope, Some(&holder))))
                 }
                 (Some(false), Some(rule)) => {
@@ -337,10 +328,13 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
                         Some(id) => Some(agent_name(state, id).await),
                         None => None,
                     };
-                    let holder = rule.holder_label(agent.as_deref(), None);
                     Ok(RevokeCheck::Revoke(format!(
                         "Remove: {}",
-                        label(&rule.scope_label(&holder), 192, "this standing rule")
+                        label(
+                            &rule.scope_label(agent.as_deref(), None),
+                            192,
+                            "this standing rule"
+                        )
                     )))
                 }
                 (Some(false), None) => Ok(unreadable(&"the live rule is not listed")),
@@ -376,13 +370,7 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
         }
         RowKind::SharedAllow => {
             let read = blocking_section(|| {
-                let rules = core_permissions::list_rules(
-                    store,
-                    None,
-                    NeedsCheck::Listed,
-                    now,
-                    RuleDateZone::Local,
-                )?;
+                let rules = core_permissions::list_rules(store, None, NeedsCheck::Listed, now)?;
                 let email = core_permissions::list_shared_email(store, None, now)?;
                 Ok::<_, cortexkit_store::StoreError>((rules, email))
             });
@@ -396,8 +384,8 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
             };
             let holder = agent_name(state, &holder.ok_or_else(missing)?).await;
             let scope = match (rule, email) {
-                (Some(rule), _) => rule.scope_label(&rule.holder_label(Some(&holder), None)),
-                (None, Some(email)) => email.scope_label(&holder),
+                (Some(rule), _) => rule.scope_label(Some(&holder), None),
+                (None, Some(email)) => email.scope_label(Some(&holder)),
                 (None, None) => return Err(missing()),
             };
             // This removes it here only, and the person must not think that it's gone everywhere.
@@ -449,7 +437,6 @@ pub(super) async fn list_reply(
     state: &ModuleState,
     agent_id: Option<&str>,
     now: i64,
-    zone: RuleDateZone,
     fleet: &impl catalog_consumer::Fleet,
     reader: DaemonScopeReader,
 ) -> Value {
@@ -462,7 +449,7 @@ pub(super) async fn list_reply(
         };
         let engine = &state.runtime.engine;
         let grants = engine.list_permissions(agent_id, needs_check, now)?;
-        let rules = core_permissions::list_rules(state.store(), agent_id, needs_check, now, zone)?;
+        let rules = core_permissions::list_rules(state.store(), agent_id, needs_check, now)?;
         let store = state.store();
         let email = store.list_email_rules("direct", agent_id)?;
         let shared_email = core_permissions::list_shared_email(store, agent_id, now)?;
@@ -540,6 +527,7 @@ pub(super) async fn list_reply(
         row.to_wire(agent.map(String::as_str))
     }));
     name_only_listed_denies(&mut grants);
+    core_permissions::limit_list_words(&mut grants);
     json!({"result": {"grants": grants}})
 }
 
@@ -593,19 +581,6 @@ fn email_computer(state: &ModuleState) -> Result<&str, ErrorBody> {
                 "The daemon did not provide a computer identifier for email rules",
             )
         })
-}
-
-fn email_rule_label(rule: &EmailRule, holder: &str) -> String {
-    let modal = if rule.effect == RuleEffect::Allow {
-        "may"
-    } else {
-        "may not"
-    };
-    format!(
-        "{holder} {modal} send email from {} to {}",
-        rule.account.address,
-        rule.recipients.label()
-    )
 }
 
 fn revoke(state: &ModuleState, caller: &str, id: &str, now: i64) -> Value {
