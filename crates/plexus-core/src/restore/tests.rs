@@ -777,7 +777,7 @@ fn restore_drops_shared_email_without_a_verified_sign_in_only_when_changing_grou
 }
 
 #[test]
-fn restore_keeps_spending_memory_only_on_the_original_computer() {
+fn restore_forgets_what_the_spending_tracker_said() {
     let remembered =
         r#"{"limits":{"word":"none","set_at":null},"catalog":"limits_known","position":2}"#;
     for this_computer in [false, true] {
@@ -788,10 +788,7 @@ fn restore_keeps_spending_memory_only_on_the_original_computer() {
         drop(source);
         assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
         let restored = open_store(&f.storage).unwrap();
-        assert_eq!(
-            restored.web_search_spend_memory().unwrap().as_deref(),
-            this_computer.then_some(remembered)
-        );
+        assert_eq!(restored.web_search_spend_memory().unwrap(), None);
     }
 }
 

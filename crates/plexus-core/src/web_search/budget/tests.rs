@@ -543,6 +543,24 @@ fn unsettled_wait_does_not_use_none_or_a_catalog_without_an_owner() {
 }
 
 #[test]
+fn an_unpriced_search_right_after_the_start_waits_for_the_first_catalog_read() {
+    let peer = cached_peer(super::route::RouteCache::new());
+    peer.memory
+        .catalog_read(contract::CatalogAnswer::LimitsKnown);
+    let question = super::SearchVerdictRequest::new(
+        "plexus:ws:attempt".into(),
+        contract::Kind::Search,
+        None,
+        None,
+        None,
+    );
+    assert!(matches!(
+        peer.check(&question, false, super::CheckPhase::First),
+        Ok(super::Check::Wait(super::WaitReason::NoVerdict))
+    ));
+}
+
+#[test]
 fn an_unpriced_retry_uses_the_outage_rule_even_if_the_route_loses_unpriced_support() {
     let peer = cached_peer(super::route::RouteCache::new());
     with_cache(&peer, |cache| {
@@ -550,6 +568,7 @@ fn an_unpriced_retry_uses_the_outage_rule_even_if_the_route_loses_unpriced_suppo
             contract::OwnerCatalog::Definite(contract::CatalogAnswer::LimitsKnown),
             &peer.memory,
         );
+        cache.unpriced_read(false);
     });
     let question = super::SearchVerdictRequest::new(
         "plexus:ws:attempt".into(),

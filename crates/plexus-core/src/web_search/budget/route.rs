@@ -108,7 +108,7 @@ pub(super) struct RouteCache {
     spend_catalog: Option<contract::CatalogAnswer>,
     snapshot_number: u64,
     ready_snapshot: Option<u64>,
-    unpriced_declared: bool,
+    unpriced_declared: Option<bool>,
     // The owner that advertised unpriced verdicts in the current snapshot.
     // The priced path may still be using a route from the previous snapshot.
     unpriced_owner: Option<String>,
@@ -125,7 +125,7 @@ impl RouteCache {
             spend_catalog: None,
             snapshot_number: 0,
             ready_snapshot: None,
-            unpriced_declared: false,
+            unpriced_declared: None,
             unpriced_owner: None,
             retire: None,
         }
@@ -169,8 +169,12 @@ impl RouteCache {
         )
     }
 
-    pub(super) fn checks_unpriced(&self) -> bool {
+    pub(super) fn checks_unpriced(&self) -> Option<bool> {
         self.unpriced_declared
+    }
+
+    pub(super) fn unpriced_read(&mut self, declared: bool) {
+        self.unpriced_declared = Some(declared);
     }
 
     pub(super) fn ready_generation(&self, unpriced: bool) -> Option<u64> {
@@ -269,7 +273,7 @@ impl WarmRoute {
         self.catalog.cache().owner_catalog(&self.catalog.memory)
     }
 
-    pub(super) fn checks_unpriced(&self) -> bool {
+    pub(super) fn checks_unpriced(&self) -> Option<bool> {
         self.catalog.cache().checks_unpriced()
     }
 
@@ -517,7 +521,7 @@ impl CatalogRoute {
                     && provides(entry, contract::BUDGET_UNPRICED_CAPABILITY)
             });
             if declares_unpriced || complete != Some(false) {
-                cache.unpriced_declared = declares_unpriced;
+                cache.unpriced_read(declares_unpriced);
             }
             cache.unpriced_owner = owner
                 .as_ref()

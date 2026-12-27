@@ -198,11 +198,13 @@ impl CatalogBudgetPeer {
         }
     }
 
-    fn checks_unpriced(&self) -> bool {
+    /// Whether the Tracker checks a request without a price. `None` before the
+    /// first catalog read since the start.
+    fn checks_unpriced(&self) -> Option<bool> {
         match &self.endpoint {
             Endpoint::Catalog { warm, .. } => warm.checks_unpriced(),
             #[cfg(any(test, feature = "test-support"))]
-            Endpoint::StandIn { unpriced, .. } => *unpriced,
+            Endpoint::StandIn { unpriced, .. } => Some(*unpriced),
             #[cfg(test)]
             Endpoint::Cached { cache, .. } => cache.lock().unwrap().checks_unpriced(),
         }
@@ -271,7 +273,8 @@ impl CatalogBudgetPeer {
             self.end_wait_outage();
             return Ok(Check::Allow(None));
         }
-        if phase == CheckPhase::First && request.unpriced() && !self.checks_unpriced() {
+        if phase == CheckPhase::First && request.unpriced() && self.checks_unpriced() == Some(false)
+        {
             return Ok(Check::Allow(None));
         }
         let (owner, decision) = match self.call_verdict(request, None, wait_for_spending_card) {
