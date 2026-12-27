@@ -728,9 +728,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-restore"
-version = "0.1.5"
+version = "0.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "811b1371939dd42df1091a98630bf2c91a2a580d33e41e3509e1337f599765b4"
+checksum = "0d005bdd05a1d7ce14ccafb5e9e015ca65281a635190e4b6cdd00c84b191d453"
 dependencies = [
  "cortexkit-causes",
  "serde",
