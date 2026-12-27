@@ -165,6 +165,9 @@ pub(super) fn spawn_background_tasks(
     tasks.start("search key watch", TASK_SHUTDOWN_GRACE, |stop| {
         web_search_auto::spawn(Arc::clone(&state), stop)
     });
+    tasks.start("search declarations", TASK_SHUTDOWN_GRACE, |stop| {
+        crate::search_declarations::spawn(Arc::clone(&state), stop)
+    });
     tasks.start("built-in connections", TASK_SHUTDOWN_GRACE, |stop| {
         built_in_connections::spawn(Arc::clone(&state), stop)
     });

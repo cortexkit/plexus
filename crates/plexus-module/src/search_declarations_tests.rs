@@ -164,3 +164,57 @@ async fn quiet_scheduler_ticks_do_not_reread_connections_for_declarations() {
     drop(declarations);
     assert_eq!(responder.join().unwrap().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_new_search_connection_is_declared_without_a_housekeeping_pass() {
+    let (store, _scratch) = store("prompt-search-declarations");
+    let (writer, outbound) = mpsc::channel::<Frame>(4);
+    let pending = Arc::new(PendingControlReplies::default());
+    let responder = daemon(outbound, pending.clone());
+    let declarations = Arc::new(SearchDeclarations::new(
+        writer,
+        subc_protocol::PROTOCOL_VERSION,
+        pending,
+    ));
+    store
+        .insert_connection("direct", "exa", "exa_rest", "active", &json!({}))
+        .unwrap();
+    let mut runtime = crate::runtime_for_test(store.clone());
+    runtime.search_declarations = Some(declarations.clone());
+    let state = Arc::new(crate::ModuleState {
+        runtime,
+        health: Arc::new(crate::health::HealthState::new()),
+    });
+    let (shutdown, stop) = mpsc::channel(1);
+    let task = spawn(state.clone(), stop);
+    let declared = |routes: Vec<RouteRef>| {
+        let declarations = declarations.clone();
+        crate::test_support::eventually(Duration::from_secs(30), move || {
+            declarations.status().routes == routes
+        })
+    };
+    assert!(declared(vec![RouteRef::new("exa", "search")]).await);
+    let search = &state.runtime.web_search;
+    assert_eq!(search.routes_added_at_for_test(), None);
+
+    store
+        .insert_connection("direct", "tavily", "tavily_rest", "active", &json!({}))
+        .unwrap();
+    assert!(
+        declared(vec![
+            RouteRef::new("exa", "search"),
+            RouteRef::new("tavily", "search"),
+        ])
+        .await
+    );
+    assert!(search.routes_added_at_for_test().is_some());
+    // A change that adds no search provider sends nothing.
+    store
+        .insert_connection("direct", "grep", "grep_app", "active", &json!({}))
+        .unwrap();
+    drop(shutdown);
+    crate::background::stop_task("search declarations", task, Duration::from_secs(5)).await;
+    drop(state);
+    drop(declarations);
+    assert_eq!(responder.join().unwrap().len(), 2);
+}

@@ -3,13 +3,15 @@
 //!
 //! Routing only chooses among search routes a module declares in its daemon
 //! catalog entry. HELLO declares every route in the provider table, because
-//! the store cannot be read before HELLO. After readiness, and on each
-//! minute's housekeeping pass after that, plexus works out which providers have a
-//! live connection and, when that set differs from what it last declared,
-//! replaces its declaration with `catalog.update_role_declarations` on its
-//! own daemon connection. Routing rereads the catalog about every 30 seconds,
-//! so a route just added is not chosen at once; the search service is told
-//! when routes are added so it can read an early `no_route` as "not seen yet".
+//! the store cannot be read before HELLO. After readiness and whenever a
+//! connection changes, plexus works out which providers have a live connection
+//! and, when that set differs from what it last declared, replaces its
+//! declaration with `catalog.update_role_declarations` on its own daemon
+//! connection. The housekeeping pass each minute does the same and so repeats an
+//! update that failed. Routing hears of the change from the daemon, or rereads
+//! the catalog about every 30 seconds, so a route just added is not chosen at
+//! once; the search service is told when routes are added so it can read an
+//! early `no_route` as "not seen yet".
 
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
@@ -61,6 +63,35 @@ impl DeclarationStatus {
             updated_at_ms: None,
         }
     }
+}
+
+/// Follow the connections. A person who stores their first search key may have a
+/// Fonso search right after it, long before the next housekeeping pass.
+pub(crate) fn spawn(
+    state: Arc<crate::ModuleState>,
+    mut stop: mpsc::Receiver<()>,
+) -> tokio::task::JoinHandle<()> {
+    let mut changes = state.store().subscribe_connections_overview();
+    tokio::spawn(async move {
+        let Some(declarations) = &state.runtime.search_declarations else {
+            return;
+        };
+        let mut seen = None;
+        loop {
+            let structure = Some(changes.borrow_and_update().structure);
+            if seen != structure {
+                seen = structure;
+                crate::blocking_section(|| {
+                    let principals = crate::background::health_probe_principals(&state);
+                    declarations.reconcile(state.store(), &principals, &state.runtime.web_search);
+                });
+            }
+            tokio::select! {
+                _ = stop.recv() => return,
+                changed = changes.changed() => if changed.is_err() { return },
+            }
+        }
+    })
 }
 
 impl SearchDeclarations {
