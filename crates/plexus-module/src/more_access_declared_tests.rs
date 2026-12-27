@@ -492,10 +492,10 @@ async fn a_call_without_permission_at_google_brings_the_card() {
         let card = filed(&rig.approvals);
         card["params"]["prompt"].as_str().unwrap().to_owned()
     };
-    assert!(prompt(&rig).starts_with("You signed in at Google, but “Read and change your email, and send email” and “See and change your email settings and filters” aren't ticked there yet. "));
+    assert!(prompt(&rig).starts_with("You signed in at Google, but this isn't ticked there yet: “Read and change your email, and send email” and “See and change your email settings and filters”. "));
     rig.sign_in(&[CALENDARS, EVENTS, SETTINGS]);
     rig.pass(false, 0).await;
-    assert!(prompt(&rig).starts_with("You signed in at Google, but “Read and change your email, and send email” isn't ticked there yet. Cedar wants to use "));
+    assert!(prompt(&rig).starts_with("You signed in at Google, but this isn't ticked there yet: “Read and change your email, and send email”. Cedar wants to use "));
     let card = filed(&rig.approvals);
     assert_eq!(card["params"]["sign_in"]["scopes"], json!([MODIFY]));
     pin_in(CARD_SET, "card-signed-in-without.json", card);
@@ -532,7 +532,7 @@ async fn a_new_grant_alone_moves_the_card() {
     rig.grant(&[EVENTS, MODIFY]);
     rig.pass(false, 0).await;
     let card = filed(&rig.approvals);
-    assert!(card["params"]["prompt"].as_str().unwrap().starts_with("You signed in at Google, but “See and change your email settings and filters” isn't ticked there yet. "), "{card}");
+    assert!(card["params"]["prompt"].as_str().unwrap().starts_with("You signed in at Google, but this isn't ticked there yet: “See and change your email settings and filters”. "), "{card}");
     rig.grant(&[EVENTS, MODIFY, SETTINGS]);
     rig.pass(false, 0).await;
     assert_eq!(rig.approvals.states(), ["withdrawn"]);

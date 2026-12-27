@@ -21,6 +21,8 @@ pub const CONTROL_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 pub const CONSENT_REQUEST: &str = "consent.request";
 const EVERYDAY_CARD_CAPABILITY: &str = "card-check-setting/v1";
 const WORDS_CAPABILITY: &str = "card-words/v1";
+/// Approvals measures the JSON request, including `method` and `params`.
+const APPROVALS_REQUEST_BYTES: usize = 1_310_720;
 pub(crate) const CARD_PRESENCE_CAPABILITY: &str = "consent-card-picks/v1";
 /// What Approvals declares once `target.id` may name the service's plugin.
 const TARGET_ID_CAPABILITY: &str = "card-target-id/v1";
@@ -517,8 +519,7 @@ impl CardBody {
 
     fn with_words(mut self, enabled: bool) -> Value {
         if enabled {
-            self.words
-                .attach(&mut self.body, subc_protocol::MAX_FRAME_BODY_LEN as usize);
+            self.words.attach(&mut self.body, APPROVALS_REQUEST_BYTES);
         }
         self.body
     }
@@ -554,6 +555,30 @@ fn json_len(json: &Value) -> usize {
     serde_json::to_vec(json)
         .expect("card JSON serializes")
         .len()
+}
+
+fn file_with_words_fallback(
+    mut body: Value,
+    send: impl Fn(Value) -> Result<Value, ElicitationCallError>,
+) -> Result<Value, ElicitationCallError> {
+    if body.get("words").is_none() {
+        return send(body);
+    }
+    match send(body.clone()) {
+        Err(ElicitationCallError::Refused { code, .. })
+            if matches!(
+                code.as_str(),
+                "elicitation_invalid_request" | "elicitation_request_too_large"
+            ) =>
+        {
+            // These refusals leave no card to find or withdraw. Don't retry a
+            // failed route or any other outcome that might have filed a card.
+            tracing::warn!(target: "consent", code = %code, "Approvals refused a card with words; retrying without them");
+            body.as_object_mut().expect("card body").remove("words");
+            send(body)
+        }
+        result => result,
+    }
 }
 
 /// The app display name shared by local and federated cards: the manifest's
@@ -762,9 +787,10 @@ impl ConsentCards {
         add_card_check(approvals, &mut card.body);
         add_logo(approvals, &mut card.body, store, connection_id);
         let body = card.with_words(plugin_id.is_some());
-        let reply = self
-            .route
-            .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
+        let reply = file_with_words_fallback(body, |body| {
+            self.route
+                .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)
+        })?;
         let id = reply
             .get("elicitation_id")
             .and_then(Value::as_str)
@@ -1006,6 +1032,56 @@ pub(crate) fn execution_from_dispatch(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn translation_retry_does_not_repeat_other_failures() {
+        use super::*;
+        use std::cell::Cell;
+
+        let invalid = || ElicitationCallError::Refused {
+            code: "elicitation_invalid_request".into(),
+            message: "invalid request".into(),
+        };
+        let denied = ElicitationCallError::Refused {
+            code: "elicitation_not_owner".into(),
+            message: "not the owner".into(),
+        };
+        for (body, first, attempts) in [
+            (json!({"title": "Cedar"}), invalid(), 1),
+            (json!({"words": {}}), denied, 1),
+            (
+                json!({"words": {}}),
+                ElicitationCallError::OutcomeUnknown,
+                1,
+            ),
+            (json!({"words": {}}), invalid(), 2),
+        ] {
+            let calls = Cell::new(0);
+            let result = file_with_words_fallback(body, |_| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 {
+                    Err(first.clone())
+                } else {
+                    Err(denial_after_retry())
+                }
+            });
+            assert_eq!(calls.get(), attempts);
+            assert_eq!(
+                result,
+                Err(if attempts == 1 {
+                    first
+                } else {
+                    denial_after_retry()
+                })
+            );
+        }
+    }
+
+    fn denial_after_retry() -> super::ElicitationCallError {
+        super::ElicitationCallError::Refused {
+            code: "elicitation_request_too_large".into(),
+            message: "does not fit without words either".into(),
+        }
+    }
     use super::*;
 
     fn report(

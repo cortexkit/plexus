@@ -135,44 +135,44 @@ async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines(
     for (plugin, title, url, access) in [
         (
             "google-calendar", "Google Calendar", "https://calendarmcp.googleapis.com/mcp/v1",
-            "See your list of calendars; See and edit your calendar events",
+            "“See your list of calendars” and “See and edit your calendar events”",
         ),
         (
             "google-chat", "Google Chat", "https://chatmcp.googleapis.com/mcp/v1self",
-            "See who is in your chats and groups; Read your chat messages and see reactions; See your chats and groups; See and change where you left off reading your chats; See and change your chat group settings",
+            "“See who is in your chats and groups”, “Read your chat messages and see reactions”, “See your chats and groups”, “See and change where you left off reading your chats” and “See and change your chat group settings”",
         ),
         (
             "google-contacts", "Google Contacts", "https://people.googleapis.com/mcp/v1",
-            "See and download your contacts; See and download your organization's directory; See your personal and public profile information",
+            "“See and download your contacts”, “See and download your organization's directory” and “See your personal and public profile information”",
         ),
         (
             "google-docs", "Google Docs", "https://docsmcp.googleapis.com/mcp/v1self",
-            "Create, see, edit, and delete your documents",
+            "“Create, see, edit, and delete your documents”",
         ),
         (
             "google-drive", "Google Drive", "https://drivemcp.googleapis.com/mcp/v1self",
-            "Create, see, edit, and delete files you use with this app; See and download all your stored files",
+            "“Create, see, edit, and delete files you use with this app” and “See and download all your stored files”",
         ),
         (
             "google-gmail", "Gmail", "https://gmailmcp.googleapis.com/mcp/v1",
-            "Read and change your email, and send email; See and change your email settings and filters",
+            "“Read and change your email, and send email” and “See and change your email settings and filters”",
         ),
         (
             "google-sheets", "Google Sheets", "https://sheetsmcp.googleapis.com/mcp/v1self",
-            "Create, see, edit, and delete your spreadsheets",
+            "“Create, see, edit, and delete your spreadsheets”",
         ),
         (
             "google-slides", "Google Slides", "https://slidesmcp.googleapis.com/mcp/v1self",
-            "Create, see, edit, and delete your presentations",
+            "“Create, see, edit, and delete your presentations”",
         ),
         (
             "google-tasks", "Google Tasks", "https://tasksmcp.googleapis.com/mcp/v1self",
-            "Create, edit, organize, and delete your tasks; See your tasks",
+            "“Create, edit, organize, and delete your tasks” and “See your tasks”",
         ),
     ] {
         let (tools_line, overrides) = match plugin {
             "google-gmail" => (
-                "Its tools are listed after you connect. Writes ask you first, except for these tools when the service marks them as non-destructive writes: Create draft, Update draft.",
+                "Its tools are listed after you connect. Writes ask you first, except for these tools when the service marks them as non-destructive writes: Create draft and Update draft.",
                 json!({
                     "send_message":{
                         "risk":"write","ask_first":true,"transient_preview":true,"email_send":true,

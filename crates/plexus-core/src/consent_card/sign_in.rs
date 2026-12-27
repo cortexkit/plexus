@@ -80,8 +80,8 @@ fn listed(names: Vec<String>) -> String {
     }
 }
 
-/// One name per line for a fact, with the rest counted when there are too many.
-fn missing_names(names: impl IntoIterator<Item = String>, separator_chars: usize) -> Names {
+/// Keep as many whole names as fit, always keeping the first one.
+fn fit_names(names: impl IntoIterator<Item = String>, separator_chars: usize) -> Names {
     let names: Vec<_> = names.into_iter().collect();
     let mut chars = 0;
     let fit = names
@@ -96,6 +96,16 @@ fn missing_names(names: impl IntoIterator<Item = String>, separator_chars: usize
         total: names.len() as u64,
         shown: names.into_iter().take(fit).collect(),
     }
+}
+
+fn missing_lines(names: Names) -> Say {
+    // When not all names fit, reserve the final line for the remaining count.
+    let limit = if names.total > 32 { 31 } else { 32 };
+    let shown = names.shown.len().min(limit);
+    let count = names.total - shown as u64;
+    let lines = names.shown.into_iter().take(shown).map(Say::as_written);
+    let more = (count > 0).then(|| Phrase::AndMore { count }.into());
+    Say::list("lines", lines.chain(more))
 }
 
 /// `service` is already a bounded label. Its quotes would end the quoted tool
@@ -119,16 +129,11 @@ fn wish(request: &AccessRequest, plugin: &Thing, labels: &BTreeMap<String, Strin
     };
     let tool = tool_name(&first.tool);
     match asker_name(&first.agent_id, labels) {
-        Some(mut name) => {
-            if name.starts_with("a Fonso") {
-                name[..1].make_ascii_uppercase();
-            }
-            Phrase::WantsToUseTool {
-                fonso: Thing::new(&first.agent_id, name),
-                tool,
-                plugin,
-            }
-        }
+        Some(name) => Phrase::WantsToUseTool {
+            fonso: Thing::new(&first.agent_id, name),
+            tool,
+            plugin,
+        },
         None => Phrase::AFonsoWantsTool { tool, plugin },
     }
 }
@@ -368,13 +373,13 @@ fn mcp_parts(request: &AccessRequest, plugin: Thing, wish: Phrase) -> CardParts 
         [
             Phrase::SignedInWithout {
                 service: service.clone(),
-                missing: missing_names(not_ticked, 2),
+                missing: fit_names(not_ticked, 2),
             },
             wish,
             decision,
         ]
     };
-    let missing = missing_names(lacking.iter().cloned(), 1);
+    let missing = fit_names(lacking.iter().cloned(), 1);
     let on_that_page = if request.wanted.is_empty() {
         Phrase::TickTheMissing {
             service,
@@ -394,7 +399,7 @@ fn mcp_parts(request: &AccessRequest, plugin: Thing, wish: Phrase) -> CardParts 
     CardParts {
         title: Phrase::NeedsMoreAccess { plugin },
         prompt: Say::sentences(prompt.map(Say::from)),
-        missing: Phrase::MissingNames { names: missing }.into(),
+        missing: missing_lines(missing),
         on_that_page,
         button: Phrase::AddAccess,
         sign_in: json!({
@@ -515,9 +520,10 @@ impl ConsentCards {
         );
         super::add_logo(&approvals, &mut card.body, store, &request.connection_id);
         let body = card.with_words(plugin.is_some());
-        let reply = self
-            .route
-            .call_unscoped(CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
+        let reply = file_with_words_fallback(body, |body| {
+            self.route
+                .call_unscoped(CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)
+        })?;
         reply["elicitation_id"]
             .as_str()
             .filter(|id| !id.is_empty())
@@ -770,7 +776,7 @@ mod tests {
         let (prompt, missing, page) = text(&card);
         assert_eq!(
             prompt,
-            "You signed in at Cloudflare, but this isn't ticked there yet: Docs or Seer, Triage Issues."
+            "You signed in at Cloudflare, but this isn't ticked there yet: Docs or Seer and Triage Issues."
         );
         assert_eq!(missing, "Docs or Seer\nTriage Issues\nworkers:write");
         assert_eq!(
@@ -788,12 +794,7 @@ mod tests {
     #[test]
     fn a_long_list_of_permissions_is_shortened_visibly() {
         let list = |names: &[&str]| listed(names.iter().map(|name| (*name).into()).collect());
-        let lines = |names| {
-            Phrase::MissingNames {
-                names: missing_names(names, 1),
-            }
-            .english()
-        };
+        let lines = |names| missing_lines(fit_names(names, 1)).english;
         assert_eq!(list(&["a"]), "a");
         assert_eq!(list(&["a", "b"]), "a and b");
         assert_eq!(list(&["a", "b", "c"]), "a, b and c");
@@ -810,6 +811,24 @@ mod tests {
         }
         let wide = set(["x".repeat(400), "y".repeat(256)]);
         assert_eq!(lines(wide), format!("{}\nand 1 more", "x".repeat(400)));
+    }
+
+    #[test]
+    fn missing_lines_reserve_a_part_for_the_count() {
+        let names = || (0..40).map(|n| format!("s{n:02}"));
+        let exact = missing_lines(fit_names(names().take(32), 1));
+        assert!(exact.english.ends_with("\ns31"));
+        let overflow = missing_lines(fit_names(names(), 1));
+        assert!(overflow.english.ends_with("\ns30\nand 9 more"));
+        let words = overflow.words.expect("the missing lines fit");
+        let words = serde_json::to_value(words).unwrap();
+        assert_eq!(words["join"], "lines");
+        assert_eq!(words["of"].as_array().unwrap().len(), 32);
+        assert_eq!(words["of"][30], json!({"written": "s30"}));
+        assert_eq!(
+            words["of"][31],
+            json!({"code": "and_more", "module": "plexus", "values":{"count":9}})
+        );
     }
 
     #[test]

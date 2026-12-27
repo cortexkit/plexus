@@ -643,7 +643,7 @@ mod tests {
                 "skills/deploy/also.runs.PS1",
             ]))
             .as_deref(),
-            Some("These skills include script files: deploy, triage-issue. Nothing runs them by itself.")
+            Some("These skills include script files: deploy and triage-issue. Nothing runs them by itself.")
         );
     }
 

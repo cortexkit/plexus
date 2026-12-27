@@ -202,6 +202,9 @@ fn access_samples() -> Vec<(&'static str, Value)> {
     let unnamed = BTreeMap::new();
     let mut mcp = access(&["events:read", "events:write"]);
     let before = ask(&mcp, &labels);
+    let scopes: Vec<_> = (0..35).map(|n| format!("s{n:02}")).collect();
+    let scopes: Vec<_> = scopes.iter().map(String::as_str).collect();
+    let many = ask(&access(&scopes), &labels);
     mcp.signed_in_without = true;
     let missing = ask(&mcp, &unnamed);
     mcp.wanted.insert(
@@ -243,6 +246,7 @@ fn access_samples() -> Vec<(&'static str, Value)> {
 
     vec![
         ("access-mcp", before),
+        ("access-mcp-overflow", many),
         ("access-mcp-missing", missing),
         ("access-mcp-tools", tools),
         ("access-one-tool", one_tool),
@@ -329,6 +333,32 @@ mod tests {
         let limit = json_len(&json!({"method": CONSENT_REQUEST, "params": bare}));
         card.words.attach(&mut card.body, limit);
         assert_eq!(card.body, bare);
+    }
+
+    #[test]
+    fn words_must_fit_the_approvals_request_limit() {
+        let args = json!({});
+        let preview = CardPreview::build(preview::LABEL, &args, &[]).unwrap();
+        let parked = parked(&preview, &args, "read");
+        let make = || {
+            local_request_body(
+                &parked,
+                PLUGIN,
+                local_options::once_options(false),
+                false,
+                false,
+            )
+        };
+
+        let mut body = make().with_words(true);
+        body["test_padding"] = json!("");
+        let encoded_size = json_len(&json!({"method": CONSENT_REQUEST, "params": body}));
+        for extra in [0, 1] {
+            let mut card = make();
+            card.body["test_padding"] = json!("x".repeat(1_310_720 - encoded_size + extra));
+            let body = card.with_words(true);
+            assert_eq!(body.get("words").is_some(), extra == 0);
+        }
     }
 
     #[test]

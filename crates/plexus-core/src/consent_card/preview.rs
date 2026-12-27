@@ -58,6 +58,7 @@ impl CardPreview {
         let mut preview = Self::uncut(label, args, targets)?;
         if preview.text.len() > TEXT_MAX_BYTES {
             let note = Say::from(Phrase::PreviewIsCut {
+                shown: TEXT_MAX_BYTES as u64,
                 total: preview.text.len() as u64,
             });
             preview.text = cut_to_limit(&preview.text, &note.english);

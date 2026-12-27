@@ -942,6 +942,17 @@
       ]
     },
     {
+      "code": "and_more",
+      "as": "value",
+      "about": "Count missing permissions or tools not named in the preceding lines.",
+      "values": [
+        {
+          "name": "count",
+          "type": "count"
+        }
+      ]
+    },
+    {
       "code": "calls_service",
       "as": "label",
       "about": "Name the remote service host used by the plugin.",
@@ -1047,17 +1058,6 @@
       "code": "missing",
       "as": "label",
       "about": "Heading above the list of missing permissions or tools."
-    },
-    {
-      "code": "missing_names",
-      "as": "value",
-      "about": "List the missing permissions or tools by name, one per line.",
-      "values": [
-        {
-          "name": "names",
-          "type": "names"
-        }
-      ]
     },
     {
       "code": "missing_permissions",
@@ -1211,6 +1211,10 @@
       "as": "sentence",
       "about": "How much of a longer preview is shown.",
       "values": [
+        {
+          "name": "shown",
+          "type": "size"
+        },
         {
           "name": "total",
           "type": "size"
@@ -1569,7 +1573,7 @@
     {
       "code": "tick_the_missing",
       "as": "value",
-      "about": "The number of missing permissions selects the singular or plural instruction.",
+      "about": "Explain how to grant the missing permissions on the service's sign-in page.",
       "values": [
         {
           "name": "count",

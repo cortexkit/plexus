@@ -265,11 +265,11 @@ async fn capture_card_words() {
     let sample = json!({"filings": filings, "install_checks": install_samples().await});
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/card-words-v1/README.md");
-    let mut readme = String::from("# Approval card words\n\n`cards.json` holds `consent.request` bodies and Catalog install-check replies.\n\nRegenerate with `PLEXUS_REGENERATE_CARD_WORDS=1 cargo test --locked -p plexus-module --features plexus-module/test-support capture_card_words`.\n\n| Code | `as` | English |\n|---|---|---|\n");
-    for (code, position, english) in plexus_core::card_words::TEMPLATES {
+    let mut readme = String::from("# Approval card words\n\n`cards.json` holds `consent.request` bodies and Catalog install-check replies.\n\nRegenerate with `PLEXUS_REGENERATE_CARD_WORDS=1 cargo test --locked -p plexus-module --features plexus-module/test-support capture_card_words`.\n\nList placeholders stand for the full list, including quotes around each permission name. Sizes are rounded up to KiB.\n\n| Code | `as` | When | English |\n|---|---|---|---|\n");
+    for (code, position, form, english) in plexus_core::card_words::translation_rows() {
         writeln!(
             readme,
-            "| `{code}` | `{position}` | {} |",
+            "| `{code}` | `{position}` | {form} | {} |",
             english.replace('|', "\\|")
         )
         .unwrap();

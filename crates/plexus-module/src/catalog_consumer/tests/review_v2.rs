@@ -343,7 +343,7 @@ async fn oauth_scope_review_samples() {
     assert!(reply["result"]["card_section"]
         .as_str()
         .unwrap()
-        .ends_with("Sign-in access: Read your email; mail.example/metadata"));
+        .ends_with("Sign-in access: “Read your email” and “mail.example/metadata”"));
     assert_sample("scopes-first-install.json", &reply);
     apply_pins_for_test(&store, &PackagesPeer(&[&first]), vec![first.pin.clone()]).await;
 
@@ -881,7 +881,7 @@ async fn update_names_all_script_skills_in_the_new_version_without_changing_acce
     )
     .await;
     let warning =
-        "These skills include script files: deploy, triage-issue. Nothing runs them by itself.";
+        "These skills include script files: deploy and triage-issue. Nothing runs them by itself.";
     let mut fact = only_fact(&reply).clone();
     assert_eq!(fact["warnings"], json!([warning]));
     assert_eq!(fact["asks"], false);
@@ -959,7 +959,7 @@ async fn compact_shipped_gmail_first_install_discloses_draft_exemptions() {
         ])
     );
     let card = reply["result"]["card_section"].as_str().unwrap();
-    assert!(card.contains("non-destructive writes: Create draft, Update draft."));
+    assert!(card.contains("non-destructive writes: Create draft and Update draft."));
     assert_eq!(fact["warnings"], json!(["Some tools run without asking you when the service marks them as ordinary changes: Create draft, Update draft."]));
 }
 

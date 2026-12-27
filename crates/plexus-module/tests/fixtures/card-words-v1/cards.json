@@ -37,7 +37,7 @@
           "label": "Don't ask again"
         }
       ],
-      "prompt": "You signed in at Google, but “See and download all your stored files” and “Read your email” aren't ticked there yet. Birch wants to use “Read events” in Cedar. You decide on Google's own page, and only there a permission is added.",
+      "prompt": "You signed in at Google, but this isn't ticked there yet: “See and download all your stored files” and “Read your email”. Birch wants to use “Read events” in Cedar. You decide on Google's own page, and only there a permission is added.",
       "scope": {
         "connection_id": "conn-cedar",
         "request_id": "access-cedar"
@@ -389,7 +389,7 @@
         },
         {
           "label": "On that page",
-          "value": "Tick the missing permissions; Cedar may not do it by itself"
+          "value": "Tick the 2 missing permissions; Cedar may not do it by itself"
         }
       ],
       "kind": "consent",
@@ -438,17 +438,15 @@
               "module": "plexus"
             },
             "value": {
-              "code": "missing_names",
-              "module": "plexus",
-              "values": {
-                "names": {
-                  "names": [
-                    "events:read",
-                    "events:write"
-                  ],
-                  "total": 2
+              "join": "lines",
+              "of": [
+                {
+                  "written": "events:read"
+                },
+                {
+                  "written": "events:write"
                 }
-              }
+              ]
             }
           },
           {
@@ -569,7 +567,7 @@
         },
         {
           "label": "On that page",
-          "value": "Tick the missing permissions; Cedar may not do it by itself"
+          "value": "Tick the 2 missing permissions; Cedar may not do it by itself"
         }
       ],
       "kind": "consent",
@@ -589,7 +587,7 @@
           "label": "Don't ask again"
         }
       ],
-      "prompt": "You signed in at Cedar, but this isn't ticked there yet: events:read, events:write. A Fonso wants to use “Read events” in Cedar. You decide on Cedar's own page, and only there a permission is added.",
+      "prompt": "You signed in at Cedar, but this isn't ticked there yet: events:read and events:write. A Fonso wants to use “Read events” in Cedar. You decide on Cedar's own page, and only there a permission is added.",
       "scope": {
         "connection_id": "conn-cedar",
         "request_id": "access-cedar"
@@ -618,17 +616,15 @@
               "module": "plexus"
             },
             "value": {
-              "code": "missing_names",
-              "module": "plexus",
-              "values": {
-                "names": {
-                  "names": [
-                    "events:read",
-                    "events:write"
-                  ],
-                  "total": 2
+              "join": "lines",
+              "of": [
+                {
+                  "written": "events:read"
+                },
+                {
+                  "written": "events:write"
                 }
-              }
+              ]
             }
           },
           {
@@ -738,6 +734,311 @@
         }
       }
     },
+    "access-mcp-overflow": {
+      "asked_by": {
+        "agent_id": "agent_0123456789abcdef"
+      },
+      "dedup_key": "access:conn-cedar",
+      "default": "not_now",
+      "facts": [
+        {
+          "label": "Missing",
+          "value": "s00\ns01\ns02\ns03\ns04\ns05\ns06\ns07\ns08\ns09\ns10\ns11\ns12\ns13\ns14\ns15\ns16\ns17\ns18\ns19\ns20\ns21\ns22\ns23\ns24\ns25\ns26\ns27\ns28\ns29\ns30\nand 4 more"
+        },
+        {
+          "label": "Counts for",
+          "value": "Every Fonso that may use Cedar"
+        },
+        {
+          "label": "On that page",
+          "value": "Tick the 35 missing permissions; Cedar may not do it by itself"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": false,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "decline",
+          "id": "not_now",
+          "label": "Not now"
+        },
+        {
+          "detail": "\"Don't ask again\" counts for every Fonso. Tools that need this then leave their lists until you turn asking on again on the plugin's page.",
+          "effect": "decline",
+          "id": "dont_ask",
+          "label": "Don't ask again"
+        }
+      ],
+      "prompt": "Birch wants to use “Read events” in Cedar. The sign-in doesn't allow that yet. You decide on Cedar's own page, and only there a permission is added.",
+      "scope": {
+        "connection_id": "conn-cedar",
+        "request_id": "access-cedar"
+      },
+      "sign_in": {
+        "id": "oauth:mcp:example.com",
+        "label": "Add access…",
+        "provider": "mcp",
+        "resource": "https://example.com/mcp",
+        "scopes": [
+          "s00",
+          "s01",
+          "s02",
+          "s03",
+          "s04",
+          "s05",
+          "s06",
+          "s07",
+          "s08",
+          "s09",
+          "s10",
+          "s11",
+          "s12",
+          "s13",
+          "s14",
+          "s15",
+          "s16",
+          "s17",
+          "s18",
+          "s19",
+          "s20",
+          "s21",
+          "s22",
+          "s23",
+          "s24",
+          "s25",
+          "s26",
+          "s27",
+          "s28",
+          "s29",
+          "s30",
+          "s31",
+          "s32",
+          "s33",
+          "s34"
+        ]
+      },
+      "target": {
+        "kind": "service",
+        "label": "Cedar"
+      },
+      "title": "Cedar needs more access",
+      "urgency": "normal",
+      "words": {
+        "facts": [
+          {
+            "label": {
+              "code": "missing",
+              "module": "plexus"
+            },
+            "value": {
+              "join": "lines",
+              "of": [
+                {
+                  "written": "s00"
+                },
+                {
+                  "written": "s01"
+                },
+                {
+                  "written": "s02"
+                },
+                {
+                  "written": "s03"
+                },
+                {
+                  "written": "s04"
+                },
+                {
+                  "written": "s05"
+                },
+                {
+                  "written": "s06"
+                },
+                {
+                  "written": "s07"
+                },
+                {
+                  "written": "s08"
+                },
+                {
+                  "written": "s09"
+                },
+                {
+                  "written": "s10"
+                },
+                {
+                  "written": "s11"
+                },
+                {
+                  "written": "s12"
+                },
+                {
+                  "written": "s13"
+                },
+                {
+                  "written": "s14"
+                },
+                {
+                  "written": "s15"
+                },
+                {
+                  "written": "s16"
+                },
+                {
+                  "written": "s17"
+                },
+                {
+                  "written": "s18"
+                },
+                {
+                  "written": "s19"
+                },
+                {
+                  "written": "s20"
+                },
+                {
+                  "written": "s21"
+                },
+                {
+                  "written": "s22"
+                },
+                {
+                  "written": "s23"
+                },
+                {
+                  "written": "s24"
+                },
+                {
+                  "written": "s25"
+                },
+                {
+                  "written": "s26"
+                },
+                {
+                  "written": "s27"
+                },
+                {
+                  "written": "s28"
+                },
+                {
+                  "written": "s29"
+                },
+                {
+                  "written": "s30"
+                },
+                {
+                  "code": "and_more",
+                  "module": "plexus",
+                  "values": {
+                    "count": 4
+                  }
+                }
+              ]
+            }
+          },
+          {
+            "label": {
+              "code": "counts_for",
+              "module": "plexus"
+            },
+            "value": {
+              "code": "every_fonso_with",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "@cortexkit/plugin-cedar",
+                  "name": "Cedar"
+                }
+              }
+            }
+          },
+          {
+            "label": {
+              "code": "on_that_page",
+              "module": "plexus"
+            },
+            "value": {
+              "code": "tick_the_missing",
+              "module": "plexus",
+              "values": {
+                "count": 35,
+                "service": "Cedar"
+              }
+            }
+          }
+        ],
+        "options": {
+          "dont_ask": {
+            "detail": {
+              "code": "after_do_not_ask",
+              "module": "plexus"
+            },
+            "label": {
+              "code": "do_not_ask_again",
+              "module": "plexus"
+            }
+          },
+          "not_now": {
+            "label": {
+              "code": "not_now",
+              "module": "plexus"
+            }
+          }
+        },
+        "prompt": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "wants_to_use_tool",
+              "module": "plexus",
+              "values": {
+                "fonso": {
+                  "id": "agent_0123456789abcdef",
+                  "name": "Birch"
+                },
+                "plugin": {
+                  "id": "@cortexkit/plugin-cedar",
+                  "name": "Cedar"
+                },
+                "tool": "Read events"
+              }
+            },
+            {
+              "code": "sign_in_lacks_it",
+              "module": "plexus"
+            },
+            {
+              "code": "you_decide_there",
+              "module": "plexus",
+              "values": {
+                "service": "Cedar"
+              }
+            }
+          ]
+        },
+        "sign_in": {
+          "label": {
+            "code": "add_access",
+            "module": "plexus"
+          }
+        },
+        "target": {
+          "label": "as_written"
+        },
+        "title": {
+          "code": "needs_more_access",
+          "module": "plexus",
+          "values": {
+            "plugin": {
+              "id": "@cortexkit/plugin-cedar",
+              "name": "Cedar"
+            }
+          }
+        }
+      }
+    },
     "access-mcp-tools": {
       "asked_by": {
         "agent_id": "agent_0123456789abcdef"
@@ -775,7 +1076,7 @@
           "label": "Don't ask again"
         }
       ],
-      "prompt": "You signed in at Cedar, but this isn't ticked there yet: events:read, events:write, Read calendar. Birch wants to use “Read events” in Cedar. You decide on Cedar's own page, and only there a permission is added.",
+      "prompt": "You signed in at Cedar, but this isn't ticked there yet: events:read, events:write and Read calendar. Birch wants to use “Read events” in Cedar. You decide on Cedar's own page, and only there a permission is added.",
       "scope": {
         "connection_id": "conn-cedar",
         "request_id": "access-cedar"
@@ -804,18 +1105,18 @@
               "module": "plexus"
             },
             "value": {
-              "code": "missing_names",
-              "module": "plexus",
-              "values": {
-                "names": {
-                  "names": [
-                    "Read calendar",
-                    "events:read",
-                    "events:write"
-                  ],
-                  "total": 3
+              "join": "lines",
+              "of": [
+                {
+                  "written": "Read calendar"
+                },
+                {
+                  "written": "events:read"
+                },
+                {
+                  "written": "events:write"
                 }
-              }
+              ]
             }
           },
           {
@@ -989,16 +1290,12 @@
               "module": "plexus"
             },
             "value": {
-              "code": "missing_names",
-              "module": "plexus",
-              "values": {
-                "names": {
-                  "names": [
-                    "Read calendar"
-                  ],
-                  "total": 1
+              "join": "lines",
+              "of": [
+                {
+                  "written": "Read calendar"
                 }
-              }
+              ]
             }
           },
           {
@@ -1175,16 +1472,12 @@
               "module": "plexus"
             },
             "value": {
-              "code": "missing_names",
-              "module": "plexus",
-              "values": {
-                "names": {
-                  "names": [
-                    "Read calendar"
-                  ],
-                  "total": 1
+              "join": "lines",
+              "of": [
+                {
+                  "written": "Read calendar"
                 }
-              }
+              ]
             }
           },
           {
@@ -1346,7 +1639,7 @@
           "label": "Don't ask again"
         }
       ],
-      "prompt": "You signed in at Slack, but “Send messages as you” isn't allowed there yet. Birch wants to use “Read events” in Slack. You decide on Slack's own page, and only there a permission is added.",
+      "prompt": "You signed in at Slack, but this isn't allowed there yet: “Send messages as you”. Birch wants to use “Read events” in Slack. You decide on Slack's own page, and only there a permission is added.",
       "scope": {
         "connection_id": "conn-cedar",
         "request_id": "access-cedar"
@@ -1562,16 +1855,12 @@
               "module": "plexus"
             },
             "value": {
-              "code": "missing_names",
-              "module": "plexus",
-              "values": {
-                "names": {
-                  "names": [
-                    "Read calendar"
-                  ],
-                  "total": 1
+              "join": "lines",
+              "of": [
+                {
+                  "written": "Read calendar"
                 }
-              }
+              ]
             }
           },
           {
@@ -2046,6 +2335,7 @@
             "code": "preview_is_cut",
             "module": "plexus",
             "values": {
+              "shown": 81920,
               "total": 82115
             }
           },

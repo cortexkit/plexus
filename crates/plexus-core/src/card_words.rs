@@ -51,25 +51,6 @@ impl Names {
     fn listed(&self) -> String {
         listed(&self.shown, self.total)
     }
-
-    fn lines(&self) -> String {
-        let more = self.total.saturating_sub(self.shown.len() as u64);
-        if more == 0 {
-            self.shown.join("\n")
-        } else {
-            format!("{}\nand {more} more", self.shown.join("\n"))
-        }
-    }
-
-    fn commas(&self) -> String {
-        let shown = self.shown.join(", ");
-        let more = self.total.saturating_sub(self.shown.len() as u64);
-        if more == 0 {
-            shown
-        } else {
-            format!("{shown} and {more} more")
-        }
-    }
 }
 
 fn listed(shown: &[String], total: u64) -> String {
@@ -108,14 +89,6 @@ impl Permissions {
             self.total,
         )
     }
-
-    fn semicolons(&self) -> String {
-        self.shown
-            .iter()
-            .map(|item| item.label.as_str())
-            .collect::<Vec<_>>()
-            .join("; ")
-    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -127,11 +100,11 @@ pub enum PermissionHow {
 impl PermissionHow {
     const OPTIONS: &[&str] = &["tick", "allow"];
 
-    fn value(self) -> Value {
-        Value::choice(match self {
+    fn code(self) -> &'static str {
+        match self {
             Self::Tick => "tick",
             Self::Allow => "allow",
-        })
+        }
     }
 
     fn english(self) -> &'static str {
@@ -226,7 +199,7 @@ macro_rules! add {
         }
     };
     ($out:ident, $key:literal, $field:ident, how) => {
-        $out.with_value($key, $field.value())
+        $out.with_value($key, Value::choice($field.code()))
     };
     ($out:ident, $key:literal, $field:ident, sign_in) => {
         $out.with_value($key, Value::choice($field.code()))
@@ -246,7 +219,7 @@ macro_rules! add {
 // Every variant declares the English, the wire values and their published types together.
 macro_rules! phrases {
     ($( $variant:ident $( { $( $field:ident : $ty:ty => $key:literal : $kind:ident = $sample:expr ),+ $(,)? } )?
-        => $code:literal, $position:literal, $about:literal, $template:literal; $english:expr; )+) => {
+        => $code:literal, $position:literal, $about:literal; $english:expr; )+) => {
         #[derive(Clone, Debug)]
         pub enum Phrase { $( $variant $( { $( $field: $ty ),+ } )?, )+ }
 
@@ -280,7 +253,15 @@ macro_rules! phrases {
         }
 
         #[cfg(any(test, feature = "test-support"))]
-        pub const TEMPLATES: &[(&str, &str, &str)] = &[ $( ($code, $position, $template), )+ ];
+        pub fn translation_rows() -> Vec<(&'static str, &'static str, String, String)> {
+            let mut rows = Vec::new();
+            $( let sample = Phrase::$variant $( { $( $field: $sample ),+ } )?;
+                for (form, phrase) in translation_forms(sample) {
+                    rows.push(($code, $position, form, translation_english(phrase)));
+                }
+            )+
+            rows
+        }
     }
 }
 
@@ -350,7 +331,7 @@ impl Say {
 }
 
 mod phrases;
+#[cfg(any(test, feature = "test-support"))]
+pub use phrases::translation_rows;
 pub use phrases::Phrase;
 pub(crate) use phrases::DEFINITIONS;
-#[cfg(any(test, feature = "test-support"))]
-pub use phrases::TEMPLATES;
