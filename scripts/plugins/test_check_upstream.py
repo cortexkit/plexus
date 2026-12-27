@@ -3,6 +3,7 @@ import importlib.util
 import io
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -413,6 +414,15 @@ class NightlyPropose(unittest.TestCase):
         run_patch = patch.dict(globals_dict, {"run": local_run})
         run_patch.start()
         self.addCleanup(run_patch.stop)
+
+    def test_the_plugin_tests_run_with_every_feature_that_they_need(self):
+        manifest = (Path(__file__).resolve().parents[2] / "crates/plexus-module/Cargo.toml").read_text()
+        block = next(block for block in manifest.split("[[test]]") if 'name = "it"' in block)
+        needed = re.search(r"required-features = \[(.*?)\]", block.split("\n[")[0], re.S)
+        features = re.findall(r'"([^"]+)"', needed.group(1)) if needed else []
+        command = PROPOSE["PLUGIN_TESTS"]
+        given = command[command.index("--features") + 1].split(",")
+        self.assertEqual(given, [f"plexus-module/{name}" for name in features])
 
     def git(self, cwd, *args):
         return subprocess.check_output(["git", "-C", str(cwd), *args], text=True).strip()

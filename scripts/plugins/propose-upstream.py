@@ -30,6 +30,10 @@ UNLISTED_NOTE = ("The vendor's source gives another list of the tools that need 
                  "This job doesn't change ours; scripts/plugins/README.md says how to renew it.")
 CLOSE_COMMENT = "Nothing is waiting for review any more. Closing this issue."
 SHORTENED_NOTE = "Some change lists are shortened to fit this issue. Open the comparison link above for every change."
+# Quiet, because the issue shows only the end of what a failed run printed.
+PLUGIN_TESTS = ("cargo", "test", "--quiet", "--locked", "-p", "plexus-module",
+                "--features", "plexus-module/test-support",
+                "--test", "it", "server_listed_plugins::")
 
 
 def run(root, *args, env=None, input=None, log=False):
@@ -439,8 +443,7 @@ def propose(root, github, report, plugins=()):
                     continue
                 with checkout_candidate(root, candidate) as relative:
                     try:
-                        run(root, "cargo", "test", "--locked", "-p", "plexus-module", "--test", "it",
-                            "server_listed_plugins::", log=True)
+                        run(root, *PLUGIN_TESTS, log=True)
                     except (OSError, ValueError) as error:
                         block(github, record, str(error))
                         continue
