@@ -288,7 +288,9 @@ async fn federated_revoke_failure_keeps_row_and_pending_cards() {
         revoke(&f.state, "plxf_target").await,
         json!({"error": {
             "code":"store_failure",
-            "message":"the grants could not be revoked; already revoked grants stay revoked, and a retry revokes the rest"
+            "message":"the grants could not be revoked; already revoked grants stay revoked, and a retry revokes the rest",
+            "detail":{"causes":[{"code":"database_unavailable","group":"disk","module":"cortexkit-store",
+                "values":{"module":{"id":"plexus"}}}]}
         }})
     );
     assert_eq!(federated_ids(f.scratch.path()), ["plxf_target"]);

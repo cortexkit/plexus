@@ -13,7 +13,12 @@
           {
             "code": "plugin_gone",
             "group": "not_found",
-            "started": "no"
+            "started": "no",
+            "values": {
+              "plugin": {
+                "id": "@cortexkit/plugin-notion"
+              }
+            }
           }
         ]
       },

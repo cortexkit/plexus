@@ -1693,7 +1693,9 @@ async fn federated_list_filter_skips_describe_and_failed_delete_is_store_failure
     .await;
     assert_eq!(
         reply,
-        json!({"error":{"code":"store_failure","message":"grants could not be read"}})
+        json!({"error":{"code":"store_failure","message":"grants could not be read",
+            "detail":{"causes":[{"code":"database_unavailable","group":"disk","module":"cortexkit-store",
+                "values":{"module":{"id":"plexus"}}}]}}})
     );
     assert_eq!(reader.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
     let remaining: i64 = sql(&f.scratch)
