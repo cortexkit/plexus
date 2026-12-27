@@ -250,7 +250,18 @@ async fn install_samples() -> Vec<Value> {
     let no_picks = dispatch(CHECK, &params, &peer, &store, &EmptyFleet).await;
     install_words_cover_sections(&no_picks);
     assert!(no_picks["result"].get("card_picks").is_none());
-    vec![localized, no_picks]
+
+    // The installer that asks for words doesn't ask which package a section is for.
+    let mut params = update_params(&old, &next);
+    params["accepts"] = json!(["card.words"]);
+    let one = dispatch(CHECK, &params, &peer, &store, &SampleFleet).await;
+    install_words_cover_sections(&one);
+    let sections = one["result"]["card_picks"]["sections"].as_array().unwrap();
+    assert!(!sections.is_empty());
+    for member in ["package", "version", "packages"] {
+        assert!(sections.iter().all(|section| section.get(member).is_none()));
+    }
+    vec![localized, no_picks, one]
 }
 
 #[tokio::test]

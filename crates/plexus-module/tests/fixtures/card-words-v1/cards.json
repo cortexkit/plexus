@@ -3180,6 +3180,125 @@
         ],
         "ok": true
       }
+    },
+    {
+      "result": {
+        "card_picks": {
+          "sections": [
+            {
+              "key": "alfonsos",
+              "kind": "alfonso",
+              "label": "Which Fonsos may use Birch after this update? Access ends for anyone not picked.",
+              "max": 1,
+              "min": 0,
+              "options": [
+                {
+                  "id": "agent_0123456789abcdef",
+                  "label": "Birch"
+                }
+              ],
+              "words": {
+                "label": {
+                  "code": "which_fonsos_after_update",
+                  "module": "plexus",
+                  "values": {
+                    "plugins": {
+                      "names": [
+                        "Birch"
+                      ],
+                      "total": 1
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "card_section": "Birch\nCalls: mcp_remote · birch.example.com\nSign-in: oauth (mcp)\nIts tools are listed after you connect. Each one asks you first unless the service marks it read-only.",
+        "card_section_words": {
+          "join": "paragraphs",
+          "of": [
+            {
+              "join": "lines",
+              "of": [
+                {
+                  "written": "Birch"
+                },
+                {
+                  "code": "calls_service",
+                  "module": "plexus",
+                  "values": {
+                    "host": "birch.example.com"
+                  }
+                },
+                {
+                  "code": "sign_in_with",
+                  "module": "plexus",
+                  "values": {
+                    "how": "oauth",
+                    "profile": "mcp"
+                  }
+                },
+                {
+                  "code": "server_tools_ask_first",
+                  "module": "plexus"
+                }
+              ]
+            }
+          ]
+        },
+        "facts": [
+          {
+            "choices": [],
+            "connector": {
+              "name": "Birch",
+              "tools": "from_server",
+              "url": "https://birch.example.com/mcp"
+            },
+            "needs": [
+              {
+                "provider": "mcp",
+                "resource": "https://birch.example.com/mcp"
+              }
+            ],
+            "package": "@cortexkit/plugin-birch",
+            "update": {
+              "from_version": "1.0.0",
+              "keeps_access": false,
+              "rows": [
+                {
+                  "after": "https://birch.example.com/mcp",
+                  "before": "https://old.example.com/mcp",
+                  "change": "changed",
+                  "label": "url"
+                },
+                {
+                  "after": {
+                    "provider": "mcp",
+                    "resource": "https://birch.example.com/mcp"
+                  },
+                  "before": {
+                    "provider": "mcp",
+                    "resource": "https://old.example.com/mcp"
+                  },
+                  "change": "changed",
+                  "label": "sign_in"
+                }
+              ]
+            },
+            "version": "2.0.0",
+            "warnings": []
+          }
+        ],
+        "needs": [
+          {
+            "provider": "mcp",
+            "resource": "https://birch.example.com/mcp"
+          }
+        ],
+        "ok": true,
+        "picks_digest": "af5b1a6a11695073d14672bd66f4ab432fbd100c2b2c63224a233b2ac2c9a61e"
+      }
     }
   ]
 }
