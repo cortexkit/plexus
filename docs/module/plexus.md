@@ -9,6 +9,7 @@ Service Connections lets your Fonsos, the AI agents in CortexKit, work with the 
 - **Hear about GitHub.** With CortexKit's GitHub app or a read-only GitHub key of yours, your Fonsos and their automations hear about new issues, comments, pull requests, reviews, releases and failed builds in the repositories of your projects.
 - **Write on GitHub under their own names.** Each Fonso can have its own GitHub bot. It comments, opens and updates pull requests, closes issues, adds reactions, reads build results and, if you allow it, cancels, repeats and starts workflow runs, only in the repositories you allow and only as far as you allow.
 - **Remove harmful comments from strangers.** With a separate permission, a bot can delete up to ten issue, pull request or review comments in 24 hours. It cannot delete comments from other bots or from people with ties to the repository. This needs Credential Vault 0.8.0 or newer.
+- **Set labels on other people's issues.** With a separate permission, a bot can add labels that the repository already has to an issue that somebody else opened, and take labels off. It can't change anything else there, and not on pull requests. This needs a version of Credential Vault that offers "Set labels on other people's issues".
 - **Ask you first.** Before an action that changes something, you get an approval card in the Alfonso app, unless you chose otherwise.
 - **Work on all your computers.** Sign in to a plugin on one of them, and the Fonsos on the others can use it, too, where you allow it.
 
