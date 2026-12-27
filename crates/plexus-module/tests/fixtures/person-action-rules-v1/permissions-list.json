@@ -13,8 +13,36 @@
         "id": "plxr_fixture_exact",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "ALF may send mail to abc@example.com, from your answer on 10 Dec",
-        "subject_label": "Test Mail (work): Send mail"
+        "scope_label": "ALF may send mail to abc@example.com without asking",
+        "subject_label": "Test Mail (work): Send mail",
+        "words": {
+          "scope_label": {
+            "code": "row_may_do",
+            "module": "plexus",
+            "values": {
+              "address": "abc@example.com",
+              "place": "exact",
+              "what": {
+                "text": "send mail to"
+              },
+              "who": {
+                "id": "agent-a",
+                "name": "ALF"
+              }
+            }
+          },
+          "subject_label": {
+            "code": "row_tool",
+            "module": "plexus",
+            "values": {
+              "plugin": {
+                "id": "test-mail",
+                "name": "Test Mail (work)"
+              },
+              "tool": "Send mail"
+            }
+          }
+        }
       },
       {
         "agent_id": "agent-a",
@@ -27,8 +55,36 @@
         "id": "plxr_fixture_domain",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "ALF may send mail to anyone at example.com",
-        "subject_label": "Test Mail (work): Send mail"
+        "scope_label": "ALF may send mail to anyone at example.com without asking",
+        "subject_label": "Test Mail (work): Send mail",
+        "words": {
+          "scope_label": {
+            "code": "row_may_do",
+            "module": "plexus",
+            "values": {
+              "address": "example.com",
+              "place": "everyone_at",
+              "what": {
+                "text": "send mail to"
+              },
+              "who": {
+                "id": "agent-a",
+                "name": "ALF"
+              }
+            }
+          },
+          "subject_label": {
+            "code": "row_tool",
+            "module": "plexus",
+            "values": {
+              "plugin": {
+                "id": "test-mail",
+                "name": "Test Mail (work)"
+              },
+              "tool": "Send mail"
+            }
+          }
+        }
       },
       {
         "agent_id": "agent-a",
@@ -41,8 +97,36 @@
         "id": "plxr_fixture_action",
         "module": "plexus",
         "scope": "action_rule",
-        "scope_label": "ALF may use “Test Mail” for draft",
-        "subject_label": "Test Mail (work): Draft"
+        "scope_label": "ALF may use “draft” in Test Mail without asking",
+        "subject_label": "Test Mail (work): Draft",
+        "words": {
+          "scope_label": {
+            "code": "row_may_use_tool",
+            "module": "plexus",
+            "values": {
+              "plugin": {
+                "id": "test-mail",
+                "name": "Test Mail"
+              },
+              "tool": "draft",
+              "who": {
+                "id": "agent-a",
+                "name": "ALF"
+              }
+            }
+          },
+          "subject_label": {
+            "code": "row_tool",
+            "module": "plexus",
+            "values": {
+              "plugin": {
+                "id": "test-mail",
+                "name": "Test Mail (work)"
+              },
+              "tool": "Draft"
+            }
+          }
+        }
       },
       {
         "effect": "deny",
@@ -55,7 +139,31 @@
         "module": "plexus",
         "scope": "target_rule",
         "scope_label": "No Fonso may send mail to x@example.com",
-        "subject_label": "Test Mail (work): Send mail"
+        "subject_label": "Test Mail (work): Send mail",
+        "words": {
+          "scope_label": {
+            "code": "row_may_not_do_any",
+            "module": "plexus",
+            "values": {
+              "address": "x@example.com",
+              "place": "exact",
+              "what": {
+                "text": "send mail to"
+              }
+            }
+          },
+          "subject_label": {
+            "code": "row_tool",
+            "module": "plexus",
+            "values": {
+              "plugin": {
+                "id": "test-mail",
+                "name": "Test Mail (work)"
+              },
+              "tool": "Send mail"
+            }
+          }
+        }
       },
       {
         "granted_at_ms": 1765324800000,
@@ -66,8 +174,32 @@
         "id": "plxr_fixture_any_alfonso",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Any Fonso may send mail to anyone at example.com",
-        "subject_label": "Test Mail (work): Send mail"
+        "scope_label": "Any Fonso may send mail to anyone at example.com without asking",
+        "subject_label": "Test Mail (work): Send mail",
+        "words": {
+          "scope_label": {
+            "code": "row_may_do_any",
+            "module": "plexus",
+            "values": {
+              "address": "example.com",
+              "place": "everyone_at",
+              "what": {
+                "text": "send mail to"
+              }
+            }
+          },
+          "subject_label": {
+            "code": "row_tool",
+            "module": "plexus",
+            "values": {
+              "plugin": {
+                "id": "test-mail",
+                "name": "Test Mail (work)"
+              },
+              "tool": "Send mail"
+            }
+          }
+        }
       }
     ]
   }

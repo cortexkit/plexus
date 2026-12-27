@@ -39,7 +39,20 @@
           "module": "plexus",
           "scope": "plugin_access",
           "scope_label": "Can use Notion workspace.",
-          "subject_label": "Notion workspace"
+          "subject_label": "Notion workspace",
+          "words": {
+            "scope_label": {
+              "code": "row_can_use_plugin",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "@cortexkit/plugin-notion",
+                  "name": "Notion workspace"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ]
     }
@@ -58,7 +71,20 @@
           "module": "plexus",
           "scope": "plugin_access",
           "scope_label": "Can use Notion display.",
-          "subject_label": "Notion display"
+          "subject_label": "Notion display",
+          "words": {
+            "scope_label": {
+              "code": "row_can_use_plugin",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "@cortexkit/plugin-notion",
+                  "name": "Notion display"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ]
     }

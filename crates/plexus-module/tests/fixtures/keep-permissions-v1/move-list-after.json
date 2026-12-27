@@ -13,7 +13,20 @@
           "module": "plexus",
           "scope": "plugin_access",
           "scope_label": "Can use Mail.",
-          "subject_label": "Mail"
+          "subject_label": "Mail",
+          "words": {
+            "scope_label": {
+              "code": "row_can_use_plugin",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "@example/plugin-mail",
+                  "name": "Mail"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         },
         {
           "agent_id": "agent_cedar",
@@ -26,8 +39,36 @@
           "id": "plxr_example",
           "module": "plexus",
           "scope": "action_rule",
-          "scope_label": "Cedar may use “Mail” for Save note",
-          "subject_label": "Mail: Save note"
+          "scope_label": "Cedar may use “Save note” in Mail without asking",
+          "subject_label": "Mail: Save note",
+          "words": {
+            "scope_label": {
+              "code": "row_may_use_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "plugin-example__mail",
+                  "name": "Mail"
+                },
+                "tool": "Save note",
+                "who": {
+                  "id": "agent_cedar",
+                  "name": "Cedar"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "plugin-example__mail",
+                  "name": "Mail"
+                },
+                "tool": "Save note"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent_cedar",
@@ -57,8 +98,24 @@
           "id": "plxe_example",
           "module": "plexus",
           "scope": "email_send",
-          "scope_label": "Cedar may send email from Me@example.com to anna@example.com",
-          "subject_label": "Gmail"
+          "scope_label": "Cedar may send email from Me@example.com to anna@example.com without asking",
+          "subject_label": "Gmail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_email",
+              "module": "plexus",
+              "values": {
+                "address": "anna@example.com",
+                "from": "Me@example.com",
+                "place": "exact",
+                "who": {
+                  "id": "agent_cedar",
+                  "name": "Cedar"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ]
     }

@@ -15,7 +15,31 @@
               "module": "plexus",
               "scope": "target_rule",
               "scope_label": "No Fonso may send mail to join-any@example.com",
-              "subject_label": "Test Mail (work): Send mail"
+              "subject_label": "Test Mail (work): Send mail",
+              "words": {
+                "scope_label": {
+                  "code": "row_may_not_do_any",
+                  "module": "plexus",
+                  "values": {
+                    "address": "join-any@example.com",
+                    "place": "exact",
+                    "what": {
+                      "text": "send mail to"
+                    }
+                  }
+                },
+                "subject_label": {
+                  "code": "row_tool",
+                  "module": "plexus",
+                  "values": {
+                    "plugin": {
+                      "id": "shared",
+                      "name": "Test Mail (work)"
+                    },
+                    "tool": "Send mail"
+                  }
+                }
+              }
             }
           ]
         }
@@ -44,8 +68,36 @@
               "id": "plxr_fixture_join_agent",
               "module": "plexus",
               "scope": "target_rule",
-              "scope_label": "A Fonso (agent-a) may not send mail to join-agent@example.com",
-              "subject_label": "Test Mail (work): Send mail"
+              "scope_label": "agent-a may not send mail to join-agent@example.com",
+              "subject_label": "Test Mail (work): Send mail",
+              "words": {
+                "scope_label": {
+                  "code": "row_may_not_do",
+                  "module": "plexus",
+                  "values": {
+                    "address": "join-agent@example.com",
+                    "place": "exact",
+                    "what": {
+                      "text": "send mail to"
+                    },
+                    "who": {
+                      "id": "agent-a",
+                      "name": "agent-a"
+                    }
+                  }
+                },
+                "subject_label": {
+                  "code": "row_tool",
+                  "module": "plexus",
+                  "values": {
+                    "plugin": {
+                      "id": "shared",
+                      "name": "Test Mail (work)"
+                    },
+                    "tool": "Send mail"
+                  }
+                }
+              }
             },
             {
               "effect": "deny",
@@ -58,7 +110,31 @@
               "module": "plexus",
               "scope": "target_rule",
               "scope_label": "No Fonso may send mail to join-any@example.com",
-              "subject_label": "Test Mail (work): Send mail"
+              "subject_label": "Test Mail (work): Send mail",
+              "words": {
+                "scope_label": {
+                  "code": "row_may_not_do_any",
+                  "module": "plexus",
+                  "values": {
+                    "address": "join-any@example.com",
+                    "place": "exact",
+                    "what": {
+                      "text": "send mail to"
+                    }
+                  }
+                },
+                "subject_label": {
+                  "code": "row_tool",
+                  "module": "plexus",
+                  "values": {
+                    "plugin": {
+                      "id": "shared",
+                      "name": "Test Mail (work)"
+                    },
+                    "tool": "Send mail"
+                  }
+                }
+              }
             }
           ]
         }
@@ -77,7 +153,7 @@
       "operation": "permissions.unblock",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-a) may not send mail to join-agent@example.com\" for a Fonso (agent-a) in Service Connections"
+      "summary": "Remove the \"Don't allow\" rule \"agent-a may not send mail to join-agent@example.com\" for a Fonso (agent-a) in Service Connections"
     },
     "reply": {
       "body": {
@@ -230,7 +306,7 @@
               "kind": "agent"
             },
             "id": "plxr_fixture_join_agent",
-            "scope_label": "A Fonso (agent-a) may not send mail to join-agent@example.com",
+            "scope_label": "agent-a may not send mail to join-agent@example.com",
             "target": {
               "kind": "email",
               "scope": "exact",

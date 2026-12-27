@@ -87,8 +87,7 @@ async fn permissions_list_rule_samples() {
         DaemonScopeReader::new(writer, 1, Arc::new(PendingControlReplies::default()))
     };
     let fleet = NamedFleet::default();
-    let utc = plexus_core::permissions::RuleDateZone::Utc;
-    let reply = permissions::list_reply(&state, None, FIXTURE_TIME_MS, utc, &fleet, reader()).await;
+    let reply = permissions::list_reply(&state, None, FIXTURE_TIME_MS, &fleet, reader()).await;
     assert_eq!(
         fleet.0.load(Ordering::Relaxed),
         1,
@@ -98,15 +97,7 @@ async fn permissions_list_rule_samples() {
     assert_eq!(listed.len(), rows.len());
 
     let next_year = FIXTURE_TIME_MS + 365 * 86_400_000;
-    let later = permissions::list_reply(
-        &state,
-        Some("agent-a"),
-        next_year,
-        plexus_core::permissions::RuleDateZone::Utc,
-        &fleet,
-        reader(),
-    )
-    .await;
+    let later = permissions::list_reply(&state, Some("agent-a"), next_year, &fleet, reader()).await;
     let exact = later["result"]["grants"]
         .as_array()
         .unwrap()
@@ -115,7 +106,7 @@ async fn permissions_list_rule_samples() {
         .unwrap();
     assert_eq!(
         exact["scope_label"],
-        "ALF may send mail to abc@example.com, from your answer on 10 Dec 2025"
+        "ALF may send mail to abc@example.com without asking"
     );
     let stable = rows
         .into_iter()

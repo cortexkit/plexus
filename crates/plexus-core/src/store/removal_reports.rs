@@ -66,6 +66,8 @@ fn report_body(
 ) -> Value {
     let more = rows.len().saturating_sub(MAX_ROWS);
     rows.truncate(MAX_ROWS);
+    // This queued message keeps the English and words as they were at removal.
+    // Neither text is written back to the permission store.
     let mut body = json!({
         "id": id,
         "removed_at_ms": now,
@@ -136,13 +138,9 @@ impl PlexusStore {
         use super::target_rules::RuleHolder;
         self.inner.with_read(|conn| {
             let mut holders = RuleHolders::default();
-            for (row, _) in Self::target_rules_for_display_on_conn(
-                conn,
-                "direct",
-                Some(connection),
-                0,
-                "localtime",
-            )? {
+            for row in
+                super::target_rules::live_rules_on_conn(conn, "direct", Some(connection), None)?
+            {
                 match row.rule.holder {
                     RuleHolder::Agent(id) => {
                         holders.agents.insert(id);

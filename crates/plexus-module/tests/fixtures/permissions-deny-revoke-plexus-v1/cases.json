@@ -26,7 +26,7 @@
         "operation": "permissions.revoke",
         "route_channel": 17,
         "route_epoch": 3,
-        "summary": "Remove: Agent-alf may send mail to anyone at anyone.example.test"
+        "summary": "Remove: agent-alf may send mail to anyone at anyone.example.test without asking"
       },
       "reply_body": "{\"result\":{\"outcome\":\"revoked\"}}",
       "reply_frame_type": "Response",
@@ -55,7 +55,7 @@
         "operation": "permissions.unblock",
         "route_channel": 17,
         "route_epoch": 3,
-        "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-alf) may not send mail to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
+        "summary": "Remove the \"Don't allow\" rule \"agent-alf may not send mail to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
       },
       "reply_body": "{\"error\":{\"code\":\"operator_confirmation_declined\",\"detail\":{\"causes\":[{\"code\":\"check_not_completed\",\"group\":\"permission\",\"started\":\"no\"}]},\"message\":\"operator_presence_unavailable: The device check could not complete.\"}}",
       "reply_frame_type": "Response",
@@ -81,7 +81,7 @@
         "operation": "permissions.unblock",
         "route_channel": 17,
         "route_epoch": 3,
-        "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-alf) may not send mail to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
+        "summary": "Remove the \"Don't allow\" rule \"agent-alf may not send mail to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
       },
       "reply_body": "{\"result\":{\"outcome\":\"revoked\"}}",
       "reply_frame_type": "Response",
@@ -110,7 +110,7 @@
         "operation": "permissions.unblock",
         "route_channel": 17,
         "route_epoch": 3,
-        "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-alf) may not send mail to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
+        "summary": "Remove the \"Don't allow\" rule \"agent-alf may not send mail to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
       },
       "reply_body": "{\"error\":{\"code\":\"operator_confirmation_declined\",\"message\":\"operator_declined: The person declined.\"}}",
       "reply_frame_type": "Response",
@@ -136,7 +136,7 @@
         "operation": "permissions.unblock",
         "route_channel": 17,
         "route_epoch": 3,
-        "summary": "Remove the \"Don't allow\" rule \"a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
+        "summary": "Remove the \"Don't allow\" rule \"agent-alf may not send email from sender@example.test to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
       },
       "reply_body": "{\"result\":{\"outcome\":\"revoked\"}}",
       "reply_frame_type": "Response",
@@ -204,8 +204,36 @@
           "id": "plxr_deny",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
-          "subject_label": "Test Mail: Send mail"
+          "scope_label": "agent-alf may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_do",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -236,8 +264,24 @@
           "id": "plxe_block",
           "module": "plexus",
           "scope": "email_send",
-          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
-          "subject_label": "Gmail"
+          "scope_label": "agent-alf may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_email",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "from": "sender@example.test",
+                "place": "everyone_at",
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ],
       "inventory_before": [
@@ -252,9 +296,37 @@
           "id": "plxr_allow",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "scope_label": "agent-alf may send mail to anyone at anyone.example.test without asking",
           "stopped_by": "plxr_deny",
-          "subject_label": "Test Mail: Send mail"
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_do",
+              "module": "plexus",
+              "values": {
+                "address": "anyone.example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -268,8 +340,36 @@
           "id": "plxr_deny",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
-          "subject_label": "Test Mail: Send mail"
+          "scope_label": "agent-alf may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_do",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -300,8 +400,24 @@
           "id": "plxe_block",
           "module": "plexus",
           "scope": "email_send",
-          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
-          "subject_label": "Gmail"
+          "scope_label": "agent-alf may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_email",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "from": "sender@example.test",
+                "place": "everyone_at",
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ],
       "row_still_listed": false
@@ -332,8 +448,36 @@
           "id": "plxr_allow",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
-          "subject_label": "Test Mail: Send mail"
+          "scope_label": "agent-alf may send mail to anyone at anyone.example.test without asking",
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_do",
+              "module": "plexus",
+              "values": {
+                "address": "anyone.example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -364,8 +508,24 @@
           "id": "plxe_block",
           "module": "plexus",
           "scope": "email_send",
-          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
-          "subject_label": "Gmail"
+          "scope_label": "agent-alf may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_email",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "from": "sender@example.test",
+                "place": "everyone_at",
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ],
       "inventory_before": [
@@ -380,9 +540,37 @@
           "id": "plxr_allow",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "scope_label": "agent-alf may send mail to anyone at anyone.example.test without asking",
           "stopped_by": "plxr_deny",
-          "subject_label": "Test Mail: Send mail"
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_do",
+              "module": "plexus",
+              "values": {
+                "address": "anyone.example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -396,8 +584,36 @@
           "id": "plxr_deny",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
-          "subject_label": "Test Mail: Send mail"
+          "scope_label": "agent-alf may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_do",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -428,8 +644,24 @@
           "id": "plxe_block",
           "module": "plexus",
           "scope": "email_send",
-          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
-          "subject_label": "Gmail"
+          "scope_label": "agent-alf may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_email",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "from": "sender@example.test",
+                "place": "everyone_at",
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ],
       "row_still_listed": false
@@ -459,9 +691,37 @@
           "id": "plxr_allow",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "scope_label": "agent-alf may send mail to anyone at anyone.example.test without asking",
           "stopped_by": "plxr_deny",
-          "subject_label": "Test Mail: Send mail"
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_do",
+              "module": "plexus",
+              "values": {
+                "address": "anyone.example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -475,8 +735,36 @@
           "id": "plxr_deny",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
-          "subject_label": "Test Mail: Send mail"
+          "scope_label": "agent-alf may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_do",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -507,8 +795,24 @@
           "id": "plxe_block",
           "module": "plexus",
           "scope": "email_send",
-          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
-          "subject_label": "Gmail"
+          "scope_label": "agent-alf may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_email",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "from": "sender@example.test",
+                "place": "everyone_at",
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ],
       "inventory_before": [
@@ -523,9 +827,37 @@
           "id": "plxr_allow",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "scope_label": "agent-alf may send mail to anyone at anyone.example.test without asking",
           "stopped_by": "plxr_deny",
-          "subject_label": "Test Mail: Send mail"
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_do",
+              "module": "plexus",
+              "values": {
+                "address": "anyone.example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -539,8 +871,36 @@
           "id": "plxr_deny",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
-          "subject_label": "Test Mail: Send mail"
+          "scope_label": "agent-alf may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_do",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -571,8 +931,24 @@
           "id": "plxe_block",
           "module": "plexus",
           "scope": "email_send",
-          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
-          "subject_label": "Gmail"
+          "scope_label": "agent-alf may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_email",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "from": "sender@example.test",
+                "place": "everyone_at",
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ],
       "row_still_listed": true
@@ -602,9 +978,37 @@
           "id": "plxr_allow",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "scope_label": "agent-alf may send mail to anyone at anyone.example.test without asking",
           "stopped_by": "plxr_deny",
-          "subject_label": "Test Mail: Send mail"
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_do",
+              "module": "plexus",
+              "values": {
+                "address": "anyone.example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -618,8 +1022,36 @@
           "id": "plxr_deny",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
-          "subject_label": "Test Mail: Send mail"
+          "scope_label": "agent-alf may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_do",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -650,8 +1082,24 @@
           "id": "plxe_block",
           "module": "plexus",
           "scope": "email_send",
-          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
-          "subject_label": "Gmail"
+          "scope_label": "agent-alf may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_email",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "from": "sender@example.test",
+                "place": "everyone_at",
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ],
       "inventory_before": [
@@ -666,9 +1114,37 @@
           "id": "plxr_allow",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may send mail to anyone at anyone.example.test",
+          "scope_label": "agent-alf may send mail to anyone at anyone.example.test without asking",
           "stopped_by": "plxr_deny",
-          "subject_label": "Test Mail: Send mail"
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_do",
+              "module": "plexus",
+              "values": {
+                "address": "anyone.example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -682,8 +1158,36 @@
           "id": "plxr_deny",
           "module": "plexus",
           "scope": "target_rule",
-          "scope_label": "A Fonso (agent-alf) may not send mail to anyone at example.test",
-          "subject_label": "Test Mail: Send mail"
+          "scope_label": "agent-alf may not send mail to anyone at example.test",
+          "subject_label": "Test Mail: Send mail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_do",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "place": "everyone_at",
+                "what": {
+                  "text": "send mail to"
+                },
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": {
+              "code": "row_tool",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "test-mail",
+                  "name": "Test Mail"
+                },
+                "tool": "Send mail"
+              }
+            }
+          }
         },
         {
           "agent_id": "agent-alf",
@@ -714,8 +1218,24 @@
           "id": "plxe_block",
           "module": "plexus",
           "scope": "email_send",
-          "scope_label": "a Fonso (agent-alf) may not send email from sender@example.test to anyone at example.test",
-          "subject_label": "Gmail"
+          "scope_label": "agent-alf may not send email from sender@example.test to anyone at example.test",
+          "subject_label": "Gmail",
+          "words": {
+            "scope_label": {
+              "code": "row_may_not_email",
+              "module": "plexus",
+              "values": {
+                "address": "example.test",
+                "from": "sender@example.test",
+                "place": "everyone_at",
+                "who": {
+                  "id": "agent-alf",
+                  "name": "agent-alf"
+                }
+              }
+            },
+            "subject_label": "as_written"
+          }
         }
       ],
       "row_still_listed": true

@@ -37,8 +37,36 @@
         "id": "fleet-allow:00000000000000000000000000000003:f2da86d789a9ae49",
         "module": "plexus",
         "scope": "action_rule",
-        "scope_label": "Cedar may use “Mail” for Save note",
-        "subject_label": "Mail: Save note"
+        "scope_label": "Cedar may use “Save note” in Mail without asking",
+        "subject_label": "Mail: Save note",
+        "words": {
+          "scope_label": {
+            "code": "row_may_use_tool",
+            "module": "plexus",
+            "values": {
+              "plugin": {
+                "id": "plugin-example__mail",
+                "name": "Mail"
+              },
+              "tool": "Save note",
+              "who": {
+                "id": "agent_cedar",
+                "name": "Cedar"
+              }
+            }
+          },
+          "subject_label": {
+            "code": "row_tool",
+            "module": "plexus",
+            "values": {
+              "plugin": {
+                "id": "plugin-example__mail",
+                "name": "Mail"
+              },
+              "tool": "Save note"
+            }
+          }
+        }
       }
     ],
     "sent": true

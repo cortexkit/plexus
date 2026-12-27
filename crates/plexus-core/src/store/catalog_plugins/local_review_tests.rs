@@ -612,17 +612,12 @@ fn removal_history_change_reports_only_the_rules_withdrawn_for_that_program() {
     }
     server.sees(&changed());
     let now = now_ms();
-    let expected = crate::permissions::list_connection_rules(
-        &server.store,
-        ID,
-        now,
-        crate::permissions::RuleDateZone::Local,
-    )
-    .unwrap()
-    .into_iter()
-    .find(|row| row.rule().rule_id == ids[0])
-    .unwrap()
-    .to_wire(Some("Cedar"), None);
+    let expected = crate::permissions::list_connection_rules(&server.store, ID, now)
+        .unwrap()
+        .into_iter()
+        .find(|row| row.rule().rule_id == ids[0])
+        .unwrap()
+        .to_wire(Some("Cedar"), None);
     let mut names = RuleNames::default();
     names.agents.insert(AGENT.into(), "Cedar".into());
     assert_eq!(

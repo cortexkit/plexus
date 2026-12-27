@@ -3,7 +3,6 @@
 use super::*;
 use cortexkit_fleet_guard::cingulate_grant::ResourceKind;
 use cortexkit_fleet_guard::cortexkit_fleet_records::Computers;
-use plexus_core::permissions::RuleDateZone;
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
@@ -136,7 +135,6 @@ pub(super) async fn listed(rig: &SharingRig, agent: Option<&str>) -> Value {
         &rig.state,
         agent,
         NOW as i64,
-        RuleDateZone::Utc,
         &FixtureFleet::listing(fonsos()),
         crate::DaemonScopeReader::new(writer, 1, Arc::new(crate::PendingControlReplies::default())),
     )

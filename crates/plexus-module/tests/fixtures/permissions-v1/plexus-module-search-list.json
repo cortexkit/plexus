@@ -13,7 +13,35 @@
         "module": "plexus",
         "scope": "github_bot_speak",
         "scope_label": "all-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests on cortexkit/magic-context.",
-        "subject_label": "Speak as all-bot[bot] on cortexkit/magic-context"
+        "subject_label": "Speak as all-bot[bot] on cortexkit/magic-context",
+        "words": {
+          "scope_label": {
+            "code": "row_bot_speak_on",
+            "module": "plexus",
+            "values": {
+              "bot": "all-bot[bot]",
+              "repositories": {
+                "names": [
+                  "cortexkit/magic-context"
+                ],
+                "total": 1
+              }
+            }
+          },
+          "subject_label": {
+            "code": "row_bot_speak_on_heading",
+            "module": "plexus",
+            "values": {
+              "bot": "all-bot[bot]",
+              "repositories": {
+                "names": [
+                  "cortexkit/magic-context"
+                ],
+                "total": 1
+              }
+            }
+          }
+        }
       },
       {
         "agent_id": "agent-all",
@@ -26,7 +54,29 @@
         "module": "plexus",
         "scope": "github_bot_open_issues",
         "scope_label": "all-bot[bot] can open new issues on cortexkit/magic-context.",
-        "subject_label": "Open issues as all-bot[bot]"
+        "subject_label": "Open issues as all-bot[bot]",
+        "words": {
+          "scope_label": {
+            "code": "row_bot_issues_on",
+            "module": "plexus",
+            "values": {
+              "bot": "all-bot[bot]",
+              "repositories": {
+                "names": [
+                  "cortexkit/magic-context"
+                ],
+                "total": 1
+              }
+            }
+          },
+          "subject_label": {
+            "code": "row_bot_issues_on_heading",
+            "module": "plexus",
+            "values": {
+              "bot": "all-bot[bot]"
+            }
+          }
+        }
       },
       {
         "agent_id": "agent-all",
@@ -39,7 +89,29 @@
         "module": "plexus",
         "scope": "github_bot_open_pull_requests",
         "scope_label": "all-bot[bot] can open new pull requests on cortexkit/magic-context.",
-        "subject_label": "Open pull requests as all-bot[bot]"
+        "subject_label": "Open pull requests as all-bot[bot]",
+        "words": {
+          "scope_label": {
+            "code": "row_bot_pull_requests_on",
+            "module": "plexus",
+            "values": {
+              "bot": "all-bot[bot]",
+              "repositories": {
+                "names": [
+                  "cortexkit/magic-context"
+                ],
+                "total": 1
+              }
+            }
+          },
+          "subject_label": {
+            "code": "row_bot_pull_requests_on_heading",
+            "module": "plexus",
+            "values": {
+              "bot": "all-bot[bot]"
+            }
+          }
+        }
       },
       {
         "agent_id": "agent-speak",
@@ -52,7 +124,37 @@
         "module": "plexus",
         "scope": "github_bot_speak",
         "scope_label": "speak-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests on o/a and o/b.",
-        "subject_label": "Speak as speak-bot[bot] on o/a and o/b"
+        "subject_label": "Speak as speak-bot[bot] on o/a and o/b",
+        "words": {
+          "scope_label": {
+            "code": "row_bot_speak_on",
+            "module": "plexus",
+            "values": {
+              "bot": "speak-bot[bot]",
+              "repositories": {
+                "names": [
+                  "o/a",
+                  "o/b"
+                ],
+                "total": 2
+              }
+            }
+          },
+          "subject_label": {
+            "code": "row_bot_speak_on_heading",
+            "module": "plexus",
+            "values": {
+              "bot": "speak-bot[bot]",
+              "repositories": {
+                "names": [
+                  "o/a",
+                  "o/b"
+                ],
+                "total": 2
+              }
+            }
+          }
+        }
       },
       {
         "granted_at_ms": 3000,
@@ -64,7 +166,17 @@
         "module": "plexus",
         "scope": "web_search",
         "scope_label": "Can search the web.",
-        "subject_label": "Web search"
+        "subject_label": "Web search",
+        "words": {
+          "scope_label": {
+            "code": "row_can_search_web",
+            "module": "plexus"
+          },
+          "subject_label": {
+            "code": "row_web_search",
+            "module": "plexus"
+          }
+        }
       },
       {
         "expires_at_ms": 4000000000000,
@@ -77,7 +189,17 @@
         "module": "plexus",
         "scope": "code_search",
         "scope_label": "Can search public code on GitHub.",
-        "subject_label": "GitHub code search"
+        "subject_label": "GitHub code search",
+        "words": {
+          "scope_label": {
+            "code": "row_can_search_code",
+            "module": "plexus"
+          },
+          "subject_label": {
+            "code": "row_code_search",
+            "module": "plexus"
+          }
+        }
       },
       {
         "granted_at_ms": 1000,
@@ -89,7 +211,17 @@
         "module": "plexus",
         "scope": "github_bot_default",
         "scope_label": "Read issues and comments, and add reactions, as all-bot[bot]",
-        "subject_label": "all-bot[bot]"
+        "subject_label": "all-bot[bot]",
+        "words": {
+          "scope_label": {
+            "code": "row_bot_default",
+            "module": "plexus",
+            "values": {
+              "bot": "all-bot[bot]"
+            }
+          },
+          "subject_label": "as_written"
+        }
       },
       {
         "granted_at_ms": 1000,
@@ -101,7 +233,17 @@
         "module": "plexus",
         "scope": "github_bot_default",
         "scope_label": "Read issues and comments, and add reactions, as speak-bot[bot]",
-        "subject_label": "speak-bot[bot]"
+        "subject_label": "speak-bot[bot]",
+        "words": {
+          "scope_label": {
+            "code": "row_bot_default",
+            "module": "plexus",
+            "values": {
+              "bot": "speak-bot[bot]"
+            }
+          },
+          "subject_label": "as_written"
+        }
       }
     ]
   },

@@ -101,12 +101,20 @@ fn search_grants_fold_per_module_and_capability_with_stable_ids() {
                 "holder": {"kind":"module", "module_id":"broca"},
                 "module":"plexus", "subject_label":"Web search", "scope":"web_search",
                 "scope_label":"Can search the web.", "granted_at_ms":9_000,
+                "words": {
+                    "subject_label":{"module":"plexus", "code":"row_web_search"},
+                    "scope_label":{"module":"plexus", "code":"row_can_search_web"},
+                },
             }),
             json!({
                 "id": module_row_id("broca", SearchCapability::Code),
                 "holder": {"kind":"module", "module_id":"broca"},
                 "module":"plexus", "subject_label":"GitHub code search", "scope":"code_search",
                 "scope_label":"Can search public code on GitHub.", "granted_at_ms":1_000,
+                "words": {
+                    "subject_label":{"module":"plexus", "code":"row_code_search"},
+                    "scope_label":{"module":"plexus", "code":"row_can_search_code"},
+                },
             }),
         ]
     );

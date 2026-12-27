@@ -400,7 +400,7 @@
               "kind": "any_local"
             },
             "id": "plxr_fixture",
-            "scope_label": "Any Fonso may send mail to bob@example.com",
+            "scope_label": "Any Fonso may send mail to bob@example.com without asking",
             "stopped_by": "plxr_fixture_deny",
             "target": {
               "kind": "email",

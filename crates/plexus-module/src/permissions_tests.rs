@@ -516,6 +516,16 @@ async fn grants_fold_into_three_rows_for_a_full_bot_and_one_for_a_speak_only_bot
             "scope": "github_bot_speak",
             "scope_label": "all-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests on cortexkit/magic-context.",
             "granted_at_ms": 9_000,
+            "words": {
+                "subject_label": {
+                    "module": "plexus", "code": "row_bot_speak_on_heading",
+                    "values": {"bot": "all-bot[bot]", "repositories": {"names": ["cortexkit/magic-context"], "total": 1}},
+                },
+                "scope_label": {
+                    "module": "plexus", "code": "row_bot_speak_on",
+                    "values": {"bot": "all-bot[bot]", "repositories": {"names": ["cortexkit/magic-context"], "total": 1}},
+                },
+            },
         }),
         "granted_at_ms is the newest mint among the row's grants"
     );
@@ -591,6 +601,10 @@ async fn permissions_lists_and_revokes_one_github_default_per_bot() {
             "id": id, "holder": {"kind":"module","module_id":"basal"},
             "module":"plexus", "subject_label":"all-bot[bot]", "scope":"github_bot_default",
             "scope_label":"Read issues and comments, and add reactions, as all-bot[bot]", "granted_at_ms":5000,
+            "words": {
+                "subject_label":"as_written",
+                "scope_label":{"module":"plexus", "code":"row_bot_default", "values":{"bot":"all-bot[bot]"}},
+            },
         })
     );
     assert_eq!(bots[1]["subject_label"], "speak-bot[bot]");
@@ -1127,8 +1141,8 @@ fn vector_row_fields() -> (BTreeMap<String, &'static str>, BTreeSet<String>) {
     (fields, agent_holder)
 }
 
-/// Plexus's rows use only the contract's fields, with the vectors' types, and
-/// carry every field the contract requires. The vectors' rows are
+/// Plexus's rows use the vectors' fields and types plus the optional display
+/// words, and carry every field the contract requires. The vectors' rows are
 /// Cerebellum's (Cerebellum is another module that provides permissions/v1,
 /// for its grants to use desktop apps and sites in the agent browser), so
 /// values are not compared.
@@ -1159,7 +1173,8 @@ async fn list_replies_have_the_vector_shape() {
             .keys()
             .collect::<Vec<_>>()
     );
-    let (fields, agent_holder) = vector_row_fields();
+    let (mut fields, agent_holder) = vector_row_fields();
+    fields.insert("words".into(), "object");
     let required = [
         "id",
         "agent_id",
@@ -1468,10 +1483,7 @@ async fn plexus_label_grant_vectors_match_handler() {
         .unwrap();
     assert_eq!(row["holder"], json!({"kind":"module","module_id":"basal"}));
     assert_eq!(row["subject_label"], "github connections");
-    assert_eq!(
-        row["scope_label"],
-        "Can poll 2 named actions across 2 connections."
-    );
+    assert_eq!(row["scope_label"], "Can check 2 connections for changes.");
     assert!(row.get("agent_id").is_none());
     let id = row["id"].as_str().unwrap();
     assert!(list(&f.state, json!({"agent_id": ALL_AGENT}))
@@ -1494,7 +1506,7 @@ async fn plexus_label_grant_vectors_match_handler() {
         .unwrap();
     assert_eq!(
         same_row["scope_label"],
-        "Can poll 2 named actions across 1 connection."
+        "Can check 1 connection for changes."
     );
     let revoke_reply = revoke(&f.state, id).await;
     assert_eq!(revoke_reply, json!({"result":{"outcome":"revoked"}}));
