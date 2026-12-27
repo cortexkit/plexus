@@ -1,0 +1,17 @@
+{
+  "causes": [
+    {
+      "code": "watched_elsewhere",
+      "group": "other",
+      "values": {
+        "watcher": {
+          "id": "computer-birch",
+          "name": "Birch"
+        }
+      }
+    }
+  ],
+  "op": "health.check",
+  "status": "ok",
+  "summary": "Standing by: Birch watches GitHub."
+}

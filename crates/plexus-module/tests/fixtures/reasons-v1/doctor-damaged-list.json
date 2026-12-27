@@ -1,0 +1,49 @@
+{
+  "findings": [
+    {
+      "causes": [
+        {
+          "code": "list_damaged",
+          "group": "disk",
+          "values": {
+            "files": {
+              "names": [
+                "rule-revocations.jsonl"
+              ],
+              "total": 1
+            },
+            "folder": "~/.local/share/cortexkit/plexus"
+          }
+        }
+      ],
+      "commands": [
+        "ck module stop plexus",
+        "ck module start plexus"
+      ],
+      "detail": "Damaged: rule-revocations.jsonl.\nMove them away only if you haven't put back an older store.db. Otherwise permissions that you removed since then count again.",
+      "evidence": [
+        {
+          "kind": "path",
+          "name": "journal_file_1",
+          "value": {
+            "category": "data",
+            "path": "/home/example/.local/share/cortexkit/plexus/rule-revocations.jsonl"
+          }
+        },
+        {
+          "kind": "count",
+          "name": "line_1",
+          "value": 1
+        }
+      ],
+      "fix": {
+        "class": "none",
+        "needs_stop": false
+      },
+      "id": "journal.unreadable",
+      "severity": "error",
+      "summary": "A list of removed permissions is damaged, so Service Connections can't start. Run `ck module stop plexus`, move rule-revocations.jsonl out of ~/.local/share/cortexkit/plexus, then start it."
+    }
+  ],
+  "schema": "ck.doctor-check/v1"
+}

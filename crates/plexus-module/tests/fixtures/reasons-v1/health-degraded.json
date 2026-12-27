@@ -1,0 +1,19 @@
+{
+  "causes": [
+    {
+      "code": "watching_stopped",
+      "group": "defect"
+    },
+    {
+      "code": "notices_stopped",
+      "group": "defect"
+    },
+    {
+      "code": "notices_failing",
+      "group": "connection"
+    }
+  ],
+  "detail": "trigger scheduler task is not running; subscriptions are not being polled; outbox drain task is not running; event notices are not being published; event notice publishing is failing; see lastPublishError",
+  "op": "health.check",
+  "status": "degraded"
+}

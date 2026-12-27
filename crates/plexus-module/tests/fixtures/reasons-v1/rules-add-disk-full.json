@@ -1,0 +1,41 @@
+{
+  "reply": {
+    "body": {
+      "code": "store_failure",
+      "detail": {
+        "causes": [
+          {
+            "code": "disk_full",
+            "group": "disk",
+            "module": "cortexkit-store",
+            "started": "no",
+            "values": {
+              "module": {
+                "id": "plexus"
+              }
+            }
+          }
+        ],
+        "retryable": true
+      },
+      "message": "the operator app operation could not access the store"
+    },
+    "type": "Error"
+  },
+  "request": {
+    "method": "rules.add",
+    "params": {
+      "action": "send",
+      "connection_id": "shared",
+      "effect": "allow",
+      "holder": {
+        "kind": "any_local"
+      },
+      "target": {
+        "kind": "email",
+        "scope": "exact",
+        "value": "bob@example.com"
+      }
+    }
+  }
+}

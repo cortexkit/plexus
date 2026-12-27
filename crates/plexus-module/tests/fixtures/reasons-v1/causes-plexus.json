@@ -409,6 +409,12 @@
           "name": "name",
           "type": "name",
           "optional": true
+        },
+        {
+          "name": "other",
+          "type": "thing",
+          "of": "plugin",
+          "optional": true
         }
       ]
     },
@@ -582,6 +588,15 @@
       "about": "A service changed tools Service Connections needs. Update Service Connections to use them again.",
       "values": [
         {
+          "name": "affects",
+          "type": "choice",
+          "options": [
+            "notices",
+            "code_search",
+            "web_search"
+          ]
+        },
+        {
           "name": "service",
           "type": "name"
         },
@@ -596,6 +611,15 @@
       "group": "provider",
       "about": "A service stopped listing tools Service Connections needs.",
       "values": [
+        {
+          "name": "affects",
+          "type": "choice",
+          "options": [
+            "notices",
+            "code_search",
+            "web_search"
+          ]
+        },
         {
           "name": "service",
           "type": "name"

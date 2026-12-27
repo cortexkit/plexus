@@ -962,6 +962,7 @@ fn a_github_key_that_ran_out_is_no_failure_while_the_app_goes_on() {
         "{detail}"
     );
 }
+
 #[test]
 fn health_and_doctor_findings_reach_their_published_causes() {
     use crate::{background::role_finding, bot_permissions, watching_health};
