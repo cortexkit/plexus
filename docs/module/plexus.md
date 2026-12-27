@@ -32,6 +32,7 @@ Service Connections comes with CortexKit, and search works without any setup onc
 - **Add your own server:** some services and programs offer their tools to AI agents through a standard called MCP. Press "Install MCP server…" in the Catalog and enter its web address or, for one that runs on your computer, the command that starts it. The service's or program's own documentation names one of the two. You verify it's you before it is added.
   - This works only in the Alfonso app on the computer where the Fonso lives. On a server without a screen you can't add one yet.
   - The app has no button yet to remove a server that you added by its web address. To stop it, turn it off on the page of each Fonso that has it. If it has a key or a sign-in, remove that under "Sign-ins & keys", too.
+- **Use a plugin in an automation:** an automation can't ask you, so it can use only tools that just read. Some servers don't say which of their tools do. If one of them only reads, open the plugin or server in the Catalog, choose the tool under "Tools on this computer" and press "Change label…" and "Read only". That counts for every Fonso on this computer: the tool then runs without asking, also in a chat.
 - **Answer a card when it suits you:** a card for something a Fonso wants to do at a service waits for up to a day. Answer while the Fonso still waits, and it goes on at once.
   - If you answer later, your Fonso is told and can do exactly what the card said within the next ten minutes, once, without asking again.
   - If you don't answer, nothing is done.
