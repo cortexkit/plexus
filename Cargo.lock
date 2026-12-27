@@ -727,6 +727,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortexkit-restore"
+version = "0.1.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "811b1371939dd42df1091a98630bf2c91a2a580d33e41e3509e1337f599765b4"
+dependencies = [
+ "cortexkit-causes",
+ "serde",
+ "serde_jcs",
+ "serde_json",
+ "sha2",
+ "subc-os",
+ "tempfile",
+]
+
+[[package]]
 name = "cortexkit-rich-ui-syntax"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2234,6 +2249,7 @@ dependencies = [
  "cortexkit-doctor-conformance",
  "cortexkit-fleet-guard",
  "cortexkit-log",
+ "cortexkit-restore",
  "cortexkit-role-agent-data",
  "cortexkit-role-tool-display",
  "cortexkit-role-tool-provider",

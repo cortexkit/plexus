@@ -1,23 +1,48 @@
+use std::cell::Cell;
 use std::fs;
 use std::sync::{Arc, Mutex};
 
+use cortexkit_restore::answer::ProgressLine;
+use cortexkit_restore::plan::Plan;
+use cortexkit_restore::run::RestoreRunReply;
 use plexus_core::test_scratch::{open_store, Scratch};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use super::run::Runs;
 use super::*;
 
 struct NoService;
 impl run::Runs for NoService {
-    fn lookup(&self, _: &str) -> Option<run::RunReply> {
+    fn lookup(&self, _: &str) -> Option<RestoreRunReply> {
         panic!("a manual restore called the service")
     }
 }
 
 struct Stub(Value);
 impl run::Runs for Stub {
-    fn lookup(&self, _: &str) -> Option<run::RunReply> {
-        serde_json::from_value(self.0.clone()).ok()
+    fn lookup(&self, _: &str) -> Option<RestoreRunReply> {
+        RestoreRunReply::from_value(self.0.clone()).ok()
+    }
+}
+
+struct Lookup<F>(F);
+impl<F: Fn() -> Option<RestoreRunReply>> run::Runs for Lookup<F> {
+    fn lookup(&self, _: &str) -> Option<RestoreRunReply> {
+        (self.0)()
+    }
+}
+
+#[derive(Clone, Default)]
+struct Bytes(Arc<Mutex<Vec<u8>>>);
+
+impl Write for Bytes {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0.lock().unwrap().write(buf)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
     }
 }
 
@@ -57,19 +82,26 @@ impl Fixture {
         fs::create_dir(&undo).unwrap();
         write_document(&backup, &document());
         let source = entry.join("store.db");
-        drop(
-            open_store(&plexus_core::storage::plexus_store_descriptor(
-                source.to_str().unwrap(),
-            ))
-            .unwrap(),
-        );
-        Self {
+        let fixture = Self {
             _scratch: scratch,
             data,
             backup,
             undo,
             source,
-        }
+        };
+        fixture.seed_backup(|_| {});
+        fixture
+    }
+
+    fn seed_backup(&self, seed: impl FnOnce(&plexus_core::PlexusStore)) {
+        let scratch = Scratch::database("restore-seed");
+        let store = open_store(&plexus_core::storage::plexus_store_descriptor(
+            scratch.to_str().unwrap(),
+        ))
+        .unwrap();
+        seed(&store);
+        drop(store);
+        fs::copy(scratch.path(), &self.source).unwrap();
     }
 
     fn call(&self, args: &[&str], folder: &Path) -> Answer {
@@ -83,14 +115,29 @@ impl Fixture {
                 }
             })
             .collect::<Vec<_>>();
-        let command = arguments(&args).unwrap();
-        execute(&self.data, &command, &NoService, Work::new(|_, _, _| {})).unwrap()
+        let command = Call::parse(args).unwrap();
+        execute(
+            &self.data,
+            &command,
+            &NoService,
+            Work::new(|| {}),
+            Instant::now,
+        )
+        .unwrap()
     }
 
     fn run_stub(&self, phase: &str, digest: &str) -> Stub {
         let files = catalog(&portable_entries()).unwrap();
+        let plan: Plan = serde_json::from_value(json!({
+            "schema":"cortexkit.restore-plan/v1", "this_computer":false,
+            "lost":{"name":"Study", "machine_id":"old-computer"}, "here":{"machine_id":"new-computer"},
+            "joined":false, "backup":{"account_id":"trial", "device":"old-computer", "manifest_id":"backup",
+                "commit_hash":"a".repeat(64), "made_at_ms":1798286400000_u64},
+            "modules":[{"module":"plexus", "version":"0.1.6", "how":"command"}],
+        })).unwrap();
         Stub(
-            json!({"op":"restore.run", "state":"running", "run":"rr_test", "step":{
+            json!({"op":"restore.run", "state":"running", "run":"rr_test",
+                "plan_sha256":plan.canonical_digest().unwrap(), "plan":plan, "step":{
                 "module":"plexus", "phase":phase, "folder":self.backup, "undo":self.undo,
                 "document_sha256":digest, "storage":restore::destination(&self.data, &files).unwrap()
             }}),
@@ -110,15 +157,15 @@ fn restore_run_rejects_mismatched_phase_folder_and_document() {
     let f = Fixture::new();
     let doc = write_document(&f.backup, &document());
     let digest = format!("{:x}", Sha256::digest(doc));
-    let mut command = arguments(&[
+    let mut command = Call::parse([
         f.backup.as_os_str().to_owned(),
         "--check".into(),
         "--run".into(),
         "rr_test".into(),
     ])
     .unwrap();
-    let call = |command: &Invocation, service: Stub| {
-        execute(&f.data, command, &service, Work::new(|_, _, _| {})).unwrap()
+    let call = |command: &Call, service: Stub| {
+        execute(&f.data, command, &service, Work::new(|| {}), Instant::now).unwrap()
     };
     assert_eq!(
         call(&command, f.run_stub("place", &digest)).code,
@@ -136,20 +183,29 @@ fn restore_run_rejects_mismatched_phase_folder_and_document() {
             service.0["step"]["module"] = json!("other");
             service
         },
+        {
+            let mut service = f.run_stub("check", &digest);
+            service.0["plan_sha256"] = json!("0".repeat(64));
+            service
+        },
     ] {
         assert_eq!(call(&command, service).code, "run_unknown");
     }
     assert_eq!(
-        call(&command, f.run_stub("check", "wrong")).code,
+        call(&command, f.run_stub("check", &"1".repeat(64))).code,
         "folder_unreadable"
     );
-    command.folder = f.undo.clone();
+    command.kind = CallKind::Check {
+        folder: f.undo.clone(),
+    };
     assert_eq!(
         call(&command, f.run_stub("check", &digest)).code,
         "run_unknown"
     );
     assert!(!f.data.exists());
-    command.folder = f.backup.clone();
+    command.kind = CallKind::Check {
+        folder: f.backup.clone(),
+    };
     let remote_data = f.data.with_file_name("from-service");
     let storage =
         restore::destination(&remote_data, &catalog(&portable_entries()).unwrap()).unwrap();
@@ -161,8 +217,85 @@ fn restore_run_rejects_mismatched_phase_folder_and_document() {
     let mut service = f.run_stub("here", &digest);
     service.0["step"].as_object_mut().unwrap().remove("folder");
     service.0["step"].as_object_mut().unwrap().remove("undo");
-    let command = arguments(&["--here".into(), "--run".into(), "rr_test".into()]).unwrap();
+    let command = Call::parse(["--here", "--run", "rr_test"]).unwrap();
     assert_eq!(call(&command, service).code, "nothing");
+    let mut service = f.run_stub("check", &digest);
+    service.0["step"].as_object_mut().unwrap().remove("storage");
+    let command = Call::parse([
+        f.backup.as_os_str(),
+        "--check".as_ref(),
+        "--run".as_ref(),
+        "rr_test".as_ref(),
+    ])
+    .unwrap();
+    assert_eq!(call(&command, service).code, "would_place");
+    assert!(f.data.is_dir());
+}
+
+#[test]
+fn restore_rechecks_a_slow_run_right_before_exchange() {
+    for (slow, change) in [
+        (false, "unchanged"),
+        (true, "unchanged"),
+        (true, "digest"),
+        (true, "phase"),
+        (true, "stopped"),
+        (true, "offline"),
+    ] {
+        let f = Fixture::new();
+        fs::create_dir(&f.data).unwrap();
+        let old = f.data.join("store.db");
+        fs::copy(&f.source, &old).unwrap();
+        let old_bytes = fs::read(&old).unwrap();
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(write_document(&f.backup, &document()))
+        );
+        let request =
+            Call::parse([f.backup.as_os_str(), "--run".as_ref(), "rr_test".as_ref()]).unwrap();
+        let first = f.run_stub("place", &digest);
+        let mut second = first.0.clone();
+        match change {
+            "digest" => second["step"]["document_sha256"] = json!("0".repeat(64)),
+            "phase" => second["step"]["phase"] = json!("undo"),
+            "stopped" => second["state"] = json!("stopped"),
+            "offline" => second = Value::Null,
+            _ => {}
+        }
+        let calls = Cell::new(0);
+        let service = Lookup(|| {
+            let n = calls.replace(calls.get() + 1);
+            if n == 0 {
+                assert!(!f.data.join("restore-ready").exists());
+                first.lookup("rr_test")
+            } else {
+                assert_eq!(n, 1);
+                assert!(f.data.join("restore-ready/store.db").is_file());
+                assert_eq!(fs::read(&old).unwrap(), old_bytes);
+                assert!(fs::read_dir(&f.undo).unwrap().next().is_none());
+                Stub(second.clone()).lookup("rr_test")
+            }
+        });
+        let start = Instant::now();
+        let clock_reads = Cell::new(0);
+        let now = || {
+            if clock_reads.replace(clock_reads.get() + 1) == 0 || !slow {
+                start
+            } else {
+                start + RECHECK_AFTER + Duration::from_secs(1)
+            }
+        };
+        let reply = execute(&f.data, &request, &service, Work::new(|| {}), now).unwrap();
+        assert_eq!(calls.get(), if slow { 2 } else { 1 }, "{change}");
+        assert!(!f.data.join("restore-ready").exists(), "{change}");
+        if change == "unchanged" {
+            assert_eq!(reply.code, "placed");
+        } else {
+            assert_eq!(reply.code, "run_unknown", "{change}");
+            assert_eq!(fs::read(&old).unwrap(), old_bytes, "{change}");
+            assert!(fs::read_dir(&f.undo).unwrap().next().is_none(), "{change}");
+        }
+    }
 }
 
 #[test]
@@ -243,28 +376,49 @@ fn restore_reader_verifies_digest_of_sorted_relative_names() {
 }
 
 #[test]
+fn restore_uses_the_only_file_in_a_catalog_entry_regardless_of_its_name() {
+    for to_is in [None, Some("file")] {
+        let f = Fixture::new();
+        let moved = f.source.with_file_name("from-study.db");
+        fs::rename(&f.source, &moved).unwrap();
+        let mut doc = document();
+        if let Some(to_is) = to_is {
+            doc["entries"][0]["to"] = json!("store.db");
+            doc["entries"][0]["to_is"] = json!(to_is);
+        }
+        write_document(&f.backup, &doc);
+        let check = || f.call(&["<folder>", "--check"], &f.backup).code;
+        assert_eq!(check(), "would_place");
+        fs::write(&f.source, b"extra file").unwrap();
+        assert_eq!(check(), "folder_unreadable");
+        fs::remove_file(&f.source).unwrap();
+        fs::remove_file(&moved).unwrap();
+        assert_eq!(check(), "folder_unreadable");
+    }
+}
+
+#[test]
 fn restore_progress_requires_work_and_throttles_additional_ticks() {
-    let lines = Arc::new(Mutex::new(Vec::new()));
-    let sent = lines.clone();
-    let work = progress(true, move |line| sent.lock().unwrap().push(line));
-    assert!(lines.lock().unwrap().is_empty());
+    let lines = Bytes::default();
+    let work = progress(Progress::with_clock(lines.clone(), "files", || 0));
+    assert!(lines.0.lock().unwrap().is_empty());
     work.tick();
     work.tick();
-    let lines = lines.lock().unwrap();
-    assert_eq!(lines.len(), 1);
-    assert_eq!(lines[0].progress.done, 0);
+    let line: ProgressLine = serde_json::from_slice(&lines.0.lock().unwrap()).unwrap();
+    assert_eq!(line.progress.done, 1);
+    assert_eq!(line.progress.total, None);
 }
 
 #[test]
 fn restore_here_returns_missing_counts_or_unreadable_without_leaving_sidecars() {
     let f = Fixture::new();
     let here = || f.call(&["--here"], &f.backup);
-    assert_eq!(here().here_now.unwrap(), vec![]);
+    assert!(here().here_now.is_empty());
     assert!(!f.data.exists());
     fs::create_dir(&f.data).unwrap();
     let db = f.data.join("store.db");
     fs::copy(&f.source, &db).unwrap();
-    assert_eq!(here().here_now.unwrap().len(), 2);
+    assert_eq!(here().here_now.len(), 2);
     assert_eq!(fs::read_dir(&f.data).unwrap().count(), 1);
     fs::write(&db, b"this used to be a database").unwrap();
     assert_eq!(
@@ -272,10 +426,9 @@ fn restore_here_returns_missing_counts_or_unreadable_without_leaving_sidecars() 
         json!([{"what":"unreadable"}])
     );
     assert_eq!(
-        f.call(&["<folder>", "--check"], &f.backup)
-            .here_now
-            .unwrap()[0]
-            .what,
+        f.call(&["<folder>", "--check"], &f.backup).here_now[0]
+            .what
+            .as_str(),
         "unreadable"
     );
 }
@@ -286,8 +439,8 @@ fn restore_answers_use_the_common_wire_shapes() {
         r#"{"result":"would_place","code":"would_place","sentence":"Two chats would come back.","#,
         r#""comes_back":[{"what":"chats","count":2}],"here_now":[{"what":"chats","count":0}],"needs_bytes":4096}"#,
     )).unwrap();
-    assert_eq!(response.result, ResultKind::WouldPlace);
-    assert_eq!(response.here_now.unwrap()[0].count, Some(0));
+    assert_eq!(response.result, AnswerResult::WouldPlace);
+    assert_eq!(response.here_now[0].count, Some(0));
     let reply: ProgressLine =
         serde_json::from_str(r#"{"progress":{"done":1,"total":2,"what":"chats"}}"#).unwrap();
     assert_eq!(reply.progress.done, 1);
@@ -297,6 +450,13 @@ fn restore_answers_use_the_common_wire_shapes() {
     )
     .unwrap();
     assert_eq!(refused.exit_code(), 1);
+    let no_room = serde_json::to_value(super::refused(Error::NoRoom {
+        needs_bytes: Some(23),
+        free_bytes: Some(3),
+    }))
+    .unwrap();
+    assert_eq!(no_room["values"], json!({"needs_bytes":23,"free_bytes":3}));
+    assert!(no_room.get("needs_bytes").is_none());
 }
 
 #[test]
@@ -310,24 +470,49 @@ fn restore_here_reads_the_running_stores_committed_wal_without_the_lease() {
         .unwrap();
     assert!(f.data.join("store.db-wal").exists());
     let answer = f.call(&["--here"], &f.backup);
-    assert_eq!(answer.here_now.unwrap()[0].count, Some(1));
+    assert_eq!(answer.here_now[0].count, Some(1));
     drop(store);
     assert!(!f.data.join("store.db-wal").exists());
     assert!(!f.data.join("store.db-shm").exists());
 }
 
 #[test]
+fn restore_undo_usage_alone_does_not_claim_a_revocation() {
+    for damaged in [false, true] {
+        let f = Fixture::new();
+        fs::create_dir(&f.data).unwrap();
+        let live = f.data.join("store.db");
+        fs::copy(&f.source, &live).unwrap();
+        let placed = f.call(&["<folder>"], &f.backup);
+        assert_eq!(placed.code, "placed");
+        if damaged {
+            fs::write(&live, b"broken database").unwrap();
+        } else {
+            rusqlite::Connection::open(&live).unwrap().execute(
+                "INSERT INTO usage_outbox(producer_ref,params_json) VALUES ('new-paid-search','{}')", [],
+            ).unwrap();
+        }
+        let answer = f.call(&["--undo", "<folder>"], &placed.undo.unwrap());
+        assert_eq!(answer.code, "undone");
+        assert!(!answer.sentence.contains("What you revoked"));
+        assert_eq!(
+            answer
+                .sentence
+                .contains("Spending reports couldn't be read or carried over"),
+            damaged
+        );
+    }
+}
+
+#[test]
 fn restore_records_the_cli_examples() {
     let f = Fixture::new();
     // A program of the person's own: its connection comes back, its command doesn't.
-    let store = open_store(&plexus_core::storage::plexus_store_descriptor(
-        f.source.to_str().unwrap(),
-    ))
-    .unwrap();
-    store
-        .insert_connection("direct", "own-notes", "local_notes", "active", &json!({}))
-        .unwrap();
-    drop(store);
+    f.seed_backup(|store| {
+        store
+            .insert_connection("direct", "own-notes", "local_notes", "active", &json!({}))
+            .unwrap();
+    });
     rusqlite::Connection::open(&f.source)
         .unwrap()
         .execute_batch(
@@ -343,38 +528,40 @@ fn restore_records_the_cli_examples() {
     let mut check = check;
     check.needs_bytes = Some(4096);
     let mut out = Vec::new();
-    check.write(&mut out, true).unwrap();
-    let lines = Arc::new(Mutex::new(Vec::new()));
-    let sent = lines.clone();
-    let work = progress(true, move |line| {
-        line.write(&mut *sent.lock().unwrap()).unwrap()
-    });
-    let command = arguments(&[f.backup.as_os_str().to_owned(), "--json".into()]).unwrap();
-    let mut placed = execute(&f.data, &command, &NoService, work).unwrap();
+    check.write_to(&mut out).unwrap();
+    let lines = Bytes::default();
+    let work = progress(Progress::with_clock(lines.clone(), "files", || 0));
+    let command = Call::parse([f.backup.as_os_str(), "--json".as_ref()]).unwrap();
+    let mut placed = execute(&f.data, &command, &NoService, work, Instant::now).unwrap();
     assert_eq!(placed.code, "placed");
     let undo = placed
         .undo
         .replace(PathBuf::from("/example/private/undo"))
         .unwrap();
-    out.extend_from_slice(&lines.lock().unwrap());
-    placed.write(&mut out, true).unwrap();
+    out.extend_from_slice(&lines.0.lock().unwrap());
+    placed.write_to(&mut out).unwrap();
     f.call(&["--undo", "<folder>"], &undo)
-        .write(&mut out, true)
+        .write_to(&mut out)
         .unwrap();
     f.call(&["--undo", "<folder>"], &undo)
-        .write(&mut out, true)
+        .write_to(&mut out)
         .unwrap();
     let db = rusqlite::Connection::open(&f.source).unwrap();
     db.pragma_update(None, "user_version", 300).unwrap();
     drop(db);
     f.call(&["<folder>", "--check"], &f.backup)
-        .write(&mut out, true)
+        .write_to(&mut out)
         .unwrap();
     let storage = restore::destination(&f.data, &catalog(&portable_entries()).unwrap()).unwrap();
-    let _lease = cortexkit_store::acquire_store_lease(&storage).unwrap();
+    let lease = cortexkit_store::acquire_store_lease(&storage).unwrap();
     f.call(&["<folder>", "--check"], &f.backup)
-        .write(&mut out, true)
+        .write_to(&mut out)
         .unwrap();
+    drop(lease);
+    fs::write(&f.source, b"broken database").unwrap();
+    let damaged = f.call(&["<folder>", "--check"], &f.backup);
+    assert_eq!(damaged.code, "damaged_backup");
+    damaged.write_to(&mut out).unwrap();
 
     let mut handoff = serde_json::to_vec_pretty(&document()).unwrap();
     handoff.push(b'\n');

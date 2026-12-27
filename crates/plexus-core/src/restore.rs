@@ -12,22 +12,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::storage::{plexus_store_descriptor, restore_data};
 
+mod carry;
 mod exchange;
 mod prepare;
 #[cfg(test)]
 #[path = "restore/tests.rs"]
 mod tests;
+#[cfg(test)]
+mod trial;
 
 const READY: &str = "restore-ready";
+const FLEET_MARK: &str = "fleet-guard.mark";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
     WrongFolder,
     NoDestination,
-    NoRoom,
+    NoRoom {
+        needs_bytes: Option<u64>,
+        free_bytes: Option<u64>,
+    },
     UpdateRequired,
     DamagedBackup,
     InUse,
+    EarlierTry,
+    RunUnknown,
     UndoMissing,
     /// With the reason, for whoever has to find out why.
     Failed(String),
@@ -35,10 +44,30 @@ pub enum Error {
     Cut,
 }
 
+impl Error {
+    pub(crate) fn no_room() -> Self {
+        Self::NoRoom {
+            needs_bytes: None,
+            free_bytes: None,
+        }
+    }
+
+    fn with_space(self, data: &Path, needs_bytes: Option<u64>) -> Self {
+        if matches!(self, Self::NoRoom { .. }) {
+            Self::NoRoom {
+                needs_bytes,
+                free_bytes: subc_os::host::disk_space(data).map(|space| space.free_bytes),
+            }
+        } else {
+            self
+        }
+    }
+}
+
 impl From<io::Error> for Error {
     fn from(error: io::Error) -> Self {
         if error.kind() == io::ErrorKind::StorageFull {
-            Self::NoRoom
+            Self::no_room()
         } else {
             Self::Failed(error.to_string())
         }
@@ -50,7 +79,7 @@ impl From<StoreError> for Error {
         match error {
             StoreError::Lease(LeaseError::Held { .. }) => Self::InUse,
             StoreError::Damaged(_) | StoreError::OwnershipMismatch { .. } => Self::DamagedBackup,
-            StoreError::StorageFull(_) => Self::NoRoom,
+            StoreError::StorageFull(_) => Self::no_room(),
             error => Self::Failed(error.to_string()),
         }
     }
@@ -75,8 +104,14 @@ pub enum Outcome {
     WouldPlace(Summary),
     Placed(Summary, PathBuf),
     Nothing,
-    Undone,
+    Undone(Undo),
     Here(Counts, bool),
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Undo {
+    pub carried_journals: bool,
+    pub usage_unreadable: bool,
 }
 
 pub struct Backup {
@@ -121,7 +156,7 @@ impl Files {
         backup.extend(journals.iter().map(|name| (*name).to_owned()));
         let mut live = backup.clone();
         live.extend(["-wal", "-shm", "-journal"].map(|suffix| format!("{database}{suffix}")));
-        live.push("fleet-guard.mark".into());
+        live.push(FLEET_MARK.into());
         Ok(Self {
             database: database.into(),
             backup,
@@ -130,59 +165,47 @@ impl Files {
     }
 }
 
-/// A tick represents actual work, not elapsed time. The caller decides when to print it.
-type Report = dyn Fn(u64, u64, &'static str) + Send + Sync;
-
 #[derive(Clone)]
 pub struct Work {
-    report: Arc<Report>,
-    done: u64,
-    total: u64,
-    what: &'static str,
+    report: Arc<dyn Fn() + Send + Sync>,
     #[cfg(test)]
     cut: Arc<std::sync::atomic::AtomicUsize>,
 }
 
 impl Work {
-    pub fn new(report: impl Fn(u64, u64, &'static str) + Send + Sync + 'static) -> Self {
+    pub fn new(report: impl Fn() + Send + Sync + 'static) -> Self {
         Self {
             report: Arc::new(report),
-            done: 0,
-            total: 3,
-            what: "Checking the backup",
             #[cfg(test)]
             cut: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
         }
     }
 
-    fn step(&mut self, what: &'static str) {
-        self.done += 1;
-        self.what = what;
-    }
-
-    pub fn one_step(mut self, what: &'static str) -> Self {
-        self.what = what;
-        self.total = 1;
-        self
-    }
-
+    /// A tick represents actual work, not elapsed time.
     pub fn tick(&self) {
-        (self.report)(self.done, self.total, self.what);
+        (self.report)();
     }
 
     pub(crate) fn sqlite(&self, conn: &mut rusqlite::Connection) -> rusqlite::Result<()> {
-        let (report, done, total, what) = (self.report.clone(), self.done, self.total, self.what);
+        let report = self.report.clone();
         conn.progress_handler(
             16_384,
             Some(move || {
-                report(done, total, what);
+                report();
                 false
             }),
         )
     }
 
+    pub(crate) fn after_change(&self) -> Result<(), Error> {
+        self.tick();
+        #[cfg(test)]
+        self.cut_here()?;
+        Ok(())
+    }
+
     #[cfg(test)]
-    fn after_move(&self) -> Result<(), Error> {
+    fn cut_here(&self) -> Result<(), Error> {
         use std::sync::atomic::Ordering::Relaxed;
         match self.cut.load(Relaxed).checked_sub(1) {
             Some(remaining) => {
@@ -203,7 +226,8 @@ pub fn apply(
     files: &Files,
     backup: &Backup,
     check: bool,
-    mut work: Work,
+    work: Work,
+    before_exchange: impl FnOnce() -> Result<(), Error>,
 ) -> Result<Outcome, Error> {
     let data = data_dir(descriptor, files)?;
     let undo = match &backup.undo {
@@ -216,14 +240,22 @@ pub fn apply(
         None => data.join(format!("before-restore-{}", backup.run)),
     };
     let (data, lease) = lease(data, descriptor)?;
-    if !backup.sources.contains_key(&files.database) {
+    if (check || backup.undo.is_none()) && !backup.sources.contains_key(&files.database) {
         return Ok(Outcome::Nothing);
     }
     let ready = data.join(READY);
-    let (undo, existing) = if backup.undo.is_none() {
-        manual_undo_folder(&data, undo.file_name().ok_or(Error::WrongFolder)?, files)?
+    let manual_base = undo.file_name().map(std::ffi::OsStr::to_owned);
+    let (mut undo, existing) = if backup.undo.is_none() {
+        manual_undo_folder(
+            &data,
+            manual_base.as_deref().ok_or(Error::WrongFolder)?,
+            files,
+        )?
     } else {
-        let state = exchange::Exchange::read(&data, &undo, files)?;
+        let state = exchange::Exchange::read(&data, &undo, files).map_err(|error| match error {
+            Error::UndoMissing if !check => Error::EarlierTry,
+            error => error,
+        })?;
         (undo, state)
     };
     if data.starts_with(&undo)
@@ -236,7 +268,9 @@ pub fn apply(
         return Err(Error::WrongFolder);
     }
     if let Some(mut state) = existing {
-        if state.backup != backup.root {
+        if state.backup != backup.root
+            && (state.phase == exchange::Phase::Placed || backup.undo.is_none())
+        {
             return Err(Error::WrongFolder);
         }
         if state.phase == exchange::Phase::Placed {
@@ -246,9 +280,21 @@ pub fn apply(
                 Outcome::Placed(state.summary, undo)
             });
         }
-        if !check {
+        if !check && backup.undo.is_none() {
             state.undo(&undo, files, &work)?;
+            undo = manual_undo_folder(
+                &data,
+                manual_base.as_deref().ok_or(Error::WrongFolder)?,
+                files,
+            )?
+            .0;
         }
+    }
+    if !check && backup.undo.is_some() && fs::read_dir(&undo)?.next().transpose()?.is_some() {
+        return Err(Error::EarlierTry);
+    }
+    if !backup.sources.contains_key(&files.database) {
+        return Ok(Outcome::Nothing);
     }
     let live_db = data.join(&files.database);
     let here = restore_data::inspect_existing(&live_db, !check, &work);
@@ -258,13 +304,19 @@ pub fn apply(
     if check {
         return Ok(Outcome::WouldPlace(summary));
     }
-    work.step("Preparing the files");
-    let summary = prepare::prepare(files, backup, &ready, &data, &lease, &here, &work)?;
-    work.step("Putting the files back");
-    ensure_dir(&undo)?;
-    let state =
-        exchange::Exchange::place(&data, &undo, &ready, &backup.root, files, summary, &work)?;
-    Ok(Outcome::Placed(state.summary, undo))
+    let needs_bytes = summary.needs_bytes;
+    let place = || {
+        let summary = prepare::prepare(files, backup, &ready, &data, &lease, &here, &work)?;
+        if let Err(error) = before_exchange() {
+            remove_ready(&ready)?;
+            return Err(error);
+        }
+        ensure_dir(&undo)?;
+        let state =
+            exchange::Exchange::place(&data, &undo, &ready, &backup.root, files, summary, &work)?;
+        Ok(Outcome::Placed(state.summary, undo))
+    };
+    place().map_err(|error| error.with_space(&data, Some(needs_bytes)))
 }
 
 fn manual_undo_folder(
@@ -282,11 +334,14 @@ fn manual_undo_folder(
             return Ok((folder, None));
         }
         let state = exchange::Exchange::read(data, &folder, files)?;
-        if !state
-            .as_ref()
-            .is_some_and(|state| state.phase == exchange::Phase::Placed)
-        {
-            return Ok((folder, state));
+        match state {
+            Some(ref state)
+                if matches!(
+                    state.phase,
+                    exchange::Phase::Placed | exchange::Phase::Undone
+                ) => {}
+            None if fs::read_dir(&folder)?.next().transpose()?.is_some() => {}
+            _ => return Ok((folder, state)),
         }
     }
     unreachable!("every undo folder suffix is in use")
@@ -303,7 +358,7 @@ pub fn undo(
     descriptor: &StorageDescriptor,
     files: &Files,
     folder: &Path,
-    mut work: Work,
+    work: Work,
 ) -> Result<Outcome, Error> {
     if !dir_exists(folder).map_err(|_| Error::UndoMissing)? {
         return Err(Error::UndoMissing);
@@ -313,13 +368,11 @@ pub fn undo(
     if data.starts_with(&folder) || folder.starts_with(data.join(READY)) {
         return Err(Error::UndoMissing);
     }
-    work.total = 1;
-    work.what = "Putting the previous files back";
     match exchange::Exchange::read(&data, &folder, files)? {
-        Some(mut state) if state.phase != exchange::Phase::Undone => {
-            state.undo(&folder, files, &work)?;
-            Ok(Outcome::Undone)
-        }
+        Some(mut state) if state.phase != exchange::Phase::Undone => state
+            .undo(&folder, files, &work)
+            .map(Outcome::Undone)
+            .map_err(|error| error.with_space(&data, None)),
         _ => Ok(Outcome::Nothing),
     }
 }

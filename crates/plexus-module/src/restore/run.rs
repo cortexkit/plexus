@@ -1,36 +1,17 @@
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
-use cortexkit_store::StorageDescriptor;
-use serde::Deserialize;
+use cortexkit_restore::run::{RestoreRunReply, RestoreRunRequest};
 use subc_protocol::{Frame, FrameType};
 
-#[derive(Debug, Deserialize)]
-pub(super) struct RunReply {
-    pub op: String,
-    pub run: String,
-    pub state: String,
-    pub step: Option<Step>,
-}
-
-#[derive(Debug, Deserialize)]
-pub(super) struct Step {
-    pub module: String,
-    pub phase: String,
-    pub folder: Option<PathBuf>,
-    pub undo: Option<PathBuf>,
-    pub document_sha256: Option<String>,
-    pub storage: StorageDescriptor,
-}
-
 pub(super) trait Runs {
-    fn lookup(&self, id: &str) -> Option<RunReply>;
+    fn lookup(&self, id: &str) -> Option<RestoreRunReply>;
 }
 
 pub(super) struct Service;
 
 impl Runs for Service {
-    fn lookup(&self, id: &str) -> Option<RunReply> {
+    fn lookup(&self, id: &str) -> Option<RestoreRunReply> {
         let connection = subc_transport::connection_file::discover_reachable(None).ok()?;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -48,7 +29,7 @@ impl Runs for Service {
     }
 }
 
-async fn request(connection: &Path, id: &str) -> Option<RunReply> {
+async fn request(connection: &Path, id: &str) -> Option<RestoreRunReply> {
     let mut stream = crate::runtime_loop::connect_to_subc(connection)
         .await
         .ok()?;
@@ -58,7 +39,7 @@ async fn request(connection: &Path, id: &str) -> Option<RunReply> {
         0,
         0,
         1,
-        serde_json::to_vec(&serde_json::json!({"op":"restore.run", "run":id})).ok()?,
+        serde_json::to_vec(&RestoreRunRequest::new(id)).ok()?,
     )
     .ok()?;
     subc_transport::write_frame(&mut stream, &request)
@@ -72,5 +53,5 @@ async fn request(connection: &Path, id: &str) -> Option<RunReply> {
     {
         return None;
     }
-    serde_json::from_slice(&reply.body).ok()
+    RestoreRunReply::decode(&reply.body).ok()
 }

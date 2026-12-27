@@ -171,8 +171,11 @@ comes back, and it works by hand, too. It takes the live store's writer lease wi
 The portable files of the backup catalog are copied beside the live ones. In the copy the migrations are
 applied, the journals are replayed and everything that waited is put to rest, so that nothing asks, sends or
 acts by itself afterwards. Only then do the files change places. The old ones go to an undo folder with a
-record of each move, and a restore that was cut off is taken back or finished by the next call. On the same
-computer the journals of today stay in force. The vault gives a key that comes back a new incarnation, so
+record of what will move. To undo, the command first moves the live files into `taken-back/` inside that
+folder. It then puts the previous files back and carries over new journal records and any paid searches
+still waiting to be reported. If the undo is interrupted, running it again picks up where it stopped.
+Undoing a finished restore pauses shared permissions until Connected Devices delivers its records again.
+On the same computer the journals of today stay in force. The vault gives a restored key a new incarnation ID, so
 each known key has a mark (`restored_keys`): the first list of the vault that has the key takes the new one
 over, and a connection that the person removed stays removed. Events that weren't announced yet are announced
 after the start unless they are older than seven days.

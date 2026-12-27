@@ -313,6 +313,7 @@ causes! {
     PluginReviewSlow => "plugin_review_slow", WAIT, "The package couldn't be reviewed before the deadline. Try again.";
     TooManyPlugins => "too_many_plugins", LIMIT, "Too many plugins were chosen. Choose fewer at once.";
     TooManyFonsos => "too_many_fonsos", LIMIT, "There are more Fonsos than one install card can ask about.";
+    DamagedBackup => "damaged_backup", DISK, "A file of the backup is damaged, so nothing was brought back.";
     }
 
     // What the module's health reports.

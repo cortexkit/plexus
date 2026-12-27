@@ -187,6 +187,11 @@
       "about": "This connection is no longer available."
     },
     {
+      "code": "damaged_backup",
+      "group": "disk",
+      "about": "A file of the backup is damaged, so nothing was brought back."
+    },
+    {
       "code": "denial_not_passed_on",
       "group": "connection",
       "about": "Connected Devices hasn't passed on a Don't allow yet."
