@@ -487,7 +487,7 @@ impl ModuleRuntime {
         catalog_plugin_wakes.skills_sink =
             OnceLock::from(crate::plugin_skills::bus_sink(route_facts.clone()));
         let usage_peer = peers.routing;
-        let web_search = web_search_through(usage_peer.as_ref());
+        let web_search = web_search_through(usage_peer.as_ref(), &store);
         if let Err(error) = web_search.recover_spending_cards(&store) {
             tracing::warn!(target: "wire", %error, "could not recover unsettled search cards");
         }
@@ -770,7 +770,10 @@ fn compose_plugin_tools(
 /// found in the daemon catalog. Without a route the service has no router, and
 /// every search that needs a vendor is refused as retryable; cache hits still
 /// answer.
-fn web_search_through(route: Option<&Arc<SubcPrefrontalRoutePeer>>) -> WebSearchService {
+fn web_search_through(
+    route: Option<&Arc<SubcPrefrontalRoutePeer>>,
+    store: &Arc<PlexusStore>,
+) -> WebSearchService {
     let search = WebSearchService::production();
     let Some(route) = route else {
         return search;
@@ -781,6 +784,7 @@ fn web_search_through(route: Option<&Arc<SubcPrefrontalRoutePeer>>) -> WebSearch
         ))
         .with_budget_peer(plexus_core::web_search::budget::CatalogBudgetPeer::new(
             Arc::clone(route),
+            Arc::clone(store),
         ))
 }
 

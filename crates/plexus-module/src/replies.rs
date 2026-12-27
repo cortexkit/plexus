@@ -1013,7 +1013,10 @@ fn web_search_refusal_text(error: &Value) -> String {
             let field = web_search_text_field(error, "field").unwrap_or("an argument");
             format!("{head} the `{field}` argument is not valid. Correct it and search again.")
         }
-        "web_search_code_lookup" | "spend_approval_pending" => format!("{head} {message}"),
+        "web_search_code_lookup" | "spend_approval_pending" | "spending_unsettled" => format!("{head} {message}"),
+        "spend_check_unavailable" if message.starts_with("Your spending limits") => {
+            format!("{head} {message}")
+        }
         "invalid_request" if message.ends_with('.') => format!("{head} {message}"),
         // A sentence of its own says that no provider is connected, which no
         // grant repairs.

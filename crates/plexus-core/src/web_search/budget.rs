@@ -10,6 +10,7 @@ use serde::Deserialize;
 
 use super::WebSearchRefusal;
 use crate::github_identity::SubcPrefrontalRoutePeer;
+use crate::storage::PlexusStore;
 use crate::transport::TransmissionState;
 
 const TIMEOUT: Duration = Duration::from_millis(300);
@@ -17,21 +18,24 @@ const ALLOWANCE_LEFT: &str = "allowance.left";
 
 mod credits;
 mod route;
+mod state;
 #[cfg(test)]
 mod tests;
 use credits::{Answered, Credits};
 use route::{Discovery, VerdictFailure, WarmRoute};
+use state::SpendMemory;
 
 pub use crate::usage::Attribution;
 
 pub struct CatalogBudgetPeer {
     endpoint: Endpoint,
     outage: AtomicBool,
+    waiting_outage: AtomicBool,
+    memory: Arc<SpendMemory>,
     credits: Arc<Credits>,
     unknown_limits: Mutex<HashSet<(&'static str, String)>>,
-    /// Whose last answer was a limit or a card, for which key, and when that
-    /// limit starts anew. Without an answer a search goes on, but not after a
-    /// "no" or a "wait".
+    /// Without `budget-limits-known/v1`, a known refusal still holds for its
+    /// payer until the limit resets, even if the Tracker stops answering.
     stopped: Mutex<HashMap<Payer, i64>>,
 }
 
@@ -47,6 +51,9 @@ enum Endpoint {
     StandIn {
         card_wait: bool,
         unpriced: bool,
+        limits_known: bool,
+        #[cfg(test)]
+        ready_generation: Option<Arc<dyn Fn() -> Option<u64> + Send + Sync>>,
         respond: BudgetStandIn,
     },
     /// A catalog route's cache with no connection behind it, so tests can
@@ -63,13 +70,16 @@ enum Endpoint {
 pub type BudgetStandIn = Arc<dyn Fn(&[u8]) -> Option<Vec<u8>> + Send + Sync>;
 
 impl CatalogBudgetPeer {
-    pub fn new(route: Arc<SubcPrefrontalRoutePeer>) -> Self {
+    pub fn new(route: Arc<SubcPrefrontalRoutePeer>, store: Arc<PlexusStore>) -> Self {
+        let memory = Arc::new(SpendMemory::load(store));
         Self {
             endpoint: Endpoint::Catalog {
-                warm: WarmRoute::start(&route),
+                warm: WarmRoute::start(&route, memory.clone()),
                 route,
             },
             outage: AtomicBool::new(false),
+            waiting_outage: AtomicBool::new(false),
+            memory,
             credits: Credits::new(credits::FRESH_FOR),
             unknown_limits: Mutex::default(),
             stopped: Mutex::default(),
@@ -87,19 +97,48 @@ impl CatalogBudgetPeer {
         unpriced: bool,
         respond: BudgetStandIn,
     ) -> Self {
+        Self::stand_in_with_limits_for_test(card_wait, unpriced, false, respond)
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn stand_in_with_limits_for_test(
+        card_wait: bool,
+        unpriced: bool,
+        limits_known: bool,
+        respond: BudgetStandIn,
+    ) -> Self {
         Self {
             endpoint: Endpoint::StandIn {
                 card_wait,
                 unpriced,
+                limits_known,
+                #[cfg(test)]
+                ready_generation: None,
                 respond,
             },
             outage: AtomicBool::default(),
+            waiting_outage: AtomicBool::default(),
+            memory: Arc::default(),
             // A stand-in is asked for every search, so that a test can change
             // its answer between two of them.
             credits: Credits::new(Duration::ZERO),
             unknown_limits: Mutex::default(),
             stopped: Mutex::default(),
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_ready_generation_for_test(
+        mut self,
+        ready: impl Fn() -> Option<u64> + Send + Sync + 'static,
+    ) -> Self {
+        if let Endpoint::StandIn {
+            ready_generation, ..
+        } = &mut self.endpoint
+        {
+            *ready_generation = Some(Arc::new(ready));
+        }
+        self
     }
 
     pub(super) fn tracker_absent(&self) -> bool {
@@ -119,6 +158,53 @@ impl CatalogBudgetPeer {
             Endpoint::StandIn { .. } => false,
             #[cfg(test)]
             Endpoint::Cached { cache, .. } => cache.lock().unwrap().tracker_last_read_absent(),
+        }
+    }
+
+    fn no_spend_owner(&self) -> bool {
+        match &self.endpoint {
+            Endpoint::Catalog { warm, .. } => warm.no_spend_owner(),
+            #[cfg(any(test, feature = "test-support"))]
+            Endpoint::StandIn { .. } => false,
+            #[cfg(test)]
+            Endpoint::Cached { cache, .. } => cache.lock().unwrap().no_spend_owner(),
+        }
+    }
+
+    fn owner_catalog(&self) -> contract::OwnerCatalog {
+        match &self.endpoint {
+            Endpoint::Catalog { warm, .. } => warm.owner_catalog(),
+            #[cfg(any(test, feature = "test-support"))]
+            Endpoint::StandIn { limits_known, .. } => {
+                contract::OwnerCatalog::from_response(*limits_known, None, None)
+            }
+            #[cfg(test)]
+            Endpoint::Cached { cache, .. } => cache.lock().unwrap().owner_catalog(&self.memory),
+        }
+    }
+
+    pub(super) fn ready_generation(&self, request: &SearchVerdictRequest) -> Option<u64> {
+        let unpriced = request.unpriced();
+        match &self.endpoint {
+            Endpoint::Catalog { warm, .. } => warm.ready_generation(unpriced),
+            #[cfg(test)]
+            Endpoint::StandIn {
+                ready_generation, ..
+            } => ready_generation.as_ref().and_then(|ready| ready()),
+            #[cfg(all(feature = "test-support", not(test)))]
+            Endpoint::StandIn { .. } => None,
+            #[cfg(test)]
+            Endpoint::Cached { cache, .. } => cache.lock().unwrap().ready_generation(unpriced),
+        }
+    }
+
+    fn checks_unpriced(&self) -> bool {
+        match &self.endpoint {
+            Endpoint::Catalog { warm, .. } => warm.checks_unpriced(),
+            #[cfg(any(test, feature = "test-support"))]
+            Endpoint::StandIn { unpriced, .. } => *unpriced,
+            #[cfg(test)]
+            Endpoint::Cached { cache, .. } => cache.lock().unwrap().checks_unpriced(),
         }
     }
 
@@ -151,7 +237,8 @@ impl CatalogBudgetPeer {
         }
     }
 
-    pub(super) fn check(
+    #[cfg(test)]
+    fn check_attempt(
         &self,
         attempt_id: &str,
         est_cost_nanos: Option<u64>,
@@ -160,8 +247,7 @@ impl CatalogBudgetPeer {
         wait_for_spending_card: bool,
         charge_basis: crate::usage::ChargeBasis,
     ) -> Result<Check<'_>, WebSearchRefusal> {
-        if self.tracker_absent() || charge_basis == crate::usage::ChargeBasis::SubscriptionIncluded
-        {
+        if charge_basis == crate::usage::ChargeBasis::SubscriptionIncluded {
             return Ok(Check::Allow(None));
         }
         let request = SearchVerdictRequest::new(
@@ -171,16 +257,52 @@ impl CatalogBudgetPeer {
             attribution,
             credential_id,
         );
-        let (owner, decision) = match self.call_verdict(&request, None, wait_for_spending_card) {
+        self.check(&request, wait_for_spending_card, CheckPhase::First)
+    }
+
+    pub(super) fn check(
+        &self,
+        request: &SearchVerdictRequest,
+        wait_for_spending_card: bool,
+        phase: CheckPhase,
+    ) -> Result<Check<'_>, WebSearchRefusal> {
+        let unsettled = phase == CheckPhase::AfterWait;
+        if !unsettled && self.no_spend_owner() {
+            self.end_wait_outage();
+            return Ok(Check::Allow(None));
+        }
+        if phase == CheckPhase::First && request.unpriced() && !self.checks_unpriced() {
+            return Ok(Check::Allow(None));
+        }
+        let (owner, decision) = match self.call_verdict(request, None, wait_for_spending_card) {
             Ok(verdict) => verdict,
-            Err(VerdictFailure::UnpricedUnsupported) => return Ok(Check::Allow(None)),
             Err(why) => {
+                let catalog = self.owner_catalog();
+                let check = contract::SpendCheck::NoReadableVerdict;
+                let word = self.memory.word();
+                let action = if unsettled {
+                    contract::spending_unsettled_action(check)
+                } else {
+                    contract::spend_check_action(check, catalog, word.as_ref())
+                };
+                if !matches!(action, contract::SpendCheckAction::GoOn) {
+                    if !self.waiting_outage.swap(true, Ordering::Relaxed) {
+                        tracing::warn!(
+                            target: "search",
+                            error = %why,
+                            "Paid web searches are waiting for the Spending Tracker to answer"
+                        );
+                    }
+                    return Ok(Check::Wait(WaitReason::NoVerdict));
+                }
+                self.end_wait_outage();
                 // While a new catalog generation is being read, the route still
                 // holds the owner lookup from the previous read. If that read
                 // found no Tracker, a missing owner is expected and is not an
                 // outage worth a warning.
-                let expected =
-                    matches!(why, VerdictFailure::OwnerAbsent) && self.tracker_last_read_absent();
+                let expected = matches!(why, VerdictFailure::UnpricedUnsupported)
+                    || matches!(why, VerdictFailure::OwnerAbsent)
+                        && self.tracker_last_read_absent();
                 if !expected && !self.outage.swap(true, Ordering::Relaxed) {
                     tracing::warn!(
                         target: "search",
@@ -188,13 +310,26 @@ impl CatalogBudgetPeer {
                         "Spending Tracker unavailable; paid web searches are proceeding without a spend verdict"
                     );
                 }
-                let stopped = self.stopped().get(&request.payer()).copied();
-                if !expected && stopped.is_some_and(|until| crate::storage::now_ms() < until) {
+                let limits_known = matches!(
+                    catalog,
+                    contract::OwnerCatalog::Definite(contract::CatalogAnswer::LimitsKnown)
+                        | contract::OwnerCatalog::IncompleteOrUnreachable {
+                            last: Some(contract::CatalogAnswer::LimitsKnown)
+                        }
+                );
+                if !expected
+                    && !limits_known
+                    && self
+                        .stopped()
+                        .get(&request.payer())
+                        .is_some_and(|until| crate::storage::now_ms() < *until)
+                {
                     return Err(WebSearchRefusal::SpendLimitUnconfirmed);
                 }
                 return Ok(Check::Allow(None));
             }
         };
+        self.end_wait_outage();
         if self.outage.swap(false, Ordering::Relaxed) {
             tracing::info!(
                 target: "search",
@@ -210,10 +345,19 @@ impl CatalogBudgetPeer {
             Decision::Refuse(detail) => Err(WebSearchRefusal::SpendLimitReached { detail }),
             Decision::Pending { limit, card_id } => Ok(Check::Pending(Box::new(SpendingCard {
                 owner: owner.module,
-                request,
+                request: request.clone(),
                 limit,
                 card_id,
             }))),
+            Decision::Wait(retry_after_ms) => {
+                Ok(Check::Wait(WaitReason::Unsettled(retry_after_ms)))
+            }
+        }
+    }
+
+    fn end_wait_outage(&self) {
+        if self.waiting_outage.swap(false, Ordering::Relaxed) {
+            tracing::info!(target: "search", "Paid web searches no longer need to wait for the Spending Tracker to answer");
         }
     }
 
@@ -241,6 +385,9 @@ impl CatalogBudgetPeer {
                 card_id,
                 ..card.clone()
             }))),
+            Decision::Wait(retry_after_ms) => {
+                Ok(Check::Wait(WaitReason::Unsettled(retry_after_ms)))
+            }
         }
     }
 
@@ -265,7 +412,9 @@ impl CatalogBudgetPeer {
             Endpoint::StandIn {
                 card_wait,
                 unpriced: supported,
+                limits_known,
                 respond,
+                ..
             } => {
                 if unpriced && !supported {
                     return Err(VerdictFailure::UnpricedUnsupported);
@@ -279,6 +428,7 @@ impl CatalogBudgetPeer {
                         module: "tracker".into(),
                         card_wait: *card_wait,
                         unpriced: *supported,
+                        limits_known: *limits_known,
                     },
                     reply,
                 ))
@@ -309,12 +459,46 @@ impl CatalogBudgetPeer {
         card_owner: Option<&str>,
         read_pending: bool,
     ) -> Result<(Discovery, Decision), VerdictFailure> {
-        let (owner, reply) = self.call(
-            route::request_body(contract::VERDICT, request),
-            card_owner,
-            matches!(request, SearchVerdictRequest::Unpriced(_)),
-        )?;
-        let verdict = contract::decode_verdict_reply(&reply).map_err(|_| VerdictFailure::Decode)?;
+        let asked_at = self.memory.asked();
+        let decoded = self
+            .call(
+                route::request_body(contract::VERDICT, request),
+                card_owner,
+                request.unpriced(),
+            )
+            .and_then(|(owner, reply)| {
+                let decoded = if owner.limits_known {
+                    contract::decode_verdict_reply_with_limits(&reply)
+                } else {
+                    contract::decode_verdict_reply(&reply).map(|verdict| (verdict, None))
+                };
+                decoded
+                    .map(|(verdict, limits)| (owner, verdict, limits))
+                    .map_err(|_| VerdictFailure::Decode)
+            });
+        self.memory.answered(
+            asked_at,
+            decoded.as_ref().ok().and_then(|(owner, verdict, limits)| {
+                (owner.limits_known || matches!(verdict, contract::Verdict::Wait { .. })).then(
+                    || {
+                        (
+                            verdict,
+                            limits.clone().filter(|word| {
+                                matches!(word, contract::Limits::None | contract::Limits::Set)
+                            }),
+                        )
+                    },
+                )
+            }),
+        );
+        let (owner, verdict, _) = decoded?;
+        let strict_refusal = owner.limits_known
+            && matches!(
+                verdict,
+                contract::Verdict::Ask { .. }
+                    | contract::Verdict::Declined { .. }
+                    | contract::Verdict::PlacementMismatch
+            );
         let decision = decision_from_verdict(
             verdict,
             owner.card_wait && read_pending,
@@ -335,7 +519,11 @@ impl CatalogBudgetPeer {
                 }
             },
         )
+        .or(strict_refusal.then_some(Decision::Refuse(None)))
         .ok_or(VerdictFailure::Decode)?;
+        if owner.limits_known {
+            return Ok((owner, decision));
+        }
         let limit = match &decision {
             Decision::Allow(_) => {
                 self.stopped().remove(&request.payer());
@@ -343,6 +531,7 @@ impl CatalogBudgetPeer {
             }
             Decision::Refuse(detail) => detail.as_ref().map(|detail| &detail.limit),
             Decision::Pending { limit, .. } => Some(limit),
+            Decision::Wait(_) => return Ok((owner, decision)),
         };
         let until = limit.map_or(i64::MAX, |limit| {
             i64::try_from(limit.resets_at_ms).unwrap_or(i64::MAX)
@@ -396,6 +585,20 @@ fn decode_allowance_left_reply(body: &[u8]) -> Option<HashSet<String>> {
 pub(super) enum Check<'a> {
     Allow(Option<Hold<'a>>),
     Pending(Box<SpendingCard>),
+    Wait(WaitReason),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum CheckPhase {
+    First,
+    AfterSilence,
+    AfterWait,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum WaitReason {
+    NoVerdict,
+    Unsettled(Option<i64>),
 }
 
 #[derive(Clone, Debug, serde::Deserialize, serde::Serialize)]
@@ -408,7 +611,7 @@ pub(super) struct SpendingCard {
 
 /// Store the same params we send to the Tracker. Parked searches from before
 /// unpriced checks already store a plain verdict request object here.
-#[derive(Clone, Debug, serde::Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 #[serde(untagged)]
 pub(super) enum SearchVerdictRequest {
     Priced(contract::VerdictRequest),
@@ -419,7 +622,7 @@ impl SearchVerdictRequest {
     /// `credential_id` is the vault's name of the key that will pay, as the
     /// usage report names it. The Tracker checks a key's own limit, and takes
     /// off its free amount, only for a question that names the key.
-    fn new(
+    pub(super) fn new(
         request_id: String,
         kind: contract::Kind,
         est_cost_nanos: Option<u64>,
@@ -443,6 +646,10 @@ impl SearchVerdictRequest {
             request.credential_id = credential_id;
             Self::Unpriced(request)
         }
+    }
+
+    fn unpriced(&self) -> bool {
+        matches!(self, Self::Unpriced(_))
     }
 
     pub(super) fn request_id(&self) -> &str {
@@ -509,6 +716,7 @@ impl From<VerdictFailure> for RecheckFailure {
 enum Decision {
     Allow(Option<String>),
     Refuse(Option<Box<contract::SpendLimitReached>>),
+    Wait(Option<i64>),
     Pending {
         limit: contract::SpendLimit,
         card_id: String,
@@ -523,6 +731,9 @@ fn decision_from_verdict(
 ) -> Option<Decision> {
     let (limit, card_id) = match verdict {
         contract::Verdict::Allow { hold_id, .. } => return Some(Decision::Allow(hold_id)),
+        contract::Verdict::Wait { retry_after_ms, .. } => {
+            return Some(Decision::Wait(retry_after_ms))
+        }
         contract::Verdict::Refuse { limit, .. } => (limit, None),
         contract::Verdict::Pending {
             mut limit, card_id, ..

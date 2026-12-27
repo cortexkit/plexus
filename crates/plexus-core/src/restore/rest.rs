@@ -340,7 +340,8 @@ fn rest(
     let mut email_allows_dropped = 0i64;
     if !backup.this_computer {
         conn.execute_batch(
-            "DELETE FROM federated_rows WHERE effect='allow';
+            "DELETE FROM web_search_spend_memory;
+             DELETE FROM federated_rows WHERE effect='allow';
              DELETE FROM federated_card_records WHERE state='pending';
              DELETE FROM target_rules WHERE holder_kind='paired' AND effect='allow';",
         )?;

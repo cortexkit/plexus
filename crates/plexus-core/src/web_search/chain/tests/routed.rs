@@ -634,7 +634,7 @@ fn the_limit_of_the_key_that_would_pay_ends_a_search() {
     }
 }
 
-struct PricedRouter(Arc<FakeRouter>);
+pub(super) struct PricedRouter(pub(super) Arc<FakeRouter>);
 
 impl RoutingPeer for PricedRouter {
     fn call(

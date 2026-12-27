@@ -480,14 +480,13 @@ impl SubcPrefrontalRoutePeer {
 }
 
 pub(crate) struct DiscoveryCatalog {
-    pub(crate) generation: u64,
     pub(crate) modules: Value,
     pub(crate) tracker_installed: bool,
 }
 
 /// Read a complete snapshot for discovery, including after a catalog watch
 /// generation change. A failed read does not change the last observed marks.
-pub(crate) async fn read_catalog_for_discovery(
+async fn read_catalog_for_discovery(
     consumer: &subc_client_rs::SubcConsumer,
     connection_file: &Path,
     timeout: std::time::Duration,
@@ -496,9 +495,7 @@ pub(crate) async fn read_catalog_for_discovery(
         .await
         .map_err(|_| PrefrontalRouteError::OutcomeUnknown)?
         .map_err(|_| PrefrontalRouteError::NotSent)?;
-    // Ufuk chose, 16 Dec: no Tracker means no limits and no reports. Only a
-    // missing astrocyte entry counts as absent; even a stopped or draining
-    // Tracker is installed, whether or not discovery can find a routable owner.
+    // A Tracker that is stopped still receives usage reports when it returns.
     let tracker_installed = list
         .modules
         .iter()
@@ -506,7 +503,6 @@ pub(crate) async fn read_catalog_for_discovery(
     let mut entries = catalog_values(&list.modules)?;
     crate::subc_catalog::project_for_discovery(connection_file, &mut entries);
     Ok(DiscoveryCatalog {
-        generation: list.generation,
         modules: Value::Array(entries),
         tracker_installed,
     })

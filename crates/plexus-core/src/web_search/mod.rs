@@ -106,6 +106,8 @@ pub enum WebSearchRefusal {
     },
     SpendApprovalPending(Box<cortexkit_role_budget::SpendApprovalPending>),
     SpendCheckUnavailable,
+    SpendCheckTimedOut,
+    SpendingUnsettled,
     /// The last answer for this Fonso and key was a limit or a card, and now
     /// the Spending Tracker doesn't answer.
     SpendLimitUnconfirmed,
@@ -184,7 +186,10 @@ impl WebSearchRefusal {
             Self::BackendUnavailable { .. } | Self::RoutingUnavailable => "backend_unavailable",
             Self::SpendLimitReached { .. } => cortexkit_role_budget::SPEND_LIMIT_REACHED,
             Self::SpendApprovalPending(_) => cortexkit_role_budget::SPEND_APPROVAL_PENDING,
-            Self::SpendCheckUnavailable | Self::SpendLimitUnconfirmed => "spend_check_unavailable",
+            Self::SpendCheckUnavailable
+            | Self::SpendCheckTimedOut
+            | Self::SpendLimitUnconfirmed => "spend_check_unavailable",
+            Self::SpendingUnsettled => cortexkit_role_budget::SPENDING_UNSETTLED,
             Self::ApprovalKept { refusal, .. } => refusal.code(),
             Self::InvalidArguments | Self::ResumeUnavailable => "invalid_request",
             // For the daemon's route protocol (subc), tool-provider §4.4 says:
@@ -222,6 +227,8 @@ impl WebSearchRefusal {
             Self::SpendLimitReached { .. } => "the spending limit for web search was reached",
             Self::SpendApprovalPending(_) => "The person was asked to approve this search's spending.",
             Self::SpendCheckUnavailable => "the spending check is unavailable; retry with the same resume_id",
+            Self::SpendCheckTimedOut => "Your spending limits can't be checked at the moment, so nothing was sent. Try again in a minute.",
+            Self::SpendingUnsettled => "Your earlier spending couldn't be added up yet, so nothing was sent. Try again in a minute.",
             Self::SpendLimitUnconfirmed => "A spending limit stopped or paused the last search, and the Spending Tracker isn't answering right now. Nothing was sent. Try again in a minute.",
             Self::ApprovalKept { .. } => "The approved search wasn't sent.",
             Self::InvalidArguments => "web_search requires a query and optional search filters, or resume_id alone",
@@ -360,7 +367,10 @@ impl WebSearchRefusal {
                 error["retryable"] = json!(true);
                 error["transmission"] = json!("not_sent");
             }
-            Self::SpendCheckUnavailable | Self::SpendLimitUnconfirmed => {
+            Self::SpendCheckUnavailable
+            | Self::SpendCheckTimedOut
+            | Self::SpendLimitUnconfirmed
+            | Self::SpendingUnsettled => {
                 error["retryable"] = json!(true);
                 error["transmission"] = json!("not_sent");
             }
@@ -484,6 +494,7 @@ struct CallAudit {
     budget_attribution: Option<budget::Attribution>,
     search: facade::SearchAudit,
     chain: Option<chain::ChainAudit>,
+    started_at: std::time::Instant,
     deadline: std::time::Instant,
     wait_for_spending_card: bool,
     cancellation: Option<Arc<CardWaitCancellation>>,
@@ -698,6 +709,7 @@ impl WebSearchService {
             engine,
             arguments,
             SearchCall {
+                started_at: None,
                 principal: caller,
                 scope,
                 relay_origin,
@@ -742,6 +754,7 @@ impl WebSearchService {
             engine,
             arguments,
             SearchCall {
+                started_at: None,
                 principal: "reserved:callosum",
                 scope,
                 relay_origin,
@@ -767,6 +780,9 @@ impl WebSearchService {
         call: SearchCall<'_>,
         on_resume: impl FnOnce(&WebSearchQuery),
     ) -> Result<WebSearchResponse, WebSearchRefusal> {
+        let started_at = call
+            .started_at
+            .unwrap_or_else(|| self.card_wait_clock.now());
         let now_ms = (self.clock)();
         let federated = call
             .federated
@@ -789,6 +805,7 @@ impl WebSearchService {
                 call.relay_origin,
             ),
             chain: None,
+            started_at,
             deadline: call.deadline,
             wait_for_spending_card: call.wait_for_spending_card,
             cancellation: call.cancellation,

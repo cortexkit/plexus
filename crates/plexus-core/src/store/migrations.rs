@@ -2375,6 +2375,14 @@ CREATE TABLE removal_reports (
     tries INTEGER NOT NULL
 );",
     },
+    Migration {
+        version: 127,
+        statements: "
+CREATE TABLE web_search_spend_memory (
+    id INTEGER PRIMARY KEY CHECK(id=1),
+    state TEXT NOT NULL
+);",
+    },
 ];
 
 /// The steps after which the version before can go on with the store, so that
@@ -2396,6 +2404,11 @@ const HARMLESS: &[HarmlessStep] = &[
     HarmlessStep {
         version: 126,
         because: "An older program leaves the queued history reports alone.",
+    },
+    HarmlessStep {
+        version: 127,
+        because: "The table only remembers what the local Spending Tracker said. An older \
+                  program can ignore it without losing changes to rules or searches.",
     },
 ];
 

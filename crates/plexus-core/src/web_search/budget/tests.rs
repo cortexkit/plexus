@@ -64,7 +64,7 @@ fn capable_owner_pending_vectors_retain_the_budget_card_id() {
                 Some(reply.clone())
             }),
         );
-        let Ok(super::Check::Pending(card)) = peer.check(
+        let Ok(super::Check::Pending(card)) = peer.check_attempt(
             "attempt",
             Some(500),
             None,
@@ -244,6 +244,8 @@ fn cached_peer(cache: super::route::RouteCache) -> CatalogBudgetPeer {
             calls: Default::default(),
         },
         outage: Default::default(),
+        waiting_outage: Default::default(),
+        memory: Arc::default(),
         credits: super::Credits::new(super::credits::FRESH_FOR),
         unknown_limits: Default::default(),
         stopped: Default::default(),
@@ -266,7 +268,7 @@ fn route_calls(peer: &CatalogBudgetPeer) -> usize {
 
 fn allowed_without_hold(peer: &CatalogBudgetPeer) -> bool {
     matches!(
-        peer.check(
+        peer.check_attempt(
             "attempt",
             Some(1),
             None,
@@ -347,6 +349,7 @@ fn catalog_change_without_tracker_keeps_checking_but_does_not_warn() {
     cache.catalog_read(false);
     cache.publish(Err(VerdictFailure::OwnerAbsent));
     let peer = cached_peer(cache);
+    peer.memory.catalog_read(contract::CatalogAnswer::Legacy);
     assert!(peer.tracker_absent());
     assert!(allowed_without_hold(&peer));
     assert_eq!(route_calls(&peer), 0, "a known absent Tracker is not asked");
@@ -389,6 +392,226 @@ fn catalog_change_without_tracker_keeps_checking_but_does_not_warn() {
     });
 }
 
+#[test]
+fn limits_word_is_learned_only_from_a_capable_owner_or_wait() {
+    let allow =
+        |word| serde_json::to_vec(&json!({"result":{"decision":"allow","limits":word}})).unwrap();
+    for (capable, reply, expected) in [
+        (true, allow("none"), Some(contract::Limits::None)),
+        (true, allow("set"), Some(contract::Limits::Set)),
+        (true, allow("future"), Some(contract::Limits::Set)),
+        (
+            true,
+            br#"{"result":{"decision":"allow"}}"#.to_vec(),
+            Some(contract::Limits::Set),
+        ),
+        (
+            true,
+            result_body(vector!("verdict-refuse-totals-unsynced")),
+            Some(contract::Limits::Set),
+        ),
+        (
+            true,
+            result_body(vector!("verdict-pending-before-filing")),
+            Some(contract::Limits::Set),
+        ),
+        (
+            true,
+            result_body(vector!("verdict-ask-default-media")),
+            Some(contract::Limits::Set),
+        ),
+        (
+            true,
+            result_body(vector!("verdict-declined-media")),
+            Some(contract::Limits::Set),
+        ),
+        (false, allow("none"), None),
+        (
+            false,
+            result_body(vector!("verdict-refuse-totals-unsynced")),
+            None,
+        ),
+        (
+            false,
+            br#"{"result":{"decision":"wait"}}"#.to_vec(),
+            Some(contract::Limits::Set),
+        ),
+    ] {
+        let context = String::from_utf8(reply.clone()).unwrap();
+        let peer = CatalogBudgetPeer::stand_in_with_limits_for_test(
+            true,
+            false,
+            capable,
+            Arc::new(move |_| Some(reply.clone())),
+        );
+        let _ = allowed_without_hold(&peer);
+        assert_eq!(peer.memory.word(), expected, "capable={capable}: {context}");
+    }
+}
+
+#[test]
+fn catalog_answers_govern_outages_even_before_the_next_catalog_read() {
+    use contract::{CatalogAnswer as Answer, Limits, OwnerCatalog};
+    for (answer, last, with_none, with_set) in [
+        (Some(Answer::LimitsKnown), None, true, false),
+        (Some(Answer::CompleteWithoutProvider), None, true, true),
+        (Some(Answer::Legacy), None, true, true),
+        (None, Some(Answer::LimitsKnown), true, false),
+        (None, Some(Answer::CompleteWithoutProvider), true, true),
+        (None, Some(Answer::Legacy), true, true),
+        (None, None, false, false),
+    ] {
+        for (word, allowed) in [(Limits::None, with_none), (Limits::Set, with_set)] {
+            let peer = cached_peer(super::route::RouteCache::new());
+            let asked = peer.memory.asked();
+            peer.memory.answered(
+                asked,
+                Some((&contract::Verdict::allow(), Some(word.clone()))),
+            );
+            if let Some(last) = last {
+                with_cache(&peer, |cache| {
+                    cache.spend_catalog_read(OwnerCatalog::Definite(last), &peer.memory)
+                });
+                with_cache(&peer, super::route::RouteCache::catalog_changed);
+            }
+            if let Some(answer) = answer {
+                with_cache(&peer, |cache| {
+                    cache.spend_catalog_read(OwnerCatalog::Definite(answer), &peer.memory)
+                });
+            }
+            let checked = peer.check_attempt(
+                "attempt",
+                Some(1),
+                None,
+                None,
+                false,
+                crate::usage::ChargeBasis::MeteredApi,
+            );
+            let matches_expected = if allowed {
+                matches!(checked, Ok(super::Check::Allow(None)))
+            } else {
+                matches!(
+                    checked,
+                    Ok(super::Check::Wait(super::WaitReason::NoVerdict))
+                )
+            };
+            assert!(matches_expected, "{answer:?}, {last:?}, {word:?}");
+        }
+    }
+}
+
+#[test]
+fn unsettled_wait_does_not_use_none_or_a_catalog_without_an_owner() {
+    let peer = cached_peer(super::route::RouteCache::new());
+    let question = super::SearchVerdictRequest::new(
+        "plexus:ws:attempt".into(),
+        contract::Kind::Search,
+        Some(1),
+        None,
+        None,
+    );
+    with_cache(&peer, |cache| {
+        cache.spend_catalog_read(
+            contract::OwnerCatalog::Definite(contract::CatalogAnswer::LimitsKnown),
+            &peer.memory,
+        );
+    });
+    let asked = peer.memory.asked();
+    peer.memory.answered(
+        asked,
+        Some((&contract::Verdict::allow(), Some(contract::Limits::None))),
+    );
+    assert!(matches!(
+        peer.check(&question, false, super::CheckPhase::First),
+        Ok(super::Check::Allow(None))
+    ));
+    assert!(matches!(
+        peer.check(&question, false, super::CheckPhase::AfterWait),
+        Ok(super::Check::Wait(super::WaitReason::NoVerdict))
+    ));
+    with_cache(&peer, |cache| {
+        cache.catalog_read(false);
+        cache.spend_catalog_read(
+            contract::OwnerCatalog::Definite(contract::CatalogAnswer::CompleteWithoutProvider),
+            &peer.memory,
+        );
+    });
+    assert!(matches!(
+        peer.check(&question, false, super::CheckPhase::AfterWait),
+        Ok(super::Check::Wait(super::WaitReason::NoVerdict))
+    ));
+}
+
+#[test]
+fn an_unpriced_retry_uses_the_outage_rule_even_if_the_route_loses_unpriced_support() {
+    let peer = cached_peer(super::route::RouteCache::new());
+    with_cache(&peer, |cache| {
+        cache.spend_catalog_read(
+            contract::OwnerCatalog::Definite(contract::CatalogAnswer::LimitsKnown),
+            &peer.memory,
+        );
+    });
+    let question = super::SearchVerdictRequest::new(
+        "plexus:ws:attempt".into(),
+        contract::Kind::Search,
+        None,
+        None,
+        None,
+    );
+    assert!(matches!(
+        peer.check(&question, false, super::CheckPhase::First),
+        Ok(super::Check::Allow(None))
+    ));
+    assert!(matches!(
+        peer.check(&question, false, super::CheckPhase::AfterSilence),
+        Ok(super::Check::Wait(super::WaitReason::NoVerdict))
+    ));
+}
+
+#[test]
+fn a_late_none_does_not_clear_set_and_the_word_survives_a_restart() {
+    use contract::{CatalogAnswer, Limits, Verdict};
+    let scratch = crate::test_scratch::Scratch::database("search-spend-memory");
+    let open = || {
+        Arc::new(
+            crate::test_scratch::open_store(&crate::storage::plexus_store_descriptor(
+                scratch.to_str().unwrap(),
+            ))
+            .unwrap(),
+        )
+    };
+    let saved_position = {
+        let store = open();
+        let memory = super::SpendMemory::load(store.clone());
+        memory.catalog_read(CatalogAnswer::LimitsKnown);
+        let older = memory.asked();
+        let newer = memory.asked();
+        memory.answered(newer, Some((&Verdict::allow(), Some(Limits::Set))));
+        let saved = store.web_search_spend_memory().unwrap().unwrap();
+        memory.answered(older, Some((&Verdict::allow(), Some(Limits::None))));
+        assert_eq!(memory.word(), Some(Limits::Set));
+        let asked_again = memory.asked();
+        memory.answered(asked_again, Some((&Verdict::allow(), Some(Limits::Set))));
+        memory.catalog_read(CatalogAnswer::LimitsKnown);
+        assert_eq!(
+            store.web_search_spend_memory().unwrap().unwrap(),
+            saved,
+            "unchanged word and catalog don't store a new position"
+        );
+        newer + 1
+    };
+    let mut peer = cached_peer(super::route::RouteCache::new());
+    peer.memory = Arc::new(super::SpendMemory::load(open()));
+    assert_eq!(peer.memory.last_catalog(), Some(CatalogAnswer::LimitsKnown));
+    assert_eq!(peer.memory.word(), Some(Limits::Set));
+    assert!(!allowed_without_hold(&peer));
+    let asked = peer.memory.asked();
+    assert!(asked > saved_position);
+    peer.memory
+        .answered(asked, Some((&Verdict::allow(), Some(Limits::None))));
+    assert!(allowed_without_hold(&peer));
+}
+
 /// The Tracker answers with `answers`, one after the other. `None` is silence.
 fn peer_answering(answers: Vec<Option<serde_json::Value>>) -> CatalogBudgetPeer {
     let answers = std::sync::Mutex::new(answers.into_iter());
@@ -415,7 +638,7 @@ fn silence_after_a_limit_or_a_card_is_no_yes() {
     wait["decision"] = json!("pending");
     wait["card_id"] = json!("example-card");
     let ask = |peer: &CatalogBudgetPeer, key: &str| {
-        let answer = peer.check(
+        let answer = peer.check_attempt(
             "attempt",
             Some(1),
             None,
@@ -424,6 +647,7 @@ fn silence_after_a_limit_or_a_card_is_no_yes() {
             crate::usage::ChargeBasis::MeteredApi,
         );
         match answer {
+            Ok(super::Check::Wait(_)) => panic!("a legacy Tracker doesn't start an outage wait"),
             Ok(super::Check::Allow(_)) => "goes on".to_owned(),
             Ok(super::Check::Pending(_)) => "waits".to_owned(),
             Err(refusal) => refusal.code().to_owned(),

@@ -90,6 +90,8 @@ pub struct SearchCall<'a> {
     pub federated: Option<&'a FederatedCaller>,
     pub federated_wait: Option<(bool, Instant)>,
     pub budget_attribution: Option<&'a budget::Attribution>,
+    /// Arrival at the route, including any time queued before search began.
+    pub started_at: Option<Instant>,
     pub deadline: Instant,
     /// The caller's own deadline covers the wait for the person's answer.
     pub wait_for_spending_card: bool,
@@ -191,7 +193,7 @@ impl WaitClock {
     }
 }
 
-fn wait_cutoff(deadline: Instant) -> Instant {
+pub(super) fn wait_cutoff(deadline: Instant) -> Instant {
     deadline
         .checked_sub(super::WEB_SEARCH_ATTEMPT_BOUND + DISPATCH_MARGIN)
         .unwrap_or(deadline)
@@ -600,10 +602,12 @@ impl WebSearchService {
                 }
                 // Initial resume checks are retryable, but a call that already
                 // saw pending stays parked through an outage. Neither may send.
-                Err(budget::RecheckFailure::Unavailable) if first_pending.is_none() => {
+                Ok(budget::Check::Wait(_)) | Err(budget::RecheckFailure::Unavailable)
+                    if first_pending.is_none() =>
+                {
                     return Settlement::TrackerUnavailable;
                 }
-                Err(budget::RecheckFailure::Unavailable) => {}
+                Ok(budget::Check::Wait(_)) | Err(budget::RecheckFailure::Unavailable) => {}
             }
         }
     }

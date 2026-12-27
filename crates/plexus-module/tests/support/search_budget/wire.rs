@@ -12,6 +12,7 @@ struct Controls {
     watch: AtomicUsize,
     list: AtomicUsize,
     open: AtomicUsize,
+    first_open_capabilities: Mutex<Option<Value>>,
     refuse_open: AtomicBool,
     disconnect: Notify,
     catalog: Mutex<CatalogReply>,
@@ -66,6 +67,14 @@ impl BudgetWire {
             self.controls.list.load(Ordering::SeqCst),
             self.controls.open.load(Ordering::SeqCst),
         )
+    }
+
+    pub(super) fn first_open_capabilities(&self) -> Option<Value> {
+        self.controls
+            .first_open_capabilities
+            .lock()
+            .unwrap()
+            .clone()
     }
 
     pub(super) fn disconnect(&self) {
@@ -132,6 +141,11 @@ async fn forward(mut client: TcpStream, connection: &ConnectionInfo, controls: &
                     }
                     Some("route.open") => {
                         controls.open.fetch_add(1, Ordering::SeqCst);
+                        controls
+                            .first_open_capabilities
+                            .lock()
+                            .unwrap()
+                            .get_or_insert_with(|| request["consumer_capabilities"].clone());
                         controls.refuse_open.load(Ordering::SeqCst).then(|| {
                             (
                                 FrameType::Error,

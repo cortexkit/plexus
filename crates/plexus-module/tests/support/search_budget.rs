@@ -857,6 +857,8 @@ async fn search_budget_verdict_controls_provider_key_reads() {
         .unwrap(),
     );
     let wire = wire::BudgetWire::start(&daemon.directory, &connection).await;
+    let db = Scratch::database("web-search-budget-reads");
+    let store = Arc::new(search_store(db.path()));
     let service = || {
         let budget_route = SubcPrefrontalRoutePeer::connect_unbound(
             &wire.path,
@@ -865,21 +867,26 @@ async fn search_budget_verdict_controls_provider_key_reads() {
         .unwrap();
         WebSearchService::exa()
             .with_router(Arc::new(CatalogRoutingPeer::new(route.clone())))
-            .with_budget_peer(CatalogBudgetPeer::new(Arc::new(budget_route)))
+            .with_budget_peer(CatalogBudgetPeer::new(
+                Arc::new(budget_route),
+                store.clone(),
+            ))
     };
     let ready_service = service();
+    let capabilities = wire
+        .first_open_capabilities()
+        .expect("warmed spending route");
+    let capabilities = capabilities.as_array().unwrap();
+    assert!(capabilities.contains(&json!("limits-known/v1")));
+    assert!(capabilities.contains(&json!("spending-unsettled/v1")));
+    assert!(!capabilities.contains(&json!("open-spend-limit/v1")));
     let startup_controls = wire.counts();
-    let db = Scratch::database("web-search-budget-reads");
     let credentials = Arc::new(CountingCredentials::default());
     let vendor = Arc::new(MockTransport::default());
     vendor.set_response(MockResponse::Success(json!({
         "results":[{"url":"https://example.com","title":"Local fixture result"}]
     })));
-    let engine = GovernanceEngine::new(
-        Arc::new(search_store(db.path())),
-        credentials.clone(),
-        vendor.clone(),
-    );
+    let engine = GovernanceEngine::new(store.clone(), credentials.clone(), vendor.clone());
     let args = json!({"query":"spending limit test"});
     let search = || ready_service.search(&engine, "direct", args.as_object().unwrap());
 
@@ -1007,6 +1014,8 @@ async fn search_budget_skips_only_a_known_absent_tracker() {
         .unwrap(),
     );
     let wire = wire::BudgetWire::start(&daemon.directory, &connection).await;
+    let db = Scratch::database("search-tracker-presence-store");
+    let store = Arc::new(search_store(db.path()));
     let service = || {
         let budget_route = SubcPrefrontalRoutePeer::connect_unbound(
             &wire.path,
@@ -1015,15 +1024,17 @@ async fn search_budget_skips_only_a_known_absent_tracker() {
         .unwrap();
         WebSearchService::exa()
             .with_router(Arc::new(CatalogRoutingPeer::new(route.clone())))
-            .with_budget_peer(CatalogBudgetPeer::new(Arc::new(budget_route)))
+            .with_budget_peer(CatalogBudgetPeer::new(
+                Arc::new(budget_route),
+                store.clone(),
+            ))
     };
-    let db = Scratch::database("search-tracker-presence-store");
     let vendor = Arc::new(MockTransport::default());
     vendor.set_response(MockResponse::Success(json!({
         "results":[{"url":"https://example.com","title":"Local fixture result"}]
     })));
     let engine = GovernanceEngine::new(
-        Arc::new(search_store(db.path())),
+        store.clone(),
         Arc::new(CountingCredentials::default()),
         vendor.clone(),
     );

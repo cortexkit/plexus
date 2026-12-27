@@ -777,6 +777,25 @@ fn restore_drops_shared_email_without_a_verified_sign_in_only_when_changing_grou
 }
 
 #[test]
+fn restore_keeps_spending_memory_only_on_the_original_computer() {
+    let remembered =
+        r#"{"limits":{"word":"none","set_at":null},"catalog":"limits_known","position":2}"#;
+    for this_computer in [false, true] {
+        let mut f = Fixture::new();
+        f.backup.this_computer = this_computer;
+        let source = open_store(&plexus_store_descriptor(f.original().to_str().unwrap())).unwrap();
+        source.save_web_search_spend_memory(remembered).unwrap();
+        drop(source);
+        assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
+        let restored = open_store(&f.storage).unwrap();
+        assert_eq!(
+            restored.web_search_spend_memory().unwrap().as_deref(),
+            this_computer.then_some(remembered)
+        );
+    }
+}
+
+#[test]
 fn restore_keeps_key_removals_under_the_vaults_new_incarnation_without_making_permissions() {
     check_restored_keys(false, "after", 1);
     check_restored_keys(true, "after", 1);

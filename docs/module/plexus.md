@@ -19,6 +19,7 @@ Service Connections comes with CortexKit, and search works without any setup onc
 
 - **Connect a service:** open the Catalog in the Alfonso app on your computer and choose the plugin. Pick the Fonsos that can use it, sign in to the service, and press Install. You can also sign in after the install, and turn a plugin on or off for a Fonso at any time. The workers that a Fonso starts can't use its plugins: the Fonso does that part itself.
 - **Add a web search provider:** in the Alfonso app, open "Sign-ins & keys", press "Add a sign-in or a key…" and store the provider's API key. In a terminal, `ck auth login` does the same. Your Fonsos can search with it right away.
+- **Spending limits for web search:** A paid search may wait briefly if the Spending Tracker is restarting or still adding up earlier spending. If the Tracker can't check your limits in time, nothing is sent.
   - This works for Exa, Tavily, Brave, DeepSeek, Kimi, Ollama, Kagi, Perplexity, Parallel, TinyFish, Firecrawl, Jina, Synthetic or Z.AI.
   - SearXNG runs on a server of your own and needs its address instead: `ck plexus-admin add-web-search-provider searxng --instance-url <address>`. That shows what it would do; add `--apply` to do it.
 - **Hear about your GitHub repositories:** connect CortexKit's GitHub app or add a GitHub key once, see [Notices from GitHub](#notices-from-github). No bot is needed for that.
