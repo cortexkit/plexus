@@ -564,7 +564,7 @@ impl PlexusStore {
     /// Lookup without a visibility check, for internal callers only.
     /// User-facing reads must use `event_by_key` to enforce access permissions.
     /// It reads the stored body; a caller that only needs to know whether the
-    /// event exists should use `canonical_event_exists`.
+    /// event exists should use `existing_canonical_events`.
     pub fn canonical_event_by_key(&self, key: &str) -> Result<Option<CanonicalEvent>, StoreError> {
         self.inner.with_read(|conn| {
             conn.query_row(
@@ -576,18 +576,35 @@ impl PlexusStore {
         })
     }
 
-    /// Whether `canonical_event_by_key` would find this key, without reading
-    /// the body. The CI poller asks this for every run on every page it lists,
-    /// so reading each stored body there was most of a poll's disk reads.
+    /// [`Self::existing_canonical_events`] for one key.
+    #[cfg(any(test, feature = "test-support"))]
     pub fn canonical_event_exists(&self, key: &str) -> Result<bool, StoreError> {
+        Ok(!self.existing_canonical_events(vec![key.into()])?.is_empty())
+    }
+
+    /// Which of these keys `canonical_event_by_key` would find, without reading the
+    /// bodies. The CI poller asks this for every page of up to 100 runs, and most of
+    /// them are known. One read for all of them locks the store file once.
+    pub fn existing_canonical_events(
+        &self,
+        keys: Vec<String>,
+    ) -> Result<BTreeSet<String>, StoreError> {
+        if keys.is_empty() {
+            return Ok(BTreeSet::new());
+        }
         self.inner.with_read(|conn| {
-            conn.query_row(
+            let mut exists = conn.prepare(
                 "SELECT EXISTS(SELECT 1 FROM event_outbox o
                  JOIN trigger_events e ON e.event_id = o.event_id
                  WHERE o.event_key = ?1)",
-                [key],
-                |row| row.get(0),
-            )
+            )?;
+            let mut found = BTreeSet::new();
+            for key in keys {
+                if exists.query_row([&key], |row| row.get(0))? {
+                    found.insert(key);
+                }
+            }
+            Ok(found)
         })
     }
 
@@ -4448,8 +4465,11 @@ mod tests {
         assert!(!store.canonical_event_exists(KEY).unwrap());
         old_row(&store, "ci_runs", 10000000, None);
         assert!(store.canonical_event_by_key(KEY).unwrap().is_some());
-        assert!(store.canonical_event_exists(KEY).unwrap());
-        assert!(!store.canonical_event_exists("missing-key").unwrap());
+        let page = vec!["missing-key".into(), KEY.into(), "another-key".into()];
+        assert_eq!(
+            store.existing_canonical_events(page).unwrap(),
+            BTreeSet::from([KEY.into()])
+        );
     }
 
     #[test]

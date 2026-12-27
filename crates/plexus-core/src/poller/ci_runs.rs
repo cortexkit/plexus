@@ -448,6 +448,7 @@ where
         let store_failed = |error: cortexkit_store::StoreError| PollCycle::StoreFailed {
             reason: error.to_string(),
         };
+        let mut unrecorded = Vec::new();
         for run in discovered {
             let Some(meta) = metadata(&run) else {
                 return Err(invalid());
@@ -468,14 +469,16 @@ where
             {
                 continue;
             }
-            match run_key(&run, &meta) {
-                Ok(Some(key)) => match store.canonical_event_exists(&key) {
-                    Ok(true) => continue,
-                    Ok(false) => {}
-                    Err(error) => return Err(store_failed(error)),
-                },
-                Ok(None) => {}
-                Err(_) => return Err(invalid()),
+            let event = run_key(&run, &meta).map_err(|_| invalid())?;
+            unrecorded.push((key, event, meta.repository_id, run));
+        }
+        let events = unrecorded.iter().filter_map(|(_, event, ..)| event.clone());
+        let known = store
+            .existing_canonical_events(events.collect())
+            .map_err(store_failed)?;
+        for (key, event, repo, run) in unrecorded {
+            if event.is_some_and(|event| known.contains(&event)) {
+                continue;
             }
             let Some(created) = timestamp(&run, "created_at") else {
                 return Err(invalid());
@@ -484,7 +487,7 @@ where
                 key,
                 OpenAttempt {
                     created,
-                    repo: meta.repository_id,
+                    repo,
                     checked: 0,
                 },
             );
