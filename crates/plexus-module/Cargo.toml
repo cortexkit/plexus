@@ -62,7 +62,7 @@ required-features = ["test-support"]
 
 [dependencies]
 cortexkit-causes = { workspace = true }
-cortexkit-doctor = "=0.7.5"
+cortexkit-doctor = "=0.7.7"
 cortexkit-log = { workspace = true }
 # `tokio` opens the relay's connection, through the computer's proxy where one is set.
 cortexkit-tls = { workspace = true, features = ["tokio"] }
@@ -123,8 +123,8 @@ cortexkit-windows-program-info = "=0.1.1"
 cortexkit-windows-program-info = "=0.1.1"
 
 [dev-dependencies]
-cortexkit-doctor-conformance = "=0.7.5"
-subc-config = "=0.2.18"
+cortexkit-doctor-conformance = "=0.7.7"
+subc-config = "=0.2.19"
 plexus-core = { path = "../plexus-core", features = ["test-support"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Sign records with made-up keys, in the versions that cortexkit-fleet-records uses.
