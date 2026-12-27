@@ -68,7 +68,14 @@ impl Fixture {
     }
 
     fn apply(&self, check: bool, cut: usize) -> Result<Outcome, Error> {
-        apply(&self.storage, &self.files, &self.backup, check, work(cut))
+        apply(
+            &self.storage,
+            &self.files,
+            &self.backup,
+            check,
+            work(cut),
+            || Ok(()),
+        )
     }
 
     fn undo(&self, cut: usize) -> Result<Outcome, Error> {
@@ -101,7 +108,7 @@ impl Fixture {
 }
 
 fn work(cut: usize) -> Work {
-    let work = Work::new(|_, _, _| {});
+    let work = Work::new(|| {});
     work.cut.store(cut, Ordering::SeqCst);
     work
 }
@@ -381,6 +388,14 @@ fn restore_can_retry_if_power_went_out_before_the_first_undo_record() {
 }
 
 #[test]
+fn restore_service_requires_a_previous_try_to_be_taken_back_even_with_no_database_to_place() {
+    let mut f = Fixture::new();
+    assert!(matches!(f.apply(false, 1), Err(Error::Cut)));
+    f.backup.sources.remove("store.db");
+    assert!(matches!(f.apply(false, 0), Err(Error::EarlierTry)));
+}
+
+#[test]
 fn restore_refuses_a_later_schema_and_a_cut_record_without_writing() {
     let f = Fixture::new();
     let here = f.live_files();
@@ -603,6 +618,8 @@ fn restore_undo_keeps_a_revocation_and_paid_search() {
             })
             .unwrap();
     }
+    let journal = f.data.join(crate::grant_journal::NAME);
+    fs::remove_file(&journal).unwrap();
     assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
     let store = open_store(&f.storage).unwrap();
     assert!(store.revoke_grant("direct", "same-grant").unwrap());
@@ -611,6 +628,7 @@ fn restore_undo_keeps_a_revocation_and_paid_search() {
     drop(store);
 
     assert!(f.undo(0).is_ok());
+    assert!(journal.is_file());
     assert_eq!(label(&f.live()), "existing");
     let store = open_store(&f.storage).unwrap();
     assert!(

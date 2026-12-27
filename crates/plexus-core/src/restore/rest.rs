@@ -187,13 +187,17 @@ pub(crate) fn carry_back_usage(taken: &Path, live: &Path, work: &Work) -> Result
     let Ok(transaction) = conn.transaction() else {
         return Ok(true);
     };
-    let Ok(inserted) = insert_usage(&transaction, &rows) else {
-        return Ok(true);
+    let inserted = match insert_usage(&transaction, &rows) {
+        Ok(inserted) => inserted,
+        Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => {
+            return Err(Error::no_room());
+        }
+        Err(_) => return Ok(true),
     };
     if inserted {
         transaction.commit().map_err(|error| {
             if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
-                Error::NoRoom
+                Error::no_room()
             } else {
                 Error::Failed(error.to_string())
             }
