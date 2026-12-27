@@ -345,6 +345,60 @@ async fn added_and_listed(adapter: &Arc<FakeAdapter>) -> (Scratch, Rig, Frame) {
     (scratch, rig, reply)
 }
 
+pub(crate) async fn report_for_changed_program_sample(
+    agent: &str,
+    names: &plexus_core::storage::removal_reports::RuleNames,
+) -> String {
+    use plexus_core::storage::catalog_plugins::AcceptLocalChange;
+    use plexus_core::storage::removal_reports::PressPlace;
+    use plexus_core::storage::target_rules::{
+        AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    };
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, rig, _) = added_and_listed(&adapter).await;
+    let store = rig.state.store();
+    let added = store
+        .add_target_rule(
+            "direct",
+            CONNECTION,
+            &NewTargetRule {
+                holder: RuleHolder::Agent(agent.into()),
+                action: "write_note".into(),
+                target: RuleTarget::Action,
+                effect: RuleEffect::Allow,
+                made_by: RuleOrigin::App,
+            },
+        )
+        .unwrap();
+    assert!(matches!(added, AddRuleOutcome::Applied(_)), "{added:?}");
+    let changed = changed_entry();
+    adapter.set_entry(SERVER, changed.clone());
+    assert!(
+        probe(&rig).is_err(),
+        "the changed program should still be held"
+    );
+    assert_eq!(
+        store
+            .accept_local_server_change_with_history(
+                "direct",
+                CONNECTION,
+                &digest(&changed),
+                plexus_core::storage::AuditActor {
+                    kind: "operator_app",
+                    principal: "direct"
+                },
+                Some((PressPlace::ThisComputer, names)),
+            )
+            .unwrap(),
+        AcceptLocalChange::Accepted
+    );
+    store
+        .first_removal_report(plexus_core::storage::now_ms())
+        .unwrap()
+        .unwrap()
+        .body
+}
+
 /// Remove every `env_names`: a row's `change` lists the variables' names.
 fn without_env_names(mut value: Value) -> Value {
     match &mut value {

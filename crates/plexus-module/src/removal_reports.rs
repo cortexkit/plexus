@@ -154,3 +154,7 @@ pub(super) fn spawn(
 #[cfg(test)]
 #[path = "removal_reports_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "removal_reports_samples.rs"]
+mod samples;

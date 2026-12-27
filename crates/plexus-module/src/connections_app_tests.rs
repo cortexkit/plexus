@@ -12,6 +12,7 @@ mod connection_problem;
 mod email_send;
 mod github_bot;
 mod local_mcp;
+pub(crate) use local_mcp::report_for_changed_program_sample;
 mod plugin_sign_in_watch;
 mod sign_in_scopes;
 mod tools;

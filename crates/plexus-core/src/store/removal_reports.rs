@@ -56,7 +56,7 @@ pub(crate) fn snapshot<T>(read: impl FnOnce() -> rusqlite::Result<T>) -> Option<
     }
 }
 
-pub fn report_body(
+fn report_body(
     id: &str,
     now: i64,
     press: &str,
