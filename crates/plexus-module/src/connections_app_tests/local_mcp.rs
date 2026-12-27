@@ -1277,8 +1277,9 @@ async fn an_unreadable_entry_after_a_start_holds_calls_until_a_read_matches() {
 }
 
 /// Somebody changed their program without changing its settings. Its page asks
-/// the program itself for its tools, and not again while the page is read anew
-/// within the same minute. A regular look takes the list that the adapter has.
+/// the program itself for its tools. A page that is read anew within the same
+/// minute leaves that to the next regular look, which otherwise takes the list
+/// that the adapter has.
 #[tokio::test]
 async fn opening_the_page_asks_the_program_itself_for_its_tools() {
     let adapter = FakeAdapter::with_entry(SERVER, first_entry());
@@ -1295,13 +1296,21 @@ async fn opening_the_page_asks_the_program_itself_for_its_tools() {
     let asked = |rig: &Rig| {
         crate::health_probes::run_health_probes_for(&rig.state, &owners, true, || false)
     };
-    for _ in 0..2 {
-        tools(&mut rig).await;
-        asked(&rig);
-    }
+    let regular = |rig: &Rig| {
+        crate::health_probes::run_health_probes_for(&rig.state, &owners, false, || false)
+    };
+    tools(&mut rig).await;
+    asked(&rig);
     assert_eq!(lists(), [true]);
-    crate::health_probes::run_health_probes_for(&rig.state, &owners, false, || false);
+    regular(&rig);
     assert_eq!(lists(), [false]);
+
+    tools(&mut rig).await;
+    asked(&rig);
+    assert!(lists().is_empty(), "it was asked a moment ago");
+    regular(&rig);
+    regular(&rig);
+    assert_eq!(lists(), [true, false]);
 }
 
 /// With an adapter that advertises `mcp-expect-digest/v1`, every list and

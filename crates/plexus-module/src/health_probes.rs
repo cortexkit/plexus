@@ -158,8 +158,8 @@ impl ProbeWaits {
     }
 
     /// An app shows the tools of a program on this computer. Says whether to ask
-    /// the program itself for them now. The adapter starts it anew for that, and
-    /// a page reads the list again whenever something on it changes, so this
+    /// the program itself for them at once. The adapter starts it anew for that,
+    /// and a page reads the list again whenever something on it changes, so this
     /// happens at most once a minute.
     fn program_shown_at(&self, key: Key, now: Instant) -> bool {
         let mut waits = self.lock();
@@ -362,15 +362,19 @@ pub(crate) fn count_connections(state: &ModuleState, principals: &[String]) {
 }
 
 /// An app opened the page of this connection's server, so its tools are read
-/// again unless that happened a moment ago.
+/// again. If a program was asked a moment ago, the next regular pass asks it
+/// once more: the person may have changed it since, and the page then shows the
+/// change without being opened again.
 pub(crate) fn page_opened(state: &ModuleState, principal: &str, connection_id: &str) {
     let waits = &state.runtime.probe_waits;
     let transport = &state.runtime.local_mcp;
     if !transport.has_connection(connection_id) {
         waits.shown(principal, connection_id);
-    } else if waits.program_shown_at((principal.into(), connection_id.into()), Instant::now()) {
+    } else {
         transport.ask_program_next(connection_id);
-        waits.ask(principal, connection_id);
+        if waits.program_shown_at((principal.into(), connection_id.into()), Instant::now()) {
+            waits.ask(principal, connection_id);
+        }
     }
 }
 
