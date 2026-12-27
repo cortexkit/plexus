@@ -10,7 +10,7 @@ Service Connections lets your Fonsos, the AI agents in CortexKit, work with the 
 - **Write on GitHub under their own names.** Each Fonso can have its own GitHub bot. It comments, opens and updates pull requests, closes issues, adds reactions, reads build results and, if you allow it, cancels, repeats and starts workflow runs, only in the repositories you allow and only as far as you allow.
 - **Remove harmful comments from strangers.** With a separate permission, a bot can delete up to ten issue, pull request or review comments in 24 hours. It cannot delete comments from other bots or from people with ties to the repository.
 - **Ask you first.** Before an action that changes something, you get an approval card in the Alfonso app, unless you chose otherwise.
-- **Work across your computers.** With your permission, Fonsos on another of your computers can use the services connected to this one.
+- **Work on all your computers.** Sign in to a plugin on one of them, and the Fonsos on the others can use it, too, where you allow it.
 
 ## How to use it
 
@@ -126,7 +126,7 @@ Whether Fonsos on this computer ask you before an action that changes something 
 
 ### `/approvals/remote_reads`
 
-Whether Fonsos on your paired computers ask you before they read or search through this computer's services. Default: `ask`. With `allow` they do so without a card. What you removed or refused stays that way.
+Whether Fonsos on your paired computers ask you before they read or search through this computer's services. That happens only if you turned on "Use tools on paired computers" for Agent Coordination there. Default: `ask`. With `allow` they do so without a card. What you removed or refused stays that way.
 
 ## Troubleshooting
 
