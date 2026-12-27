@@ -582,6 +582,84 @@ fn tools_that_an_older_version_held_wait_for_an_approval() {
 /// "Always allow" was given for the earlier program. Both ways of accepting the
 /// new one withdraw it, whether the tools changed or not.
 #[test]
+fn removal_history_change_reports_only_the_rules_withdrawn_for_that_program() {
+    use crate::storage::removal_reports::{PressPlace, RuleNames};
+    let server = Server::listed(&[tool("edit")]);
+    let mut ids = Vec::new();
+    for (action, effect) in [
+        ("edit", RuleEffect::Allow),
+        ("edit", RuleEffect::Deny),
+        ("*", RuleEffect::Allow),
+    ] {
+        let row = server
+            .store
+            .add_target_rule(
+                OWNER,
+                ID,
+                &NewTargetRule {
+                    holder: RuleHolder::Agent(AGENT.into()),
+                    action: action.into(),
+                    target: RuleTarget::Action,
+                    effect,
+                    made_by: RuleOrigin::App,
+                },
+            )
+            .unwrap();
+        let crate::storage::target_rules::AddRuleOutcome::Applied(id) = row else {
+            panic!("expected a local rule: {row:?}")
+        };
+        ids.push(id);
+    }
+    server.sees(&changed());
+    let now = now_ms();
+    let expected = crate::permissions::list_connection_rules(
+        &server.store,
+        ID,
+        now,
+        crate::permissions::RuleDateZone::Local,
+    )
+    .unwrap()
+    .into_iter()
+    .find(|row| row.rule().rule_id == ids[0])
+    .unwrap()
+    .to_wire(Some("Cedar"), None);
+    let mut names = RuleNames::default();
+    names.agents.insert(AGENT.into(), "Cedar".into());
+    assert_eq!(
+        server
+            .store
+            .accept_local_server_change_with_history(
+                OWNER,
+                ID,
+                &hash(&changed()),
+                AuditActor {
+                    kind: "operator_app",
+                    principal: OWNER
+                },
+                Some((PressPlace::ThisComputer, &names)),
+            )
+            .unwrap(),
+        AcceptLocalChange::Accepted
+    );
+    let pending = server
+        .store
+        .first_removal_report(now_ms())
+        .unwrap()
+        .unwrap();
+    let body: Value = serde_json::from_str(&pending.body).unwrap();
+    assert_eq!(body["pressed"], "server_change_accepted");
+    assert_eq!(body["rows"], json!([expected]));
+    let kept: BTreeSet<_> = server
+        .store
+        .list_target_rules(OWNER, Some(ID))
+        .unwrap()
+        .into_iter()
+        .map(|row| row.rule_id)
+        .collect();
+    assert_eq!(kept, ids[1..].iter().cloned().collect());
+}
+
+#[test]
 fn an_always_allow_from_before_an_accepted_change_is_gone() {
     for accept_the_program in [true, false] {
         let server = Server::listed(&["edit", "send", "other"].map(tool));

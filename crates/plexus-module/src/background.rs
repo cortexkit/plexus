@@ -183,6 +183,9 @@ pub(super) fn spawn_background_tasks(
     tasks.start("access requests", BUS_SHUTDOWN_GRACE, |stop| {
         more_access::spawn(Arc::clone(&state), stop)
     });
+    tasks.start("permission removal reports", TASK_SHUTDOWN_GRACE, |stop| {
+        removal_reports::spawn(Arc::clone(&state), stop)
+    });
     tasks.start("permissions to keep", TASK_SHUTDOWN_GRACE, |stop| {
         keep_permissions::spawn(Arc::clone(&state), stop)
     });

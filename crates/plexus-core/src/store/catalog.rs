@@ -1300,18 +1300,26 @@ impl PlexusStore {
         connection_id: &str,
         action: &str,
     ) -> Result<Option<CatalogAction>, StoreError> {
-        self.inner.with_read(|conn| {
-            conn.query_row(
-                &format!(
-                    "SELECT {CATALOG_ACTION_COLUMNS}
+        self.inner
+            .with_read(|conn| Self::catalog_action_on_conn(conn, principal, connection_id, action))
+    }
+
+    pub(crate) fn catalog_action_on_conn(
+        conn: &Connection,
+        principal: &str,
+        connection_id: &str,
+        action: &str,
+    ) -> rusqlite::Result<Option<CatalogAction>> {
+        conn.query_row(
+            &format!(
+                "SELECT {CATALOG_ACTION_COLUMNS}
                  FROM catalog_actions
                  WHERE principal = ?1 AND connection_id = ?2 AND name = ?3"
-                ),
-                (principal, connection_id, action),
-                map_catalog_action_row,
-            )
-            .optional()
-        })
+            ),
+            (principal, connection_id, action),
+            map_catalog_action_row,
+        )
+        .optional()
     }
 
     /// Read the current and last approved schemas for an operator reviewing a

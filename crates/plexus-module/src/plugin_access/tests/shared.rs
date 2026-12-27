@@ -202,6 +202,64 @@ async fn a_permission_for_the_version_before_an_update_is_refused_and_not_kept()
     assert_eq!(page.grant(ADA, &container).await, granted());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removal_history_switch_route_checks_signed_access_without_a_local_grant() {
+    for paused in [true, false] {
+        let page = Page::new("switch-only-signed-access").await;
+        let state = &page.rig.state;
+        let store = state.store();
+        let signed = page.sign(ADA).await;
+        if paused {
+            page.rig.deliver(&signed);
+            assert!(page.rig.may_use(ADA, NOTES));
+            page.rig.pause_after_restore();
+        } else {
+            install_version(store, plugin_at("2.0.0", "https://other.example.com/mcp"));
+            page.rig.deliver(&signed);
+        }
+        assert_eq!(page.rig.records_held(), 1);
+        assert!(!page.rig.may_use(ADA, NOTES));
+        assert!(!store
+            .list_all_grants("direct")
+            .unwrap()
+            .iter()
+            .any(|grant| {
+                grant.agent_id.as_deref() == Some(ADA) && grant.revoked_at_ms.is_none()
+            }));
+        let request = request_for(REVOKE, ADA, NOTES);
+        let mut call = Call::start(state, &page.routes, request.clone());
+        let prompt = recv_within(
+            call.replies.recv(),
+            crate::bounded::HANG_GUARD,
+            "signed-only revocation prompt",
+        )
+        .await;
+        assert_eq!(
+            prompt.header.channel, 0,
+            "signed-only switch returned without asking"
+        );
+        assert_eq!(prompt.header.ty, FrameType::Request);
+        let check: OperatorConfirmRequest = serde_json::from_slice(&prompt.body).unwrap();
+        assert_eq!(check.operation.as_deref(), Some(REVOKE));
+        call.answer(prompt, None);
+        assert_eq!(call.reply().await, state_reply(PluginAccessState::None));
+        assert_eq!(page.rig.removals(), [json!("fleet")]);
+        let now = plexus_core::storage::now_ms();
+        let report = store.first_removal_report(now).unwrap().unwrap();
+        let body: Value = serde_json::from_str(&report.body).unwrap();
+        assert_eq!(body["pressed"], "plugin_off");
+        assert_eq!(body["scope"], "all_computers");
+        assert_eq!(body["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(body["rows"][0]["holder"]["agent_id"], ADA);
+        store.finish_removal_report(&report.id).unwrap();
+        assert_eq!(
+            page.call(&request).await,
+            state_reply(PluginAccessState::None)
+        );
+        assert!(store.first_removal_report(now).unwrap().is_none());
+    }
+}
+
 fn remove_access_ahead(rig: &SharingRig, action_id: Option<&str>) {
     let cancel = cancel_row(&format!("package:{NOTES}"), row_key(ADA, NOTES), action_id);
     rig.deliver(&removal_with(90, vec![cancel], REMOVED_AT));

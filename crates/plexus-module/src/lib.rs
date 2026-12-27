@@ -160,6 +160,7 @@ mod label_admin;
 mod late_calls;
 mod manifest_binding;
 mod more_access;
+mod removal_reports;
 mod tool_provider;
 mod watching_health;
 mod web_search_auto;

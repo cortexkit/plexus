@@ -744,6 +744,22 @@ impl ConsentCards {
         }
     }
 
+    /// Unknown while Approvals has no verified running entry.
+    pub fn can_record_removal_history(&self) -> Option<bool> {
+        match self.route.declared_by("cingulate") {
+            Declared::Read(caps) => Some(caps.iter().any(|cap| cap == "history-removals/v1")),
+            Declared::Unread | Declared::Separately => None,
+        }
+    }
+
+    pub fn report_removed(&self, params: Value) -> Result<Value, ElicitationCallError> {
+        self.route.call_unscoped(
+            "permissions.report_removed",
+            params,
+            std::time::Duration::from_secs(5),
+        )
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn file(
         &self,

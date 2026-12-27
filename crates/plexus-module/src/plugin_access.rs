@@ -223,9 +223,8 @@ pub(super) async fn run(
         Ok(target) => target,
         Err(reply) => return Ok(reply),
     };
-    if (matches!(binding.principal, Principal::Direct) && !binding.phone_route)
-        || paired_app_serves(binding, Some(REVOKE))
-    {
+    let place = removal_place(binding);
+    if place.is_some() {
         let title =
             match blocking_section(|| state.store().catalog_plugin_revoke_title(agent_id, package))
             {
@@ -245,7 +244,7 @@ pub(super) async fn run(
         }
     }
     Ok(blocking_section(|| {
-        revoke(state, binding, agent_id, package)
+        revoke(state, binding, agent_id, package, place)
     }))
 }
 
@@ -312,10 +311,31 @@ pub(super) fn prefrontal_service(binding: &RouteBinding) -> bool {
             .is_some_and(|scope| scope.flow_id.is_some() || scope.acting_agent().is_some())
 }
 
-fn revoke(state: &ModuleState, binding: &RouteBinding, agent_id: &str, package: &str) -> Value {
+fn removal_place(
+    binding: &RouteBinding,
+) -> Option<plexus_core::storage::removal_reports::PressPlace> {
+    use plexus_core::storage::removal_reports::PressPlace;
+    if matches!(binding.principal, Principal::Direct) && !binding.phone_route {
+        Some(PressPlace::ThisComputer)
+    } else if paired_app_serves(binding, Some(REVOKE)) {
+        Some(PressPlace::PairedComputer)
+    } else {
+        // A service may remove access on its own; its call does not show a person's press.
+        None
+    }
+}
+
+fn revoke(
+    state: &ModuleState,
+    binding: &RouteBinding,
+    agent_id: &str,
+    package: &str,
+    place: Option<plexus_core::storage::removal_reports::PressPlace>,
+) -> Value {
     let actor = principal::principal_key(&binding.principal);
-    match run_write(state, |store| {
-        store.revoke_catalog_plugin_access(agent_id, package, &actor)
+    match run_write(state, |store| match place {
+        Some(place) => store.switch_off_catalog_plugin_access(agent_id, package, &actor, place),
+        None => store.revoke_catalog_plugin_access(agent_id, package, &actor),
     }) {
         Ok(changes) => {
             publish_changes(state, &changes);

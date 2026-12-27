@@ -311,33 +311,41 @@ impl PlexusStore {
         connection: &ConnectionRecord,
         manifest_name: Option<&str>,
     ) -> Result<String, StoreError> {
+        self.inner.with_read(|conn| {
+            Self::connection_name_with_account_on_conn(conn, connection, manifest_name)
+        })
+    }
+
+    pub(crate) fn connection_name_with_account_on_conn(
+        conn: &Connection,
+        connection: &ConnectionRecord,
+        manifest_name: Option<&str>,
+    ) -> rusqlite::Result<String> {
         let name = connection_display_name(&connection.app_key, manifest_name);
-        let (credential, url) = self.inner.with_read(|conn| {
-            let row = conn
-                .query_row(
-                    "SELECT c.credential_binding,
+        let row = conn
+            .query_row(
+                "SELECT c.credential_binding,
                         CASE WHEN json_valid(m.manifest_json)
                               AND json_type(m.manifest_json,'$.transport.url')='text'
                              THEN json_extract(m.manifest_json,'$.transport.url') END
                      FROM connections c
                      LEFT JOIN app_manifests m ON m.principal = ?3 AND m.key = c.app_key
                      WHERE c.principal = ?1 AND c.connection_id = ?2",
-                    [
-                        &connection.principal,
-                        &connection.connection_id,
-                        CATALOG_PRINCIPAL,
-                    ],
-                    |row| {
-                        Ok((
-                            row.get::<_, Option<Vec<u8>>>(0)?,
-                            row.get::<_, Option<String>>(1)?,
-                        ))
-                    },
-                )
-                .optional()?;
-            let (binding, url) = row.unwrap_or_default();
-            Ok((display_credential(binding), url))
-        })?;
+                [
+                    &connection.principal,
+                    &connection.connection_id,
+                    CATALOG_PRINCIPAL,
+                ],
+                |row| {
+                    Ok((
+                        row.get::<_, Option<Vec<u8>>>(0)?,
+                        row.get::<_, Option<String>>(1)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let (binding, url) = row.unwrap_or_default();
+        let credential = display_credential(binding);
         let account = credential
             .as_deref()
             .and_then(|reference| credential_account(reference, url.as_deref()));

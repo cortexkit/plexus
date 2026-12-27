@@ -459,16 +459,23 @@ impl PlexusStore {
         principal: &str,
         connection_id: &str,
     ) -> Result<Option<ConnectionRecord>, StoreError> {
-        self.inner.with_read(|conn| {
-            conn.query_row(
-                "SELECT connection_id, principal, app_key, status, resource_filters,
+        self.inner
+            .with_read(|conn| Self::connection_on_conn(conn, principal, connection_id))
+    }
+
+    pub(crate) fn connection_on_conn(
+        conn: &rusqlite::Connection,
+        principal: &str,
+        connection_id: &str,
+    ) -> rusqlite::Result<Option<ConnectionRecord>> {
+        conn.query_row(
+            "SELECT connection_id, principal, app_key, status, resource_filters,
                         health_state, generation, credential_binding IS NOT NULL, instance_url
                  FROM connections WHERE principal = ?1 AND connection_id = ?2",
-                (principal, connection_id),
-                map_connection_row,
-            )
-            .optional()
-        })
+            (principal, connection_id),
+            map_connection_row,
+        )
+        .optional()
     }
 
     /// Registration is keyed by bare id. Pending connections count because
@@ -1148,6 +1155,27 @@ impl PlexusStore {
         })
     }
 
+    /// Read what needs confirmation before deletion. The eventual write rechecks it.
+    pub fn plan_delete_connection_confirmation(
+        &self,
+        principal: &str,
+        connection_id: &str,
+    ) -> Result<LooseningWrite<DeleteConnectionOutcome, ConnectionEnding>, StoreError> {
+        let now = now_ms();
+        self.inner.with_read(|conn| {
+            let planned =
+                self.delete_connection_on_conn(conn, principal, connection_id, false, now)?;
+            if matches!(planned, DeleteConnectionOutcome::WouldDelete { .. }) {
+                if let Some(ending) =
+                    connection_ending_on_conn(conn, principal, connection_id, now)?
+                {
+                    return Ok(LooseningWrite::NeedsCheck(ending));
+                }
+            }
+            Ok(LooseningWrite::Written(planned))
+        })
+    }
+
     /// [`Self::delete_connection`] applied, except that a connection that isn't
     /// revoked yet needs what the person `confirmed` would end with it.
     pub fn delete_connection_checked(
@@ -1155,22 +1183,45 @@ impl PlexusStore {
         principal: &str,
         connection_id: &str,
         confirmed: Option<&ConnectionEnding>,
+        names: &super::removal_reports::RuleNames,
     ) -> Result<LooseningWrite<DeleteConnectionOutcome, ConnectionEnding>, StoreError> {
+        use super::removal_reports::{self, Press, PressPlace};
         let now = now_ms();
-        self.inner.with_overview_write(|conn| {
+        let (outcome, reported) = self.inner.with_overview_write(|conn| {
             let delete =
                 |apply| self.delete_connection_on_conn(conn, principal, connection_id, apply, now);
             let planned = delete(false)?;
             if !matches!(planned, DeleteConnectionOutcome::WouldDelete { .. }) {
-                return Ok(LooseningWrite::Written(planned));
+                return Ok((LooseningWrite::Written(planned), false));
             }
             let ending = connection_ending_on_conn(conn, principal, connection_id, now)?;
             let ends = ending.is_some();
             if let Some(refusal) = LooseningWrite::refusal(ending, confirmed, ends) {
-                return Ok(refusal);
+                return Ok((refusal, false));
             }
-            delete(true).map(LooseningWrite::Written)
-        })
+            let rows = removal_reports::snapshot(|| {
+                crate::permissions::connection_removal_rows(
+                    self,
+                    conn,
+                    principal,
+                    connection_id,
+                    now,
+                    names,
+                    None,
+                )
+            });
+            let reported = removal_reports::enqueue(
+                conn,
+                now,
+                Press::CommandLine,
+                PressPlace::ThisComputer,
+                false,
+                rows.unwrap_or_default(),
+            )?;
+            Ok((LooseningWrite::Written(delete(true)?), reported))
+        })?;
+        self.wake_removal_reports(reported);
+        Ok(outcome)
     }
 
     pub(super) fn delete_connection_on_conn(

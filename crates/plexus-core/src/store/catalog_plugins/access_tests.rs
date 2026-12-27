@@ -7,6 +7,134 @@ use serde_json::json;
 const PACKAGE: &str = "@cortexkit/plugin-alpha";
 const CONNECTION: &str = "plugin-ck__alpha";
 
+#[test]
+fn removal_history_switch_reports_only_the_selected_fonso() {
+    use crate::storage::removal_reports::PressPlace;
+    let f = Fixture::new();
+    f.apply_reviewed(
+        "install",
+        server_listed("v1", json!([])),
+        server_access("install", &["A", "B"]),
+    );
+    let expected = crate::permissions::list(&f.store, Some("A"), now_ms()).unwrap()[0].to_wire();
+    f.store
+        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::PairedComputer)
+        .unwrap();
+    let pending = f.store.first_removal_report(now_ms()).unwrap().unwrap();
+    let report: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
+    assert_eq!(report["rows"], json!([expected]));
+    assert_eq!(report["scope"], "this_computer");
+    assert_eq!(report["pressed"], "plugin_off");
+    assert_eq!(report["by"], json!({"place":"paired_computer"}));
+    assert_eq!(f.state("B"), PluginAccessState::Granted);
+    f.store.finish_removal_report(&pending.id).unwrap();
+    f.store
+        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::PairedComputer)
+        .unwrap();
+    assert!(f.store.first_removal_report(now_ms()).unwrap().is_none());
+}
+
+#[test]
+fn removal_history_never_reports_approvals_revokes() {
+    let f = Fixture::new();
+    f.apply_reviewed(
+        "install",
+        server_listed("v1", json!([])),
+        server_access("install", &["A", "B"]),
+    );
+    let now = now_ms();
+    let id = |agent| {
+        crate::permissions::list(&f.store, Some(agent), now).unwrap()[0]
+            .id()
+            .to_owned()
+    };
+    crate::permissions::revoke(&f.store, "reserved:cingulate", &id("A"), now).unwrap();
+    assert_eq!(f.state("A"), PluginAccessState::None);
+    assert!(f.store.first_removal_report(now).unwrap().is_none());
+    crate::permissions::apply_durable_revoke(&f.store, &id("B"), now, now, false, |_, _| {})
+        .unwrap();
+    assert_eq!(f.state("B"), PluginAccessState::None);
+    assert!(f.store.first_removal_report(now).unwrap().is_none());
+}
+
+#[test]
+fn removal_history_report_rolls_back_with_a_failed_switch() {
+    use crate::storage::removal_reports::PressPlace;
+    let f = Fixture::new();
+    f.apply_reviewed(
+        "install",
+        server_listed("v1", json!([])),
+        server_access("install", &["A"]),
+    );
+    f.store.sql_for_test(|conn| {
+        conn.execute_batch(
+            "CREATE TRIGGER reject_removal BEFORE DELETE ON grants
+        WHEN OLD.agent_id='A' BEGIN SELECT RAISE(ABORT, 'reject removal'); END;",
+        )
+    });
+    assert!(f
+        .store
+        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::ThisComputer)
+        .is_err());
+    assert!(f.store.first_removal_report(now_ms()).unwrap().is_none());
+    assert!(f
+        .invokes()
+        .iter()
+        .any(|grant| grant.agent.as_deref() == Some("A")));
+}
+
+#[test]
+fn removal_history_command_reports_only_when_a_grant_row_ends() {
+    let f = Fixture::new();
+    f.apply_reviewed(
+        "install",
+        server_listed("v1", json!([])),
+        server_access("install", &["A"]),
+    );
+    f.insert_legacy(
+        "second",
+        Some("A"),
+        "invoke",
+        "read",
+        r#"["read_one_tool"]"#,
+        None,
+    );
+    let first = f
+        .invokes()
+        .into_iter()
+        .find(|row| row.agent.as_deref() == Some("A") && row.id != "second")
+        .unwrap()
+        .id;
+    let revoke = |id| {
+        f.store
+            .revoke_catalog_plugin_grant_audited(OWNER, id, OWNER, &|_| {
+                crate::storage::AuditRecord::ceremony(
+                    OWNER,
+                    None,
+                    Some(CONNECTION),
+                    "revoke_grant",
+                    "write",
+                    None,
+                )
+            })
+            .unwrap()
+            .unwrap()
+    };
+    revoke(&first);
+    assert!(f.store.first_removal_report(now_ms()).unwrap().is_none());
+    assert_eq!(
+        f.state("A"),
+        PluginAccessState::None,
+        "the incomplete grant still has a Permissions row even though it cannot use the plugin"
+    );
+    let expected = crate::permissions::list(&f.store, Some("A"), now_ms()).unwrap()[0].to_wire();
+    revoke("second");
+    let pending = f.store.first_removal_report(now_ms()).unwrap().unwrap();
+    let body: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
+    assert_eq!(body["pressed"], "command_line");
+    assert_eq!(body["rows"], json!([expected]));
+}
+
 struct Fixture {
     store: PlexusStore,
     path: Scratch,

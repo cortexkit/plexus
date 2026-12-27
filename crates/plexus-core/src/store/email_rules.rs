@@ -324,7 +324,7 @@ pub(super) fn keep_shared_on_conn(
     Ok(true)
 }
 
-pub(super) fn live_rules_on_conn(
+pub(crate) fn live_rules_on_conn(
     conn: &Connection,
     owner: &str,
     agent: Option<&str>,

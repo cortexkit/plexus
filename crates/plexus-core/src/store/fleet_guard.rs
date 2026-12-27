@@ -1093,6 +1093,43 @@ impl PlexusStore {
         Ok(None)
     }
 
+    /// Find a signed plugin permission by the same criteria as the switch's removal.
+    pub(crate) fn plugin_access_signed_at_on_conn(
+        &self,
+        conn: &Connection,
+        agent: &str,
+        package: &str,
+        now: i64,
+    ) -> rusqlite::Result<Option<i64>> {
+        let document = Document::read(conn)?;
+        if document.fleet_id.is_none() {
+            return Ok(None);
+        }
+        let moment = FleetMoment::at(now);
+        let named =
+            document.grants_of(conn, &BTreeSet::from([agent.to_owned()]), package, moment)?;
+        if named.is_empty() {
+            return Ok(None);
+        }
+        // The rules remember when a record was signed even if its version doesn't count here.
+        let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+        let _ = guard.recheck(
+            &document.state,
+            &document.env(FleetMoment {
+                tap: Tap::Allowed,
+                ..moment
+            }),
+        );
+        Ok(Some(
+            named
+                .iter()
+                .filter_map(|(id, _)| guard.rules().seen(id))
+                .map(|grant| i64::try_from(grant.issued_at_ms).unwrap_or(i64::MAX))
+                .max()
+                .unwrap_or(now),
+        ))
+    }
+
     /// The shared permission behind each pair of a Fonso and a package that has one.
     pub(crate) fn fleet_rows_on_conn(
         &self,

@@ -1315,9 +1315,10 @@ impl PlexusStore {
         })
     }
 
-    /// Read the title for a revoke prompt only when the agent has an invoke
-    /// grant to remove. A partial pair still has a grant, even if access reads
-    /// as `None`. This read never runs journal recovery.
+    /// Read the title for a revoke prompt only when the agent has a permission
+    /// to remove. A signed permission can still count on another computer, or
+    /// once this one catches up, even without a local grant. This read never
+    /// runs journal recovery.
     pub fn catalog_plugin_revoke_title(
         &self,
         agent_id: &str,
@@ -1329,10 +1330,14 @@ impl PlexusStore {
             };
             let now = now_ms();
             let grants = Grants::read(conn, &install.connection_id, false)?;
-            if !grants
+            let local = grants
                 .0
                 .iter()
-                .any(|grant| grant.live(now) && grant.agent_id.as_deref() == Some(agent_id))
+                .any(|grant| grant.live(now) && grant.agent_id.as_deref() == Some(agent_id));
+            if !local
+                && self
+                    .plugin_access_signed_at_on_conn(conn, agent_id, package, now)?
+                    .is_none()
             {
                 return Ok(None);
             }
@@ -1356,6 +1361,52 @@ impl PlexusStore {
         Ok(self
             .revoke_catalog_plugin_access_checked(agent_id, package, None, actor, Scope::Fleet)?
             .map_or_else(Vec::new, |result| result.pair_changes))
+    }
+
+    /// The access switch, unlike revocation from the Permissions page, owns its history line.
+    pub fn switch_off_catalog_plugin_access(
+        &self,
+        agent_id: &str,
+        package: &str,
+        actor: &str,
+        place: crate::storage::removal_reports::PressPlace,
+    ) -> Result<Vec<PluginPairChange>, StoreError> {
+        use crate::storage::removal_reports::{self, Press};
+        let (changes, reported) = self.fleet_write(|conn| {
+            let Some(install) = install_for_package(conn, package)? else {
+                return Ok((Vec::new(), false));
+            };
+            let now = now_ms();
+            // Read while the plugin is still visible; starting recovery hides every Fonso's row.
+            let removed = removal_reports::snapshot(|| {
+                crate::permissions::plugin_off_row_on_conn(self, conn, agent_id, &install, now)
+            })
+            .flatten();
+            let mut reported = false;
+            if let Some((row, shared)) = removed {
+                reported = removal_reports::enqueue(
+                    conn,
+                    now,
+                    Press::PluginOff,
+                    place,
+                    shared,
+                    vec![row],
+                )?;
+            }
+            let changes = self
+                .revoke_catalog_plugin_access_at(
+                    conn,
+                    agent_id,
+                    package,
+                    None,
+                    actor,
+                    (Scope::Fleet, now),
+                )?
+                .map_or_else(Vec::new, |result| result.pair_changes);
+            Ok((changes, reported))
+        })?;
+        self.wake_removal_reports(reported);
+        Ok(changes)
     }
 
     /// Permissions rows identify a connection, not just a package. Check that
@@ -1390,13 +1441,31 @@ impl PlexusStore {
         actor: &str,
         reach: Scope,
     ) -> rusqlite::Result<Option<CheckedRevoke>> {
+        self.revoke_catalog_plugin_access_at(
+            conn,
+            agent_id,
+            package,
+            expected_connection,
+            actor,
+            (reach, now_ms()),
+        )
+    }
+
+    fn revoke_catalog_plugin_access_at(
+        &self,
+        conn: &Connection,
+        agent_id: &str,
+        package: &str,
+        expected_connection: Option<&str>,
+        actor: &str,
+        (reach, now): (Scope, i64),
+    ) -> rusqlite::Result<Option<CheckedRevoke>> {
         let Some(install) = install_for_package(conn, package)? else {
             return Ok(None);
         };
         if expected_connection.is_some_and(|id| id != install.connection_id) {
             return Ok(None);
         }
-        let now = now_ms();
         let served = Served::new(&installed_manifest(conn, &install)?);
         let grants = Grants::read(conn, &install.connection_id, false)?;
         let before = grants.pairs(package, served.as_ref(), now);
@@ -1438,20 +1507,21 @@ impl PlexusStore {
         actor: &str,
         audit: &dyn Fn(&GrantSummary) -> AuditRecord,
     ) -> Result<Option<Vec<PluginPairChange>>, StoreError> {
+        use crate::storage::removal_reports::{self, Press, PressPlace};
         if principal != OWNER {
             return Ok(None);
         }
-        self.fleet_write(|conn| {
+        let (changes, reported) = self.fleet_write(|conn| {
             let target: Option<(String, Option<String>)> = conn.query_row(
                 "SELECT i.package, g.agent_id FROM grants g JOIN catalog_plugin_installs i USING (connection_id)
                  WHERE g.principal=?1 AND g.grant_id=?2",
                 (principal, grant_id), |row| Ok((row.get(0)?, row.get(1)?)),
             ).optional()?;
             let Some((package, agent_id)) = target else {
-                return Ok(None);
+                return Ok((None, false));
             };
             let Some(install) = install_for_package(conn, &package)? else {
-                return Ok(None);
+                return Ok((None, false));
             };
             let now = now_ms();
             let before = current_pairs(conn, [&package], now)?;
@@ -1459,8 +1529,11 @@ impl PlexusStore {
                 conn, principal, grant_id, now,
             )?
             else {
-                return Ok(None);
+                return Ok((None, false));
             };
+            let rows = removal_reports::snapshot(|| {
+                crate::permissions::plugin_grant_removal_rows(self, conn, &install.connection_id, agent_id.as_deref(), now)
+            });
             self.plugin_recovery
                 .begin(one_package(&install), before.clone());
             if revoke_on_conn(self, conn, grant_id, actor, now)? {
@@ -1483,8 +1556,24 @@ impl PlexusStore {
                 )?,
             };
             let after = current_pairs(conn, [&package], now)?;
-            Ok(Some(pair_changes(&before, &after, &labels([&install]))))
-        })
+            // The permissions page can show a row even when its grants aren't enough to call
+            // the plugin. Check the remaining grants directly, since the page hides this plugin
+            // until the write commits.
+            let rows = rows.filter(|rows| !rows.is_empty()).and_then(|rows| {
+                removal_reports::snapshot(|| {
+                    let grants = Grants::read(conn, &install.connection_id, false)?;
+                    let live: Vec<_> = grants.0.iter().filter(|grant| grant.live(now)).collect();
+                    let carrier = live.iter().any(|grant| grant.agent_id.is_none());
+                    Ok(rows.into_iter().filter_map(|(agent, row)| {
+                        (!carrier || !live.iter().any(|grant| grant.agent_id.as_deref() == Some(agent.as_str()))).then_some(row)
+                    }).collect())
+                })
+            }).unwrap_or_default();
+            let reported = removal_reports::enqueue(conn, now, Press::CommandLine, PressPlace::ThisComputer, false, rows)?;
+            Ok((Some(pair_changes(&before, &after, &labels([&install]))), reported))
+        })?;
+        self.wake_removal_reports(reported);
+        Ok(changes)
     }
 
     /// Read the install and its pair in the same store snapshot. `None` means
