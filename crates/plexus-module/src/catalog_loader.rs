@@ -74,7 +74,12 @@ pub(super) fn catalog_directory(
 
 pub(super) fn catalog_paths(directory: &Path) -> Result<Vec<PathBuf>, ModuleError> {
     let mut paths = std::fs::read_dir(directory)
-        .map_err(|error| ModuleError::Message(format!("read catalog directory: {error}")))?
+        .map_err(|error| {
+            ModuleError::Message(format!(
+                "read catalog directory {}: {error}. Run `ck setup plexus` to put its files back",
+                directory.display()
+            ))
+        })?
         .map(|entry| entry.map(|item| item.path()))
         .collect::<Result<Vec<_>, _>>()
         .map_err(|error| ModuleError::Message(format!("read catalog entry: {error}")))?;
