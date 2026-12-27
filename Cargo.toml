@@ -42,7 +42,7 @@ subc-client-rs = "=0.52.35"
 # Exact pins, moved together. cortexkit-log already depends on the registry
 # cortexkit-store-types; a second copy from anywhere else would be a distinct
 # type to the compiler.
-cortexkit-store = { version = "=0.5.14", features = ["sqlite"] }
+cortexkit-store = { version = "=0.5.15", features = ["sqlite"] }
 cortexkit-store-types = "=0.2.4"
 
 # Decides what signed permissions for several computers allow here. Its cingulate-grant, which
