@@ -251,6 +251,7 @@ fn github_manifest_catalog_classifies_every_routed_action() {
         "github.pull_request.queue_state.get",
         "github.review_comment.get",
         "github.collaborator_permission.get",
+        "github.label.list",
     ];
     let reads: BTreeSet<_> = descriptions
         .flat_map(|description| description.reads.iter().copied())
@@ -329,7 +330,10 @@ fn check_recorded_arguments(actions: &[plexus_core::manifest::ActionBaseline]) {
         for (sample, record) in &recording {
             // The mock records the arguments passed to each catalog action.
             // HTTP examples already substituted path and query arguments.
-            if record["mapping"]["kind"] != description.name
+            let plan = record
+                .get("write_plan")
+                .unwrap_or(&record["mapping"]["kind"]);
+            if *plan != description.name
                 || record["reply"]["status"] != "completed"
                 || !record["receipt_fingerprint"].is_string()
             {
@@ -744,9 +748,8 @@ fn pr_create_allowlist_matches_the_shipped_create_pull_request_schema() {
 /// GitHub refuses ("InputObject 'DequeuePullRequestInput' doesn't accept
 /// argument 'pullRequestId'"), because its input calls the field `id`.
 ///
-/// The table is GitHub's input object for each mutation, from
-/// https://docs.github.com/en/graphql/reference/pulls. A mutation added to the
-/// catalog must be added here, after checking its input object there.
+/// The table lists GitHub's input objects from the GraphQL reference pages for
+/// pulls and issues. Check the input object there before adding a mutation.
 #[test]
 fn graphql_mutation_inputs_match_githubs_input_objects() {
     // (mutation, every input field GitHub declares, the required ones)
@@ -781,6 +784,16 @@ fn graphql_mutation_inputs_match_githubs_input_objects() {
             "unresolveReviewThread",
             &["clientMutationId", "threadId"],
             &["threadId"],
+        ),
+        (
+            "addLabelsToLabelable",
+            &["clientMutationId", "labelIds", "labelableId", "labels"],
+            &["labelableId"],
+        ),
+        (
+            "removeLabelsFromLabelable",
+            &["clientMutationId", "labelIds", "labelableId"],
+            &["labelIds", "labelableId"],
         ),
     ];
 

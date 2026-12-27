@@ -15,11 +15,19 @@ pub(super) fn params(identity: &str, kind: &str, resource: &str) -> Value {
     json!({"identity":identity, "service":"github", "kind":kind, "resource":resource})
 }
 
-pub(super) fn include_action(params: &mut Value, binding: Option<&ActionBinding>, supported: bool) {
+pub(super) fn include_action(
+    params: &mut Value,
+    binding: Option<&ActionBinding>,
+    supported: bool,
+) -> Result<(), PolicyTokenFailure> {
+    if !supported && binding.is_some_and(ActionBinding::requires_explicit_vault_action) {
+        return Err(PolicyTokenFailure::ActionDigestUnsupported);
+    }
     if let Some(binding) = binding.filter(|_| supported) {
         params["action"] = json!(binding.action());
         params["action_digest"] = json!(binding.digest());
     }
+    Ok(())
 }
 
 /// Whether the running `module_id` declares `capability`, or `None` if the list
@@ -247,7 +255,7 @@ impl SubcCkcredRoutePeer {
         })
         .map_err(|_| Unavailable)?;
         request_unless_unsupported(&self.unsupported_policy_token_route, route, || {
-            include_action(&mut params, binding, supported);
+            include_action(&mut params, binding, supported)?;
             let body = serde_json::to_vec(&json!({"method": OPERATION, "params": params}))
                 .map_err(|_| Unavailable)?;
             run_on(runtime, async move {
@@ -378,7 +386,8 @@ mod tests {
             &mut wire,
             Some(&binding),
             catalog_declares(&catalog, "claustrum", ACTION_CAPABILITY).unwrap(),
-        );
+        )
+        .unwrap();
         let mut expected = sample["params"].clone();
         expected.as_object_mut().unwrap().remove("policy_version");
         assert_eq!(wire, expected);
@@ -393,8 +402,24 @@ mod tests {
             &mut wire,
             Some(&binding),
             catalog_declares(&catalog, "claustrum", ACTION_CAPABILITY).unwrap(),
-        );
+        )
+        .unwrap();
         assert_eq!(wire, plain);
+    }
+
+    #[test]
+    fn issue_label_policy_token_requires_vault_action_support() {
+        let binding =
+            crate::github::vocabulary::check("issue_label", None, ["github.label.list"]).unwrap();
+        let mut wire = params("github_app:example", "github.label.list", "org/repo");
+        assert_eq!(
+            include_action(&mut wire, Some(&binding), false),
+            Err(PolicyTokenFailure::ActionDigestUnsupported)
+        );
+        assert!(wire.get("action").is_none());
+        include_action(&mut wire, Some(&binding), true).unwrap();
+        assert_eq!(wire["action"], "issue_label");
+        assert_eq!(wire["action_digest"], binding.digest());
     }
 
     #[test]

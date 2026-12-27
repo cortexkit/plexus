@@ -1,11 +1,13 @@
 //! Revalidate receipt authority, authorize ownership reads, and dispatch each
 //! repository-bound mutation only after those reads complete.
-use super::{effects, gates, moderation, read_back, taxonomy};
+use super::{effects, gates, issue_labels, moderation, read_back, taxonomy};
 use crate::credentials::CredentialSource;
-use crate::github::bot_action::{Answer, BotAction, LegArgs, Owner, Sent, COLLABORATOR_PERMISSION};
+use crate::github::bot_action::{
+    Answer, BotAction, LegArgs, Owner, Sent, COLLABORATOR_PERMISSION, LABEL_LIST,
+};
 use crate::github::moved_bot::MovedBot;
 use crate::github::pagination::{self, WalkError};
-use crate::github::receipt::{Claim, Receipt, DELETION_LIMIT_REACHED};
+use crate::github::receipt::{Claim, Receipt, WritePlan, DELETION_LIMIT_REACHED};
 use crate::github::resolver::{self, DeclaredArgsError};
 use crate::governance::{
     facade_origin, AuthorizationRequest, CatalogDenial, Denial, GovernanceEngine, ReceiptApproval,
@@ -128,6 +130,7 @@ fn leg_args<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
 #[derive(Clone, Copy)]
 enum ReadPurpose {
     Ownership,
+    LabelList,
     ReadBack {
         run_deadline_ms: Option<u64>,
         use_action_binding: bool,
@@ -162,7 +165,7 @@ fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         .and_then(|mapped| mapped.canonical["repository"].as_str())
         .ok_or("store_failure")?;
     let gate = match purpose {
-        ReadPurpose::Ownership => "G8",
+        ReadPurpose::Ownership | ReadPurpose::LabelList => "G8",
         ReadPurpose::ReadBack { .. } => "G10",
     };
     let args = leg_args(engine, handle, action, &args, gate)?;
@@ -178,6 +181,7 @@ fn read<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     let request = with_reply_scope(request, reply);
     let (approval, run_deadline_ms, internal_binding) = match purpose {
         ReadPurpose::Ownership => (approval(row), None, None),
+        ReadPurpose::LabelList => (None, None, None),
         ReadPurpose::ReadBack {
             run_deadline_ms,
             use_action_binding,
@@ -552,10 +556,19 @@ fn pr_not_own_remedy(sent: Sent) -> &'static str {
     }
 }
 
-fn issue_not_own(author: &str, number: &Value, login: &str) -> taxonomy::Failure {
-    json!({"code":"issue_edit_not_own", "detail":{"message":format!(
-        "'issue edit' changes only issues this repository's bot opened ({login}), and labels and assignees count as a change; #{number} was opened by {author}. Ask the person to change it on GitHub."
-    )}}).to_string().into()
+fn issue_not_own(issue: &Value, number: &Value, login: &str) -> taxonomy::Failure {
+    let author = issue["user"]["login"]
+        .as_str()
+        .and_then(|author| crate::text::bounded_label(author, crate::text::REFUSAL_ECHO_BYTES));
+    let author = crate::text::refusal_echo(author.as_deref().unwrap_or("unknown"));
+    let message = if issue_labels::is_pull_request(issue) {
+        format!("#{number} is a pull request, and this bot didn't open it. Ask the person to change its labels on GitHub.")
+    } else {
+        format!("'issue edit' changes only issues this repository's bot opened ({login}); #{number} was opened by {author}. Labels can be changed on their own, with --add-label and --remove-label alone.")
+    };
+    json!({"code":"issue_edit_not_own", "detail":{"message":message}})
+        .to_string()
+        .into()
 }
 
 fn stack_not_own(pr: &Value, number: &Value, login: &str) -> taxonomy::Failure {
@@ -791,6 +804,7 @@ fn write_response(
     }
     match description.sent {
         Sent::Run => Ok(accepted_run(description.answer, &value)),
+        Sent::IssueLabels => issue_labels::write_response(action, &value, args),
         Sent::MergeQueue { mutation, queued } => {
             let pr = &value["data"][mutation]["mergeQueueEntry"]["pullRequest"];
             if !queue_pr_shape(pr)
@@ -937,7 +951,16 @@ fn refuse(
     {
         value["transmission"] = json!("not_sent");
     }
-    if code == "review_thread_not_own" {
+    if code == "review_thread_not_own"
+        || (matches!(
+            code.as_str(),
+            issue_labels::NOT_FOUND
+                | issue_labels::NOT_READABLE
+                | issue_labels::TOO_MANY
+                | "issue_edit_not_own"
+                | "consent_unavailable"
+        ) && nothing_sent(&durable))
+    {
         value["transmission"] = json!("not_sent");
     }
     if code == RUN_FROM_A_FORK {
@@ -1106,8 +1129,8 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     let Some(mapped) = reply.mapped.as_ref() else {
         return fail(reply, "G8", "store_failure".into());
     };
-    let mapped = mapped.clone();
-    let kind = mapped.kind;
+    let mut mapped = mapped.clone();
+    let mut kind = mapped.kind;
     let description = kind.description();
     let Some(handle) = reply.handle.as_ref() else {
         return fail(reply, "G8", "store_failure".into());
@@ -1199,7 +1222,9 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         completed.push("github.pull_request.get");
     }
     for &action in description.reads {
-        if action == "github.issue_comments.list" || description.owner == Owner::OwnPullRequests {
+        if matches!(action, "github.issue_comments.list" | LABEL_LIST)
+            || description.owner == Owner::OwnPullRequests
+        {
             continue;
         }
         let read_args = if action == "github.pull_request.queue_state.get" {
@@ -1225,7 +1250,10 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         ) {
             Ok(value) => value,
             Err(code)
-                if description.owner == Owner::OwnIssue && code.code == moderation::NOT_FOUND =>
+                if matches!(
+                    description.owner,
+                    Owner::OwnIssue | Owner::IssueInRepository
+                ) && code.code == moderation::NOT_FOUND =>
             {
                 return fail_read(reply, "G8", "not_present".into());
             }
@@ -1442,16 +1470,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                     return fail(reply, "G8", format!("comment_author_mismatch{{expected_login: {login}, actual_login: {author}}}").into());
                 }
             }
-            Owner::OwnIssue => {
-                if !owned(&value, &login) {
-                    let author = value["user"]["login"].as_str().unwrap_or("unknown");
-                    return fail(
-                        reply,
-                        "G8",
-                        issue_not_own(author, &args["issue_number"], &login),
-                    );
-                }
-            }
+            Owner::OwnIssue | Owner::IssueInRepository => {}
         }
         if let Sent::MergeQueue { queued, .. } = description.sent {
             if value["state"] != "OPEN" {
@@ -1475,8 +1494,192 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     if let Err(code) = stale(store, reply, &row) {
         return fail(reply, "G9", code.into());
     }
+    let mut switched = None;
+    let mut label_legs = None;
+    if matches!(
+        description.owner,
+        Owner::OwnIssue | Owner::IssueInRepository
+    ) {
+        let issue = issue_read.as_ref().expect("issue edit reads the issue");
+        let own = owned(issue, &login);
+        let refuse_owner = || issue_not_own(issue, &args["issue_number"], &login);
+        if kind == BotAction::IssueLabel || !own {
+            if issue_labels::is_pull_request(issue)
+                || own
+                || !mapped.labels_only()
+                || (kind != BotAction::IssueLabel && !nothing_sent(&row))
+            {
+                return fail(reply, "G8", refuse_owner());
+            }
+            if issue_labels::count_names(&args) > issue_labels::MAX_NAMES {
+                return fail(reply, "G8", issue_labels::too_many_names());
+            }
+            if issue["user"]["login"].as_str().is_none_or(str::is_empty)
+                || !issue["user"]["type"].is_string()
+            {
+                return fail_read(
+                    reply,
+                    "G8",
+                    "pre_dispatch_read_incomplete{reason: invalid_response}".into(),
+                );
+            }
+            let description = BotAction::IssueLabel.description();
+            let binding = crate::github::vocabulary::check(
+                description.name,
+                None,
+                description
+                    .reads
+                    .iter()
+                    .copied()
+                    .chain(description.writes.iter().map(|leg| leg.action)),
+            );
+            let Ok(binding) = binding else {
+                return fail(reply, "G8", refuse_owner());
+            };
+            let promote = kind != BotAction::IssueLabel;
+            mapped.kind = BotAction::IssueLabel;
+            let mut legs = effects::plan(&mapped);
+            let mut baseline = None;
+            if promote {
+                let repository = mapped.canonical["repository"]
+                    .as_str()
+                    .expect("mapped repository");
+                let mut authority = match gates::GateStore::authority(
+                    store,
+                    &handle,
+                    &reply.caller_principal,
+                    &agent,
+                    &mapped,
+                    repository,
+                ) {
+                    Ok(authority) => authority,
+                    Err(code) if code == "request_kind_unmapped" => {
+                        return fail(reply, "G8", refuse_owner())
+                    }
+                    Err(code) => return fail(reply, "G8", code.into()),
+                };
+                if !authority.module_grant || !authority.agent_grant || !authority.pair_allowed {
+                    let layer = if authority.module_grant {
+                        crate::grant_refusal::Layer::Agent
+                    } else {
+                        crate::grant_refusal::Layer::Module
+                    };
+                    let grantee = if authority.module_grant {
+                        &agent
+                    } else {
+                        &reply.caller_principal
+                    };
+                    let cause = gates::GateStore::grant_cause(
+                        store,
+                        &handle,
+                        &reply.caller_principal,
+                        &agent,
+                        &mapped,
+                        layer,
+                    );
+                    return fail(
+                        reply,
+                        "G8",
+                        crate::grant_refusal::GrantRefusal::new(
+                            crate::grant_refusal::GrantTarget::new(
+                                layer,
+                                grantee,
+                                "github",
+                                Some(&handle.connection_id),
+                                description.write,
+                            ),
+                            cause,
+                        )
+                        .wire()
+                        .to_string()
+                        .into(),
+                    );
+                }
+                match authority.baseline["composed_effect"].as_str() {
+                    Some("allow") => {}
+                    Some("block") => {
+                        let source = if authority.module_effect == "block" {
+                            "module"
+                        } else {
+                            "agent"
+                        };
+                        return fail(
+                            reply,
+                            "G8",
+                            format!("policy_blocked{{source: {source}}}").into(),
+                        );
+                    }
+                    Some("ask_first") => return fail(reply, "G8", "consent_unavailable".into()),
+                    _ => return fail(reply, "G8", "store_failure".into()),
+                }
+                if let Some(moved) = moved {
+                    authority.baseline["residence"] = moved.residence();
+                }
+                WritePlan::pin_issue_label(&mut authority.baseline);
+                baseline = Some(authority.baseline);
+            }
+            reply.action_binding = Some(binding);
+            let settled = if promote { &[][..] } else { &row.effects };
+            if let Err(failure) = issue_labels::resolve(&args, issue, &mut legs, settled, |page| {
+                read(
+                    engine,
+                    reply,
+                    &row,
+                    LABEL_LIST,
+                    page,
+                    clock,
+                    moved,
+                    ReadPurpose::LabelList,
+                )
+            }) {
+                return if failure.code == crate::github::vocabulary::UNSUPPORTED {
+                    fail(reply, "G8", refuse_owner())
+                } else if issue_labels::terminal_lookup_failure(&failure) {
+                    fail(reply, "G8", failure)
+                } else {
+                    fail_read(reply, "G8", failure)
+                };
+            }
+            if let Err(code) = stale(store, reply, &row) {
+                return fail(reply, "G9", code.into());
+            }
+            if let Some(baseline) = baseline {
+                let effects = effects::receipt_effects(&legs);
+                // Older versions still check the immutable issue author before
+                // a write, but may misreport an unanswered mutation as unsent.
+                match store.switch_github_issue_label_plan(
+                    &row,
+                    claim_owner,
+                    &baseline,
+                    &effects,
+                    clock(),
+                ) {
+                    Ok(true) => {}
+                    Ok(false) => return fail(reply, "G9", "nonce_in_flight".into()),
+                    Err(_) => return fail(reply, "G9", "store_failure".into()),
+                }
+                let mut updated = row.clone();
+                updated.authority_baseline = baseline;
+                updated.effects = effects;
+                updated.action_request_id = None;
+                switched = Some(updated);
+            }
+            reply.action = description.write.into();
+            reply.mapped = Some(mapped.clone());
+            kind = BotAction::IssueLabel;
+            completed.push(LABEL_LIST);
+            label_legs = Some(legs);
+        }
+    }
+    let row = switched.as_ref().unwrap_or(&row);
+    let description = kind.description();
+    if switched.is_some() {
+        if let Err(code) = stale(store, reply, row) {
+            return fail(reply, "G9", code.into());
+        }
+    }
     let proof = effects::OwnershipProof::new(kind, completed);
-    let mut legs = effects::plan(&mapped);
+    let mut legs = label_legs.unwrap_or_else(|| effects::plan(&mapped));
     let never_attempted = row
         .effects
         .iter()
@@ -1486,7 +1689,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     let graphql_args =
         |variables| json!({"owner":args["owner"], "repo":args["repo"], "variables":variables});
     match description.sent {
-        Sent::Rest | Sent::Run => {}
+        Sent::Rest | Sent::Run | Sent::IssueLabels => {}
         Sent::MergeQueue { queued, .. } => {
             let pr = issue_read.as_ref().expect("queue read completed");
             if pr["isInMergeQueue"].as_bool() == Some(queued) && never_attempted {
@@ -1552,6 +1755,13 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             ));
             continue;
         }
+        if kind == BotAction::IssueLabel
+            && args["variables"]["labelIds"]
+                .as_array()
+                .is_some_and(Vec::is_empty)
+        {
+            continue;
+        }
         let args = match leg_args(engine, &handle, action, &args, "G10") {
             Ok(args) => args,
             Err(code) => return fail(reply, "G10", code.into()),
@@ -1612,7 +1822,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
         let request = with_reply_scope(request, reply);
         let request = facade_origin::receipt_request(
             request,
-            approval(&row),
+            approval(row),
             ReceiptClaim {
                 agent_id: row.agent_id.clone(),
                 request_nonce: nonce.into(),
@@ -1622,7 +1832,7 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             },
             proof.clone(),
         );
-        if let Err(failure) = check_residence(moved, &row) {
+        if let Err(failure) = check_residence(moved, row) {
             return fail(reply, "G10", failure);
         }
         let reservation = match engine.authorize(request) {
@@ -1691,6 +1901,12 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                 nonce,
             );
             let mut outcome = json!({"status":"outcome_unknown"});
+            if kind == BotAction::IssueLabel && !responses.is_empty() {
+                outcome["legs_sent"] = json!(responses
+                    .iter()
+                    .map(|(action, _)| action)
+                    .collect::<Vec<_>>());
+            }
             if let Some(comment) = &deletion_comment {
                 outcome["comment"] = comment.clone();
             }
@@ -1708,14 +1924,15 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
                         let current = read(
                             engine,
                             reply,
-                            &row,
+                            row,
                             target.action,
                             target.args.clone(),
                             clock,
                             moved,
                             ReadPurpose::ReadBack {
                                 run_deadline_ms,
-                                use_action_binding: target.is_comment_deletion(),
+                                use_action_binding: target.is_comment_deletion()
+                                    || kind == BotAction::IssueLabel,
                             },
                         );
                         match current {

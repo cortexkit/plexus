@@ -2,6 +2,7 @@
 pub mod effects;
 mod expectation;
 pub mod gates;
+mod issue_labels;
 mod moderation;
 mod read_back;
 pub mod request_map;
@@ -316,6 +317,22 @@ fn replay_or_refusal(reply: &gates::GateReply) -> Value {
             && outcome.get("retry_same_nonce").is_none()
         {
             outcome["retry_same_nonce"] = json!(false);
+        }
+        if outcome["status"] == "outcome_unknown" {
+            let writes = crate::github::bot_action::BotAction::IssueLabel
+                .description()
+                .writes;
+            let completed: Vec<_> = row
+                .effects
+                .iter()
+                .filter(|effect| {
+                    effect.outcome.is_some() && writes.iter().any(|leg| leg.action == effect.effect)
+                })
+                .map(|effect| &effect.effect)
+                .collect();
+            if !completed.is_empty() {
+                outcome["legs_sent"] = json!(completed);
+            }
         }
         return outcome;
     }

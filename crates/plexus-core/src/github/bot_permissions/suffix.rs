@@ -57,7 +57,7 @@ pub(in crate::github) fn match_suffix_kinds<'a>(
     let mut fallback = None;
     let mut withheld = false;
     for candidate in kinds {
-        if crate::github::bot_action::moderation_read_only(candidate.kind) {
+        if crate::github::bot_action::facade_read_only(candidate.kind) {
             continue;
         }
         let mut path_matches = false;

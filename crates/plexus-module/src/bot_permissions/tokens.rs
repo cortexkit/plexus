@@ -220,10 +220,23 @@ impl GithubPolicyTokens for Tokens {
     ) -> Result<ResolvedCredential, BotCredentialFailure> {
         let usage = TokenUse::Bot(binding);
         self.require_view(agent, usage)?;
-        let served = self
-            .snapshot()
-            .serves_kind(kind)
-            .ok_or(BotCredentialDenial::Transient)?;
+        let served = {
+            let snapshot = self.snapshot();
+            let served = snapshot
+                .serves_kind(kind)
+                .ok_or(BotCredentialDenial::Transient)?;
+            if let Some(binding) =
+                binding.filter(|binding| binding.requires_explicit_vault_action())
+            {
+                if binding
+                    .kinds()
+                    .any(|kind| snapshot.serves_kind(kind) != Some(true))
+                {
+                    return Err(BotCredentialDenial::ActionDigestUnsupported.into());
+                }
+            }
+            served
+        };
         if !served {
             return Err(BotCredentialDenial::KindNotServed.into());
         }

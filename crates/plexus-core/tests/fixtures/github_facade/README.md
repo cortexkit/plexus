@@ -12,5 +12,9 @@ and check the transport order and durable receipt state.
 | `comment-timeout-unknown.json` | Comment times out; no close or GET | Outcome unknown; replay does not send anything |
 
 `seen-marker-reaction.json` is the existing reaction caller/receipt fixture.
+`issue-label-replies.json` records label-only edits of an issue another person
+opened, including partial success and refusal replies. Regenerate it with
+`PLEXUS_REGENERATE_ISSUE_LABEL_REPLIES=1 cargo test --locked -p plexus-core --features plexus-core/test-support --test it issue_label_reply_samples_match`.
+
 After updating a fixture, regenerate `SHA256SUMS` from this directory with
 `shasum -a 256 *.json > SHA256SUMS`.

@@ -13,6 +13,7 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::sync::Arc;
 
+mod issue_labels;
 mod merge_queue;
 mod moderation;
 mod pr_ready;

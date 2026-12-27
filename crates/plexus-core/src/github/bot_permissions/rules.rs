@@ -195,6 +195,7 @@ pub enum OwnershipCheck {
     OwnLastComment,
     StrangersComment,
     OwnIssue,
+    IssueInRepository,
     OwnPullRequest,
     OwnPullRequests,
     OwnStackPullRequests,

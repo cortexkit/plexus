@@ -663,7 +663,11 @@ pub trait CkcredRoutePeer: Send + Sync {
     ) -> Result<ResolvedCredential, CredentialFailure<PolicyTokenFailure>> {
         let mut params = policy_token::params(identity, kind, resource);
         if binding.is_some() {
-            policy_token::include_action(&mut params, binding, self.supports_policy_token_action());
+            policy_token::include_action(
+                &mut params,
+                binding,
+                self.supports_policy_token_action(),
+            )?;
         }
         self.call_with_refusal(policy_token::OPERATION, params)
             .map_err(|failure| failure.map_error(|_| PolicyTokenFailure::Unavailable))

@@ -57,6 +57,7 @@ pub enum Owner {
     OwnLastComment,
     Stranger,
     OwnIssue,
+    IssueInRepository,
     OwnPullRequest,
     OwnPullRequests,
     OwnStackPullRequests,
@@ -68,6 +69,7 @@ pub enum Owner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sent {
     Rest,
+    IssueLabels,
     MergeQueue {
         mutation: &'static str,
         queued: bool,
@@ -124,6 +126,7 @@ pub(super) enum LegArgs {
     IssueEdit,
     AddLabels,
     RemoveLabels,
+    RemoveLabelsTogether,
     AddAssignees,
     RemoveAssignees,
 }
@@ -199,10 +202,23 @@ const REVIEW_COMMENT_DELETE: Leg = leg(
 pub(super) const ISSUE_COMMENT_READ: &str = "github.issue_comment.get";
 pub(super) const REVIEW_COMMENT_READ: &str = "github.review_comment.get";
 pub(super) const COLLABORATOR_PERMISSION: &str = "github.collaborator_permission.get";
+pub(super) const LABEL_LIST: &str = "github.label.list";
+
+pub(crate) fn label_facade_leg(action: &str) -> bool {
+    action == LABEL_LIST
+        || BotAction::IssueLabel
+            .description()
+            .writes
+            .iter()
+            .any(|leg| leg.action == action)
+}
 
 /// These reads have no standalone vault permission or repo.get route.
-pub(super) fn moderation_read_only(kind: &str) -> bool {
-    matches!(kind, REVIEW_COMMENT_READ | COLLABORATOR_PERMISSION)
+pub(super) fn facade_read_only(kind: &str) -> bool {
+    matches!(
+        kind,
+        REVIEW_COMMENT_READ | COLLABORATOR_PERMISSION | LABEL_LIST
+    )
 }
 const ISSUE_EDIT: Leg = leg(
     "edit_issue",
@@ -404,6 +420,22 @@ describe_actions! {
         shape: RequestShape::IssueEdit,
         owner: Owner::OwnIssue,
         sent: Sent::Rest,
+        answer: Answer::IssueEdit,
+        command: "issue edit",
+    },
+    IssueLabel => Description {
+        name: "issue_label",
+        write: "add_labels_to_issue",
+        writes: &[
+            leg("add_labels_to_issue", true, Some(LookUp::LabelsAdded), LegArgs::AddLabels),
+            leg("remove_labels_from_issue", true, Some(LookUp::LabelRemoved), LegArgs::RemoveLabelsTogether),
+        ],
+        reads: &["github.issue.get", LABEL_LIST],
+        arguments: &["issue_number", "add_labels", "remove_labels"],
+        number: Some(Number::Issue),
+        shape: RequestShape::IssueEdit,
+        owner: Owner::IssueInRepository,
+        sent: Sent::IssueLabels,
         answer: Answer::IssueEdit,
         command: "issue edit",
     },
