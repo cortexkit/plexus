@@ -552,6 +552,12 @@ fn pr_not_own_remedy(sent: Sent) -> &'static str {
     }
 }
 
+fn issue_not_own(author: &str, number: &Value, login: &str) -> taxonomy::Failure {
+    json!({"code":"issue_edit_not_own", "detail":{"message":format!(
+        "'issue edit' changes only issues this repository's bot opened ({login}), and labels and assignees count as a change; #{number} was opened by {author}. Ask the person to change it on GitHub."
+    )}}).to_string().into()
+}
+
 fn stack_not_own(pr: &Value, number: &Value, login: &str) -> taxonomy::Failure {
     let author = pr["user"]["login"].as_str().unwrap_or("unknown");
     json!({"code":"stack_pr_not_own", "detail":{
@@ -1438,7 +1444,12 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
             }
             Owner::OwnIssue => {
                 if !owned(&value, &login) {
-                    return fail(reply, "G8", "issue_edit_not_own".into());
+                    let author = value["user"]["login"].as_str().unwrap_or("unknown");
+                    return fail(
+                        reply,
+                        "G8",
+                        issue_not_own(author, &args["issue_number"], &login),
+                    );
                 }
             }
         }

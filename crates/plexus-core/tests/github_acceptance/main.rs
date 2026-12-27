@@ -1092,6 +1092,12 @@ fn issue_author_mismatch_is_stored_before_write() {
         result["result"]["refusal_code"], "issue_edit_not_own",
         "{result}"
     );
+    let told = result["result"]["detail"]["message"].as_str().unwrap();
+    assert!(
+        told.contains("#42 was opened by someone-else[bot]"),
+        "{told}"
+    );
+    assert!(told.contains("labels"), "{told}");
     assert_eq!(f.github.actions(), ["github.issue.get"]);
     assert_eq!(
         f.store
