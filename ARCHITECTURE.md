@@ -183,6 +183,12 @@ each known key has a mark (`restored_keys`): the first list of the vault that ha
 over, and a connection that the person removed stays removed. Events that weren't announced yet are announced
 after the start unless they are older than seven days.
 
+A Fonso can have moved to another computer since the backup, and its GitHub bot with it. So the restore marks every
+bot (`restored_bots`). A bot with the mark gives way without a question when its Fonso arrives with the newer one.
+The mark ends when the bot writes something here. A move that the backup caught halfway ends with the restore,
+because Agents and Projects doesn't go on with it. The backup of another computer replaces the whole database, so
+it's refused (`fonso_not_made_here`) while a bot lives here that came from another computer.
+
 ## Code map
 
 | Area | Location |

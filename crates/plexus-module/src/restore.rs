@@ -22,7 +22,7 @@ use crate::DEFAULT_MODULE_ID;
 mod run;
 #[cfg(test)]
 #[path = "restore/tests.rs"]
-mod tests;
+pub(crate) mod tests;
 pub(crate) use cortexkit_restore::call::USAGE;
 
 const RECHECK_AFTER: Duration = Duration::from_secs(3);
@@ -431,6 +431,14 @@ fn refused(error: Error) -> Answer {
             codes::FOLDER_UNREADABLE,
             "Take back the earlier restore and empty its undo folder before trying again.",
         ),
+        Error::FonsoNotMadeHere(ids) => {
+            let mut answer = Answer::refused(
+                "fonso_not_made_here",
+                "A Fonso on this computer came from another one, and its GitHub bot with it.",
+            );
+            answer.extra.insert("ids".into(), serde_json::json!(ids));
+            return answer;
+        }
         Error::NoDestination => (
             codes::NO_DESTINATION,
             "There's no place to bring these files back to.",

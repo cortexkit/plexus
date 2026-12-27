@@ -15,6 +15,7 @@ use std::{
 };
 
 mod arrival;
+mod restored;
 mod restrictions;
 mod review_tests;
 

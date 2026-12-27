@@ -2,6 +2,7 @@
 //! made outside the store fence; every completion rechecks the cut under it.
 
 mod document;
+pub(in crate::storage) mod restored;
 
 use super::PlexusStore;
 use cortexkit_role_agent_data::{
@@ -289,6 +290,19 @@ fn blocker(conn: &Connection, agent: &str, in_flight: bool) -> rusqlite::Result<
         reason: format!("Repository {repository} is waiting for approval card {card}"),
         detail: Some(json!({"refs":[{"repository":repository,"card_id":card}]})),
     }))
+}
+
+/// What keeps a bot from taking the place of the one here. An unfinished write or an
+/// open card of a bot out of a backup belongs to the time before the backup.
+fn arrival_blocker(
+    conn: &Connection,
+    agent: &str,
+    in_flight: bool,
+) -> rusqlite::Result<Option<Blocker>> {
+    if restored::unused(conn, agent)? {
+        return Ok(None);
+    }
+    blocker(conn, agent, in_flight)
 }
 
 fn other_cut(conn: &Connection, agent: &str, cut: &str) -> rusqlite::Result<bool> {
@@ -796,6 +810,17 @@ impl PlexusStore {
         result
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn github_move_restored_bots(&self) -> Decision<Vec<String>> {
+        self.inner
+            .with_read(|conn| {
+                conn.prepare("SELECT agent_id FROM restored_bots ORDER BY agent_id")?
+                    .query_map([], |row| row.get(0))?
+                    .collect()
+            })
+            .map_err(store_failure)
+    }
+
     pub fn github_move_checkpoint_conflict(&self, agent: &str) -> Decision<Option<String>> {
         self.inner
             .with_read(|conn| checkpoint_conflict(conn, agent))
@@ -824,7 +849,7 @@ impl PlexusStore {
                 if let Some(reason) = local.conflict(document).or(document.receipt_conflict(conn)?) {
                     return Ok(Err(ErrorBody::new(RefusalCode::LocalAdvanced, reason)));
                 }
-                if let Some(blocker) = blocker(conn, document.agent_id(), dispatches.contains_key(document.agent_id()))? { return Ok(Err(blocker.refuse(document.agent_id()))); }
+                if let Some(blocker) = arrival_blocker(conn, document.agent_id(), dispatches.contains_key(document.agent_id()))? { return Ok(Err(blocker.refuse(document.agent_id()))); }
                 for repository in &document.repositories {
                     if repository_reserved(conn, repository)? {
                         return Ok(Err(Blocker::new("repository_reserved_by_move", format!("Repository {repository} is reserved by another cut")).refuse(document.agent_id())));
@@ -903,7 +928,7 @@ impl PlexusStore {
                             }),
                         )));
                     }
-                    if let Some(blocker) = blocker(
+                    if let Some(blocker) = arrival_blocker(
                         conn,
                         document.agent_id(),
                         dispatches.contains_key(document.agent_id()),
@@ -955,7 +980,8 @@ impl LocalState {
         let repos = serde_json::to_string(&document.repositories).map_err(json_error)?;
         let mut query = conn.prepare("SELECT b.repository,h.agent_id,h.app_handle_id FROM github_repo_binding b
             JOIN github_app_handle h ON h.app_handle_id=b.app_handle_id
-            WHERE h.agent_id=?1 OR b.repository IN (SELECT value FROM json_each(?2)) ORDER BY b.repository")?;
+            WHERE h.agent_id=?1 OR (b.repository IN (SELECT value FROM json_each(?2))
+                AND NOT EXISTS (SELECT 1 FROM restored_bots r WHERE r.agent_id=h.agent_id)) ORDER BY b.repository")?;
         let repositories = query
             .query_map(params![agent, repos], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
@@ -1007,7 +1033,8 @@ impl LocalState {
 fn live_app_conflict(conn: &Connection, agent: &str, app: i64) -> rusqlite::Result<Option<String>> {
     conn.query_row(
         "SELECT h.app_id,h.agent_id FROM github_app_handle h
-        WHERE ((h.agent_id<>?1 AND h.app_id=?2) OR (h.agent_id=?1 AND h.app_id<>?2))
+        WHERE ((h.agent_id<>?1 AND h.app_id=?2) OR (h.agent_id=?1 AND h.app_id<>?2
+                AND NOT EXISTS (SELECT 1 FROM restored_bots r WHERE r.agent_id=h.agent_id)))
           AND NOT EXISTS (SELECT 1 FROM agent_moves m
             WHERE m.app_handle_id=h.app_handle_id AND m.step='released') LIMIT 1",
         params![agent, app],
@@ -1045,6 +1072,9 @@ fn save_checkpoint(
 }
 
 fn checkpoint_conflict(conn: &Connection, agent: &str) -> rusqlite::Result<Option<String>> {
+    if restored::unused(conn, agent)? {
+        return Ok(None);
+    }
     let live: Option<(i64, String, String)> = conn.query_row("SELECT h.app_id, h.connection_principal, h.connection_id
         FROM github_app_handle h WHERE h.agent_id=?1 AND NOT EXISTS (
             SELECT 1 FROM agent_moves m WHERE m.app_handle_id=h.app_handle_id AND m.step='released')",

@@ -63,16 +63,16 @@ fn write_document(folder: &Path, doc: &Value) -> Vec<u8> {
     bytes
 }
 
-struct Fixture {
+pub(crate) struct Fixture {
     _scratch: Scratch,
-    data: PathBuf,
-    backup: PathBuf,
+    pub(crate) data: PathBuf,
+    pub(crate) backup: PathBuf,
     undo: PathBuf,
-    source: PathBuf,
+    pub(crate) source: PathBuf,
 }
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let scratch = Scratch::directory("restore-wire");
         let data = scratch.path().join("data");
         let backup = scratch.path().join("backup");
@@ -104,7 +104,14 @@ impl Fixture {
         fs::copy(scratch.path(), &self.source).unwrap();
     }
 
-    fn call(&self, args: &[&str], folder: &Path) -> Answer {
+    /// Say that the backup is this computer's own.
+    pub(crate) fn own_backup(&self) {
+        let mut document = document();
+        document["this_computer"] = json!(true);
+        write_document(&self.backup, &document);
+    }
+
+    pub(crate) fn call(&self, args: &[&str], folder: &Path) -> Answer {
         let args = args
             .iter()
             .map(|arg| {

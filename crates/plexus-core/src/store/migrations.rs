@@ -2394,6 +2394,20 @@ CREATE TABLE github_app_ended (
     ended_at_ms INTEGER NOT NULL
 );",
     },
+    // The bots that came out of a backup and haven't tried to write anything on
+    // this computer since. See `agent_move::restored`.
+    Migration {
+        version: 129,
+        statements: "
+CREATE TABLE restored_bots (agent_id TEXT PRIMARY KEY NOT NULL) WITHOUT ROWID;
+CREATE TRIGGER restored_bot_wrote AFTER INSERT ON github_bot_receipt BEGIN
+    DELETE FROM restored_bots WHERE agent_id=NEW.agent_id;
+END;
+CREATE TRIGGER restored_bot_wrote_again AFTER UPDATE OF claim_owner ON github_bot_receipt
+WHEN NEW.claim_owner IS NOT NULL BEGIN
+    DELETE FROM restored_bots WHERE agent_id=NEW.agent_id;
+END;",
+    },
 ];
 
 /// The steps after which the version before can go on with the store, so that
@@ -2425,6 +2439,12 @@ const HARMLESS: &[HarmlessStep] = &[
         version: 128,
         because: "An older program can ignore ended GitHub app installations. The next \
                   repository list refreshes what the relay reports about them.",
+    },
+    HarmlessStep {
+        version: 129,
+        because: "Only a restore fills the table. An older program asks which copy of a restored \
+                  bot to keep, as it did before. When that bot writes, the triggers drop its \
+                  mark under an older program, too.",
     },
 ];
 

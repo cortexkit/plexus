@@ -36,6 +36,10 @@ pub enum Error {
     DamagedBackup,
     InUse,
     EarlierTry,
+    /// These Fonsos came to this computer with their GitHub bots. The backup of
+    /// another computer replaces the whole database, so it would take from them
+    /// what the bots did here. Agents and Projects refuses such a restore, too.
+    FonsoNotMadeHere(Vec<String>),
     RunUnknown,
     UndoMissing,
     /// With the reason, for whoever has to find out why.
@@ -298,6 +302,9 @@ pub fn apply(
     }
     let live_db = data.join(&files.database);
     let here = restore_data::inspect_existing(&live_db, !check, &work);
+    if !backup.this_computer && !here.arrived.is_empty() {
+        return Err(Error::FonsoNotMadeHere(here.arrived));
+    }
     let Some(summary) = prepare::check(files, backup, &data, &here, &work)? else {
         return Ok(Outcome::Nothing);
     };

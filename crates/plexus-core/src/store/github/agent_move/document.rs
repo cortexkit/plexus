@@ -220,7 +220,7 @@ impl Document {
     }
 
     pub(super) fn receipt_conflict(&self, conn: &Connection) -> rusqlite::Result<Option<String>> {
-        if self.receipts.is_empty() {
+        if self.receipts.is_empty() || super::restored::unused(conn, self.agent_id())? {
             return Ok(None);
         }
         let (owner, connection) = self.connection_key();
@@ -509,6 +509,17 @@ impl Document {
         let owner = self.handle.connection_principal.as_str();
         let connection = self.handle.connection_id.as_str();
         let handle_id = self.handle.app_handle_id.as_str();
+        // What a restored bot had written by the time of the backup arrives with
+        // its outcome from the computer where the Fonso has lived since.
+        if super::restored::unused(conn, agent)? {
+            for receipt in &self.receipts {
+                conn.execute(
+                    "DELETE FROM github_bot_receipt WHERE agent_id=?1 AND request_nonce=?2",
+                    params![agent, receipt.request_nonce],
+                )?;
+            }
+            conn.execute("DELETE FROM restored_bots WHERE agent_id=?1", [agent])?;
+        }
         // The restrictions that arrive with the bot replace the ones it had
         // here. Without these entries, the next start would put back what the
         // person lifted on the other computer.
@@ -602,6 +613,14 @@ impl Document {
         )?;
         if !without_key {
             for repo in &self.repositories {
+                // Since the backup the repository can have changed from another
+                // Fonso's bot to this one.
+                conn.execute(
+                    "DELETE FROM github_repo_binding WHERE repository=?1 AND app_handle_id IN (
+                         SELECT h.app_handle_id FROM github_app_handle h
+                         JOIN restored_bots r USING(agent_id))",
+                    [repo],
+                )?;
                 conn.execute(
                     "INSERT INTO github_repo_binding(repository,app_handle_id) VALUES (?1,?2)",
                     params![repo, handle_id],

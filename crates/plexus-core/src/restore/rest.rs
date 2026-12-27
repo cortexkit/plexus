@@ -6,6 +6,7 @@ use super::*;
 use crate::restore::{Backup, Counts, Error, Work};
 use crate::{federated_journal, grant_journal, label_journal, paired_deny_journal};
 use crate::{restriction_journal, rule_journal, shared_deny_journal};
+use github_store::agent_move::restored;
 
 pub(crate) const JOURNALS: [&str; 8] = [
     grant_journal::NAME,
@@ -37,6 +38,8 @@ pub(crate) struct Inspected {
     pub counts: Counts,
     pub group: Option<String>,
     pub unreadable: bool,
+    /// The Fonsos that came here from another computer with their bots.
+    pub arrived: Vec<String>,
     pending_usage: Vec<UsageRow>,
 }
 
@@ -110,6 +113,8 @@ pub(crate) fn inspect_existing(path: &Path, read_usage: bool, work: &Work) -> In
         Ok(conn) => Inspected {
             counts: counts(&conn, false, false),
             group: group(&conn),
+            // A store from before bots could move has no such table.
+            arrived: restored::arrived(&conn).unwrap_or_default(),
             pending_usage: if read_usage {
                 pending_usage(&conn).unwrap_or_default()
             } else {
@@ -282,7 +287,10 @@ pub(crate) fn prepare_database(
     let directory = database.parent().expect("staged database directory");
     let store = PlexusStore::open_with(Some(directory.join(grant_journal::NAME)), || {
         let store = lease.open_scratch(database, Default::default())?;
-        store.with_conn_mut(|conn| work.sqlite(conn))?;
+        store.with_conn_mut(|conn| {
+            work.sqlite(conn)?;
+            restored::end_unfinished_moves(conn)
+        })?;
         let work = work.clone();
         store.set_reader_init(move |conn| work.sqlite(conn))?;
         Ok(SqliteStore::new(store))
@@ -340,6 +348,7 @@ fn rest(
     // The backup may say "no limits" from before the person set one. Without that
     // note a paid search waits for the Spending Tracker's answer.
     conn.execute("DELETE FROM web_search_spend_memory", [])?;
+    restored::mark(conn)?;
     let mut email_allows_dropped = 0i64;
     if !backup.this_computer {
         conn.execute_batch(
