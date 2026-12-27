@@ -34,8 +34,9 @@ pub struct CatalogBudgetPeer {
     memory: Arc<SpendMemory>,
     credits: Arc<Credits>,
     unknown_limits: Mutex<HashSet<(&'static str, String)>>,
-    /// Without `budget-limits-known/v1`, a known refusal still holds for its
-    /// payer until the limit resets, even if the Tracker stops answering.
+    /// An older Tracker doesn't say whether the person has set limits. With one,
+    /// a refusal still holds for its payer until that limit starts anew, even if
+    /// the Tracker stops answering.
     stopped: Mutex<HashMap<Payer, i64>>,
 }
 

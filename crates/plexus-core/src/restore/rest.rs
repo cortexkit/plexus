@@ -337,8 +337,8 @@ fn rest(
              SELECT credential_id FROM web_search_auto_connections;
          INSERT OR IGNORE INTO restored_keys SELECT credential_id FROM github_key_setups;",
     )?;
-    // A limit set after the backup isn't known to it. Without the remembered word
-    // a search waits for the Spending Tracker, which may be coming back, too.
+    // The backup may say "no limits" from before the person set one. Without that
+    // note a paid search waits for the Spending Tracker's answer.
     conn.execute("DELETE FROM web_search_spend_memory", [])?;
     let mut email_allows_dropped = 0i64;
     if !backup.this_computer {
