@@ -65,8 +65,8 @@ impl DeclarationStatus {
     }
 }
 
-/// Follow the connections. A person who stores their first search key may have a
-/// Fonso search right after it, long before the next housekeeping pass.
+/// Declare every change of the connections at once. A person who has just stored
+/// their first search key may try a search long before the next housekeeping pass.
 pub(crate) fn spawn(
     state: Arc<crate::ModuleState>,
     mut stop: mpsc::Receiver<()>,
