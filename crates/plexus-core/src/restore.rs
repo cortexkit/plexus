@@ -18,6 +18,8 @@ mod prepare;
 #[cfg(test)]
 #[path = "restore/tests.rs"]
 mod tests;
+#[cfg(test)]
+mod trial;
 
 const READY: &str = "restore-ready";
 
