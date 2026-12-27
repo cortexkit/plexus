@@ -170,7 +170,7 @@ fn named(code: &str, message: &str, name: String) -> ErrorBody {
 fn rows(store: &PlexusStore, connection: &str) -> Result<Vec<ServerToolRow>, ErrorBody> {
     store
         .server_tools(OPERATOR_OWNER, connection)
-        .map_err(|error| store_failure(&error))?
+        .map_err(|error| store_read_failure(&error, true))?
         .map_err(refuse)
 }
 
@@ -250,7 +250,7 @@ impl Request {
                 // changed accepts the changed program.
                 let change = match store
                     .local_server(OPERATOR_OWNER, &params.connection_id)
-                    .map_err(|error| store_failure(&error))?
+                    .map_err(|error| store_read_failure(&error, true))?
                 {
                     LocalServer::Record(record) if any_held && !record.reviewed() => Some(record),
                     _ => None,
@@ -261,7 +261,7 @@ impl Request {
                     .collect::<Vec<_>>()
                     .join(", ");
                 let connection = operator_connection(store, &params.connection_id, true)?;
-                let manifest = reviewed_manifest(store, &connection)?;
+                let manifest = reviewed_manifest_for(store, &connection, true)?;
                 let name = connection_display_name(&connection.app_key, Some(&manifest.name));
                 let summary = match &change {
                     Some(record) => local_change_summary(&name, record, &names, &counts),
@@ -295,7 +295,16 @@ impl Request {
                         &params.tools,
                         on_this_computer,
                     )
-                    .map_err(|error| store_failure(&error))?
+                    .map_err(|error| {
+                        store_failure_at(
+                            &error,
+                            if on_this_computer {
+                                StorePhase::Unproven
+                            } else {
+                                StorePhase::SingleTransaction
+                            },
+                        )
+                    })?
                     .map_err(refuse)?;
                 // The approval is saved. If these reads fail, the next regular
                 // list decides about the tools.
@@ -376,7 +385,7 @@ impl Request {
                         (false, false, _) => ("Treat", LOWERED),
                     };
                     let connection = operator_connection(store, &params.connection_id, true)?;
-                    let manifest = reviewed_manifest(store, &connection)?;
+                    let manifest = reviewed_manifest_for(store, &connection, true)?;
                     let name = connection_display_name(&connection.app_key, Some(&manifest.name));
                     let summary = crate::loosening::fit(
                         &format!("{verb} tool "),

@@ -231,7 +231,12 @@ pub(super) async fn run(
             {
                 Ok(Some(title)) => title,
                 Ok(None) => return Ok(state_reply(PluginAccessState::None)),
-                Err(error) => return Ok(store_failure(&error)),
+                Err(error) => {
+                    return Ok(store_failure_at(
+                        &error,
+                        crate::app_causes::StorePhase::BeforeChange,
+                    ))
+                }
             };
         let agent = operator_confirmation::agent_name(state, agent_id).await;
         let summary = operator_confirmation::plugin_revoke_summary(&agent, &title);
@@ -321,10 +326,18 @@ fn revoke(state: &ModuleState, binding: &RouteBinding, agent_id: &str, package: 
 }
 
 fn store_failure(error: &cortexkit_store::StoreError) -> Value {
-    crate::wire::store_failure(
+    store_failure_at(error, crate::app_causes::StorePhase::Unproven)
+}
+
+fn store_failure_at(
+    error: &cortexkit_store::StoreError,
+    phase: crate::app_causes::StorePhase,
+) -> Value {
+    crate::app_causes::store_reply(
         "plugin access",
         "plugin access could not be read or changed",
         error,
+        phase,
     )
 }
 
@@ -333,9 +346,14 @@ const NOT_INSTALLED: (&str, &str) = (
     "the package does not have a reviewed plugin install",
 );
 
-fn not_installed() -> Value {
-    RefusalCause::before_change(Why::PluginGone { plugin: None })
-        .reply(tool_error(NOT_INSTALLED.0, NOT_INSTALLED.1), None)
+fn not_installed(package: &str, title: Option<String>) -> Value {
+    RefusalCause::before_change(Why::PluginGone {
+        plugin: Some(plexus_core::causes::Thing {
+            id: package.into(),
+            name: title,
+        }),
+    })
+    .reply(tool_error(NOT_INSTALLED.0, NOT_INSTALLED.1), None)
 }
 
 pub(super) fn recover(state: &ModuleState) -> Result<(), cortexkit_store::StoreError> {
@@ -407,7 +425,7 @@ pub(super) async fn prepare_grant(
     let (title, plugin) = match described {
         Ok(Some((title, Some(plugin)))) => (title, plugin),
         Ok(Some((_, None))) => return Ok(only_here()),
-        Ok(None) => return Ok(not_installed()),
+        Ok(None) => return Ok(not_installed(package, None)),
         Err(error) => return Ok(store_failure(&error)),
     };
     let (name, computers) = tokio::join!(
@@ -590,7 +608,7 @@ pub(super) async fn grant(
     });
     let (install, access) = match preparation {
         Ok((Some(install), access)) => (install, access),
-        Ok((None, _)) => return Ok(not_installed()),
+        Ok((None, _)) => return Ok(not_installed(package, None)),
         Err(error) => return Ok(store_failure(&error)),
     };
     if access == PluginAccessState::Granted {
@@ -647,7 +665,9 @@ pub(super) async fn grant(
                 &fresh_request_id(),
             )
         }) {
-            Ok(PluginGrantOutcome::NotInstalled) => not_installed(),
+            Ok(PluginGrantOutcome::NotInstalled) => {
+                not_installed(package, install.capability_title)
+            }
             Ok(PluginGrantOutcome::ServerChanged) => {
                 local_refusal(crate::local_mcp::SERVER_CHANGED)
             }
@@ -691,7 +711,7 @@ fn check_local_grant(
     let local = state
         .store()
         .local_server_for_package(package)
-        .map_err(|error| store_failure(&error))?;
+        .map_err(|error| store_failure_at(&error, crate::app_causes::StorePhase::BeforeChange))?;
     use plexus_core::storage::catalog_plugins::LocalServer;
     // A package that is not installed is refused later as not installed.
     let Some((connection_id, local)) = local else {

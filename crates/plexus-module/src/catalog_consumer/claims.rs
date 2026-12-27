@@ -73,17 +73,19 @@ pub(super) fn tool_names(
     Ok(names)
 }
 
-pub(super) fn store_read_failure(_: cortexkit_store::StoreError) -> Refusal {
+pub(super) fn store_read_failure(error: cortexkit_store::StoreError) -> Refusal {
     Refusal::new(
         "connector_catalog_unavailable",
         "could not read the connector catalog",
     )
+    .with_store(&error)
 }
 
 #[derive(Clone)]
 pub(super) struct Claims {
     names: BTreeMap<String, String>,
     tags: BTreeMap<String, String>,
+    titles: BTreeMap<String, String>,
 }
 
 impl Claims {
@@ -97,6 +99,7 @@ impl Claims {
                 .catalog_plugin_retired_tool_names()
                 .map_err(store_read_failure)?,
             tags: BTreeMap::new(),
+            titles: BTreeMap::new(),
         };
         for install in installed {
             let Some(tag) = &install.capability_tag else {
@@ -108,6 +111,7 @@ impl Claims {
             let names = tool_names(&install.package, &manifest)?;
             claims.claim(
                 &install.package,
+                &manifest.name,
                 retains_tag(install).then_some(tag),
                 &names,
             )?;
@@ -118,36 +122,98 @@ impl Claims {
     pub(super) fn claim(
         &mut self,
         package: &str,
+        title: &str,
         tag: Option<&str>,
         names: &BTreeSet<String>,
     ) -> Result<(), Refusal> {
         for name in names {
-            if FACADE_NAMES.contains(name)
-                || self.names.get(name).is_some_and(|owner| owner != package)
-            {
+            let reserved = FACADE_NAMES.contains(name);
+            let owner = self
+                .names
+                .get(name)
+                .filter(|owner| owner.as_str() != package);
+            if reserved || owner.is_some() {
                 return Err(Refusal::new(
                     "plugin_tool_name_taken",
                     format!("{name} is already in use"),
                 )
                 .with_why(plexus_core::causes::Why::PluginConflicts {
                     name: Some(name.clone()),
+                    other: owner.filter(|_| !reserved).map(|owner| self.plugin(owner)),
                 }));
             }
         }
         if let Some(tag) = tag {
-            if self.tags.get(tag).is_some_and(|owner| owner != package) {
+            if let Some(owner) = self.tags.get(tag).filter(|owner| owner.as_str() != package) {
                 return Err(Refusal::new(
                     "plugin_capability_taken",
                     format!("{tag} is already in use"),
                 )
                 .with_why(plexus_core::causes::Why::PluginConflicts {
                     name: Some(tag.into()),
+                    other: Some(self.plugin(owner)),
                 }));
             }
             self.tags.insert(tag.into(), package.into());
         }
         self.names
             .extend(names.iter().map(|name| (name.clone(), package.into())));
+        self.titles.insert(package.into(), title.into());
         Ok(())
+    }
+
+    fn plugin(&self, package: &str) -> plexus_core::causes::Thing {
+        plexus_core::causes::Thing {
+            id: package.into(),
+            name: self.titles.get(package).cloned(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn plugin_conflicts_name_the_other_plugin_but_not_plexus() {
+        let store = crate::test_support::open_memory_store("plugin-conflicts-causes");
+        let mut claims = Claims::load(&store, &[], |_| true).unwrap();
+        let names = BTreeSet::from(["demo_list".into()]);
+        claims
+            .claim("@first/plugin-demo", "First Demo", Some("demo"), &names)
+            .unwrap();
+        let conflicting = [
+            claims
+                .claim("@second/plugin-demo", "Second Demo", None, &names)
+                .unwrap_err(),
+            claims
+                .claim(
+                    "@second/plugin-demo",
+                    "Second Demo",
+                    Some("demo"),
+                    &BTreeSet::new(),
+                )
+                .unwrap_err(),
+        ];
+        for refusal in conflicting {
+            let entry = refusal.entry("@second/plugin-demo", true);
+            assert_eq!(entry["causes"][0]["code"], "plugin_conflicts");
+            assert_eq!(
+                entry["causes"][0]["values"]["other"],
+                json!({"id":"@first/plugin-demo","name":"First Demo"})
+            );
+            assert!(refusal
+                .entry("@second/plugin-demo", false)
+                .get("causes")
+                .is_none());
+        }
+        let own = BTreeSet::from([FACADE_NAMES.first().unwrap().clone()]);
+        let builtin = claims
+            .claim("@second/plugin-demo", "Second Demo", None, &own)
+            .unwrap_err();
+        let entry = builtin.entry("@second/plugin-demo", true);
+        assert_eq!(entry["causes"][0]["code"], "plugin_conflicts");
+        assert!(entry["causes"][0]["values"].get("other").is_none());
     }
 }

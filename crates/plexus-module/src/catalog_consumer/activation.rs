@@ -604,6 +604,7 @@ async fn apply(
             claims
                 .claim(
                     &plugin.package,
+                    &info.capability.title,
                     Some(&info.capability.tag),
                     &info.tool_names,
                 )

@@ -711,36 +711,47 @@ pub(crate) fn has_unread_denies(metrics: &Value) -> bool {
         .is_some_and(|unread| unread > 0)
 }
 
-/// The sentences for what [`read_health`] found.
-pub(crate) fn health_notes(metrics: &Value) -> Vec<String> {
+/// The findings from [`read_health`].
+pub(crate) fn health_findings(metrics: &Value) -> Vec<crate::health::Finding> {
+    use crate::health::Finding;
+    use plexus_core::causes::Why;
+
     let overdue = |name: &str| metrics["sharedPermissions"][name] == true;
     let mut notes = Vec::new();
     if has_unread_denies(metrics) {
-        notes.push(UNREAD_DENY.to_owned());
+        notes.push(Finding::degrades(UNREAD_DENY, Why::NewerVersionForDenial));
     }
     if metrics["sharedPermissions"]["unread_keys"] == true {
-        notes.push(UNREAD_KEYS.to_owned());
+        notes.push(Finding::note(UNREAD_KEYS, Why::NewerVersionForDevice));
     }
     if overdue("removals_overdue") {
-        notes.push(
+        notes.push(Finding::note(
             "a permission you removed may still count on your other computers, because Connected \
              Devices hasn't passed the removal on for more than an hour; check that Connected \
-             Devices is running"
-                .to_owned(),
-        );
+             Devices is running",
+            Why::RemovalNotPassedOn,
+        ));
     }
     if overdue("denies_overdue") {
-        notes.push(UNSENT_DENY.to_owned());
+        notes.push(Finding::note(UNSENT_DENY, Why::DenialNotPassedOn));
     }
     if overdue("answers_overdue") {
-        notes.push(
+        notes.push(Finding::note(
             "your other computers can't see which shared permissions count here, because \
              Connected Devices hasn't passed it on for more than an hour; check that Connected \
-             Devices is running"
-                .to_owned(),
-        );
+             Devices is running",
+            Why::AnswerNotPassedOn,
+        ));
     }
     notes
+}
+
+#[cfg(test)]
+fn health_notes(metrics: &Value) -> Vec<String> {
+    health_findings(metrics)
+        .into_iter()
+        .map(|finding| finding.text)
+        .collect()
 }
 
 #[cfg(test)]

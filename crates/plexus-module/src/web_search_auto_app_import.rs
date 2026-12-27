@@ -204,37 +204,81 @@ fn second_bot_note(
     slug: &str,
     agent: &str,
     reason: &str,
-) -> Option<String> {
-    let Some(held) = present_bot(state, agent).ok().flatten() else {
+) -> Option<crate::health::Finding> {
+    let held = present_bot(state, agent).ok().flatten();
+    let previous = held.as_ref().map(|held| {
+        let record = &held.credential_reference;
+        let name = record.strip_prefix("github_app:").unwrap_or(record);
+        (name, rows.iter().any(|row| is_record(row, record)))
+    });
+    conflict_finding(
+        slug,
+        agent,
+        reason,
+        previous,
+        apps_of(rows, agent).nth(1).is_some(),
+    )
+}
+
+pub(crate) fn conflict_finding(
+    slug: &str,
+    agent: &str,
+    reason: &str,
+    previous: Option<(&str, bool)>,
+    several_apps: bool,
+) -> Option<crate::health::Finding> {
+    use crate::health::Finding;
+    use plexus_core::causes::{Thing, Why};
+
+    let Some((name, still_listed)) = previous else {
         return (reason == OCCUPIED).then(|| {
-            format!(
+            Finding::note(
+                format!(
                 "the GitHub bot \"{slug}\" can't be used: this computer already has a bot with \
                  the same identity"
+            ),
+                Why::BotIdentityTaken { bot: slug.into() },
             )
         });
     };
-    let record = &held.credential_reference;
-    let name = record.strip_prefix("github_app:").unwrap_or(record);
-    Some(
-        if name != slug && rows.iter().any(|row| is_record(row, record)) {
+    let fonso = || Thing {
+        id: agent.into(),
+        name: None,
+    };
+    Some(if name != slug && still_listed {
+        Finding::note(
             format!(
                 "the GitHub bot \"{slug}\" can't be used: its Fonso ({agent}) already has the bot \
              \"{name}\", and a Fonso can have one. Delete the one that isn't wanted in \
              \"Sign-ins & keys\""
-            )
-        } else if apps_of(rows, agent).nth(1).is_some() {
+            ),
+            Why::BotIsSecond {
+                bot: slug.into(),
+                other: name.into(),
+                fonso: fonso(),
+            },
+        )
+    } else if several_apps {
+        Finding::note(
             format!(
                 "the GitHub bot \"{slug}\" can't be used yet: its Fonso ({agent}) has several new \
              GitHub Apps, and a Fonso can have one bot. Delete the ones that aren't wanted in \
              \"Sign-ins & keys\""
-            )
-        } else {
+            ),
+            Why::BotHasSeveralApps {
+                bot: slug.into(),
+                fonso: fonso(),
+            },
+        )
+    } else {
+        Finding::note(
             format!(
             "the GitHub bot \"{slug}\" can't be used yet: the vault doesn't list its GitHub App \
              as active"
+            ),
+            Why::BotAppInactive { bot: slug.into() },
         )
-        },
-    )
+    })
 }
 
 fn push_bounded<T>(items: &mut Vec<T>, item: impl FnOnce() -> T) {

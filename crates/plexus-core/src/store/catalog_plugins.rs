@@ -516,13 +516,30 @@ impl PlexusStore {
     }
 
     pub fn catalog_plugin_key_taken(&self, package: &str, key: &str) -> Result<bool, StoreError> {
+        self.catalog_plugin_key_owner(package, key)
+            .map(|owner| owner.is_some())
+    }
+
+    /// `Some(None)` means a built-in name, rather than a name held by a plugin.
+    pub fn catalog_plugin_key_owner(
+        &self,
+        package: &str,
+        key: &str,
+    ) -> Result<Option<Option<crate::causes::Thing>>, StoreError> {
         self.inner.with_read(|conn| {
             conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM app_manifests WHERE principal=?1 AND key=?2
-                               AND plugin_package IS NOT ?3)",
+                "SELECT m.plugin_package,
+                        CASE WHEN json_valid(m.manifest_json) THEN
+                            CASE WHEN json_type(m.manifest_json,'$.name')='text' THEN json_extract(m.manifest_json,'$.name') END
+                        END
+                   FROM app_manifests m WHERE m.principal=?1 AND m.key=?2 AND m.plugin_package IS NOT ?3",
                 (CATALOG_PRINCIPAL, key, package),
-                |row| row.get(0),
-            )
+                |row| {
+                    let id = row.get::<_, Option<String>>(0)?;
+                    let name = row.get::<_, Option<String>>(1)?;
+                    Ok(id.map(|id| crate::causes::Thing { id, name }))
+                },
+            ).optional()
         })
     }
 

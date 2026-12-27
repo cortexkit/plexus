@@ -1,6 +1,39 @@
 use super::*;
 
 #[test]
+fn health_count_pass_caches_app_display_names_even_before_sign_in() {
+    let store = Arc::new(crate::test_support::open_memory_store(
+        "health-display-names",
+    ));
+    let source = include_str!("../../../catalog/exa_rest.jsonc");
+    let normalized = subc_jsonc::jsonc_to_json(source).unwrap();
+    let manifest = plexus_core::ingest_value(serde_json::from_str(&normalized).unwrap()).unwrap();
+    store.upsert_manifest("system", &manifest).unwrap();
+    for (id, status) in [
+        ("unsigned", "auth_required"),
+        ("degraded", "degraded"),
+        ("revoked", "revoked"),
+    ] {
+        store
+            .insert_connection("direct", id, &manifest.manifest.key, status, &json!({}))
+            .unwrap();
+    }
+    let state = ModuleState {
+        health: Arc::new(health::HealthState::new()),
+        runtime: runtime_for_test(store),
+    };
+    crate::health_probes::count_connections(&state, &["direct".into()]);
+    let names = state.health.connection_display_names.lock().unwrap();
+    assert_eq!(names.get("direct/unsigned"), Some(&manifest.manifest.name));
+    assert_eq!(names.get("direct/degraded"), Some(&manifest.manifest.name));
+    assert!(!names.contains_key("direct/revoked"));
+    drop(names);
+    let report = serde_json::to_value(state.health.report()).unwrap();
+    assert_eq!(report["metrics"]["connections"], 1);
+    assert_eq!(report["metrics"]["connectionsDegraded"], 1);
+}
+
+#[test]
 fn stop_between_probes_leaves_later_connections_unprobed() {
     let store = Arc::new(crate::test_support::open_memory_store("probe-stop"));
     let source = include_str!("../../../catalog/exa_rest.jsonc");

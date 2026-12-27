@@ -487,8 +487,8 @@ impl PlexusStore {
 
     /// Run SQL against the store's own connection, for tests outside the
     /// storage module that must set up or inspect rows no API exposes.
-    #[cfg(test)]
-    pub(crate) fn sql_for_test<T>(
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn sql_for_test<T>(
         &self,
         work: impl FnOnce(&rusqlite::Connection) -> rusqlite::Result<T>,
     ) -> T {

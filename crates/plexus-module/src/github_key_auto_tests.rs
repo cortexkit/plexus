@@ -1313,24 +1313,17 @@ fn an_hour_passes(path: &std::path::Path) {
 
 fn assert_service_is_fine(module: &Module) {
     crate::background::refresh_store_health(&module.state, &[OWNER.to_owned()]);
-    let subc_protocol::session::ModuleControlResponse::HealthCheck {
-        status,
-        detail,
-        metrics,
-        ..
-    } = crate::background::health_report(&module.state)
-    else {
-        panic!("a health report");
-    };
+    let answer = crate::background::health_report(&module.state);
+    let report = answer.report();
     assert_eq!(
-        (status, detail.as_deref()),
+        (report.status, report.detail.as_deref()),
         (
             subc_protocol::session::HealthStatus::Ok,
             Some("the GitHub key can't read owner/repo, so nothing there is watched")
         )
     );
     assert_eq!(
-        metrics.unwrap()["unreadableRepositories"],
+        report.metrics.as_ref().unwrap()["unreadableRepositories"],
         json!(["owner/repo"])
     );
 }

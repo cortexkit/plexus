@@ -1,4 +1,5 @@
 //! GitHub's hosted webhook stream. Polling remains the reconciliation mechanism.
+use crate::health::Finding;
 use crate::{
     github_app::{GithubApp, SignIn, SignInUse},
     role_lease::RoleLease,
@@ -6,6 +7,7 @@ use crate::{
 };
 use cortexkit_tls::proxy::{ConnectOptions, ProxyStream};
 use futures_util::{SinkExt, StreamExt};
+use plexus_core::causes::Why;
 use plexus_core::{
     connect_problem::ConnectProblem,
     storage::relay::{
@@ -641,51 +643,67 @@ impl Status {
     }
     fn message(s: &Snapshot, source: Source) -> Option<Cow<'static, str>> {
         let status = s.source(source);
+        if let Some(finding) = Self::degraded_source(s, source) {
+            return Some(finding.text.into());
+        }
+        Self::state_message(status)
+    }
+
+    fn state_message(status: &SourceSnapshot) -> Option<Cow<'static, str>> {
+        let message = status.state.message()?;
+        Some(match status.problem {
+            Some(problem) => format!("{message} {}", problem.text()).into(),
+            None => message.into(),
+        })
+    }
+
+    fn degraded_source(s: &Snapshot, source: Source) -> Option<Finding> {
+        let status = s.source(source);
         if status.superseded {
-            Some(SUPERSEDED_MESSAGE.into())
+            Some(Finding::degrades(SUPERSEDED_MESSAGE, Why::RelayReplaced))
         } else if status.state == State::Connected
             && s.last_clock_reset == "relay_missed_events"
             && s.healthy_since.is_none()
         {
-            Some("The GitHub relay is connected but not delivering events; normal polling is active.".into())
+            Some(Finding::degrades("The GitHub relay is connected but not delivering events; normal polling is active.", Why::RelaySilent))
         } else {
-            let message = status.state.message()?;
-            Some(match status.problem {
-                Some(problem) => format!("{message} {}", problem.text()).into(),
-                None => message.into(),
-            })
+            let why = match status.state {
+                State::CredentialRejected => Why::RelaySignIn,
+                State::SourceNotServed => Why::RelayNotForAccount,
+                _ => return None,
+            };
+            Some(Finding::degrades(
+                Self::state_message(status)?.into_owned(),
+                why,
+            ))
         }
     }
     /// What the person should know while GitHub's notices can't come in because of
     /// this computer's network. It doesn't make the module degraded, as no
     /// reconnecting does: a degraded computer loses the GitHub watching role.
-    pub(crate) fn unreachable_note(&self) -> Option<String> {
+    pub(crate) fn unreachable_note(&self) -> Option<Finding> {
         let snapshot = self.0.lock().unwrap();
         let problem = snapshot
             .sources()
             .into_iter()
             .filter(|source| source.state == State::Reconnecting)
             .find_map(|source| source.problem)?;
-        Some(format!(
-            "notices from GitHub can't come in through CortexKit's server: {}",
-            problem.cause()
-        ))
+        let mut finding = Finding::note(
+            format!(
+                "notices from GitHub can't come in through CortexKit's server: {}",
+                problem.cause()
+            ),
+            Why::RelayUnreachable,
+        );
+        finding.after = problem.why(None).cause();
+        Some(finding)
     }
-    pub(crate) fn degraded_message(&self) -> Option<Cow<'static, str>> {
+    pub(crate) fn degraded_finding(&self) -> Option<Finding> {
         let mut snapshot = self.0.lock().unwrap();
         Self::observe(&mut snapshot, Instant::now());
         [Source::Github, Source::Apps]
             .into_iter()
-            .find_map(|source| {
-                let current = snapshot.source(source);
-                (current.superseded
-                    || matches!(
-                        current.state,
-                        State::Connected | State::CredentialRejected | State::SourceNotServed
-                    ))
-                .then(|| Self::message(&snapshot, source))
-                .flatten()
-            })
+            .find_map(|source| Self::degraded_source(&snapshot, source))
     }
 }
 
@@ -704,6 +722,51 @@ impl plexus_core::scheduler::RelayPollingHealth for Status {
             Instant::now(),
         );
     }
+}
+
+#[cfg(test)]
+pub(crate) fn health_cause_cases() -> Vec<(&'static str, Finding)> {
+    let status = Status::default();
+    let mut cases = Vec::new();
+    for (state, superseded, reset, code) in [
+        (State::Connected, true, "process_started", "relay_replaced"),
+        (
+            State::Connected,
+            false,
+            "relay_missed_events",
+            "relay_silent",
+        ),
+        (
+            State::CredentialRejected,
+            false,
+            "process_started",
+            "relay_sign_in",
+        ),
+        (
+            State::SourceNotServed,
+            false,
+            "process_started",
+            "relay_not_for_account",
+        ),
+    ] {
+        let mut snapshot = status.0.lock().unwrap();
+        snapshot.github.state = state;
+        snapshot.github.superseded = superseded;
+        snapshot.last_clock_reset = reset;
+        cases.push((
+            code,
+            Status::degraded_source(&snapshot, Source::Github).unwrap(),
+        ));
+    }
+    {
+        let mut snapshot = status.0.lock().unwrap();
+        snapshot.github.state = State::Reconnecting;
+        snapshot.github.problem = ConnectProblem::from_code("proxy_unreachable");
+    }
+    let note = status.unreachable_note().unwrap();
+    assert_eq!(note.after.as_ref().unwrap().code, "proxy_unreachable");
+    cases.push(("relay_unreachable", note));
+    cases
 }
 
 impl Status {

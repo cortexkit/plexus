@@ -137,7 +137,12 @@ pub(super) async fn run(
         Ok(false) => {}
         // Nobody is asked first: a yes couldn't change anything here.
         Ok(true) => return Ok(lift_required()),
-        Err(error) => return Ok(revoke_failure(error)),
+        Err(error) => {
+            return Ok(revoke_failure(
+                error,
+                crate::app_causes::StorePhase::BeforeChange,
+            ))
+        }
     }
     if let Err(error) = check_computer(state, RowKind::of(id)) {
         return Ok(json!({"error": error}));
@@ -181,10 +186,11 @@ fn record(state: &ModuleState, id: &str, now: i64) -> Value {
             json!({"result": result})
         }
         Ok(None) => json!({"result": {"outcome": "not_found"}}),
-        Err(error) => crate::wire::store_failure(
+        Err(error) => crate::app_causes::store_reply(
             "permissions record read",
             "the signed record could not be read",
             &error,
+            crate::app_causes::StorePhase::Unproven,
         ),
     }
 }
@@ -359,7 +365,7 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
                 Err(error) => return Ok(unreadable(&error)),
             }
             let (peer, scope, subject) = blocking_section(|| store.federated_revoke_labels(id))
-                .map_err(revoke_failure)?
+                .map_err(revoke_read_failure)?
                 .ok_or_else(missing)?;
             return Ok(RevokeCheck::Revoke(format!(
                 "Remove {} access to {} for {}",
@@ -380,7 +386,7 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
                 let email = core_permissions::list_shared_email(store, None, now)?;
                 Ok::<_, cortexkit_store::StoreError>((rules, email))
             });
-            let (rules, email) = read.map_err(revoke_failure)?;
+            let (rules, email) = read.map_err(revoke_read_failure)?;
             let rule = rules.iter().find(|row| row.rule().rule_id == id);
             let email = email.iter().find(|row| row.id() == id);
             let holder = match (rule, email) {
@@ -407,7 +413,7 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
     }
     let row =
         blocking_section(|| core_permissions::list_with(store, None, NeedsCheck::Listed, now))
-            .map_err(revoke_failure)?
+            .map_err(revoke_read_failure)?
             .into_iter()
             .find(|row| row.id() == id)
             .ok_or_else(missing)?
@@ -478,10 +484,11 @@ pub(super) async fn list_reply(
             }})
         }
         Err(core_permissions::ListError::Store(error)) => {
-            return crate::wire::store_failure(
+            return crate::app_causes::store_reply(
                 "permissions listed",
                 "grants could not be read",
                 &error,
+                crate::app_causes::StorePhase::Unproven,
             );
         }
     };
@@ -666,15 +673,23 @@ fn revoke(state: &ModuleState, caller: &str, id: &str, now: i64) -> Value {
         }
         Ok(RevokeOutcome::LiftRequired) => lift_required(),
         Ok(RevokeOutcome::NotFound) => json!({"result": {"outcome": "not_found"}}),
-        Err(error) => revoke_failure(error),
+        Err(error) => revoke_failure(error, crate::app_causes::StorePhase::Unproven),
     }
 }
 
-fn revoke_failure(error: cortexkit_store::StoreError) -> Value {
-    crate::wire::store_failure(
+fn revoke_read_failure(error: cortexkit_store::StoreError) -> Value {
+    revoke_failure(error, crate::app_causes::StorePhase::BeforeChange)
+}
+
+fn revoke_failure(
+    error: cortexkit_store::StoreError,
+    phase: crate::app_causes::StorePhase,
+) -> Value {
+    crate::app_causes::store_reply(
         "permissions revoked",
         "the grants could not be revoked; already revoked grants stay revoked, and a retry revokes the rest",
         &error,
+        phase,
     )
 }
 

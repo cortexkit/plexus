@@ -242,16 +242,9 @@ async fn a_vault_without_a_view_is_no_news_on_a_computer_without_a_bot() {
         state.runtime.vault_peer = Some(vault.clone());
         let state = Arc::new(state);
         let reported = || {
-            let ModuleControlResponse::HealthCheck {
-                status,
-                detail,
-                summary,
-                ..
-            } = crate::background::health_report(&state)
-            else {
-                panic!("expected a health report")
-            };
-            (status, detail, summary)
+            let answer = crate::background::health_report(&state);
+            let report = answer.report();
+            (report.status, report.detail.clone(), report.summary.clone())
         };
         let before = reported();
 

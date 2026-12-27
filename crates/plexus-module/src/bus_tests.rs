@@ -13,7 +13,7 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
 fn current_health(state: &ModuleState) -> subc_protocol::session::ModuleControlResponse {
     state.health.stamp_heartbeat();
-    crate::health_report(state)
+    crate::health_report(state).report().clone().into()
 }
 
 async fn test_connection(url: String) -> (NatsConnection, AccountNames) {

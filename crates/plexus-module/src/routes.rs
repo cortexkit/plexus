@@ -517,17 +517,17 @@ pub(super) async fn handle_control_request(
                 }
                 Err(error) => return Err(error),
             }
-            ModuleControlResponse::RouteBindAck {}
+            serde_json::to_vec(&ModuleControlResponse::RouteBindAck {})
         }
         ModuleControlRequest::HealthCheck {} => {
             // The supervisor gives this inline dispatch-loop handler five
             // seconds to answer. A probe makes sequential blocking vendor calls
             // across every connection, so it runs on the scheduler task and this
             // path reports the last observed state instead.
-            health_report(state)
+            serde_json::to_vec(&health_report(state))
         }
     };
-    let body = serde_json::to_vec(&body).map_err(ModuleError::Json)?;
+    let body = body.map_err(ModuleError::Json)?;
     let response = Frame::build_with_version(
         frame.header.ver,
         FrameType::Response,

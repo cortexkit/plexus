@@ -662,42 +662,40 @@ impl PollPassDiagnostics {
 }
 
 /// Build the last observed health report without doing store or vendor IO.
-pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
-    let mut report = state
+pub(super) fn health_report(state: &ModuleState) -> subc_protocol::session::HealthAnswer {
+    use health::Priority;
+
+    let health::Snapshot {
+        mut report,
+        mut findings,
+        bot_findings,
+    } = state
         .health
         .report_with_transports(Some(health::TransportPanicRecoveries {
             mcp: state.runtime.mcp_transport.panic_recoveries(),
             rest: state.runtime.rest_transport.panic_recoveries(),
         }));
-    if let ModuleControlResponse::HealthCheck {
-        status,
-        detail,
-        summary,
-        metrics,
-    } = &mut report
     {
+        let subc_protocol::session::HealthReport {
+            status,
+            detail,
+            summary,
+            metrics,
+        } = &mut report;
         let watcher = &state.runtime.watch_github;
         let crate::role_lease::RoleHealth {
             status: mut watch_github,
             candidate,
             refused,
+            watcher: watching_computer,
         } = watcher.health_snapshot();
         watch_github["localOnly"] = json!(state.store().fleet_watch_local_only_count());
         if candidate && !watcher.held() {
             // Only a computer eligible to watch reports missing GitHub coverage.
             // Standby requires confirmation of a live peer lease: a released
             // role can still name its former holder.
-            if watch_github["held_elsewhere"] == true {
-                let holder = watch_github["holder_name"]
-                    .as_str()
-                    .unwrap_or("another computer");
-                *summary = Some(format!("Standing by: {holder} watches GitHub."));
-            } else if refused {
-                // An explicit reply confirms that the module is ready to watch.
-                // Degrading here would prevent the daemon from marking the
-                // caller so that Entorhinal could allow the next lease request.
-                *summary = Some("Waiting for Agents and Projects to allow GitHub watching.".into());
-            } else {
+            let finding = role_finding(&watch_github, refused, watching_computer);
+            if finding.priority == Priority::Degrades {
                 if *status == subc_protocol::session::HealthStatus::Ok {
                     *status = subc_protocol::session::HealthStatus::Degraded;
                 }
@@ -708,11 +706,9 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
                     }
                     None => *detail = Some(GITHUB_WATCH_NOT_HELD.into()),
                 }
-                *summary = Some(
-                    "Not watching GitHub yet: Agents and Projects hasn't given this computer the GitHub watching role."
-                        .into(),
-                );
             }
+            *summary = Some(finding.text.clone());
+            findings.push(finding);
         }
         if let Some(metrics) = metrics {
             metrics["ready"] = json!(true);
@@ -724,7 +720,10 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
                 .metrics
                 .clone();
             if watcher.held() && summary.is_none() {
-                *summary = crate::watching_health::app_summary(&watch_github["app"]);
+                if let Some(finding) = crate::watching_health::app_summary(&watch_github["app"]) {
+                    *summary = Some(finding.text.clone());
+                    findings.push(finding);
+                }
             }
             metrics["watchGithub"] = watch_github;
             metrics["githubBotPackage"] = state.runtime.github_bot_package.health();
@@ -739,21 +738,23 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
                 }
             }
             let mut notes = crate::watching_health::notes(metrics);
-            notes.extend(crate::fleet_guard::health_notes(metrics));
-            if crate::fleet_guard::has_unread_denies(metrics) {
-                if *status == subc_protocol::session::HealthStatus::Ok {
-                    *status = subc_protocol::session::HealthStatus::Degraded;
-                }
-                *summary = Some(crate::fleet_guard::UNREAD_DENY.into());
-            }
+            notes.extend(bot_findings);
+            notes.extend(crate::fleet_guard::health_findings(metrics));
             for note in notes {
+                if note.priority == Priority::Degrades {
+                    if *status == subc_protocol::session::HealthStatus::Ok {
+                        *status = subc_protocol::session::HealthStatus::Degraded;
+                    }
+                    *summary = Some(note.text.clone());
+                }
                 match detail {
                     Some(detail) => {
                         detail.push_str("; ");
-                        detail.push_str(&note);
+                        detail.push_str(&note.text);
                     }
-                    None => *detail = Some(note),
+                    None => *detail = Some(note.text.clone()),
                 }
+                findings.push(note);
             }
             metrics["lastPublishError"] = json!(state.health.last_publish_error());
             metrics["webSearch"] = web_search_health::render(
@@ -773,7 +774,36 @@ pub(super) fn health_report(state: &ModuleState) -> ModuleControlResponse {
             );
         }
     }
-    report
+    health::answer(report, &findings)
+}
+
+pub(super) fn role_finding(
+    watch_github: &Value,
+    refused: bool,
+    watcher: Option<plexus_core::causes::Thing>,
+) -> health::Finding {
+    use health::{Finding, Priority};
+    use plexus_core::causes::Why;
+
+    if watch_github["held_elsewhere"] == true {
+        let holder = watch_github["holder_name"]
+            .as_str()
+            .unwrap_or("another computer");
+        Finding::new(
+            format!("Standing by: {holder} watches GitHub."),
+            Priority::Information,
+            Why::WatchedElsewhere { watcher },
+        )
+    } else if refused {
+        // Degrading would prevent the daemon from marking a ready caller so
+        // Agents and Projects could allow its next request.
+        Finding::note(
+            "Waiting for Agents and Projects to allow GitHub watching.",
+            Why::WatchingNotAllowed,
+        )
+    } else {
+        Finding::degrades("Not watching GitHub yet: Agents and Projects hasn't given this computer the GitHub watching role.", Why::NotWatching)
+    }
 }
 
 pub(super) fn refresh_store_health(state: &ModuleState, principals: &[String]) {

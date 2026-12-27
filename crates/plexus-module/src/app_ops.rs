@@ -1,7 +1,7 @@
 //! Owner-bound rule, policy and audit operations for the operator apps.
 
 use super::*;
-use crate::app_causes::RefusalCause;
+use crate::app_causes::{RefusalCause, StorePhase};
 use plexus_core::causes::Why;
 use plexus_core::governance::{catalog_policy_effect, PolicySetting};
 use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
@@ -186,13 +186,32 @@ fn action_available(action: &CatalogAction) -> bool {
     action.status == "active"
 }
 
-fn store_failure(error: &impl std::fmt::Display) -> ErrorBody {
+fn operation_failure(error: &impl std::fmt::Display) -> ErrorBody {
     tracing::warn!(target: "storage", %error, "operator app store operation failed");
     ErrorBody::new(
         "store_failure",
         "the operator app operation could not access the store",
     )
     .with_detail(json!({"retryable":true}))
+}
+
+fn store_failure(error: &cortexkit_store::StoreError) -> ErrorBody {
+    store_failure_at(error, StorePhase::Unproven)
+}
+
+fn store_failure_at(error: &cortexkit_store::StoreError, phase: StorePhase) -> ErrorBody {
+    crate::app_causes::store_error(operation_failure(error), error, phase)
+}
+
+fn store_read_failure(error: &cortexkit_store::StoreError, changes: bool) -> ErrorBody {
+    store_failure_at(
+        error,
+        if changes {
+            StorePhase::BeforeChange
+        } else {
+            StorePhase::Unproven
+        },
+    )
 }
 
 fn check_unavailable(
@@ -363,7 +382,7 @@ impl Request {
             work(&store)
         })
         .await
-        .map_err(|error| store_failure(&error))?
+        .map_err(|error| operation_failure(&error))?
     }
 
     async fn write<T: Send + 'static>(
@@ -384,7 +403,7 @@ impl Request {
             let routes = bindings
                 .inner
                 .read()
-                .map_err(|error| store_failure(&error))?;
+                .map_err(|error| operation_failure(&error))?;
             if !routes
                 .get(&(route.channel, route.epoch))
                 .is_some_and(|binding| {
@@ -478,7 +497,7 @@ impl Request {
         let before_change = self.method.changes_something();
         self.store_work(state.store(), move |store| {
             let connection = operator_connection(store, &params.connection_id, before_change)?;
-            let manifest = reviewed_manifest(store, &connection)?;
+            let manifest = reviewed_manifest_for(store, &connection, before_change)?;
             if manifest
                 .actions_baseline
                 .iter()
@@ -494,7 +513,7 @@ impl Request {
                         &connection.connection_id,
                         &params.action,
                     )
-                    .map_err(|error| store_failure(&error))?
+                    .map_err(|error| store_read_failure(&error, before_change))?
             } else {
                 None
             };
@@ -511,7 +530,7 @@ impl Request {
                         &connection.connection_id,
                         &params.action,
                     )
-                    .map_err(|error| store_failure(&error))?
+                    .map_err(|error| store_read_failure(&error, before_change))?
             {
                 return Err(destructive_tool_allow_forbidden(
                     Some(&params.action),
@@ -529,13 +548,13 @@ impl Request {
                 }
                 if let Some(deny) = store
                     .covering_target_deny(&connection.principal, &connection.connection_id, &rule)
-                    .map_err(|error| store_failure(&error))?
+                    .map_err(|error| store_read_failure(&error, before_change))?
                 {
                     return Err(stopped_by_deny(&deny, before_change));
                 }
                 let display_name = store
                     .connection_name_with_account(&connection, Some(&manifest.name))
-                    .map_err(|error| store_failure(&error))?;
+                    .map_err(|error| store_read_failure(&error, before_change))?;
                 let title = if rule.target == RuleTarget::Action {
                     catalog.as_ref().map_or(rule.action.as_str(), action_title)
                 } else {
@@ -593,7 +612,7 @@ impl Request {
         };
         self.write(state.store(), Method::AddRule, move |store, actor| {
             let connection = operator_connection(store, &connection, true)?;
-            if reviewed_manifest(store, &connection)? != manifest {
+            if reviewed_manifest_for(store, &connection, true)? != manifest {
                 return Err(check_unavailable(
                     "the connection's reviewed actions changed before the rule could be saved",
                     Why::ChangedMeanwhile,
@@ -608,8 +627,16 @@ impl Request {
                     actor,
                     place,
                 )
-                .map_err(|error| store_failure(&error))?
-            {
+                .map_err(|error| {
+                    store_failure_at(
+                        &error,
+                        if rule.effect == RuleEffect::Allow {
+                            StorePhase::SingleTransaction
+                        } else {
+                            StorePhase::Unproven
+                        },
+                    )
+                })? {
                 AddRuleOutcome::Applied(id) => ("added", id),
                 AddRuleOutcome::Unchanged(id) => ("unchanged", id),
                 AddRuleOutcome::Shared { row_id, added } => {
@@ -746,7 +773,7 @@ impl Request {
             let (params, check) = self
                 .store_work(state.store(), move |store| {
                     let connection = operator_connection(store, &params.connection_id, true)?;
-                    let manifest = reviewed_manifest(store, &connection)?;
+                    let manifest = reviewed_manifest_for(store, &connection, true)?;
                     if params.action != "*"
                         && manifest.actions_baseline.iter().any(|action| {
                             action.name == params.action && action.email_send == Some(true)
@@ -760,7 +787,7 @@ impl Request {
                     } else {
                         let action = store
                             .catalog_action(owner, &params.connection_id, &params.action)
-                            .map_err(|error| store_failure(&error))?
+                            .map_err(|error| store_read_failure(&error, true))?
                             .ok_or_else(|| unknown_action(&params.action, true))?;
                         if !action_available(&action) {
                             return Err(action_unavailable(&action, true));
@@ -773,7 +800,7 @@ impl Request {
                                 &params.connection_id,
                                 &params.action,
                             )
-                            .map_err(|error| store_failure(&error))?
+                            .map_err(|error| store_read_failure(&error, true))?
                         {
                             return Err(destructive_tool_allow_forbidden(
                                 Some(&params.action),
@@ -784,7 +811,7 @@ impl Request {
                     };
                     let unchanged = store
                         .list_policies(owner, Some(&params.connection_id))
-                        .map_err(|error| store_failure(&error))?
+                        .map_err(|error| store_read_failure(&error, true))?
                         .iter()
                         .any(|row| {
                             row.action_selector == params.action
@@ -796,7 +823,7 @@ impl Request {
                     } else {
                         let display_name = store
                             .connection_name_with_account(&connection, Some(&manifest.name))
-                            .map_err(|error| store_failure(&error))?;
+                            .map_err(|error| store_read_failure(&error, true))?;
                         let summary = if params.action == "*" && manifest.tools.is_some() {
                             allow_all_listed_tools_summary(&display_name)
                         } else {
@@ -892,12 +919,12 @@ impl Request {
                 && action != "*"
                 && store
                     .destructive_tool_allow_forbidden(owner, &connection_id, &action)
-                    .map_err(|error| store_failure(&error))?
+                    .map_err(|error| store_read_failure(&error, true))?
             {
                 return Err(destructive_tool_allow_forbidden(Some(&action), true));
             }
             if let Some(expected) = expected_manifest {
-                if reviewed_manifest(store, &connection)? != expected {
+                if reviewed_manifest_for(store, &connection, true)? != expected {
                     return Err(check_unavailable(
                         "the connection's reviewed actions changed while waiting for you to verify it's you",
                         Why::ChangedMeanwhile,
@@ -928,7 +955,7 @@ impl Request {
                         audit
                     },
                 )
-                .map_err(|error| store_failure(&error))
+                .map_err(|error| store_failure_at(&error, if effect == "allow" { StorePhase::SingleTransaction } else { StorePhase::Unproven }))
         })
         .await
     }
@@ -944,7 +971,7 @@ impl Request {
             let SetAskForAccess { connection_id, on } = params;
             let set = store
                 .set_ask_for_access(&connection_id, on, plexus_core::storage::now_ms())
-                .map_err(|error| store_failure(&error))?;
+                .map_err(|error| store_failure_at(&error, StorePhase::SingleTransaction))?;
             if set {
                 return Ok(json!({"connection_id": connection_id, "ask_for_access": on}));
             }
@@ -982,7 +1009,7 @@ impl Request {
             self.pairing_names(pairings)
         );
         serde_json::to_value(rows.render(&InvokeAuditNames { agents, pairings }))
-            .map_err(|error| store_failure(&error))
+            .map_err(|error| operation_failure(&error))
     }
 
     async fn pairing_names(
@@ -1225,7 +1252,7 @@ fn operator_connection(
 ) -> Result<ConnectionRecord, ErrorBody> {
     store
         .connection(OPERATOR_OWNER, connection)
-        .map_err(|error| store_failure(&error))?
+        .map_err(|error| store_read_failure(&error, before_change))?
         .ok_or_else(|| unknown_connection(before_change))
 }
 
@@ -1233,9 +1260,17 @@ fn reviewed_manifest(
     store: &PlexusStore,
     record: &ConnectionRecord,
 ) -> Result<Arc<AppManifest>, ErrorBody> {
+    reviewed_manifest_for(store, record, false)
+}
+
+fn reviewed_manifest_for(
+    store: &PlexusStore,
+    record: &ConnectionRecord,
+    before_change: bool,
+) -> Result<Arc<AppManifest>, ErrorBody> {
     store
         .cached_manifest(&record.app_key)
-        .map_err(|error| store_failure(&error))
+        .map_err(|error| store_read_failure(&error, before_change))
 }
 
 #[derive(Deserialize)]
@@ -1540,7 +1575,7 @@ fn bounded_policy_list(
         body["rules_omitted"] = json!(remaining);
     }
     let mut bytes = serde_json::to_vec(&body)
-        .map_err(|error| store_failure(&error))?
+        .map_err(|error| operation_failure(&error))?
         .len();
     if bytes >= POLICY_LIST_BYTES {
         return Err(RefusalCause::new(Why::TooManyRules).error(ErrorBody::new(
@@ -1551,7 +1586,7 @@ fn bounded_policy_list(
     let included = body["rules"].as_array_mut().expect("rules array");
     for row in rules {
         let size = serde_json::to_vec(&row)
-            .map_err(|error| store_failure(&error))?
+            .map_err(|error| operation_failure(&error))?
             .len()
             + usize::from(!included.is_empty());
         if bytes + size >= POLICY_LIST_BYTES {
