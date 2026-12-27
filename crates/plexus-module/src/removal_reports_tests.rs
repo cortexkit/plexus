@@ -7,7 +7,7 @@ use std::sync::Mutex;
 enum Reply {
     Recorded,
     Lost,
-    Invalid,
+    Refused(&'static str),
 }
 
 struct Peer {
@@ -43,9 +43,9 @@ impl ElicitationRoute for Peer {
         match self.reply {
             Reply::Recorded => Ok(json!({"recorded":true})),
             Reply::Lost => Err(ElicitationCallError::OutcomeUnknown),
-            Reply::Invalid => Err(ElicitationCallError::Refused {
-                code: "invalid_params".into(),
-                message: "invalid".into(),
+            Reply::Refused(code) => Err(ElicitationCallError::Refused {
+                code: code.into(),
+                message: "refused".into(),
             }),
         }
     }
@@ -150,14 +150,21 @@ fn removal_history_restart_preserves_waiting_presses_but_missing_capability_disc
 }
 
 #[test]
-fn removal_history_invalid_params_is_not_retried() {
-    let store = crate::test_support::open_memory_store("invalid history");
-    let now = plexus_core::storage::now_ms();
-    let body = test_report("12345678901234567890123456789012", now, "plugin_off");
-    seed(&store, &body);
-    let invalid = peer(supports_history(), Reply::Invalid);
-    let cards = ConsentCards::new(invalid.clone());
-    pass(&store, Some(&cards), now).unwrap();
-    assert_eq!(*invalid.calls.lock().unwrap(), [body]);
-    assert!(store.first_removal_report(now).unwrap().is_none());
+fn removal_history_only_a_refusal_for_good_drops_a_report() {
+    for (code, dropped) in [
+        ("invalid_params", true),
+        ("elicitation_requester_refused", true),
+        ("elicitation_store_error", false),
+    ] {
+        let store = crate::test_support::open_memory_store("refused history");
+        let now = plexus_core::storage::now_ms();
+        let body = test_report("12345678901234567890123456789012", now, "plugin_off");
+        seed(&store, &body);
+        let refusing = peer(supports_history(), Reply::Refused(code));
+        let cards = ConsentCards::new(refusing.clone());
+        pass(&store, Some(&cards), now).unwrap();
+        assert_eq!(*refusing.calls.lock().unwrap(), [body]);
+        let waiting = store.first_removal_report(now).unwrap();
+        assert_eq!(waiting.is_none(), dropped, "{code}");
+    }
 }

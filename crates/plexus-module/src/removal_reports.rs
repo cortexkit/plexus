@@ -93,8 +93,14 @@ fn pass(
     };
     match approvals.report_removed(body) {
         Ok(reply) if reply["recorded"] == true => store.finish_removal_report(&report.id)?,
-        Err(error) if error.code() == "invalid_params" => {
-            tracing::warn!(target: "removal_reports", "Approvals refused a permission removal report as invalid");
+        // Only these two mean that the same bytes are refused again.
+        Err(error)
+            if matches!(
+                error.code(),
+                "invalid_params" | "elicitation_requester_refused"
+            ) =>
+        {
+            tracing::warn!(target: "removal_reports", code = %error.code(), "Approvals refused a permission removal report for good");
             store.finish_removal_report(&report.id)?;
         }
         _ => {
