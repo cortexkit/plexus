@@ -333,11 +333,13 @@ fn typed_manifest_cache_reuses_current_content_and_reloads_new_hashes() {
 #[test]
 fn a_stored_manifest_is_validated_once_and_again_when_its_document_changes() {
     let store = trigger_store(crate::governance::AUTHORITY_POLL);
+    let ordinary = store.connection("direct", "connection").unwrap().unwrap();
     let validated = || {
         store
-            .validated_manifest("trigger_fixture", || panic!("it names no program"))
+            .validated_manifest(&ordinary)
             .unwrap()
             .unwrap()
+            .map(|validated| validated.manifest)
     };
     let write = |document: &Value, hash: &str| {
         store.sql_for_test(|conn| {
@@ -369,34 +371,43 @@ fn a_stored_manifest_is_validated_once_and_again_when_its_document_changes() {
     }
     write(&good, "good again");
     assert_eq!(validated().unwrap(), first);
+}
 
-    let program = serde_json::json!({
-        "schema_version": 1, "key": "added__acme_files", "name": "Files",
-        "description": "local server", "reuse_path": "mcp_direct",
-        "reuse_rationale": "fixture", "tier": "S2",
-        "transport": {"kind": "mcp_stdio", "server": "acme-files"},
-        "auth": {"mode": "none"}, "credential_bindings": [], "tools": "from_server",
-        "actions_baseline": [],
-        "resource_filters": {"required": [], "optional": [], "write_enabling": []},
-        "defaults": {"ask_first_risk": ["write", "destructive"]}, "availability": "ga"
-    });
-    store.sql_for_test(|conn| {
-        conn.execute(
-            "INSERT INTO app_manifests
-                 (principal, key, schema_version, content_hash, manifest_json, ingested_at_ms)
-             VALUES (?1, 'added__acme_files', 1, 'program', ?2, 1)",
-            (CATALOG_PRINCIPAL, program.to_string()),
+/// Only what the person added may name a program, whichever of the two is
+/// asked first and whatever the cache has from the other one.
+#[test]
+fn a_manifest_that_names_a_program_counts_only_for_an_added_local_server() {
+    use catalog_plugins::{AddLocalMcpOutcome, AddedLocalMcpManifest, InstallPicks};
+    let store = trigger_store(crate::governance::AUTHORITY_POLL);
+    let entry = serde_json::json!({"command": "npx", "args": []});
+    let digest = crate::jcs::sha256_hex(&crate::jcs::canonicalize(&entry).unwrap());
+    let settings = crate::mcp_route::parse_server_entry(
+        "acme-files",
+        &serde_json::json!({"server": "acme-files", "entry": entry, "server_digest": digest}),
+    )
+    .unwrap();
+    let outcome = store
+        .add_local_mcp(
+            AddedLocalMcpManifest::new("Files", "acme-files").unwrap(),
+            &settings,
+            &digest,
+            InstallPicks {
+                review_id: "fixture".into(),
+                agent_ids: Default::default(),
+            },
+            |_| Some("plugin:local.acme_files/v1".into()),
         )
-    });
-    let source = |added| {
-        store
-            .validated_manifest("added__acme_files", || Ok(added))
-            .unwrap()
-            .unwrap()
-    };
+        .unwrap();
+    assert!(matches!(outcome, AddLocalMcpOutcome::Added(_)));
+    let added = store
+        .connection(catalog_plugins::OWNER, "plugin-added__acme_files")
+        .unwrap()
+        .unwrap();
+    let mut other = store.connection("direct", "connection").unwrap().unwrap();
+    other.app_key = added.app_key.clone();
     for _ in 0..2 {
-        assert!(source(true).is_ok(), "{:?}", source(true));
-        assert!(source(false).is_err(), "only an added server may name one");
+        assert!(store.validated_manifest(&added).unwrap().unwrap().is_ok());
+        assert!(store.validated_manifest(&other).unwrap().unwrap().is_err());
     }
 }
 

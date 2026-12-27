@@ -270,8 +270,9 @@ causes! {
     TooManyPlugins => "too_many_plugins", LIMIT, "Too many plugins were chosen. Choose fewer at once.";
     TooManyFonsos => "too_many_fonsos", LIMIT, "There are more Fonsos than one install card can ask about.";
 
-    // Health and doctor codes are published before those reports send them,
-    // so the apps can prepare the words in advance.
+    // What the module's health and `ck doctor` report. Neither sends these codes
+    // yet. They stand in the list already, so that the apps have words for them
+    // when it does.
     WatchingStopped => "watching_stopped", DEFECT, "The task that watches subscriptions has stopped.";
     WatchingStalled { elapsed_ms: u64 => "for": duration = 1_000 }
         => "watching_stalled", CONNECTION, "The watcher has active work but hasn't completed a poll for this long.";

@@ -38,9 +38,10 @@ pub fn facade_only_from_stored_manifest(store: &PlexusStore, action: &CatalogAct
     let Ok(Some(connection)) = store.connection(&action.principal, &action.connection_id) else {
         return true;
     };
-    let Ok(Some(Ok(manifest))) = store.validated_manifest(&connection.app_key, || Ok(false)) else {
+    let Ok(Some(Ok(reviewed))) = store.validated_manifest(&connection) else {
         return true;
     };
+    let manifest = &reviewed.manifest;
     match manifest
         .actions_baseline
         .iter()
@@ -907,16 +908,9 @@ impl CatalogReconciler {
         if require_live && !matches!(connection.status.as_str(), "active" | "degraded") {
             return Err(CatalogError::ConnectionNotRoutable);
         }
-        // Only a connection that records a local server's adapter entry may
-        // carry the `mcp_stdio` transport; every other stored manifest is
-        // held to the catalog rule that refuses it.
-        let is_added_local = || {
-            let server = self.store.local_server(principal, connection_id)?;
-            Ok::<_, StoreError>(matches!(server, LocalServer::Record(_)))
-        };
         let validated = self
             .store
-            .validated_manifest_with_hash(&connection.app_key, is_added_local)
+            .validated_manifest(&connection)
             .map_err(CatalogError::from)?
             .ok_or(CatalogError::Manifest)?
             .map_err(|error| {

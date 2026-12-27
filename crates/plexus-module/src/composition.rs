@@ -577,7 +577,10 @@ impl ModuleRuntime {
             Arc::clone(&store),
             credentials as Arc<dyn CredentialSource>,
             mock_transport as Arc<dyn Transport>,
-        );
+        )
+        .with_governance_seams(Arc::new(GithubGovernanceSeams {
+            store: Arc::clone(&store),
+        }));
         let engine = with_freshness_check(engine, &store, reconciler.clone());
         let probe_waits = Arc::new(crate::health_probes::ProbeWaits::default());
         let engine = with_call_observer(engine, &probe_waits);
@@ -668,7 +671,10 @@ impl ModuleRuntime {
             Arc::clone(&store),
             credentials as Arc<dyn CredentialSource>,
             routes.clone() as Arc<dyn Transport>,
-        );
+        )
+        .with_governance_seams(Arc::new(GithubGovernanceSeams {
+            store: Arc::clone(&store),
+        }));
         let engine = with_freshness_check(engine, &store, reconciler.clone());
         let probe_waits = Arc::new(crate::health_probes::ProbeWaits::default());
         let engine = with_call_observer(engine, &probe_waits);

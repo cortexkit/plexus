@@ -1522,28 +1522,20 @@ impl PlexusStore {
     /// time. A document that doesn't pass is checked again every time.
     ///
     /// Only a local server that the person added may name the `mcp_stdio`
-    /// transport. `is_added_local` says whether this is one, and it's asked
-    /// only for a document that names that transport.
+    /// transport. So a document that names it is held against what this
+    /// connection is.
     pub(crate) fn validated_manifest(
         &self,
-        app_key: &str,
-        is_added_local: impl Fn() -> Result<bool, StoreError>,
-    ) -> Result<
-        Option<Result<std::sync::Arc<AppManifest>, crate::manifest::ManifestError>>,
-        StoreError,
-    > {
-        Ok(self
-            .validated_manifest_with_hash(app_key, is_added_local)?
-            .map(|result| result.map(|validated| validated.manifest)))
-    }
-
-    pub(crate) fn validated_manifest_with_hash(
-        &self,
-        app_key: &str,
-        is_added_local: impl Fn() -> Result<bool, StoreError>,
+        connection: &ConnectionRecord,
     ) -> Result<Option<Result<ValidatedManifest, crate::manifest::ManifestError>>, StoreError> {
+        use super::catalog_plugins::LocalServer;
         use crate::manifest::{validated_manifest_from, ManifestSource, TransportKind};
 
+        let app_key = connection.app_key.as_str();
+        let is_added_local = || {
+            let server = self.local_server(&connection.principal, &connection.connection_id)?;
+            Ok::<_, StoreError>(matches!(server, LocalServer::Record(_)))
+        };
         let source = |names_program: bool| {
             Ok::<_, StoreError>(if names_program && is_added_local()? {
                 ManifestSource::AddedLocalServer

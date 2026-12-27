@@ -417,6 +417,8 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
             .call(ADD, add_params(action, kind, scope, value, "allow"))
             .await;
         refused(&response, "invalid_target_value");
+        // A cause names the choice in the form that all the lists use.
+        let kind = kind.replace('.', "_");
         assert_eq!(
             body(&response)["detail"],
             json!({"field":"target.value","causes":[
