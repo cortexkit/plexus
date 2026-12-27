@@ -2232,7 +2232,7 @@ dependencies = [
 
 [[package]]
 name = "plexus-module"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "async-nats",
  "async-trait",
