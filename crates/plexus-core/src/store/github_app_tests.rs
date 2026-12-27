@@ -66,7 +66,7 @@ fn the_next_list_without_ended_accounts_replaces_them() {
     assert_eq!(
         check_coverage(&store, "org/repo"),
         Err(Unwatched::AccountDisconnected {
-            account: "org".into(),
+            account: "Org".into(),
             reason: Some(AppDisconnection::AdminLeft),
         })
     );
@@ -124,7 +124,7 @@ fn an_ended_installation_uses_the_owner_in_the_previous_repository_list() {
     assert_eq!(
         check_coverage(&store, "new-org/repo"),
         Err(Unwatched::AccountDisconnected {
-            account: "new-org".into(),
+            account: "New-Org".into(),
             reason: Some(AppDisconnection::AdminLeft),
         })
     );
@@ -153,14 +153,14 @@ fn another_reading_of_an_ended_installation_keeps_the_newer_owner() {
     assert_eq!(
         check_coverage(&store, "new-org/repo"),
         Err(Unwatched::AccountDisconnected {
-            account: "new-org".into(),
+            account: "New-Org".into(),
             reason: Some(AppDisconnection::Moved),
         })
     );
     let overview = serde_json::to_value(store.connections_overview(13, false).unwrap()).unwrap();
     assert_eq!(
         overview["github_app"]["ended"],
-        json!([{"account":"new-org","reason":"moved","ended_at_ms":12}])
+        json!([{"account":"New-Org","reason":"moved","ended_at_ms":12}])
     );
 }
 
@@ -184,7 +184,7 @@ fn an_ended_installation_matches_a_transferred_repository_but_not_its_former_own
     assert_eq!(
         check_coverage(&store, "alice/repo"),
         Err(Unwatched::AccountDisconnected {
-            account: "acme".into(),
+            account: "Acme".into(),
             reason: Some(AppDisconnection::AdminLeft),
         })
     );

@@ -67,6 +67,7 @@ pub struct EndedInstallation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct EndedAccount {
+    /// Written as on GitHub, because apps show it.
     account: String,
     former_names: Vec<String>,
     reason: Option<AppDisconnection>,
@@ -360,10 +361,11 @@ fn replace_ended(
     if old.is_empty() && ended.is_empty() {
         return Ok(false);
     }
-    let owner = |repository: &AppRepository| {
-        repository_owner(&repository.full_name).map(str::to_ascii_lowercase)
-    };
-    let connected: BTreeSet<_> = listed.values().filter_map(|row| owner(row)).collect();
+    let connected: BTreeSet<_> = listed
+        .values()
+        .filter_map(|row| repository_owner(&row.full_name))
+        .map(str::to_ascii_lowercase)
+        .collect();
     let aliases = former_names(conn)?;
     let mut new = BTreeMap::new();
     for row in ended {
@@ -372,16 +374,17 @@ fn replace_ended(
         } else {
             // Capture the last known owner and exact aliases before the live list
             // changes. The relay can keep using the name from installation time.
-            let repositories: BTreeSet<_> = before
+            let known = before
                 .iter()
-                .filter(|known| known.installation_id == row.installation_id)
+                .filter(|known| known.installation_id == row.installation_id);
+            let account = known
+                .clone()
+                .find_map(|known| repository_owner(&known.full_name))
+                .unwrap_or(&row.account_login)
+                .to_owned();
+            let repositories: BTreeSet<_> = known
                 .map(|known| known.full_name.to_ascii_lowercase())
                 .collect();
-            let account = repositories
-                .first()
-                .and_then(|name| repository_owner(name))
-                .map(str::to_owned)
-                .unwrap_or_else(|| row.account_login.to_ascii_lowercase());
             let names = aliases
                 .0
                 .iter()
@@ -390,7 +393,7 @@ fn replace_ended(
                 .collect();
             (account, names)
         };
-        if !connected.contains(&account) {
+        if !connected.contains(&account.to_ascii_lowercase()) {
             new.entry(row.installation_id).or_insert(EndedAccount {
                 account,
                 former_names,
@@ -467,7 +470,7 @@ impl AppReach {
         let account = self
             .ended
             .iter()
-            .find(|row| row.account == owner)
+            .find(|row| row.account.eq_ignore_ascii_case(owner))
             .or_else(|| {
                 self.ended
                     .iter()
