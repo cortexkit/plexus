@@ -21,7 +21,8 @@
             "registered_at_ms": 100
           }
         ],
-        "fleet_id": "fixture-fleet"
+        "fleet_id": "fixture-fleet",
+        "membership": "11111111111111111111111111111111"
       },
       "request": {
         "method": "callosum.fleet_keybook_read",
@@ -75,7 +76,8 @@
             "registered_at_ms": 100
           }
         ],
-        "fleet_id": "fixture-fleet"
+        "fleet_id": "fixture-fleet",
+        "membership": "22222222222222222222222222222222"
       },
       "request": {
         "method": "callosum.fleet_keybook_read",
@@ -83,5 +85,5 @@
       }
     }
   ],
-  "version": 1
+  "version": 2
 }

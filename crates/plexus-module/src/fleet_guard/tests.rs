@@ -569,7 +569,7 @@ fn recorded_key_books_are_read_as_they_are_meant() {
 fn a_computer_removed_from_the_account_has_no_group() {
     let folder = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/callosum-key-book-removed-v1/cases.json"
+        "/tests/fixtures/callosum-key-book-removed-v2/cases.json"
     );
     let recorded: Value = serde_json::from_slice(&std::fs::read(folder).unwrap()).unwrap();
     let seen: Vec<_> = recorded["cases"]
@@ -591,6 +591,41 @@ fn a_computer_removed_from_the_account_has_no_group() {
             ("back_in_the_account", group),
         ]
     );
+}
+
+/// The group is the same as when Plexus was stopped. Only the membership says that the computer
+/// was away meanwhile, and that a removal can have passed it by.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_after_the_computer_was_away_waits_for_the_removals() {
+    let (scratch, state) = ready("fleet-membership");
+    install(state.store());
+    call(&state, RECORD_DELIVER, container(&grant(1).sign()));
+    let member = |name: &str| {
+        let mut book = key_book();
+        book["membership"] = json!(name);
+        book
+    };
+    follow(&state, &member("first"));
+    assert!(has_access(&state));
+    drop(state);
+    let start = |membership: &str| {
+        let state = module_on(&scratch);
+        set_time(&state, NOW);
+        opened(&state).unwrap();
+        follow(&state, &member(membership));
+        state
+    };
+    let state = start("first");
+    assert!(has_access(&state));
+    drop(state);
+
+    let state = start("second");
+    assert!(!has_access(&state));
+    let fake = Fake::default();
+    assert!(carrier::send_all(&state, &fake).await);
+    assert_eq!(fake.take_calls()[0], (RESYNC, json!({})));
+    assert_eq!(call(&state, RECORDS_CAUGHT_UP, caught_up_now()), done());
+    assert!(has_access(&state));
 }
 
 /// What Connected Devices recorded from its own handler as the answer to Plexus.
