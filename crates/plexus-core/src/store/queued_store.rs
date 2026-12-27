@@ -1,6 +1,8 @@
 //! FIFO admission for Plexus's fenced SQLite writes.
 
-use cortexkit_store::{Migration, MigrationOutcome, StorageDescriptor, StoreError};
+use cortexkit_store::{
+    MarkedChain, MarkedOutcome, Migration, MigrationOutcome, StorageDescriptor, StoreError,
+};
 use rusqlite::{Connection, Transaction};
 use std::collections::BTreeMap;
 use std::sync::{
@@ -230,6 +232,14 @@ impl SqliteStore {
         migrations: &[Migration],
     ) -> Result<MigrationOutcome, StoreError> {
         self.sqlite.migrate(namespace, migrations)
+    }
+
+    pub(super) fn migrate_marked(
+        &self,
+        namespace: &str,
+        chain: MarkedChain<'_>,
+    ) -> Result<MarkedOutcome, StoreError> {
+        self.sqlite.migrate_marked(namespace, chain)
     }
 
     #[cfg(test)]

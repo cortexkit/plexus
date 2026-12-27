@@ -851,6 +851,43 @@ fn the_vendored_live_and_cached_pages_are_read_as_results() {
     }
 }
 
+/// The adapter starts the program anew for a fresh list, so only the first page
+/// of one listing asks for it, and the next listing asks as always.
+#[test]
+fn a_list_from_the_program_itself_is_asked_for_once() {
+    let peer = Arc::new(EntryPeer::default());
+    let transport = transport(&peer);
+    transport.register_connection(McpRouteConnection::new("local", "weather"));
+    let pages = [
+        "tools-list-fresh-live.json",
+        "tools-list-next-page-live.json",
+        "tools-list-live.json",
+        "tools-list-next-page-cache.json",
+    ];
+    peer.calls
+        .lock()
+        .unwrap()
+        .extend(pages.map(|file| decode_success_frame(&sample_bytes(file))));
+    transport.ask_program_next("local");
+    for _ in 0..2 {
+        assert_eq!(transport.discover("local").unwrap().len(), 2);
+    }
+    let first = |file| {
+        let mut request = sample(file);
+        request["payload"]["params"] = json!({});
+        request
+    };
+    assert_eq!(
+        *peer.sent.lock().unwrap(),
+        [
+            first("tools-list-fresh-request.json"),
+            sample("tools-list-next-page-request.json"),
+            first("tools-list-request.json"),
+            sample("tools-list-next-page-request.json"),
+        ]
+    );
+}
+
 #[test]
 fn the_vendored_call_result_keeps_its_content_and_provenance() {
     let peer = Arc::new(EntryPeer::default());

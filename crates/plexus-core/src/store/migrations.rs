@@ -11,12 +11,6 @@ pub(super) const PLUGIN_OAUTH_SCOPES_MIGRATION: Migration = Migration {
 
 /// The connector schema, beginning with the complete fresh-store schema.
 ///
-/// A step after whose changes the public version before still works as it did
-/// says so in a comment behind its number: `// older programs work with this`.
-/// Then an update doesn't copy the store, and undoing the update leaves it as it
-/// is. For any other step the copy comes back, and with it everything that was
-/// done since the update is lost. The release script reads these comments.
-///
 /// The base schema is numbered 23 because migration versions are schema
 /// generation markers, not a count of steps in the current binary. Stores that
 /// completed the fresh-schema cutover already record generation 23.
@@ -2360,17 +2354,42 @@ CREATE TABLE hub_event_progress (
     // Retire stored script watches so no poll picks them up. The table and the
     // 'probe' cursor kind stay so an older binary can still open this database.
     Migration {
-        version: 124, // older programs work with this
+        version: 124,
         statements: "
 UPDATE trigger_subscriptions SET status = 'retired', suspended_reason = 'wake_scripts_removed'
 WHERE cursor_kind = 'probe';
 ",
     },
     Migration {
-        version: 125, // older programs work with this
+        version: 125,
         statements: "CREATE TABLE restored_keys (credential_id TEXT PRIMARY KEY NOT NULL);",
     },
 ];
+
+/// The steps after which the version before can go on with the store, so that
+/// undoing an update loses nothing. A step that isn't here counts as one that a
+/// program has to know: then `ck upgrade` copies the store first, and an undo
+/// puts the copy back. The README of `cortexkit-store` says what may stand here.
+const HARMLESS: &[HarmlessStep] = &[
+    HarmlessStep {
+        version: 124,
+        because: "An older program leaves a retired watch alone. One that it makes itself after \
+                  this step is refused by itself when it is due, and no other watch notices.",
+    },
+    HarmlessStep {
+        version: 125,
+        because: "Only a restore fills the table. An older program takes such a key for a new \
+                  one, as it would with the copy from before the update, which doesn't know the \
+                  restored removals either. If it recorded the key itself, the mark is dropped.",
+    },
+];
+
+pub const CHAIN: MarkedChain<'static> = MarkedChain::new(MIGRATIONS, HARMLESS);
+
+/// The step that a program has to know to use a store of this version. The
+/// release script reads this line for `stores` in the release manifest, and a
+/// test keeps it equal to what `CHAIN` says.
+pub const NEEDED_STEP: u32 = 123;
 
 const OPEN_QUESTIONS: &str = include_str!("migrations/open_questions.sql");
 

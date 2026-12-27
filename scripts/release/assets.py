@@ -341,17 +341,17 @@ def assemble_causes(output):
 
 
 def store_schema(revision):
-    """The lowest step of the database that a program has to know to work with it.
+    """The step of the database that a program has to know to use it.
 
     `ck upgrade` copies the store only when this number rises, and an undo puts
-    that copy back. So a step that older programs can work with doesn't count.
+    that copy back.
     """
-    # A Rust test keeps this line format in step with the real migration list.
+    # A Rust test keeps this line equal to what the migration list says.
     source = subprocess.check_output(["git", "show", f"{revision}:{MIGRATIONS_SOURCE}"], text=True)
-    needed = re.findall(r"^ {8}version: ([0-9]+),$", source, re.MULTILINE)
-    if not needed:
-        raise ValueError(f"{MIGRATIONS_SOURCE}: found no migration version")
-    return int(needed[-1])
+    needed = re.findall(r"^pub const NEEDED_STEP: u32 = ([0-9]+);$", source, re.MULTILINE)
+    if len(needed) != 1:
+        raise ValueError(f"{MIGRATIONS_SOURCE}: expected one NEEDED_STEP, found {len(needed)}")
+    return int(needed[0])
 
 
 def assemble(args):

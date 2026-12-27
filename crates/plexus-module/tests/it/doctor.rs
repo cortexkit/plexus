@@ -141,6 +141,30 @@ fn doctor_reports_a_newer_plexus_migration_ledger_without_migrating() {
     assert!(!store.with_file_name("store.db-shm").exists());
 }
 
+/// After an undone update the newer version's database is fine when it says so.
+#[test]
+fn doctor_asks_a_newer_database_whether_this_version_can_use_it() {
+    let homes = Homes::new();
+    let latest = MIGRATIONS.last().unwrap().version;
+    let write = |statements: &str| {
+        let sqlite = Connection::open(homes.store()).unwrap();
+        sqlite.execute_batch(statements).unwrap();
+    };
+    write(&format!(
+        "CREATE TABLE cortexkit_schema_version (namespace TEXT, version INTEGER);
+         CREATE TABLE cortexkit_schema_needed (namespace TEXT PRIMARY KEY, version INTEGER);
+         INSERT INTO cortexkit_schema_version VALUES ('plexus', {});
+         INSERT INTO cortexkit_schema_needed VALUES ('plexus', {latest});",
+        latest + 1
+    ));
+    let output = homes.check(Mode::Quick);
+    assert!(output.findings().is_empty(), "{:?}", output.findings());
+    write("UPDATE cortexkit_schema_needed SET version = version + 1");
+    let output = homes.check(Mode::Quick);
+    let finding = expect_finding(&output, "store.newer_than_program");
+    assert_eq!(finding.severity(), Severity::Error);
+}
+
 #[test]
 fn doctor_reads_sqlite_header_user_version() {
     let homes = Homes::new();

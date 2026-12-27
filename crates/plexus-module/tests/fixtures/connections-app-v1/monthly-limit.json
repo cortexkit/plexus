@@ -41,6 +41,18 @@
     "body": {
       "code": "store_failure",
       "detail": {
+        "causes": [
+          {
+            "code": "database_unavailable",
+            "group": "disk",
+            "module": "cortexkit-store",
+            "values": {
+              "module": {
+                "id": "plexus"
+              }
+            }
+          }
+        ],
         "retryable": true
       },
       "message": "connections app data could not be read or changed"

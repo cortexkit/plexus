@@ -192,7 +192,7 @@ impl Request {
                     })
             })
             .await?;
-        state.runtime.probe_waits.shown(OPERATOR_OWNER, &connection);
+        crate::health_probes::page_opened(state, OPERATOR_OWNER, &connection);
         let plugins = blocking_section(|| state.runtime.plugin_tools.refresh(state.store()));
         if let Some(left_out) = plugins.left_out().get(&connection) {
             for row in &mut listing.tools {

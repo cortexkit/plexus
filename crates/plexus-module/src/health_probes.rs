@@ -55,6 +55,8 @@ struct Waits {
     /// The last good look at each service on the network.
     listed: BTreeMap<Key, Listed>,
     asked: BTreeSet<Key>,
+    /// When a page last had a program on this computer asked for its tools.
+    programs_asked: BTreeMap<Key, Instant>,
     /// How often [`ProbeWaits::forget`] was called for a connection.
     changes: BTreeMap<Key, u64>,
 }
@@ -153,6 +155,22 @@ impl ProbeWaits {
 
     fn shown_at(&self, principal: &str, connection_id: &str, now: Instant) {
         self.read_again(principal, connection_id, now, REMOTE_LIST_INTERVAL);
+    }
+
+    /// An app shows the tools of a program on this computer. Says whether to ask
+    /// the program itself for them now. The adapter starts it anew for that, and
+    /// a page reads the list again whenever something on it changes, so this
+    /// happens at most once a minute.
+    fn program_shown_at(&self, key: Key, now: Instant) -> bool {
+        let mut waits = self.lock();
+        let lately = waits
+            .programs_asked
+            .get(&key)
+            .is_some_and(|asked| now.saturating_duration_since(*asked) < HEALTH_PROBE_INTERVAL);
+        if !lately {
+            waits.programs_asked.insert(key, now);
+        }
+        !lately
     }
 
     /// Read a list again at once if it is older than a minute. A younger one
@@ -341,6 +359,19 @@ pub(crate) fn count_connections(state: &ModuleState, principals: &[String]) {
             .unwrap_or_else(|p| p.into_inner()) = names;
     }
     state.health.stamp_connections(total, degraded);
+}
+
+/// An app opened the page of this connection's server, so its tools are read
+/// again unless that happened a moment ago.
+pub(crate) fn page_opened(state: &ModuleState, principal: &str, connection_id: &str) {
+    let waits = &state.runtime.probe_waits;
+    let transport = &state.runtime.local_mcp;
+    if !transport.has_connection(connection_id) {
+        waits.shown(principal, connection_id);
+    } else if waits.program_shown_at((principal.into(), connection_id.into()), Instant::now()) {
+        transport.ask_program_next(connection_id);
+        waits.ask(principal, connection_id);
+    }
 }
 
 /// Read one connection's tools with `read` and remember how it went, so that

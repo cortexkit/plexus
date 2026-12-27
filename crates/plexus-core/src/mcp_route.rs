@@ -4,7 +4,7 @@
 //! and `tools/call` operations to its configured module id, so unreviewed npm
 //! code never receives Plexus's resolved vendor credentials.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
@@ -382,6 +382,8 @@ impl McpRouteConnection {
 pub struct McpRouteTransport<P: ?Sized> {
     peer: Arc<P>,
     connections: Mutex<HashMap<String, String>>,
+    /// The connections whose next listing asks the program itself.
+    ask_program: Mutex<HashSet<String>>,
     observer: std::sync::OnceLock<Arc<dyn LocalRouteObserver>>,
 }
 
@@ -390,7 +392,17 @@ impl<P: ?Sized> McpRouteTransport<P> {
         Self {
             peer,
             connections: Mutex::new(HashMap::new()),
+            ask_program: Mutex::default(),
             observer: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// Have the next listing of this connection come from its program. The
+    /// adapter otherwise answers with the list that it remembers, and can't know
+    /// that somebody changed the program without changing its settings.
+    pub fn ask_program_next(&self, connection_id: &str) {
+        if let Ok(mut ask) = self.ask_program.lock() {
+            ask.insert(connection_id.into());
         }
     }
 
@@ -412,7 +424,6 @@ impl<P: ?Sized> McpRouteTransport<P> {
         }
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     pub fn has_connection(&self, connection_id: &str) -> bool {
         self.connections
             .lock()
@@ -455,10 +466,19 @@ impl<P: McpRoutePeer + ?Sized> McpRouteTransport<P> {
             .expect_digest(connection_id)
             .map_err(|_| RouteDiscoveryError::Route(McpRouteError::NotSent))?;
         let deadline = std::time::Instant::now() + TOOL_LIST_LIMIT;
+        let mut ask_program = self
+            .ask_program
+            .lock()
+            .is_ok_and(|mut ask| ask.remove(connection_id));
         collect_tool_pages(deadline, |params| {
             let mut request = adapter_request(server.clone(), "tools/list", params);
             if let Some(digest) = &expect {
                 request["expect_digest"] = json!(digest);
+            }
+            // The adapter starts the program anew for this, so only the first
+            // page asks. An older adapter ignores the member.
+            if std::mem::take(&mut ask_program) {
+                request["fresh"] = json!(true);
             }
             match self
                 .peer

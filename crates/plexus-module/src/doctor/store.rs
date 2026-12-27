@@ -1,6 +1,8 @@
 use std::path::Path;
 
 use cortexkit_doctor::store::{NotRead, Store, READ_PRAGMAS};
+use cortexkit_store::StoreError;
+use plexus_core::storage::{CHAIN, MIGRATIONS};
 use rusqlite::{config::DbConfig, Connection, ErrorCode, OpenFlags};
 
 use super::*;
@@ -8,6 +10,8 @@ use super::*;
 /// What a check reads from the database.
 struct Inspected {
     version: u64,
+    /// Whether this program can use the database, although a newer one wrote it.
+    can_serve: bool,
     /// SQLite's words for the first damage it met.
     damage: Option<String>,
 }
@@ -26,16 +30,11 @@ pub(super) fn check(
             return Ok(());
         }
     };
-    let supported = u64::from(
-        plexus_core::storage::MIGRATIONS
-            .last()
-            .ok_or(CheckError)?
-            .version,
-    );
-    if inspected.version > supported {
+    if !inspected.can_serve {
+        let supported = u64::from(MIGRATIONS.last().ok_or(CheckError)?.version);
         findings.push(finding(
             "store.newer_than_program",
-            Severity::Warning,
+            Severity::Error,
             STORE_NEWER_THAN_PROGRAM,
             vec![
                 path_evidence("store_file", PathCategory::Data, path)?,
@@ -54,7 +53,7 @@ pub(super) fn check(
                 path_evidence("store_file", PathCategory::Data, path)?,
                 detail_evidence("first_problem", &problem)?,
             ],
-            Some(cortexkit_store::StoreError::Damaged(problem).cause(DEFAULT_MODULE_ID)),
+            Some(StoreError::Damaged(problem).cause(DEFAULT_MODULE_ID)),
         )?;
         findings.push(with_steps(damaged, STORE_AFTER)?);
     }
@@ -87,6 +86,7 @@ fn inspect(uri: &str, full: bool) -> rusqlite::Result<Inspected> {
         {
             Ok(Inspected {
                 version: 0,
+                can_serve: true,
                 damage: Some(error.to_string()),
             })
         }
@@ -99,21 +99,16 @@ fn read(uri: &str, full: bool) -> rusqlite::Result<Inspected> {
     let connection = Connection::open_with_flags(uri, flags)?;
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
     connection.execute_batch(READ_PRAGMAS)?;
-    // cortexkit-store has its own migration ledger and leaves user_version at 0.
-    let has_ledger: bool = connection.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name = 'cortexkit_schema_version' AND type = 'table')",
-        [],
-        |row| row.get(0),
-    )?;
-    let ledger: i64 = if has_ledger {
-        connection.query_row(
-            "SELECT COALESCE(MAX(version), 0) FROM cortexkit_schema_version WHERE namespace = 'plexus'",
-            [],
-            |row| row.get(0),
-        )?
-    } else {
-        0
-    };
+    let steps = CHAIN
+        .check(&connection, DEFAULT_MODULE_ID)
+        .map_err(|error| match error {
+            StoreError::Damaged(problem) => rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+                Some(problem),
+            ),
+            error => rusqlite::Error::ToSqlConversionFailure(error.into()),
+        })?;
+    // cortexkit-store has its own list of steps and leaves user_version at 0.
     let header: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
     let damage = if full {
         let result: String = connection.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
@@ -121,8 +116,10 @@ fn read(uri: &str, full: bool) -> rusqlite::Result<Inspected> {
     } else {
         None
     };
+    let version = header.max(i64::from(steps.migrated.recorded));
     Ok(Inspected {
-        version: u64::try_from(ledger.max(header)).unwrap_or(0),
+        version: u64::try_from(version).unwrap_or(0),
+        can_serve: header <= i64::from(steps.migrated.chain_max) && steps.can_serve(),
         damage,
     })
 }

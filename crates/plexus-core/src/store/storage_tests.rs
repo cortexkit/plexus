@@ -5723,23 +5723,61 @@ fn random_ids_from_consecutive_calls_are_distinct() {
     assert!(first.starts_with("event_") && second.starts_with("event_"));
 }
 
-/// The release script reads from the source of the migration list which step a
-/// program has to know. An entry written differently would go unnoticed there.
+/// If this fails after a new step: name the step in `HARMLESS` with its reason,
+/// or raise `NEEDED_STEP`, which makes an undo put back the store from before.
 #[test]
-fn the_release_script_can_read_every_migration_version() {
-    let versions: Vec<u32> = include_str!("migrations.rs")
+fn the_release_manifest_names_the_step_that_a_program_has_to_know() {
+    assert_eq!(NEEDED_STEP, CHAIN.needed());
+    assert!(include_str!("migrations.rs")
         .lines()
-        .filter_map(|line| line.strip_prefix("        version: "))
-        .map(|line| {
-            let (version, rest) = line.split_once(',').unwrap();
-            assert!(
-                ["", " // older programs work with this"].contains(&rest),
-                "{line}"
-            );
-            version.parse().unwrap()
-        })
-        .collect();
-    assert_eq!(versions.last(), Some(&MIGRATIONS.last().unwrap().version));
+        .any(|line| line == format!("pub const NEEDED_STEP: u32 = {NEEDED_STEP};")));
+}
+
+/// A newer version says in the database which step a program has to know. The
+/// version before goes on if it knows that step. If it doesn't, or if nobody
+/// said, it refuses to open and changes nothing.
+#[test]
+fn an_undone_update_opens_only_a_database_that_this_version_can_use() {
+    let scratch = Scratch::database("undone-update");
+    let descriptor =
+        crate::storage::plexus_store_descriptor(scratch.to_string_lossy().into_owned());
+    drop(PlexusStore::open(&descriptor).unwrap());
+    let latest = MIGRATIONS.last().unwrap().version;
+    let database = Connection::open(scratch.path()).unwrap();
+    let needed = |database: &Connection| -> Option<u32> {
+        database
+            .query_row(
+                "SELECT version FROM cortexkit_schema_needed WHERE namespace='plexus'",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .unwrap()
+    };
+    assert_eq!(needed(&database), Some(NEEDED_STEP));
+    database
+        .execute(
+            "INSERT INTO cortexkit_schema_version VALUES ('plexus', ?1, 0)",
+            [latest + 1],
+        )
+        .unwrap();
+    drop(PlexusStore::open(&descriptor).expect("the newer version's step is harmless"));
+
+    for change in [
+        "UPDATE cortexkit_schema_needed SET version = 9999",
+        "DELETE FROM cortexkit_schema_needed",
+    ] {
+        database.execute(change, []).unwrap();
+        let before = needed(&database);
+        let error = PlexusStore::open(&descriptor)
+            .err()
+            .expect("a database that this version can't use");
+        assert!(
+            error.to_string().contains("Update Service Connections"),
+            "{error}"
+        );
+        assert_eq!(needed(&database), before);
+    }
 }
 
 /// Opening a database that holds a hand-made script watch retires the watch

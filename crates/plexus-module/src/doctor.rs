@@ -33,7 +33,7 @@ macro_rules! data_folder {
 const CATALOG_UNREADABLE: &str = "Service Connections can't start because it can't read its catalog files. Run `ck setup plexus` to put them back.";
 const JOURNAL_AFTER: &str = "Move them away only if you haven't put back an older store.db. Otherwise permissions that you removed since then count again.";
 const STORE_IN_USE: &str = "Service Connections is running, so this check skipped its database. To check it, run `ck doctor --full`.";
-const STORE_NEWER_THAN_PROGRAM: &str = "Service Connections' store was upgraded by a newer build. This build still runs on it but may ignore what the newer build added. Run `ck upgrade` to install the newest release.";
+const STORE_NEWER_THAN_PROGRAM: &str = "A newer version of Service Connections changed the database, so this version can't start. Run `ck upgrade` to install the newest version.";
 const STORE_AFTER: &str = "With a new database, your plugins, stored keys and GitHub bots come back by themselves. Set these again: which Fonsos may use a plugin, what you always allow, limits, watches, the servers that you added, and blocks for services that you connect again.\nKeep the old files. Parts of them may still be readable.";
 
 fn store_corrupt() -> String {

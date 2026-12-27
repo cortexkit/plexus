@@ -718,6 +718,19 @@
     "body": {
       "code": "store_failure",
       "detail": {
+        "causes": [
+          {
+            "code": "database_unavailable",
+            "group": "disk",
+            "module": "cortexkit-store",
+            "started": "no",
+            "values": {
+              "module": {
+                "id": "plexus"
+              }
+            }
+          }
+        ],
         "retryable": true
       },
       "message": "the operator app operation could not access the store"

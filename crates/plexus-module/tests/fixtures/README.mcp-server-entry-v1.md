@@ -1,13 +1,11 @@
 # Local MCP adapter management and tool reply vectors
 
 `mcp-server-entry-v1/` is copied byte for byte from SubC's
-`vectors/mcp-server-entry-v1/` at tag `mcp-server-entry-v1-v1.3`
-(subconscious commit `e3bfb17f2c0b8b0f53253b5690dd16e4ed373ca4`,
-`mcp-stdio-adapter` 0.9.0). Its own `README.md` describes each request
-and reply.
+`vectors/mcp-server-entry-v1/` (subconscious commit `ba259af83671a73125a1ff57c5dd5491a1697965`, before its
+tag, for core 0.25.51). Its own `README.md` describes each request and reply.
 
 The upstream `SHA256SUMS` has SHA-256
-`6b38c5cd169855d1bc89a7d319c9bcbbdcfa9312051a026fe1a11e13f6ae02da`.
+`6570cfb4454359120d5d4a5da6f6859abaafb0e0de57a059ba49ba5e4a0c8221`.
 Run `shasum -a 256 -c SHA256SUMS` from `mcp-server-entry-v1/` to verify the
 JSON samples. Plexus tests read these replies to check that Service
 Connections parses the adapter's entry and recomputes `server_digest` over the
@@ -32,6 +30,9 @@ replay those replies through the route reader, including both live and cached
 list pages. A server's RPC error gets the same sanitized caller-facing reply
 as a remote MCP error; it is not an adapter refusal. An absent marker is still
 read as a bare result for older adapters.
+
+The `tools-list-fresh-*` samples show how an app's page has the program itself
+asked for its tools. Older adapters ignore `fresh`.
 
 To update the pin, copy the upstream directory unchanged and record its tag,
 commit, and checksum here.

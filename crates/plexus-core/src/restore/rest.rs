@@ -67,19 +67,10 @@ pub(crate) fn inspect_backup(
     let version = conn
         .query_row("PRAGMA user_version", [], |row| row.get::<_, u32>(0))
         .map_err(invalid)?;
-    let ledger = conn.query_row(
-        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='cortexkit_schema_version' AND type='table')",
-        [], |row| row.get::<_, bool>(0),
-    ).map_err(invalid)?;
-    let recorded = if ledger {
-        conn.query_row(
-            "SELECT COALESCE(MAX(version),0) FROM cortexkit_schema_version WHERE namespace='plexus'",
-            [], |row| row.get::<_, u32>(0),
-        ).map_err(invalid)?
-    } else {
-        0
-    };
-    if recorded.max(version) > MIGRATIONS.last().expect("migrations").version {
+    let steps = CHAIN
+        .check(&conn, "plexus")
+        .map_err(|_| Error::DamagedBackup)?;
+    if version > steps.migrated.chain_max || !steps.can_serve() {
         return Err(Error::UpdateRequired);
     }
     let check = conn

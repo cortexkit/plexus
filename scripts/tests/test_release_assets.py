@@ -192,11 +192,7 @@ class ReleaseAssetsTests(Scratch):
         page.write_bytes(page_bytes)
         migrations = self.tmp / "crates" / "plexus-core" / "src" / "store" / "migrations.rs"
         migrations.parent.mkdir(parents=True)
-        migrations.write_text(
-            "    Migration {\n        version: 8,\n    },\n    Migration {\n        version: 9,\n    },\n"
-            # An update to this step needs no copy of the store, so the manifest doesn't count it.
-            "    Migration {\n        version: 10, // older programs work with this\n    },\n"
-        )
+        migrations.write_text("        version: 10,\npub const NEEDED_STEP: u32 = 9;\n")
         self.git("add", "catalog", "docs", "crates", "LICENSE")
         self.git("-c", "user.name=Release Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "catalog")
         revision = self.git("rev-parse", "HEAD")
@@ -283,7 +279,7 @@ class ReleaseAssetsTests(Scratch):
         page.write_text("# Service Connections\n")
         migrations = self.tmp / "crates" / "plexus-core" / "src" / "store" / "migrations.rs"
         migrations.parent.mkdir(parents=True)
-        migrations.write_text("        version: 9,\n")
+        migrations.write_text("pub const NEEDED_STEP: u32 = 9;\n")
         self.git("add", "catalog", "docs", "crates", "LICENSE")
         self.git("-c", "user.name=Release Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "catalog")
         revision = self.git("rev-parse", "HEAD")

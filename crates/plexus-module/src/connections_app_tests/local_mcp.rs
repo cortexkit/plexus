@@ -1222,6 +1222,34 @@ async fn an_unreadable_entry_after_a_start_holds_calls_until_a_read_matches() {
     assert_eq!(dispatch(&transport).response, Some(json!({"ok":true})));
 }
 
+/// Somebody changed their program without changing its settings. Its page asks
+/// the program itself for its tools, and not again while the page is read anew
+/// within the same minute. A regular look takes the list that the adapter has.
+#[tokio::test]
+async fn opening_the_page_asks_the_program_itself_for_its_tools() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, mut rig, _) = added_and_listed(&adapter).await;
+    let lists = || -> Vec<bool> {
+        std::mem::take(&mut *adapter.requests.lock().unwrap())
+            .iter()
+            .filter(|request| request["op"] == "tools/list")
+            .map(|request| request["fresh"] == true)
+            .collect()
+    };
+    assert_eq!(lists(), [false], "nobody opened the page yet");
+    let owners = ["direct".to_owned()];
+    let asked = |rig: &Rig| {
+        crate::health_probes::run_health_probes_for(&rig.state, &owners, true, || false)
+    };
+    for _ in 0..2 {
+        tools(&mut rig).await;
+        asked(&rig);
+    }
+    assert_eq!(lists(), [true]);
+    crate::health_probes::run_health_probes_for(&rig.state, &owners, false, || false);
+    assert_eq!(lists(), [false]);
+}
+
 /// With an adapter that advertises `mcp-expect-digest/v1`, every list and
 /// call names the reviewed digest, and a refusal holds the server.
 #[tokio::test]

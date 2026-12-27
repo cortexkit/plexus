@@ -11,7 +11,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use cortexkit_store::{Migration, StorageDescriptor, StoreError};
+use cortexkit_store::{HarmlessStep, MarkedChain, Migration, StorageDescriptor, StoreError};
 use cortexkit_store_types::{Isolation, StorageBackend};
 use queued_store::{open_sqlite, SqliteStore};
 use rusqlite::{Connection, OptionalExtension};
@@ -173,8 +173,8 @@ const APP_RETIRED_PREDICATE: &str = app_retired_predicate!();
 
 #[path = "store/migrations.rs"]
 mod migrations_store;
-pub use migrations_store::MIGRATIONS;
 use migrations_store::PREFRONTAL_GRANT_COPY_ID;
+pub use migrations_store::{CHAIN, MIGRATIONS, NEEDED_STEP};
 
 #[path = "store/types.rs"]
 mod types_store;
@@ -637,25 +637,31 @@ impl PlexusStore {
                 })?;
             }
         }
-        let outcome = store.migrate("plexus", MIGRATIONS)?;
+        let outcome = store.migrate_marked("plexus", CHAIN)?;
+        if !outcome.can_serve() {
+            return Err(StoreError::Migration(format!(
+                "a newer version of Service Connections changed the database (step {}, needed \
+                 {}), and this version knows steps up to {}. Update Service Connections, or put \
+                 back the database from before that update.",
+                outcome.migrated.recorded,
+                outcome
+                    .needed
+                    .map_or_else(|| "unknown".into(), |step| step.to_string()),
+                outcome.migrated.chain_max,
+            )));
+        }
         if store.with_read(allowlist_upgrade::has_allowlist)? {
             store.with_conn_fenced(allowlist_upgrade::finish_open_upgrade)?;
         }
-        if outcome.store_ahead() {
-            // A store written by a longer migration chain than this binary
-            // carries is the rollback shape, and rolling the binary back is a
-            // supported deploy move here: every migration ships only after a
-            // rehearsal proves rows written under the newer schema stay
-            // readable by the prior binary (additive, defaulted columns; SQL
-            // names its columns explicitly). Refusing startup would brick that
-            // rollback path, so this serves — loudly, because an operator
-            // reading the log during an incident needs to know the store is
-            // from the future before trusting any other symptom.
+        if outcome.migrated.store_ahead() {
+            // This is the program from before an update that was undone. The
+            // newer one wrote into the database that this one can go on with
+            // it. Whoever reads the log for another reason should know, though.
             tracing::warn!(
                 target: "storage",
-                store_version = outcome.recorded,
-                binary_chain_version = outcome.chain_max,
-                "store schema is ahead of this binary; serving under the rehearsed rollback posture"
+                store_version = outcome.migrated.recorded,
+                binary_chain_version = outcome.migrated.chain_max,
+                "store schema is ahead of this binary, and its writer says that this one can use it"
             );
         }
         // What the replay below takes from "Keep these permissions?" can have ended because it
