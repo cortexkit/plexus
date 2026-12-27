@@ -21,6 +21,7 @@ mod parallel;
 mod perplexity;
 mod routed;
 mod searxng;
+mod spend_wait;
 mod synthetic;
 mod tavily;
 mod tinyfish;

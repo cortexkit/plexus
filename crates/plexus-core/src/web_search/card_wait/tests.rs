@@ -135,6 +135,7 @@ fn unpriced_search_parks_and_resumes_after_reopening_the_store() {
         project_id: Some("project-search".into()),
     };
     let call = || SearchCall {
+        started_at: None,
         principal: "direct",
         scope: None,
         relay_origin: None,
@@ -353,6 +354,7 @@ fn live_poll_that_detects_expiry_queues_withdrawal() {
         &engine,
         json!({"resume_id": RESUME}).as_object().unwrap(),
         SearchCall {
+            started_at: None,
             principal: "direct",
             scope: None,
             relay_origin: None,

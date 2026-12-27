@@ -18,6 +18,7 @@ const PENDING: &[u8] = include_bytes!("../../../plexus-core/tests/fixtures/corte
 const REFUSE: &[u8] = include_bytes!("../../../plexus-core/tests/fixtures/cortexkit-role-budget-0.1.7/budget-v1/verdict-refuse-totals-unsynced.json");
 const WITHDRAW: &[u8] = include_bytes!("../../../plexus-core/tests/fixtures/cortexkit-role-budget-0.1.7/budget-v1/withdraw-unknown.json");
 const ALLOW: &[u8] = include_bytes!("../../../plexus-core/tests/fixtures/cortexkit-role-budget-0.1.7/budget-v1/verdict-allow-with-hold.json");
+const UNSETTLED: &[u8] = br#"{"decision":"wait","retry_after_ms":5000}"#;
 
 fn envelope(body: &[u8]) -> Vec<u8> {
     let result: Value = serde_json::from_slice(body).unwrap();
@@ -173,6 +174,15 @@ impl Harness {
         answers: impl IntoIterator<Item = Answer>,
         simulated: bool,
     ) -> Self {
+        Self::with_limits(capability, answers, simulated, false)
+    }
+
+    fn with_limits(
+        capability: bool,
+        answers: impl IntoIterator<Item = Answer>,
+        simulated: bool,
+        limits_known: bool,
+    ) -> Self {
         let mut fixture = Fixture::new("card-wait");
         let tracker = Arc::new(Tracker {
             answers: Mutex::new(answers.into_iter().collect()),
@@ -187,8 +197,10 @@ impl Harness {
         .with_router(Arc::new(PricedRouter(FakeRouter::ranked(vec![
             RouteRef::new("exa", "search"),
         ]))))
-        .with_budget_peer(CatalogBudgetPeer::stand_in_for_test(
+        .with_budget_peer(CatalogBudgetPeer::stand_in_with_limits_for_test(
             capability,
+            false,
+            limits_known,
             Arc::new(move |bytes| source.reply(bytes)),
         ));
         if simulated {
@@ -346,6 +358,71 @@ async fn receive(mut rx: mpsc::Receiver<Frame>) -> Value {
     let frame = recv_within(rx.recv(), crate::bounded::HANG_GUARD, "web search reply").await;
     assert_eq!(frame.header.ty, FrameType::Response);
     serde_json::from_slice(&frame.body).unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_search_records_spending_wait_timeout_replies() {
+    const FIXTURES: &str = "tests/fixtures/web-search-spend-limit-v1";
+    for (name, code, message, answers, elapsed) in [
+        (
+            "check-unavailable.tool-result-v1.json",
+            "spend_check_unavailable",
+            "Your spending limits can't be checked at the moment, so nothing was sent. Try again in a minute.",
+            std::iter::repeat_with(|| Answer::Down).take(7).collect::<Vec<_>>(),
+            60_000,
+        ),
+        (
+            "spending-unsettled.tool-result-v1.json",
+            "spending_unsettled",
+            "Your earlier spending couldn't be added up yet, so nothing was sent. Try again in a minute.",
+            std::iter::repeat_with(|| Answer::Reply(UNSETTLED)).take(6).collect::<Vec<_>>(),
+            30_000,
+        ),
+    ] {
+        let h = Harness::with_limits(false, std::iter::once(Answer::Reply(REFUSE)).chain(answers), true, true);
+        let known_limit = h.search(json!({"query": "a search refused by a known limit"})).await;
+        assert_eq!(known_limit["error"]["code"], "spend_limit_reached");
+        h.routes.insert_bound((CHANNEL, EPOCH), aft(), None, CallMode::Classic, None, None, None, true, false, None, false, None, false).unwrap();
+        let mut rx = h.start(CHANNEL, 12, json!({"query": QUERY})).await;
+        let frame = recv_within(rx.recv(), crate::bounded::HANG_GUARD, "spending wait timeout reply").await;
+        assert_eq!(frame.header.ty, FrameType::Response);
+        let reply: Value = serde_json::from_slice(&frame.body).unwrap();
+        assert_eq!(reply["errorCode"], code);
+        assert_eq!(reply["structuredContent"], json!({"code":code,"message":message,"retryable":true,"transmission":"not_sent"}));
+        assert_eq!(reply["content"][0]["text"], format!("web_search was refused ({code}): {message}"));
+        assert_eq!(h.tracker.time.load(SeqCst), elapsed);
+        assert_eq!(h.fixture.requests(), 0);
+        let mut body = frame.body.to_vec();
+        body.push(b'\n');
+        if let Some(dir) = std::env::var_os("PLEXUS_REGENERATE_SEARCH_BUDGET_CAPTURES") {
+            std::fs::write(std::path::Path::new(&dir).join(name), body).unwrap();
+        } else {
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FIXTURES).join(name);
+            assert_eq!(body, std::fs::read(path).unwrap());
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn web_search_wait_verdict_keeps_the_existing_spending_card() {
+    let h = Harness::new(
+        true,
+        [
+            Answer::Reply(PENDING),
+            Answer::Reply(UNSETTLED),
+            Answer::Reply(ALLOW),
+        ],
+    );
+    let reply = h.search(json!({"query": QUERY})).await;
+    assert_eq!(reply["result"]["backend"], "exa", "{reply}");
+    h.tracker.assert_same_request_and_paced();
+    assert_eq!(
+        h.tracker.verdicts()[2].0,
+        4_000,
+        "the existing card still polls at its own pace"
+    );
+    assert!(h.rows().is_empty());
+    assert_eq!(h.fixture.requests(), 1);
 }
 
 fn resume_id(reply: &Value) -> &str {

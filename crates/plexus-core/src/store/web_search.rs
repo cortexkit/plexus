@@ -10,6 +10,30 @@ use crate::web_search::providers::{provider_named, ProviderName, PROVIDER_NAMES}
 
 pub const MAX_WEB_SEARCH_ALLOWANCE: u32 = 10_000_000;
 
+impl PlexusStore {
+    pub(crate) fn web_search_spend_memory(&self) -> Result<Option<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT state FROM web_search_spend_memory WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+        })
+    }
+
+    pub(crate) fn save_web_search_spend_memory(&self, state: &str) -> Result<(), StoreError> {
+        self.inner.with_conn_fenced(|conn| {
+            conn.execute(
+                "INSERT INTO web_search_spend_memory (id, state) VALUES (1, ?1)
+                 ON CONFLICT(id) DO UPDATE SET state=excluded.state",
+                [state],
+            )?;
+            Ok(())
+        })
+    }
+}
+
 /// A counted attempt is reserved unless the configured allowance is exhausted.
 #[derive(Debug, PartialEq, Eq)]
 pub enum WebSearchAllowanceAdmission {

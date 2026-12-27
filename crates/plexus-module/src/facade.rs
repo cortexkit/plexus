@@ -1431,6 +1431,7 @@ fn facade_tool_reply_inner(
                         federated: federated_caller.as_ref(),
                         federated_wait: Some((federated_held_reply, held_deadline)),
                         budget_attribution: budget_attribution.as_ref(),
+                        started_at: Some(budget.started),
                         deadline: held_deadline,
                         wait_for_spending_card,
                         cancellation: budget.cancel.clone(),

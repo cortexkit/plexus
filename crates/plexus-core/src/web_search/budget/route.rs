@@ -5,14 +5,18 @@ use std::time::Duration;
 
 use cortexkit_role_budget as contract;
 use serde_json::json;
-use subc_client_rs::{CallError, CallOptions, OutcomeUnknownCause, RouteHandle, SubcConsumer};
+use subc_client_rs::{
+    CallError, CallOptions, CatalogEntry, CatalogState, OutcomeUnknownCause, RouteHandle,
+    SubcConsumer,
+};
 use subc_protocol::{BindIdentity, RouteTarget};
 use tokio::{runtime::Handle, sync::Notify, task::JoinHandle, time};
 
-use crate::github_identity::{read_catalog_for_discovery, SubcPrefrontalRoutePeer};
+use crate::github_identity::SubcPrefrontalRoutePeer;
 use crate::web_search::routing::{catalog_owner_entry, DiscoveryFailure};
 
 use super::credits::Answered;
+use super::state::SpendMemory;
 use super::TIMEOUT;
 
 const REFRESH_BOUND: Duration = Duration::from_secs(2);
@@ -78,12 +82,14 @@ pub(super) struct Discovery {
     pub(super) module: String,
     pub(super) card_wait: bool,
     pub(super) unpriced: bool,
+    pub(super) limits_known: bool,
 }
 
 struct CatalogRoute {
     consumer: Arc<SubcConsumer>,
     connection_file: PathBuf,
     cache: Mutex<RouteCache>,
+    memory: Arc<SpendMemory>,
     rewarm: Notify,
 }
 
@@ -98,6 +104,11 @@ pub(super) struct RouteCache {
     /// disconnect clears it. It only decides whether a missing owner is worth
     /// a warning, never whether to ask the Tracker.
     tracker_last_read: Option<bool>,
+    tracker_off: bool,
+    spend_catalog: Option<contract::CatalogAnswer>,
+    snapshot_number: u64,
+    ready_snapshot: Option<u64>,
+    unpriced_declared: bool,
     // The owner that advertised unpriced verdicts in the current snapshot.
     // The priced path may still be using a route from the previous snapshot.
     unpriced_owner: Option<String>,
@@ -110,6 +121,11 @@ impl RouteCache {
             ready: Err(VerdictFailure::CatalogUnavailable),
             tracker_installed: None,
             tracker_last_read: None,
+            tracker_off: false,
+            spend_catalog: None,
+            snapshot_number: 0,
+            ready_snapshot: None,
+            unpriced_declared: false,
             unpriced_owner: None,
             retire: None,
         }
@@ -140,6 +156,43 @@ impl RouteCache {
         self.tracker_last_read == Some(false)
     }
 
+    pub(super) fn no_spend_owner(&self) -> bool {
+        self.tracker_absent() || self.tracker_off
+    }
+
+    pub(super) fn owner_catalog(&self, memory: &SpendMemory) -> contract::OwnerCatalog {
+        self.spend_catalog.map_or_else(
+            || contract::OwnerCatalog::IncompleteOrUnreachable {
+                last: memory.last_catalog(),
+            },
+            contract::OwnerCatalog::Definite,
+        )
+    }
+
+    pub(super) fn checks_unpriced(&self) -> bool {
+        self.unpriced_declared
+    }
+
+    pub(super) fn ready_generation(&self, unpriced: bool) -> Option<u64> {
+        self.ready_snapshot
+            .filter(|_| self.owner_for_call(unpriced).is_ok())
+    }
+
+    pub(super) fn spend_catalog_read(
+        &mut self,
+        answer: contract::OwnerCatalog,
+        memory: &SpendMemory,
+    ) {
+        self.spend_catalog = if let contract::OwnerCatalog::Definite(answer) = answer {
+            memory.catalog_read(answer);
+            Some(answer)
+        } else {
+            None
+        };
+        // Daemon generation numbers may start over on reconnect.
+        self.snapshot_number += 1;
+    }
+
     pub(super) fn catalog_read(&mut self, tracker_installed: bool) {
         self.tracker_installed = Some(tracker_installed);
         self.tracker_last_read = Some(tracker_installed);
@@ -147,14 +200,16 @@ impl RouteCache {
 
     pub(super) fn catalog_changed(&mut self) {
         self.tracker_installed = None;
+        self.tracker_off = false;
+        self.spend_catalog = None;
+        self.ready_snapshot = None;
         self.unpriced_owner = None;
     }
 
     pub(super) fn disconnected(&mut self) {
         self.ready = Err(VerdictFailure::CatalogUnavailable);
-        self.tracker_installed = None;
+        self.catalog_changed();
         self.tracker_last_read = None;
-        self.unpriced_owner = None;
     }
 
     pub(super) fn publish(&mut self, owner: Result<Owner, VerdictFailure>) {
@@ -162,6 +217,7 @@ impl RouteCache {
         // publish a handle before closing the route that timed out.
         if self.retire.is_none() {
             self.ready = owner;
+            self.ready_snapshot = self.ready.is_ok().then_some(self.snapshot_number);
         }
     }
 }
@@ -173,12 +229,13 @@ pub(super) struct WarmRoute {
 }
 
 impl WarmRoute {
-    pub(super) fn start(peer: &SubcPrefrontalRoutePeer) -> Self {
+    pub(super) fn start(peer: &SubcPrefrontalRoutePeer, memory: Arc<SpendMemory>) -> Self {
         let (consumer, connection_file, identity, runtime) = peer.budget_connection();
         let catalog = Arc::new(CatalogRoute {
             consumer: consumer.clone(),
             connection_file: connection_file.to_owned(),
             cache: Mutex::new(RouteCache::new()),
+            memory,
             rewarm: Notify::new(),
         });
         let watcher = runtime.map(|runtime| {
@@ -202,6 +259,22 @@ impl WarmRoute {
 
     pub(super) fn tracker_last_read_absent(&self) -> bool {
         self.catalog.cache().tracker_last_read_absent()
+    }
+
+    pub(super) fn no_spend_owner(&self) -> bool {
+        self.catalog.cache().no_spend_owner()
+    }
+
+    pub(super) fn owner_catalog(&self) -> contract::OwnerCatalog {
+        self.catalog.cache().owner_catalog(&self.catalog.memory)
+    }
+
+    pub(super) fn checks_unpriced(&self) -> bool {
+        self.catalog.cache().checks_unpriced()
+    }
+
+    pub(super) fn ready_generation(&self, unpriced: bool) -> Option<u64> {
+        self.catalog.cache().ready_generation(unpriced)
     }
 
     pub(super) fn call(
@@ -373,11 +446,30 @@ impl CatalogRoute {
     }
 
     async fn read_catalog(&self) -> Option<(u64, Result<Discovery, VerdictFailure>)> {
-        let catalog =
-            read_catalog_for_discovery(&self.consumer, &self.connection_file, REFRESH_BOUND)
-                .await
-                .ok()?;
-        let owner = catalog_owner_entry(&catalog.modules, contract::CONTRACT)
+        let catalog = time::timeout(REFRESH_BOUND, self.consumer.catalog_snapshot(None))
+            .await
+            .ok()?
+            .ok()?;
+        let (has_provider, complete) = spend_catalog(&catalog.modules, catalog.catalog_complete);
+        let tracker_installed = has_provider
+            || catalog
+                .modules
+                .iter()
+                .any(|entry| entry.module_id == "astrocyte");
+        let mut entries = catalog
+            .modules
+            .iter()
+            .map(serde_json::to_value)
+            .collect::<Result<Vec<_>, _>>()
+            .ok()?;
+        crate::subc_catalog::project_for_discovery(&self.connection_file, &mut entries);
+        entries.retain(|entry| {
+            entry
+                .get("configured_enabled")
+                .and_then(serde_json::Value::as_bool)
+                != Some(false)
+        });
+        let owner = catalog_owner_entry(&serde_json::Value::Array(entries), contract::CONTRACT)
             .map(|(module, entry)| {
                 let provides = entry
                     .pointer("/capabilities/provides")
@@ -393,6 +485,7 @@ impl CatalogRoute {
                     module: module.to_owned(),
                     card_wait: supports(contract::BUDGET_CARD_WAIT_CAPABILITY),
                     unpriced: supports(contract::BUDGET_UNPRICED_CAPABILITY),
+                    limits_known: supports(contract::LIMITS_KNOWN_CAPABILITY),
                 }
             })
             .map_err(|failure| match failure {
@@ -403,7 +496,29 @@ impl CatalogRoute {
         // opening a route fails.
         {
             let mut cache = self.cache();
-            cache.catalog_read(catalog.tracker_installed);
+            let answer = contract::OwnerCatalog::from_response(
+                has_provider,
+                complete,
+                self.memory.last_catalog(),
+            );
+            cache.spend_catalog_read(answer, &self.memory);
+            if tracker_installed || complete != Some(false) {
+                cache.catalog_read(tracker_installed);
+            }
+            cache.tracker_off = complete != Some(false)
+                && !has_provider
+                && owner.is_err()
+                && catalog.modules.iter().any(|entry| {
+                    entry.module_id == "astrocyte" && entry.configured_enabled == Some(false)
+                });
+            let declares_unpriced = catalog.modules.iter().any(|entry| {
+                entry.configured_enabled != Some(false)
+                    && provides(entry, contract::CONTRACT)
+                    && provides(entry, contract::BUDGET_UNPRICED_CAPABILITY)
+            });
+            if declares_unpriced || complete != Some(false) {
+                cache.unpriced_declared = declares_unpriced;
+            }
             cache.unpriced_owner = owner
                 .as_ref()
                 .ok()
@@ -417,7 +532,7 @@ impl CatalogRoute {
         tracing::info!(
             target: "search",
             catalog_generation = catalog.generation,
-            is_tracker_installed = catalog.tracker_installed,
+            is_tracker_installed = tracker_installed,
             "budget route read the daemon catalog"
         );
         Some((catalog.generation, owner))
@@ -438,7 +553,12 @@ impl CatalogRoute {
                 CallOptions {
                     timeout: REFRESH_BOUND,
                     ..Default::default()
-                },
+                }
+                .with_consumer_capability(contract::LIMITS_KNOWN_CONSUMER)
+                .and_then(|options| {
+                    options.with_consumer_capability(contract::SPENDING_UNSETTLED_CONSUMER)
+                })
+                .expect("budget consumer capabilities are valid"),
             )
             .await
             .map(|handle| Owner {
@@ -508,6 +628,33 @@ impl CatalogRoute {
     }
 }
 
+fn provides(entry: &CatalogEntry, capability: &str) -> bool {
+    entry
+        .capabilities
+        .as_ref()
+        .is_some_and(|declaration| declaration.provides.iter().any(|claim| claim == capability))
+}
+
+fn spend_catalog(modules: &[CatalogEntry], complete: Option<bool>) -> (bool, Option<bool>) {
+    let enabled = || {
+        modules
+            .iter()
+            .filter(|entry| entry.configured_enabled != Some(false))
+    };
+    let has_provider = enabled().any(|entry| provides(entry, contract::LIMITS_KNOWN_CAPABILITY));
+    let undeclared = enabled().any(|entry| {
+        entry.capabilities.is_none()
+            && matches!(
+                entry.state,
+                Some(CatalogState::Starting | CatalogState::Restarting)
+            )
+    });
+    (
+        has_provider,
+        if undeclared { Some(false) } else { complete },
+    )
+}
+
 fn signal_ready(ready: &mut Option<mpsc::SyncSender<()>>) {
     if let Some(ready) = ready.take() {
         let _ = ready.send(());
@@ -520,5 +667,48 @@ pub(super) fn wait_for_reply<T>(wait: impl FnOnce() -> T) -> T {
             tokio::task::block_in_place(wait)
         }
         _ => wait(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spend_catalog_sees_installed_owners_and_unread_declarations() {
+        let mut tracker = CatalogEntry::new("astrocyte", vec![], vec![]);
+        tracker.state = Some(CatalogState::Stopped);
+        tracker.capabilities = Some(subc_protocol::manifest::CapabilityDeclarations {
+            provides: vec![contract::LIMITS_KNOWN_CAPABILITY.into()],
+            requires: vec![],
+            must_never_reach: vec![],
+        });
+        assert_eq!(
+            spend_catalog(&[tracker.clone()], Some(true)),
+            (true, Some(true))
+        );
+        tracker.configured_enabled = Some(false);
+        assert_eq!(
+            spend_catalog(&[tracker.clone()], Some(true)),
+            (false, Some(true))
+        );
+        tracker.capabilities = None;
+        tracker.state = Some(CatalogState::Starting);
+        assert_eq!(
+            spend_catalog(&[tracker.clone()], Some(true)),
+            (false, Some(true))
+        );
+        tracker.configured_enabled = None;
+        assert_eq!(
+            spend_catalog(&[tracker.clone()], Some(true)),
+            (false, Some(false))
+        );
+        tracker.state = Some(CatalogState::Restarting);
+        assert_eq!(
+            spend_catalog(&[tracker.clone()], None),
+            (false, Some(false))
+        );
+        tracker.state = Some(CatalogState::Failed);
+        assert_eq!(spend_catalog(&[tracker], Some(true)), (false, Some(true)));
     }
 }

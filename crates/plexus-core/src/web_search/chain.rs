@@ -16,6 +16,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 mod outcome;
+mod spend_wait;
 
 /// Admission budget measured from entry into the ordered provider walk.
 pub const WEB_SEARCH_CHAIN_DEADLINE: Duration = Duration::from_secs(120);
@@ -979,158 +980,334 @@ impl WebSearchService {
                     }
                 }
 
-                // Check after policy/approval and cooldown, immediately before
-                // allowance admission. This budgets attempt starts, not time
-                // queued on the transport's per-connection send lock.
-                if deadline_at_ms.saturating_sub((self.clock)())
-                    < WEB_SEARCH_ATTEMPT_BOUND.as_millis() as i64
-                {
-                    return Err(SkipReason::Deadline);
-                }
-                // Check 7. The store decides eligibility and reserves the count
-                // in one transaction, so concurrent searches cannot both take
-                // the last unit. Every provider is counted in the UTC month of
-                // this reservation, even when no allowance is set.
-                let hold = AllowanceHold {
-                    store: engine.store(),
-                    reservation: match engine.store().reserve_web_search_allowance(
-                        name,
-                        &connection.principal,
-                        (self.clock)(),
-                    ) {
-                        Ok(WebSearchAllowanceAdmission::Reserved(reservation)) => Some(reservation),
-                        Ok(WebSearchAllowanceAdmission::Exhausted) => {
-                            return Err(SkipReason::Allowance)
-                        }
-                        Err(error) => {
-                            tracing::error!(
-                                target: "search",
-                                provider = %name,
-                                %error,
-                                "web_search allowance unreadable"
-                            );
-                            return Err(SkipReason::Unavailable);
-                        }
-                    },
-                };
-                // Every return from here until the dispatch outcome drops
-                // `hold` unsent, which releases the count.
-                let limits = engine
-                    .store()
-                    .web_search_limits(name)
-                    .map_err(|_| SkipReason::Unavailable)?
-                    .unwrap_or_else(default_limits);
-                if audit.federated.is_none() {
-                    self.limiter
-                        .acquire(name, &caller_key, limits)
-                        .map_err(|retry| {
-                            retry_after = Some(retry_after.map_or(retry, |old| old.min(retry)));
-                            SkipReason::RateLimited
-                        })?;
-                }
-
-                let mut request = AuthorizationRequest::new(
-                    caller,
-                    &connection.connection_id,
-                    provider.action,
-                    prepared.vendor_args,
-                )
-                .without_per_call_approval();
-                if let Some(agent_id) = &audit.search.agent_id {
-                    request = request.with_attributed_agent(agent_id);
-                }
-                if let Some(scope) = &audit.search.scope {
-                    request = request.with_scope_attribution_only(scope.clone());
-                }
-                if let Some(origin) = &audit.search.relay_origin {
-                    request = request.with_relay_origin(origin.clone());
-                }
-                audit.search.resolved(&connection, &action);
-                audit.search.new_attempt();
-                audit.chain.as_mut().unwrap().attempted = Some(identity);
-                // Local searches ask the dispatch guard only here; federated
-                // searches already asked it before rate and cache.
-                let request = if let Some(authority) = &audit.federated {
-                    authority.bind(federated_request.unwrap_or(request))
-                } else {
-                    request
-                };
-                let reservation = engine.authorize(request).map_err(|denial| {
-                    if audit.federated.is_some() {
-                        federated_gate_refusal =
-                            Some(WebSearchRefusal::Governance(Box::new(denial.clone())));
+                let mut waited: Option<spend_wait::WaitedSpend<'_>> = None;
+                let (reservation, hold, budget_hold, report_usage) = loop {
+                    let second_pass = waited.is_some();
+                    if second_pass
+                        && audit
+                            .cancellation
+                            .as_ref()
+                            .is_some_and(|token| token.is_cancelled())
+                    {
+                        terminal_search = Some(Err(WebSearchRefusal::Cancelled));
+                        return Err(SkipReason::Unavailable);
                     }
-                    tracing::warn!(
-                        target: "search",
-                        connection_id = %connection.connection_id,
-                        reason = %denial.reason_code(),
-                        "web_search chain authorization refused"
-                    );
-                    SkipReason::for_refusal(&Self::refusal_for_denial(name, caller, &denial))
-                })?;
-                audit.search.request_id = Some(reservation.request_id.clone());
-                // Authorization pins the vault reference without reading the key.
-                // Check spending for that reference before dispatch reads it.
-                let report_usage = reports_search_usage(engine.store(), &reservation);
-                let budget_hold = match selection
-                    .estimate_nanos(prepared.query.max_results)
-                    .and_then(|estimate| {
-                        let needs_verdict = estimate.is_some() || selection.omits_price();
-                        match &self.budget_peer {
-                            Some(budget) if needs_verdict && report_usage => budget.check(
-                                &reservation.request_id,
-                                estimate,
-                                audit.budget_attribution.as_ref(),
-                                paying_key(engine.store(), &reservation),
-                                audit.wait_for_spending_card,
-                                self.charge_basis(&reservation.credential_fingerprint),
-                            ),
-                            _ => Ok(budget::Check::Allow(None)),
+                    // Check after policy/approval and cooldown, immediately before
+                    // allowance admission. This budgets attempt starts, not time
+                    // queued on the transport's per-connection send lock.
+                    if deadline_at_ms.saturating_sub((self.clock)())
+                        < WEB_SEARCH_ATTEMPT_BOUND.as_millis() as i64
+                        || second_pass && self.card_wait_clock.now() >= audit.deadline
+                        || second_pass
+                            && audit.wait_for_spending_card
+                            && !self.reviewed_dispatch_fits(audit.deadline)
+                    {
+                        if let Some(waited) = &waited {
+                            terminal_search = Some(Err(waited.unavailable.clone()));
                         }
-                    }) {
-                    Ok(budget::Check::Allow(hold)) => hold,
-                    Ok(budget::Check::Pending(card)) => {
-                        let observed = (self.card_wait_clock.now(), self.now_ms());
-                        let dispatched = engine.refuse_before_transmit(
+                        return Err(SkipReason::Deadline);
+                    }
+                    // Check 7. The store decides eligibility and reserves the count
+                    // in one transaction, so concurrent searches cannot both take
+                    // the last unit. Every provider is counted in the UTC month of
+                    // this reservation, even when no allowance is set.
+                    let hold = AllowanceHold {
+                        store: engine.store(),
+                        reservation: match engine.store().reserve_web_search_allowance(
+                            name,
+                            &connection.principal,
+                            (self.clock)(),
+                        ) {
+                            Ok(WebSearchAllowanceAdmission::Reserved(reservation)) => {
+                                Some(reservation)
+                            }
+                            Ok(WebSearchAllowanceAdmission::Exhausted) => {
+                                if second_pass {
+                                    terminal_search = Some(Err(self.unavailable_providers(
+                                        vec![ProviderSkip {
+                                            provider: name.clone(),
+                                            reason: SkipReason::Allowance,
+                                        }],
+                                        Vec::new(),
+                                    )));
+                                }
+                                return Err(SkipReason::Allowance);
+                            }
+                            Err(error) => {
+                                tracing::error!(
+                                    target: "search",
+                                    provider = %name,
+                                    %error,
+                                    "web_search allowance unreadable"
+                                );
+                                if second_pass {
+                                    terminal_search =
+                                        Some(Err(WebSearchRefusal::BackendUnavailable {
+                                            backend: name.clone(),
+                                        }));
+                                }
+                                return Err(SkipReason::Unavailable);
+                            }
+                        },
+                    };
+                    // Every return from here until the dispatch outcome drops
+                    // `hold` unsent, which releases the count.
+                    if !second_pass && audit.federated.is_none() {
+                        let limits = engine
+                            .store()
+                            .web_search_limits(name)
+                            .map_err(|_| SkipReason::Unavailable)?
+                            .unwrap_or_else(default_limits);
+                        self.limiter
+                            .acquire(name, &caller_key, limits)
+                            .map_err(|retry| {
+                                retry_after = Some(retry_after.map_or(retry, |old| old.min(retry)));
+                                SkipReason::RateLimited
+                            })?;
+                    }
+
+                    let mut request = AuthorizationRequest::new(
+                        caller,
+                        &connection.connection_id,
+                        provider.action,
+                        prepared.vendor_args.clone(),
+                    )
+                    .without_per_call_approval();
+                    if let Some(agent_id) = &audit.search.agent_id {
+                        request = request.with_attributed_agent(agent_id);
+                    }
+                    if let Some(scope) = &audit.search.scope {
+                        request = request.with_scope_attribution_only(scope.clone());
+                    }
+                    if let Some(origin) = &audit.search.relay_origin {
+                        request = request.with_relay_origin(origin.clone());
+                    }
+                    audit.search.resolved(&connection, &action);
+                    audit.search.new_attempt();
+                    audit.chain.as_mut().unwrap().attempted = Some(identity);
+                    // Local searches ask the dispatch guard only here; federated
+                    // searches already asked it before rate and cache.
+                    let request = if let Some(authority) = &audit.federated {
+                        authority.bind(federated_request.clone().unwrap_or(request))
+                    } else {
+                        request
+                    };
+                    let request = if second_pass {
+                        request.with_schema_hash(&action.schema_hash)
+                    } else {
+                        request
+                    };
+                    let reservation = engine.authorize(request).map_err(|denial| {
+                        if audit.federated.is_some() {
+                            federated_gate_refusal =
+                                Some(WebSearchRefusal::Governance(Box::new(denial.clone())));
+                        }
+                        tracing::warn!(
+                            target: "search",
+                            connection_id = %connection.connection_id,
+                            reason = %denial.reason_code(),
+                            "web_search chain authorization refused"
+                        );
+                        let refusal = Self::refusal_for_denial(name, caller, &denial);
+                        let reason = SkipReason::for_refusal(&refusal);
+                        if second_pass {
+                            audit.search.transmission = Some(TransmissionState::NotSent);
+                            terminal_search =
+                                Some(Err(federated_gate_refusal.take().unwrap_or(refusal)));
+                        }
+                        reason
+                    })?;
+                    audit.search.request_id = Some(reservation.request_id.clone());
+                    // Authorization pins the vault reference without reading the key.
+                    // Check spending for that reference before dispatch reads it.
+                    let report_usage = reports_search_usage(engine.store(), &reservation);
+                    let charge_basis = self.charge_basis(&reservation.credential_fingerprint);
+                    let mut wait = None;
+                    let checked = selection
+                        .estimate_nanos(prepared.query.max_results)
+                        .and_then(|estimate| {
+                            let needs_verdict = estimate.is_some() || selection.omits_price();
+                            let question = |request_id| {
+                                budget::SearchVerdictRequest::new(
+                                    request_id,
+                                    cortexkit_role_budget::Kind::Search,
+                                    estimate,
+                                    audit.budget_attribution.as_ref(),
+                                    paying_key(engine.store(), &reservation),
+                                )
+                            };
+                            if let Some(waited) = &mut waited {
+                                if audit
+                                    .cancellation
+                                    .as_ref()
+                                    .is_some_and(|token| token.is_cancelled())
+                                {
+                                    return Err(WebSearchRefusal::Cancelled);
+                                }
+                                if charge_basis == crate::usage::ChargeBasis::SubscriptionIncluded {
+                                    // The key's current plan doesn't need the hold we asked for.
+                                    return Ok(budget::Check::Allow(None));
+                                }
+                                if !needs_verdict
+                                    || !report_usage
+                                    || question(waited.question.request_id().to_owned())
+                                        != waited.question
+                                {
+                                    return Err(waited.unavailable.clone());
+                                }
+                                return waited
+                                    .answer
+                                    .take()
+                                    .expect("second pass uses the budget answer once");
+                            }
+                            let Some(budget) = self.budget_peer.as_ref().filter(|_| {
+                                needs_verdict
+                                    && report_usage
+                                    && charge_basis
+                                        != crate::usage::ChargeBasis::SubscriptionIncluded
+                            }) else {
+                                return Ok(budget::Check::Allow(None));
+                            };
+                            let question =
+                                question(format!("plexus:ws:{}", reservation.request_id));
+                            let first_try = self.card_wait_clock.now();
+                            let ready_generation = budget.ready_generation(&question);
+                            let answer = budget.check(
+                                &question,
+                                audit.wait_for_spending_card,
+                                budget::CheckPhase::First,
+                            );
+                            if let Ok(budget::Check::Wait(reason)) = &answer {
+                                wait = Some((
+                                    budget,
+                                    spend_wait::SpendWait {
+                                        question,
+                                        first_try,
+                                        observed_at: self.card_wait_clock.now(),
+                                        reason: *reason,
+                                        ready_generation,
+                                    },
+                                ));
+                            }
+                            answer
+                        });
+                    let budget_hold = match checked {
+                        Ok(budget::Check::Allow(hold)) => hold,
+                        Ok(budget::Check::Wait(_)) => {
+                            let dispatched = engine.refuse_before_transmit(
+                            &reservation,
+                            "spend_check_unavailable",
+                            "the vendor request was not sent while waiting for a spending verdict",
+                        );
+                            audit.search.transmission = Some(dispatched.transmission);
+                            drop(reservation);
+                            drop(hold);
+                            let (peer, wait) = wait.expect("only the first pass can wait");
+                            let clock = &self.card_wait_clock;
+                            let mut cutoff = if audit.wait_for_spending_card {
+                                card_wait::wait_cutoff(audit.deadline)
+                            } else {
+                                let remaining = deadline_at_ms.saturating_sub((self.clock)());
+                                let chain_end = clock.now()
+                                    + Duration::from_millis(
+                                        u64::try_from(remaining).unwrap_or_default(),
+                                    );
+                                chain_end
+                                    .checked_sub(WEB_SEARCH_ATTEMPT_BOUND)
+                                    .unwrap_or(chain_end)
+                                    .min(audit.deadline)
+                            };
+                            if is_flow {
+                                cutoff = cutoff.min(audit.started_at + Duration::from_secs(15));
+                            }
+                            let token = audit.cancellation.clone().unwrap_or_default();
+                            match engine.park_for_consent(|| {
+                                wait.answer(
+                                    peer,
+                                    clock,
+                                    &token,
+                                    audit.wait_for_spending_card,
+                                    cutoff,
+                                )
+                            }) {
+                                Ok(answer) => waited = Some(answer),
+                                Err(refusal) => {
+                                    terminal_search = Some(Err(refusal));
+                                    return Err(SkipReason::Unavailable);
+                                }
+                            }
+                            if audit.wait_for_spending_card {
+                                deadline_at_ms = (self.clock)()
+                                    .saturating_add(WEB_SEARCH_CHAIN_DEADLINE.as_millis() as i64);
+                            }
+                            continue;
+                        }
+                        Ok(budget::Check::Pending(card)) => {
+                            let observed = (self.card_wait_clock.now(), self.now_ms());
+                            let dispatched = engine.refuse_before_transmit(
                             &reservation,
                             "spend_approval_pending",
                             "the vendor request was not sent while waiting for spending approval",
                         );
-                        audit.search.transmission = Some(dispatched.transmission);
-                        drop(hold);
-                        // The card covers only this provider. Even an approved
-                        // search that later fails cannot fall back to another one.
-                        terminal_search = Some(self.park_new_search(
-                            engine,
-                            audit,
-                            StoredSearch {
-                                query: query.clone(),
-                                vendor_args: reservation.args,
-                                provider: name.clone(),
-                                connection_id: connection.connection_id.clone(),
-                                connection_owner: connection.principal.clone(),
-                                schema_hash: reservation.schema_hash,
-                                route: selection.route.clone(),
-                                prices_results: selection.prices_results(),
-                                decision_id: selection.decision_id.clone(),
-                                routing_facts: facts,
-                                card: *card,
-                            },
-                            observed,
-                        ));
-                        return Err(SkipReason::Unavailable);
-                    }
-                    Err(refusal) => {
-                        let dispatched = engine.refuse_before_transmit(
-                            &reservation,
-                            refusal.code(),
-                            refusal.message(),
-                        );
-                        audit.search.transmission = Some(dispatched.transmission);
-                        terminal_search = Some(Err(refusal));
-                        return Err(SkipReason::Unavailable);
-                    }
+                            audit.search.transmission = Some(dispatched.transmission);
+                            drop(hold);
+                            // The card covers only this provider. Even an approved
+                            // search that later fails cannot fall back to another one.
+                            terminal_search = Some(self.park_new_search(
+                                engine,
+                                audit,
+                                StoredSearch {
+                                    query: query.clone(),
+                                    vendor_args: reservation.args,
+                                    provider: name.clone(),
+                                    connection_id: connection.connection_id.clone(),
+                                    connection_owner: connection.principal.clone(),
+                                    schema_hash: reservation.schema_hash,
+                                    route: selection.route.clone(),
+                                    prices_results: selection.prices_results(),
+                                    decision_id: selection.decision_id.clone(),
+                                    routing_facts: facts,
+                                    card: *card,
+                                },
+                                observed,
+                            ));
+                            return Err(SkipReason::Unavailable);
+                        }
+                        Err(refusal) => {
+                            let dispatched = engine.refuse_before_transmit(
+                                &reservation,
+                                refusal.code(),
+                                refusal.message(),
+                            );
+                            audit.search.transmission = Some(dispatched.transmission);
+                            terminal_search = Some(Err(refusal));
+                            return Err(SkipReason::Unavailable);
+                        }
+                    };
+                    break (reservation, hold, budget_hold, report_usage);
                 };
+                // Every unused answer gives its hold back before dispatch.
+                let second_pass = waited.is_some();
+                drop(waited);
+                if second_pass
+                    && audit
+                        .cancellation
+                        .as_ref()
+                        .is_some_and(|token| token.is_cancelled())
+                {
+                    let refusal = WebSearchRefusal::Cancelled;
+                    let dispatched = engine.refuse_before_transmit(
+                        &reservation,
+                        refusal.code(),
+                        refusal.message(),
+                    );
+                    audit.search.transmission = Some(dispatched.transmission);
+                    if let Some(hold) = budget_hold {
+                        hold.finish(dispatched.transmission);
+                    }
+                    terminal_search = Some(Err(refusal));
+                    return Err(SkipReason::Unavailable);
+                }
                 let dispatched = if report_usage {
                     dispatch_with_usage(
                         engine,
