@@ -109,6 +109,12 @@ fn only_ask_first_writes_declares_all_four_safety_levels() {
         })
     );
     assert_eq!(safety_mark_count(&schema), 1);
+    // `ck` and the apps work the safety level out from the values, and a new
+    // computer starts at Balanced. Another default would show no level there.
+    assert_eq!(
+        schema.pointer("/properties/approvals/properties/ask_first_writes/default"),
+        Some(&mark["balanced"]["value"])
+    );
 }
 
 #[test]
