@@ -484,7 +484,7 @@ impl Request {
                 .iter()
                 .any(|action| action.name == params.action && action.email_send == Some(true))
             {
-                return Err(no_rule_for_email(&params.action));
+                return Err(no_rule_for_email(&params.action, before_change));
             }
             let allow = matches!(params.effect, Effect::Allow);
             let catalog = if params.action != "*" && (allow || manifest.tools.is_some()) {
@@ -752,7 +752,7 @@ impl Request {
                             action.name == params.action && action.email_send == Some(true)
                         })
                     {
-                        return Err(no_rule_for_email(&params.action));
+                        return Err(no_rule_for_email(&params.action, true));
                     }
                     let owner = &connection.principal;
                     let label = if params.action == "*" {
@@ -1131,8 +1131,8 @@ fn destructive_tool_allow_forbidden(tool: Option<&str>, before_change: bool) -> 
 }
 
 /// Neither a rule nor a policy lets a tool send email without asking.
-fn no_rule_for_email(action: &str) -> ErrorBody {
-    RefusalCause::before_change(Why::EmailAllowedOnCard { tool: Some(action.into()) }).error(ErrorBody::new(
+fn no_rule_for_email(action: &str, before_change: bool) -> ErrorBody {
+    RefusalCause::new(Why::EmailAllowedOnCard { tool: Some(action.into()) }).not_started(before_change).error(ErrorBody::new(
         "email_rule_required",
         "This tool sends email. You can allow that on the card of an email, or block the tool here.",
     )

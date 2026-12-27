@@ -497,8 +497,14 @@ async fn both_calls_refuse_the_same_before_they_ask() {
         ("invalid_request", unknown),
     ];
     for (expected, params) in cases {
-        let refused = page.prepare(&params).await;
+        let mut refused = page.prepare(&params).await;
         assert_eq!(code(&refused), expected, "{params}");
+        if let Some(cause) = refused.pointer_mut("/detail/causes/0") {
+            // Preparing only reads. Adding refused before the write, so it
+            // can also tell the app that no change started.
+            assert!(cause.get("started").is_none());
+            cause["started"] = json!("no");
+        }
         assert_eq!(page.call("rules.add", &params).await, refused);
         assert_eq!(page.add(&params, b"{}").await, refused);
     }
