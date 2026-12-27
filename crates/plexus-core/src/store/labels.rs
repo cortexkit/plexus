@@ -581,6 +581,37 @@ impl PlexusStore {
             .with_conn_fenced(|conn| self.revoke_label_grant_on_conn(conn, owner, id, audit))
     }
 
+    pub fn revoke_label_grant_for_command(
+        &self,
+        owner: &str,
+        id: &str,
+        audit: &AuditRecord,
+    ) -> Result<bool, StoreError> {
+        use super::removal_reports::{self, Press, PressPlace};
+        let (applied, reported) = self.inner.with_conn_fenced(|conn| {
+            let now = now_ms();
+            let rows = removal_reports::snapshot(|| {
+                crate::permissions::grant_removal_rows(self, conn, owner, id, now)
+            });
+            let applied = self.revoke_label_grant_on_conn(conn, owner, id, audit)?;
+            let reported = if applied {
+                removal_reports::enqueue(
+                    conn,
+                    now,
+                    Press::CommandLine,
+                    PressPlace::ThisComputer,
+                    false,
+                    rows.unwrap_or_default(),
+                )?
+            } else {
+                false
+            };
+            Ok((applied, reported))
+        })?;
+        self.wake_removal_reports(reported);
+        Ok(applied)
+    }
+
     pub(crate) fn revoke_label_grant_on_conn(
         &self,
         conn: &Connection,

@@ -128,7 +128,7 @@ async fn confirm_revoke(method: &str, summary: &str) {
 }
 
 #[tokio::test]
-async fn prefrontals_own_plugin_revoke_is_recorded_as_prefrontals() {
+async fn removal_history_service_revoke_is_audited_but_not_reported() {
     let path = Scratch::database("prefrontal-revoke-record");
     let store = Arc::new(test_support::open_file_store(&path));
     install(&store, "v1", true);
@@ -143,6 +143,12 @@ async fn prefrontals_own_plugin_revoke_is_recorded_as_prefrontals() {
         state_reply(PluginAccessState::None)
     );
     assert_eq!(revoked_by(&path, A), ["reserved:prefrontal"]);
+    assert!(live_grant_rows(&path).is_empty());
+    assert!(state
+        .store()
+        .first_removal_report(plexus_core::storage::now_ms())
+        .unwrap()
+        .is_none());
 }
 
 #[tokio::test]

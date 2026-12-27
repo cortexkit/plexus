@@ -15,7 +15,7 @@ use crate::targets::{Target, TargetScope};
 use rusqlite::{params, Row, Transaction};
 
 #[path = "target_rules/covering.rs"]
-mod covering;
+pub(crate) mod covering;
 #[path = "target_rules/offer.rs"]
 mod offer;
 pub(crate) use covering::stopped_while_paused_on_conn;
@@ -524,7 +524,18 @@ impl PlexusStore {
         zone: &str,
     ) -> Result<Vec<(TargetRule, RuleDisplayDate)>, StoreError> {
         self.inner.with_read(|conn| {
-            conn.prepare(&format!(
+            Self::target_rules_for_display_on_conn(conn, owner, connection, now, zone)
+        })
+    }
+
+    pub(crate) fn target_rules_for_display_on_conn(
+        conn: &Connection,
+        owner: &str,
+        connection: Option<&str>,
+        now: i64,
+        zone: &str,
+    ) -> rusqlite::Result<Vec<(TargetRule, RuleDisplayDate)>> {
+        conn.prepare(&format!(
                 "SELECT {RULE_COLUMNS},
                     CASE WHEN substr(made_by,1,5)='card:' THEN date(created_at_ms / 1000.0,'unixepoch',?3) END,
                     strftime('%Y',?2 / 1000.0,'unixepoch',?3)
@@ -533,7 +544,6 @@ impl PlexusStore {
              ))?.query_map((owner, now, zone, connection), |row| {
                 Ok((read_rule(row)?, RuleDisplayDate { date: row.get(11)?, current_year: row.get(12)? }))
             })?.collect()
-        })
     }
 
     /// Read live rules once for the call. Target winners follow the input

@@ -52,8 +52,11 @@ use crate::storage::target_rules::{
 use crate::storage::{AuditActor, AuditRecord, PlexusStore, CATALOG_PRINCIPAL};
 use crate::text::bounded_label;
 
+mod history;
 mod row_kind;
 mod shared;
+pub use history::email_rule_row;
+pub(crate) use history::{connection_removal_rows, grant_removal_rows, plugin_grant_removal_rows};
 pub use row_kind::{LocalRule, RowKind};
 pub(crate) use shared::{account_name, plugin_titles_on_conn, subject_names_on_conn};
 pub use shared::{
@@ -629,26 +632,73 @@ pub fn list_with(
     needs_check: NeedsCheck,
     now: i64,
 ) -> Result<Vec<ListedRow>, StoreError> {
-    store.read_permission_rows(|conn| {
-        let mut rows = list_on_conn(store, conn, agent_id, now)?;
-        add_access_held_back_on_conn(store, conn, agent_id, needs_check, now, &mut rows)?;
-        if !rows
-            .iter()
-            .any(|row| matches!(row, ListedRow::PluginAccess(_)))
-        {
-            return Ok(rows);
-        }
-        let mut shared = store.fleet_rows_on_conn(conn, now)?;
-        for row in &mut rows {
-            if let ListedRow::PluginAccess(row) = row {
-                if row.held_back.is_some() {
-                    continue;
-                }
-                row.fleet = shared.remove(&(row.agent_id.clone(), row.package.clone()));
+    store.read_permission_rows(|conn| list_with_on_conn(store, conn, agent_id, needs_check, now))
+}
+
+pub(crate) fn list_with_on_conn(
+    store: &PlexusStore,
+    conn: &rusqlite::Connection,
+    agent_id: Option<&str>,
+    needs_check: NeedsCheck,
+    now: i64,
+) -> rusqlite::Result<Vec<ListedRow>> {
+    let mut rows = list_on_conn(store, conn, agent_id, now)?;
+    add_access_held_back_on_conn(store, conn, agent_id, needs_check, now, &mut rows)?;
+    if !rows
+        .iter()
+        .any(|row| matches!(row, ListedRow::PluginAccess(_)))
+    {
+        return Ok(rows);
+    }
+    let mut shared = store.fleet_rows_on_conn(conn, now)?;
+    for row in &mut rows {
+        if let ListedRow::PluginAccess(row) = row {
+            if row.held_back.is_some() {
+                continue;
             }
+            row.fleet = shared.remove(&(row.agent_id.clone(), row.package.clone()));
         }
-        Ok(rows)
-    })
+    }
+    Ok(rows)
+}
+
+pub(crate) fn plugin_off_row_on_conn(
+    store: &PlexusStore,
+    conn: &rusqlite::Connection,
+    agent: &str,
+    install: &Install,
+    now: i64,
+) -> rusqlite::Result<Option<(Value, bool)>> {
+    let signed_at = store.plugin_access_signed_at_on_conn(conn, agent, &install.package, now)?;
+    let id = agent_row_id(agent, &install.connection_id, PLUGIN_ACCESS_SCOPE);
+    let matching = list_with_on_conn(store, conn, Some(agent), NeedsCheck::Listed, now)?
+        .into_iter()
+        .find(|row| row.id() == id);
+    if let Some(row) = matching {
+        return Ok(Some((row.to_wire(), signed_at.is_some())));
+    }
+    let Some(granted_at_ms) = signed_at else {
+        return Ok(None);
+    };
+    let title = match &install.capability_title {
+        Some(title) => title.clone(),
+        None => crate::storage::catalog_plugins::installed_manifest(conn, install)?.name,
+    };
+    Ok(Some((
+        PluginAccessRow {
+            id,
+            agent_id: agent.to_owned(),
+            package: install.package.clone(),
+            connection_id: install.connection_id.clone(),
+            title,
+            granted_at_ms,
+            expires_at_ms: None,
+            fleet: None,
+            held_back: None,
+        }
+        .to_wire(),
+        true,
+    )))
 }
 
 /// Add the access that doesn't count until this computer has caught up with the others, or until
@@ -1041,60 +1091,85 @@ fn display_rules(
                 })
             }
         };
-        // Keep stale rules visible and revocable even if their catalog entry
-        // no longer has display text.
-        let name = manifest
-            .as_ref()
-            .map_or(rule.connection_id.as_str(), |manifest| &manifest.name);
-        let connection = bounded_label(name, 36)
-            .unwrap_or_else(|| "connection".into())
-            .replace('“', "‘")
-            .replace('”', "’");
-        let (action, words, subject_action) = if rule.rule.action == "*" {
-            (
-                "any action".into(),
-                None,
-                rule_short_title(&rule.rule.action, "", None),
-            )
+        let catalog_action = if rule.rule.action == "*" {
+            None
         } else {
-            let name = &rule.rule.action;
-            let catalog_action = store.catalog_action(RULE_OWNER, &rule.connection_id, name)?;
-            let label = catalog_action.as_ref().map_or_else(
-                || Cow::Borrowed(name.as_str()),
-                |action| crate::governance::action_label(action, name),
-            );
-            let words = manifest.as_ref().and_then(|manifest| {
-                manifest
-                    .actions_baseline
-                    .iter()
-                    .find(|action| &action.name == name)?
-                    .words
-                    .as_ref()
-            });
-            let title = bounded_label(label.as_ref(), 200).unwrap_or_else(|| "the action".into());
-            let words_to = words.and_then(|words| bounded_label(&words.to, 200));
-            let subject_action = action_short_title(&rule.rule.action, &title, words_to.as_deref());
-            (
-                bounded_label(label.as_ref(), 36).unwrap_or_else(|| "the action".into()),
-                words.and_then(|words| bounded_label(&words.to, 70)),
-                subject_action,
-            )
+            store.catalog_action(RULE_OWNER, &rule.connection_id, &rule.rule.action)?
         };
-        rows.push(RuleRow {
-            stopped_by: stopped_by
-                .get(&rule.rule_id)
-                .cloned()
-                .or_else(|| shared.as_mut()?.stopped_by.take()),
+        let stopped = stopped_by
+            .get(&rule.rule_id)
+            .cloned()
+            .or_else(|| shared.as_mut()?.stopped_by.take());
+        rows.push(display_rule(
             rule,
+            &date,
+            manifest.as_deref(),
+            display_name,
+            catalog_action.as_ref(),
             shared,
-            subject_label: format!("{display_name}: {subject_action}"),
-            connection,
-            action,
-            words,
-            answer_date: format_rule_date(&date),
-        });
+            stopped,
+        ));
     }
     Ok(rows)
+}
+
+fn display_rule(
+    rule: TargetRule,
+    date: &RuleDisplayDate,
+    manifest: Option<&crate::manifest::AppManifest>,
+    display_name: &str,
+    catalog_action: Option<&crate::storage::CatalogAction>,
+    shared: Option<SharedRule>,
+    stopped_by: Option<String>,
+) -> RuleRow {
+    // Keep stale rules visible and revocable even if their catalog entry
+    // no longer has display text.
+    let name = manifest
+        .as_ref()
+        .map_or(rule.connection_id.as_str(), |manifest| &manifest.name);
+    let connection = bounded_label(name, 36)
+        .unwrap_or_else(|| "connection".into())
+        .replace('“', "‘")
+        .replace('”', "’");
+    let (action, words, subject_action) = if rule.rule.action == "*" {
+        (
+            "any action".into(),
+            None,
+            rule_short_title(&rule.rule.action, "", None),
+        )
+    } else {
+        let name = &rule.rule.action;
+        let label = catalog_action.map_or_else(
+            || Cow::Borrowed(name.as_str()),
+            |action| crate::governance::action_label(action, name),
+        );
+        let words = manifest.as_ref().and_then(|manifest| {
+            manifest
+                .actions_baseline
+                .iter()
+                .find(|action| &action.name == name)?
+                .words
+                .as_ref()
+        });
+        let title = bounded_label(label.as_ref(), 200).unwrap_or_else(|| "the action".into());
+        let words_to = words.and_then(|words| bounded_label(&words.to, 200));
+        let subject_action = action_short_title(&rule.rule.action, &title, words_to.as_deref());
+        (
+            bounded_label(label.as_ref(), 36).unwrap_or_else(|| "the action".into()),
+            words.and_then(|words| bounded_label(&words.to, 70)),
+            subject_action,
+        )
+    };
+    RuleRow {
+        stopped_by,
+        rule,
+        shared,
+        subject_label: format!("{display_name}: {subject_action}"),
+        connection,
+        action,
+        words,
+        answer_date: format_rule_date(date),
+    }
 }
 
 fn format_rule_date(date: &RuleDisplayDate) -> Option<String> {

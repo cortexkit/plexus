@@ -1223,7 +1223,33 @@ impl PlexusStore {
         actor: &str,
         audit: &dyn Fn(&GrantSummary) -> AuditRecord,
     ) -> Result<bool, StoreError> {
-        self.revoke_grant_with(principal, grant_id, actor, Some(audit))
+        use super::removal_reports::{self, Press, PressPlace};
+        let (applied, reported) = self.inner.with_overview_write_if(|conn| {
+            let now = now_ms();
+            let plugin =
+                super::catalog_plugins::grant_on_plugin_install_on_conn(conn, principal, grant_id)?;
+            let rows = removal_reports::snapshot(|| {
+                crate::permissions::grant_removal_rows(self, conn, principal, grant_id, now)
+            });
+            let applied =
+                self.revoke_grant_on_conn(conn, principal, grant_id, actor, Some(audit))?;
+            open_questions::end_unfounded_questions_on_conn(conn)?;
+            let reported = if applied {
+                removal_reports::enqueue(
+                    conn,
+                    now,
+                    Press::CommandLine,
+                    PressPlace::ThisComputer,
+                    false,
+                    rows.unwrap_or_default(),
+                )?
+            } else {
+                false
+            };
+            Ok(((applied, reported), applied && plugin))
+        })?;
+        self.wake_removal_reports(reported);
+        Ok(applied)
     }
 
     fn revoke_grant_with(

@@ -244,6 +244,8 @@ pub(crate) use requests_store::{AuthorityLoss, ClaimTerms, EnsuredRequest, Reser
 pub mod held_calls;
 #[path = "store/open_questions.rs"]
 pub mod open_questions;
+#[path = "store/removal_reports.rs"]
+pub mod removal_reports;
 
 #[path = "store/audit.rs"]
 mod audit_store;

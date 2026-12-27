@@ -670,6 +670,46 @@ fn a_removal_of_access_that_only_this_computer_gave_leaves_no_record() {
 }
 
 #[test]
+fn removal_history_switch_includes_a_signed_permission_for_another_version() {
+    use crate::storage::removal_reports::PressPlace;
+    let rig = Rig::new();
+    rig.install(plugin("2", &["notes.delete"]), &[]);
+    rig.deliver(&grant_for(1, A).sign());
+    assert!(rig.row(A).is_none());
+    rig.store()
+        .switch_off_catalog_plugin_access(A, PACKAGE, "direct", PressPlace::ThisComputer)
+        .unwrap();
+    let pending = rig.store().first_removal_report(now_ms()).unwrap().unwrap();
+    let body: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
+    assert_eq!(body["scope"], "all_computers");
+    assert_eq!(body["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(body["rows"][0]["holder"]["agent_id"], A);
+    assert_eq!(body["rows"][0]["scope"], "plugin_access");
+    assert!(body["rows"][0].get("effect").is_none());
+    assert_eq!(
+        rig.removals()[0].cancels,
+        [cancel(&id(1), &row_key(A, PACKAGE))]
+    );
+}
+
+#[test]
+fn removal_history_does_not_report_a_plugin_gone_from_the_catalog() {
+    let rig = Rig::with_plugin();
+    rig.deliver(&grant_for(1, A).sign());
+    assert!(rig.row(A).unwrap().get("fleet").is_some());
+    let removed = rig
+        .store()
+        .apply_catalog_plugins("no-plugins", &[], &BTreeSet::new())
+        .unwrap();
+    assert!(!removed.is_empty());
+    assert!(rig
+        .store()
+        .first_removal_report(now_ms())
+        .unwrap()
+        .is_none());
+}
+
+#[test]
 fn a_removal_reaches_a_permission_that_counts_only_on_another_computer() {
     let rig = Rig::new();
     // This computer has a version that asks for more, and the person said yes to it here.

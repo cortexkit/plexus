@@ -1197,20 +1197,26 @@ impl PlexusStore {
         principal: &str,
         connection: &str,
     ) -> rusqlite::Result<()> {
-        let names: Vec<String> = conn
-            .prepare(
-                "SELECT name FROM catalog_actions WHERE principal=?1 AND connection_id=?2
-                   AND tool_annotations_hash IS NOT NULL ORDER BY name",
-            )?
-            .query_map((principal, connection), |row| row.get(0))?
-            .collect::<rusqlite::Result<_>>()?;
-        for name in names {
+        for name in Self::tools_of_accepted_program(conn, principal, connection)? {
             crate::storage::requests_store::withdraw_requests_for_changed_tool(
                 conn, principal, connection, &name,
             )?;
             self.withdraw_allows_for_changed_tool(conn, principal, connection, &name)?;
         }
         Ok(())
+    }
+
+    pub(in crate::storage) fn tools_of_accepted_program(
+        conn: &rusqlite::Connection,
+        principal: &str,
+        connection: &str,
+    ) -> rusqlite::Result<std::collections::BTreeSet<String>> {
+        conn.prepare(
+            "SELECT name FROM catalog_actions WHERE principal=?1 AND connection_id=?2
+                   AND tool_annotations_hash IS NOT NULL ORDER BY name",
+        )?
+        .query_map((principal, connection), |row| row.get(0))?
+        .collect()
     }
 
     /// Store the person's choices for one tool. A choice that lets Fonsos do more

@@ -9,6 +9,7 @@ use plexus_core::storage::catalog_plugins::{
     mcp_remote_key_label, AcceptLocalChange, AddLocalMcpOutcome, AddMcpOutcome,
     AddedLocalMcpManifest, AddedMcpManifest, InstallPicks, LocalServer, McpAuth,
 };
+use plexus_core::storage::removal_reports::PressPlace;
 use plexus_core::{LocalServerEntry, LocalServerSettings};
 
 #[derive(Deserialize)]
@@ -224,6 +225,33 @@ fn add_summary(manifest: &AddedMcpManifest, labels: &[String]) -> String {
 }
 
 impl Request {
+    fn removal_place(&self) -> Option<PressPlace> {
+        match &self.principal {
+            Principal::Direct => Some(PressPlace::ThisComputer),
+            principal if crate::federated::is_callosum(Some(principal)) => {
+                Some(PressPlace::PairedComputer)
+            }
+            _ => None,
+        }
+    }
+
+    fn removal_names(
+        &self,
+        state: &ModuleState,
+        connection: &str,
+        known_agents: BTreeMap<String, String>,
+    ) -> crate::removal_reports::RuleNameLookup {
+        crate::removal_reports::RuleNameLookup::start(
+            state,
+            connection,
+            DaemonScopeReader::new(
+                self.writer.clone(),
+                self.route.version,
+                Arc::clone(&self.bindings.control_replies),
+            ),
+            known_agents,
+        )
+    }
     pub(super) async fn add_mcp_form(
         &self,
         state: &Arc<ModuleState>,
@@ -439,17 +467,19 @@ impl Request {
             state.runtime.catalog_consumer_connection_file.as_deref(),
         );
         let agents: Vec<_> = shown.agents.iter().map(String::as_str).collect();
-        let labels: Vec<_> = catalog_consumer::card_fleet_labels(&fleet, &agents)
-            .await
-            .into_values()
-            .collect();
+        let known_agents = catalog_consumer::card_fleet_labels(&fleet, &agents).await;
+        let labels: Vec<_> = known_agents.values().cloned().collect();
         let summary = change_summary(&shown.name, &shown.entry, &labels, agents.len());
+        let names = self.removal_names(state, &connection_id, known_agents.clone());
         if !self
             .confirm(Method::AcceptMcpChange, &connection_id, &[], &summary)
             .await?
         {
             return Ok(json!({"outcome":"declined"}));
         }
+        let place = self.removal_place();
+        let mut names = names.after_confirmation().await;
+        names.agents.extend(known_agents);
         // The settings can change while the person answers.
         self.present_program(state, &connection_id, &server_digest)
             .await?;
@@ -460,7 +490,13 @@ impl Request {
                 Method::AcceptMcpChange,
                 move |store, actor| {
                     store
-                        .accept_local_server_change(OPERATOR_OWNER, &id, &server_digest, actor)
+                        .accept_local_server_change_with_history(
+                            OPERATOR_OWNER,
+                            &id,
+                            &server_digest,
+                            actor,
+                            place.map(|place| (place, &names)),
+                        )
                         .map_err(|error| store_failure(&error))
                 },
             )
@@ -617,6 +653,7 @@ impl Request {
             "Remove the MCP server “{}” and revoke its permissions",
             target.name
         );
+        let names = self.removal_names(state, &target.install.connection_id, BTreeMap::new());
         if !self
             .confirm(
                 Method::RemoveMcp,
@@ -628,10 +665,16 @@ impl Request {
         {
             return Ok(json!({"outcome":"declined"}));
         }
+        let place = self.removal_place();
+        let names = names.after_confirmation().await;
         let applied = self
             .write(state.store(), Method::RemoveMcp, move |store, actor| {
                 store
-                    .remove_mcp(&target, actor.principal)
+                    .remove_mcp_with_history(
+                        &target,
+                        actor.principal,
+                        place.map(|place| (place, &names)),
+                    )
                     .map_err(|error| store_failure(&error))?
                     .ok_or_else(not_added)
             })

@@ -807,10 +807,23 @@ impl PlexusStore {
         target: &AddedMcpTarget,
         actor: &str,
     ) -> Result<Option<CatalogPluginApply>, StoreError> {
-        self.plugin_write(true, |conn| {
+        self.remove_mcp_with_history(target, actor, None)
+    }
+
+    pub fn remove_mcp_with_history(
+        &self,
+        target: &AddedMcpTarget,
+        actor: &str,
+        history: Option<(
+            crate::storage::removal_reports::PressPlace,
+            &crate::storage::removal_reports::RuleNames,
+        )>,
+    ) -> Result<Option<CatalogPluginApply>, StoreError> {
+        use crate::storage::removal_reports::{self, Press};
+        let (applied, reported) = self.plugin_write(true, |conn| {
             let expected = &target.install;
             let Some(current) = install_for_package(conn, &expected.package)? else {
-                return Ok(None);
+                return Ok((None, false));
             };
             // A vault relink is not a new server, but a new install is not the
             // server the operator confirmed removing.
@@ -818,9 +831,33 @@ impl PlexusStore {
                 || current.connection_id != expected.connection_id
                 || current.generation_id != expected.generation_id
             {
-                return Ok(None);
+                return Ok((None, false));
             }
             let created_at_ms = created_at_on_conn(conn, &current.connection_id)?;
+            let mut reported = false;
+            if let Some((place, names)) = history {
+                let now = now_ms();
+                if let Some(rows) = removal_reports::snapshot(|| {
+                    crate::permissions::connection_removal_rows(
+                        self,
+                        conn,
+                        OWNER,
+                        &current.connection_id,
+                        now,
+                        names,
+                        None,
+                    )
+                }) {
+                    reported = removal_reports::enqueue(
+                        conn,
+                        now,
+                        Press::ServerRemoved,
+                        place,
+                        false,
+                        rows,
+                    )?;
+                }
+            }
             let applied = self.remove_added_on_conn(conn, &current, actor)?;
             // Last, because the journal is outside the database: nothing after
             // it may fail and leave it ahead of the store.
@@ -834,8 +871,10 @@ impl PlexusStore {
                     },
                 )?;
             }
-            Ok(Some(applied))
-        })
+            Ok((Some(applied), reported))
+        })?;
+        self.wake_removal_reports(reported);
+        Ok(applied)
     }
 
     /// Remove the added servers that a restored backup brought back although
@@ -1010,6 +1049,107 @@ mod tests {
                 .map(|entry| entry.grant_id)
                 .collect();
         assert_eq!(live, journaled);
+    }
+
+    #[test]
+    fn removal_history_server_removal_keeps_its_access_and_denial_rows() {
+        use crate::storage::removal_reports::{PressPlace, RuleNames};
+        use crate::storage::target_rules::{
+            NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+        };
+        let scratch = Scratch::database("reported-server-removal");
+        let store =
+            crate::test_scratch::open_store(&plexus_store_descriptor(scratch.to_str().unwrap()))
+                .unwrap();
+        add(&store, "https://docs.example.test/MCP", &["ada"]).unwrap();
+        store
+            .add_target_rule(
+                OWNER,
+                ID,
+                &NewTargetRule {
+                    holder: RuleHolder::Agent("ada".into()),
+                    action: "*".into(),
+                    target: RuleTarget::Action,
+                    effect: RuleEffect::Deny,
+                    made_by: RuleOrigin::App,
+                },
+            )
+            .unwrap();
+        let now = now_ms();
+        let access = crate::permissions::list(&store, Some("ada"), now).unwrap()[0].to_wire();
+        let rules = crate::permissions::list_connection_rules(
+            &store,
+            ID,
+            now,
+            crate::permissions::RuleDateZone::Local,
+        )
+        .unwrap();
+        let mut names = RuleNames::default();
+        names.agents.insert("ada".into(), "Ada".into());
+        let target = store.added_mcp_target(ID).unwrap().unwrap();
+        store
+            .remove_mcp_with_history(&target, OWNER, Some((PressPlace::ThisComputer, &names)))
+            .unwrap()
+            .unwrap();
+        let pending = store.first_removal_report(now_ms()).unwrap().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
+        assert_eq!(body["pressed"], "server_removed");
+        assert_eq!(
+            body["rows"],
+            serde_json::json!([access, rules[0].to_wire(Some("Ada"), None)])
+        );
+        assert_eq!(body["rows"][1]["effect"], "deny");
+    }
+
+    #[test]
+    fn removal_history_command_delete_reports_a_rule_but_not_its_preview() {
+        use crate::storage::removal_reports::RuleNames;
+        use crate::storage::target_rules::{
+            NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+        };
+        let scratch = Scratch::database("reported-command-delete");
+        let store =
+            crate::test_scratch::open_store(&plexus_store_descriptor(scratch.to_str().unwrap()))
+                .unwrap();
+        add(&store, "https://docs.example.test/MCP", &[]).unwrap();
+        store
+            .add_target_rule(
+                OWNER,
+                ID,
+                &NewTargetRule {
+                    holder: RuleHolder::AnyLocal,
+                    action: "*".into(),
+                    target: RuleTarget::Action,
+                    effect: RuleEffect::Allow,
+                    made_by: RuleOrigin::App,
+                },
+            )
+            .unwrap();
+        let now = now_ms();
+        let rows = crate::permissions::list_connection_rules(
+            &store,
+            ID,
+            now,
+            crate::permissions::RuleDateZone::Local,
+        )
+        .unwrap();
+        let crate::storage::LooseningWrite::NeedsCheck(ending) = store
+            .plan_delete_connection_confirmation(OWNER, ID)
+            .unwrap()
+        else {
+            panic!("expected a confirmation")
+        };
+        assert!(store.first_removal_report(now_ms()).unwrap().is_none());
+        store
+            .delete_connection_checked(OWNER, ID, Some(&ending), &RuleNames::default())
+            .unwrap();
+        let pending = store.first_removal_report(now_ms()).unwrap().unwrap();
+        let body: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
+        assert_eq!(body["pressed"], "command_line");
+        assert_eq!(
+            body["rows"],
+            serde_json::json!([rows[0].to_wire(None, None)])
+        );
     }
 
     #[test]

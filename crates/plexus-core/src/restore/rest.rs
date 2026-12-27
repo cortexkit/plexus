@@ -334,6 +334,8 @@ fn rest(
         .to_string(),
     );
     append_audit_on_conn(conn, &row, None, None, None, None)?;
+    // Keep the backup's removal reports, including on another computer. Approvals uses
+    // their original ids to recognize a press it may already have recorded.
     for (producer_ref, params_json, next_attempt, failures) in &here.pending_usage {
         conn.execute(
             "INSERT INTO usage_outbox(producer_ref,params_json,next_attempt_at_ms,failures)

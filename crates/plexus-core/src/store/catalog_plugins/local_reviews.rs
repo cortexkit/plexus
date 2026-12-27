@@ -252,19 +252,64 @@ impl PlexusStore {
         confirmed_digest: &str,
         actor: AuditActor<'_>,
     ) -> Result<AcceptLocalChange, StoreError> {
+        self.accept_local_server_change_with_history(
+            principal,
+            connection_id,
+            confirmed_digest,
+            actor,
+            None,
+        )
+    }
+
+    pub fn accept_local_server_change_with_history(
+        &self,
+        principal: &str,
+        connection_id: &str,
+        confirmed_digest: &str,
+        actor: AuditActor<'_>,
+        history: Option<(
+            crate::storage::removal_reports::PressPlace,
+            &crate::storage::removal_reports::RuleNames,
+        )>,
+    ) -> Result<AcceptLocalChange, StoreError> {
+        use crate::storage::removal_reports::{self, Press};
         let key = (principal, connection_id);
-        self.inner.with_overview_write(|conn| {
+        let (outcome, reported) = self.inner.with_overview_write(|conn| {
             let LocalServer::Record(record) = local_server_on_conn(conn, principal, connection_id)?
             else {
-                return Ok(AcceptLocalChange::Missing);
+                return Ok((AcceptLocalChange::Missing, false));
             };
             if record.server_digest != confirmed_digest {
-                return Ok(AcceptLocalChange::ServerChanged);
+                return Ok((AcceptLocalChange::ServerChanged, false));
             }
             if record.reviewed() {
-                return Ok(AcceptLocalChange::Unchanged);
+                return Ok((AcceptLocalChange::Unchanged, false));
             }
             let now = now_ms();
+            let mut reported = false;
+            if let Some((place, names)) = history {
+                if let Some(rows) = removal_reports::snapshot(|| {
+                    let tools = Self::tools_of_accepted_program(conn, principal, connection_id)?;
+                    crate::permissions::connection_removal_rows(
+                        self,
+                        conn,
+                        principal,
+                        connection_id,
+                        now,
+                        names,
+                        Some(&tools),
+                    )
+                }) {
+                    reported = removal_reports::enqueue(
+                        conn,
+                        now,
+                        Press::ServerChangeAccepted,
+                        place,
+                        false,
+                        rows,
+                    )?;
+                }
+            }
             let_tools_return_with_accepted_program(
                 conn,
                 principal,
@@ -302,8 +347,10 @@ impl PlexusStore {
             audit.acting_principal = actor.principal.into();
             append_audit_on_conn(conn, &audit, None, None, None, None)?;
             self.withdraw_permissions_for_accepted_program(conn, principal, connection_id)?;
-            Ok(AcceptLocalChange::Accepted)
-        })
+            Ok((AcceptLocalChange::Accepted, reported))
+        })?;
+        self.wake_removal_reports(reported);
+        Ok(outcome)
     }
 }
 

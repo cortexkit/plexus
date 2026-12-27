@@ -341,7 +341,7 @@ pub(in crate::storage) fn covering_deny_on(
 }
 
 /// The permissions that have no effect, each with the row of the "Don't allow" that covers it.
-pub(in crate::storage) fn stopped_rules_on_conn(
+pub(crate) fn stopped_rules_on_conn(
     conn: &Connection,
     owner: &str,
     connection: Option<&str>,
@@ -397,7 +397,7 @@ fn stopped_shared_on_conn<'a>(
 }
 
 /// The same for permissions to send email.
-pub(in crate::storage) fn stopped_email_rules_on_conn(
+pub(crate) fn stopped_email_rules_on_conn(
     conn: &Connection,
     owner: &str,
 ) -> rusqlite::Result<BTreeMap<String, String>> {

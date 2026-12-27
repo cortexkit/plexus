@@ -767,7 +767,7 @@ fn revoke_grant(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -
         audit.args_redaction_summary = Some(format!("label grant {grant_id} revoked"));
         return match state
             .store()
-            .revoke_label_grant(principal_key, grant_id, &audit)
+            .revoke_label_grant_for_command(principal_key, grant_id, &audit)
         {
             Ok(removed) => json!({"result":{"revoked":removed}}),
             Err(error) => crate::wire::store_failure(
@@ -1275,22 +1275,53 @@ pub(crate) async fn delete_connection(
             }
         }));
     }
-    crate::loosening::ask_if_loosening(
+    use plexus_core::storage::LooseningWrite;
+    let confirmed = match blocking_section(|| {
+        store.plan_delete_connection_confirmation(principal_key, connection_id)
+    }) {
+        Ok(LooseningWrite::NeedsCheck(ending)) => Some(ending),
+        Ok(LooseningWrite::Written(DeleteConnectionOutcome::WouldDelete { .. })) => None,
+        Ok(LooseningWrite::Written(outcome)) => {
+            return Ok(delete_outcome_response(state, connection_id, outcome))
+        }
+        Ok(LooseningWrite::Changed) => return Ok(crate::loosening::changed_while_asking()),
+        Err(error) => return Ok(failed(&error)),
+    };
+    let names = crate::removal_reports::RuleNameLookup::start(
         state,
-        route,
-        manifest::ADMIN_DELETE_CONNECTION_OP,
-        |ending| {
+        connection_id,
+        crate::DaemonScopeReader::new(
+            route.writer.clone(),
+            route.route.version,
+            Arc::clone(&route.bindings.control_replies),
+        ),
+        Default::default(),
+    );
+    if let Some(ending) = confirmed.as_ref() {
+        let summary = blocking_section(|| {
             crate::loosening::connection_ending_summary(store, "Delete", connection_id, ending)
-        },
-        |confirmed| {
-            crate::loosening::answer(
-                store.delete_connection_checked(principal_key, connection_id, confirmed),
-                |outcome| delete_outcome_response(state, connection_id, outcome),
-                failed,
-            )
-        },
-    )
-    .await
+        });
+        if let Some(refusal) = route
+            .check(state, manifest::ADMIN_DELETE_CONNECTION_OP, &summary)
+            .await?
+        {
+            return Ok(refusal);
+        }
+    }
+    let names = names.after_confirmation().await;
+    Ok(blocking_section(|| {
+        crate::loosening::answer(
+            store.delete_connection_checked(
+                principal_key,
+                connection_id,
+                confirmed.as_ref(),
+                &names,
+            ),
+            |outcome| delete_outcome_response(state, connection_id, outcome),
+            failed,
+        )
+        .unwrap_or_else(|_| crate::loosening::changed_while_asking())
+    }))
 }
 
 fn delete_outcome_response(

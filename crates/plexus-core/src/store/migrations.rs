@@ -2364,6 +2364,17 @@ WHERE cursor_kind = 'probe';
         version: 125,
         statements: "CREATE TABLE restored_keys (credential_id TEXT PRIMARY KEY NOT NULL);",
     },
+    Migration {
+        version: 126,
+        statements: "
+CREATE TABLE removal_reports (
+    press_id TEXT PRIMARY KEY NOT NULL,
+    removed_at_ms INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    try_at_ms INTEGER NOT NULL,
+    tries INTEGER NOT NULL
+);",
+    },
 ];
 
 /// The steps after which the version before can go on with the store, so that
@@ -2381,6 +2392,10 @@ const HARMLESS: &[HarmlessStep] = &[
         because: "Only a restore fills the table. An older program takes such a key for a new \
                   one, as it would with the copy from before the update, which doesn't know the \
                   restored removals either. If it recorded the key itself, the mark is dropped.",
+    },
+    HarmlessStep {
+        version: 126,
+        because: "An older program leaves the queued history reports alone.",
     },
 ];
 

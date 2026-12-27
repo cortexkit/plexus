@@ -525,7 +525,7 @@ pub(super) async fn list_reply(
     }));
     grants.extend(email.iter().map(|row| {
         let label = agents.get(&row.agent_id).map(String::as_str);
-        let mut wire = email_rule_row(row, computer, label);
+        let mut wire = core_permissions::email_rule_row(row, computer, label);
         if let Some(id) = stopped_email.get(&row.rule_id) {
             wire["stopped_by"] = json!(id);
         }
@@ -606,24 +606,6 @@ fn email_rule_label(rule: &EmailRule, holder: &str) -> String {
         rule.account.address,
         rule.recipients.label()
     )
-}
-
-fn email_rule_row(rule: &EmailRule, computer: &str, fleet_label: Option<&str>) -> Value {
-    let holder = RuleHolder::Agent(rule.agent_id.clone())
-        .local_label(fleet_label)
-        .expect("an email rule holder is local");
-    let mut row = json!({
-        "id":rule.rule_id, "module":"plexus", "agent_id":rule.agent_id,
-        "holder":{"kind":"agent", "agent_id":rule.agent_id, "label":holder},
-        "subject_label":"Gmail", "scope":"email_send", "scope_label":email_rule_label(rule, &holder),
-        "granted_at_ms": rule.created_at_ms,
-        "email_scope": {"method":"gmail", "computer":computer, "connection_id":rule.connection_id, "account":rule.account,
-            "from":[rule.account.address], "recipients":rule.recipients},
-    });
-    if rule.effect == RuleEffect::Deny {
-        row["effect"] = json!("deny");
-    }
-    row
 }
 
 fn revoke(state: &ModuleState, caller: &str, id: &str, now: i64) -> Value {
