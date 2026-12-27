@@ -565,8 +565,9 @@ fn every_phone_operation_has_words_a_person_can_read() {
     }
 }
 /// The vault reads exactly this shape. Anything wider would hand Plexus records
-/// it has no use for, above all the private keys of the Fonsos' bots. The two
-/// exact names are the credentials of the webhook relay.
+/// it has no use for, above all the private keys of the Fonsos' bots: those it
+/// only lists, to find new bots. The two exact names are the credentials of the
+/// webhook relay.
 #[test]
 fn declares_only_the_vault_groups_plexus_reads() {
     let manifest = serde_json::to_value(build("plexus")).unwrap();
@@ -576,10 +577,10 @@ fn declares_only_the_vault_groups_plexus_reads() {
             {"category":"connector","operation":"read"},
             {"category":"connector","operation":"list"},
             {"category":"web-search","operation":"read"},
+            {"category":"github-app-native","operation":"list"},
             {"exact":"relay:github","operation":"read"},
             {"exact":"relay:github-apps","operation":"read"}
         ]})
     );
-    assert!(!manifest.to_string().contains("github-app-native"));
     assert_eq!(manifest["hosts_third_party_code"], false);
 }

@@ -2522,6 +2522,10 @@
             "operation": "read"
           },
           {
+            "category": "github-app-native",
+            "operation": "list"
+          },
+          {
             "exact": "relay:github",
             "operation": "read"
           },

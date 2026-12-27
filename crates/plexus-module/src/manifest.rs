@@ -593,8 +593,9 @@ pub fn build_with_launch_nonce_source(
     // `relay:github-apps` those of the Fonsos' own bots. Every computer needs
     // them, because the vault syncs the records and any computer can take over
     // the GitHub watching.
-    // `github-app-native` must never be here: it holds the bots' private keys,
-    // and Plexus uses only the short-lived tokens the vault makes from them.
+    // `github-app-native` holds the bots' private keys. Plexus lists them, because
+    // a new bot arrives by its name, App id and Fonso in that list. It must never
+    // read them: it uses only the short-lived tokens the vault makes from them.
     .provider_declarations(Some(
         subc_protocol::provider_declarations::ProviderDeclarations::from([(
             "claustrum".to_owned(),
@@ -604,6 +605,7 @@ pub fn build_with_launch_nonce_source(
                     {"category": "connector", "operation": "read"},
                     {"category": "connector", "operation": "list"},
                     {"category": "web-search", "operation": "read"},
+                    {"category": "github-app-native", "operation": "list"},
                     {"exact": "relay:github", "operation": "read"},
                     {"exact": "relay:github-apps", "operation": "read"},
                 ],
