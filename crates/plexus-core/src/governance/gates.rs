@@ -302,6 +302,7 @@ where
             reconciliation: None,
             generation: 0,
             tool_label: Some("write".into()),
+            switched_off: false,
         };
         let judged = match self.evaluate_authority(request, connection, &action, self.now_ms()) {
             Ok(value) if value.policy_effect == "block" => {

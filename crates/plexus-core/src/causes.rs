@@ -210,9 +210,6 @@ causes! {
     CheckNotCompleted => "check_not_completed", PERMISSION, "Verify it's you didn't complete.";
     ChangedMeanwhile => "changed_meanwhile", OTHER, "What the person read has changed. Open it again.";
     OnlyOnThisComputer => "only_on_this_computer", PERMISSION, "This works only in Alfonso on this computer.";
-    StorageFull => "storage_full", DISK, "There is no room to save the change. Free some disk space.";
-    StorageDamaged => "storage_damaged", DISK, "The Service Connections database is damaged. Run ck doctor for instructions.";
-    StorageFailed => "storage_failed", DISK, "Service Connections couldn't read or write its database.";
     Busy => "busy", WAIT, "There was no work slot before the operation expired. Try again.";
     ConnectionGone => "connection_gone", NOT_FOUND, "This connection is no longer available.";
     ToolGone { tool: String => "tool": name = "example_tool".into() }
@@ -339,10 +336,6 @@ causes! {
     } => "watching_through_app", OTHER, "CortexKit's GitHub app is watching repositories without a key.";
     Starting => "starting", WAIT, "Service Connections is starting.";
 
-    DatabaseInUse => "database_in_use", WAIT, "The running module is using the database. Run ck doctor --full to check it.";
-    DatabaseNewer => "database_newer", UPDATE, "A newer build upgraded the database. Run ck upgrade.";
-    DatabaseDamaged { folder: String => "folder": name = "plexus".into() }
-        => "database_damaged", DISK, "The database is damaged. Stop Service Connections, move the database files out of the named folder, and start it again.";
     ListDamaged {
         files: Names => "files": names = example_names(),
         folder: String => "folder": name = "plexus".into(),

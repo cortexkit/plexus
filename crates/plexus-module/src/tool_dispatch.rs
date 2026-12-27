@@ -231,15 +231,16 @@ pub(super) async fn handle_frame(
                     let _permits = (permit, principal_permit);
                     let request = app_ops::Request::new(
                         &frame,
+                        method,
                         binding.principal,
                         binding.phone_route,
                         writer,
                         routes,
                     );
                     let result = request
-                        .run(&state, method, body.expect("app operation decoded"))
+                        .run(&state, body.expect("app operation decoded"))
                         .await;
-                    if let Err(error) = request.reply(&frame, &state, method, result).await {
+                    if let Err(error) = request.reply(&frame, &state, result).await {
                         tracing::warn!(target: "wire", %error, "could not send operator app reply");
                     }
                 });

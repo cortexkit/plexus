@@ -1073,7 +1073,9 @@ async fn email_policy_allow_is_refused_before_confirmation() {
     refused(&reply, "email_rule_required");
     assert_eq!(
         body(&reply)["detail"],
-        json!({"field":"action","action":ACTION})
+        json!({"field":"action","action":ACTION,"causes":[
+            {"code":"email_allowed_on_card","group":"input","started":"no","values":{"tool":ACTION}}
+        ]})
     );
     assert!(f
         .store()
@@ -1605,7 +1607,9 @@ async fn email_send_recordings() {
     refused(&allow, "email_rule_required");
     assert_eq!(
         body(&allow)["detail"],
-        json!({"field":"action","action":ACTION})
+        json!({"field":"action","action":ACTION,"causes":[
+            {"code":"email_allowed_on_card","group":"input","started":"no","values":{"tool":ACTION}}
+        ]})
     );
     recordings["refusals"]["policy_email_rule_required"] =
         json!({"request":{"method":"policies.set","params":allow_params},"reply":body(&allow)});

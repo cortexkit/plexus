@@ -128,10 +128,10 @@ impl Rig {
             move |method, params| {
                 counted.fetch_add(1, Ordering::Relaxed);
                 if params["path"] == OUTAGE {
-                    return Err(catalog_consumer::Refusal {
-                        code: "catalog_read_failed",
-                        detail: "Entorhinal route unavailable".into(),
-                    });
+                    return Err(catalog_consumer::Refusal::new(
+                        "catalog_read_failed",
+                        "Entorhinal route unavailable",
+                    ));
                 }
                 let mut chunk = read_package(&folders, method, &params)?;
                 if params["path"] == TAMPERED {

@@ -679,6 +679,16 @@
         "code": "email_rule_required",
         "detail": {
           "action": "send_message",
+          "causes": [
+            {
+              "code": "email_allowed_on_card",
+              "group": "input",
+              "started": "no",
+              "values": {
+                "tool": "send_message"
+              }
+            }
+          ],
           "field": "action"
         },
         "message": "This tool sends email. You can allow that on the card of an email, or block the tool here."
@@ -701,6 +711,16 @@
         "code": "email_rule_required",
         "detail": {
           "action": "send_message",
+          "causes": [
+            {
+              "code": "email_allowed_on_card",
+              "group": "input",
+              "started": "no",
+              "values": {
+                "tool": "send_message"
+              }
+            }
+          ],
           "field": "action"
         },
         "message": "This tool sends email. You can allow that on the card of an email, or block the tool here."

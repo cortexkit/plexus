@@ -1,0 +1,53 @@
+{
+  "check": {
+    "kind": "operation",
+    "op": "operator.confirm",
+    "operation": "rules.add",
+    "route_channel": 17,
+    "route_epoch": 3,
+    "summary": "Let any Fonso send mail to bob@example.com with Test Mail without asking"
+  },
+  "reply": {
+    "body": {
+      "code": "operator_confirmation_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "check_not_completed",
+            "group": "permission",
+            "started": "no"
+          },
+          {
+            "code": "no_prompt",
+            "group": "permission",
+            "module": "subc"
+          },
+          {
+            "code": "unavailable",
+            "group": "connection",
+            "module": "example-service"
+          }
+        ],
+        "reason": "OPERATOR_UNAVAILABLE: fixture check refusal"
+      },
+      "message": "Nothing changed. Verifying it's you didn't complete."
+    },
+    "type": "Error"
+  },
+  "request": {
+    "method": "rules.add",
+    "params": {
+      "action": "send",
+      "connection_id": "shared",
+      "effect": "allow",
+      "holder": {
+        "kind": "any_local"
+      },
+      "target": {
+        "kind": "email",
+        "scope": "exact",
+        "value": "bob@example.com"
+      }
+    }
+  }
+}

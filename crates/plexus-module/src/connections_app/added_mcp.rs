@@ -1,6 +1,7 @@
 use super::*;
 use crate::catalog_consumer::activation::{
-    discover_added, refresh_tools, vault::scoped_key_is_listed,
+    discover_added, refresh_tools,
+    vault::{scoped_key_is_listed, ScopedKey},
 };
 use cortexkit_role_tool_provider::{plugin_capability_tag, plugin_package_for_tag};
 use plexus_core::credentials::valid_credential_id;
@@ -73,26 +74,31 @@ pub(super) enum AddForm {
 
 fn local_refusal(refusal: crate::local_mcp::LocalRefusal) -> ErrorBody {
     let body = ErrorBody::new(refusal.code, refusal.message);
-    match refusal.detail() {
+    let body = match refusal.detail() {
         Some(detail) => body.with_detail(detail),
         None => body,
-    }
+    };
+    RefusalCause::before_change(refusal.why.clone()).error(body)
 }
 
 fn local_duplicate(id: String) -> ErrorBody {
-    ErrorBody::new(
-        "server_already_added",
-        "this local server was already added",
+    RefusalCause::before_change(Why::ServerAlreadyAdded).error(
+        ErrorBody::new(
+            "server_already_added",
+            "this local server was already added",
+        )
+        .with_detail(json!({"connection_id":id})),
     )
-    .with_detail(json!({"connection_id":id}))
 }
 
 fn name_in_use(id: String) -> ErrorBody {
-    ErrorBody::new(
-        "server_name_in_use",
-        "another added server already uses this name",
+    RefusalCause::before_change(Why::ServerNameTaken).error(
+        ErrorBody::new(
+            "server_name_in_use",
+            "another added server already uses this name",
+        )
+        .with_detail(json!({"connection_id":id})),
     )
-    .with_detail(json!({"connection_id":id}))
 }
 
 /// The presence check for picks names the program they will be able to use.
@@ -147,11 +153,13 @@ pub(super) fn refuse_local_commands(body: &Value) -> Result<(), ErrorBody> {
 }
 
 fn duplicate(id: String) -> ErrorBody {
-    ErrorBody::new(
-        "server_already_added",
-        "this exact server address was already added",
+    RefusalCause::before_change(Why::ServerAlreadyAdded).error(
+        ErrorBody::new(
+            "server_already_added",
+            "this exact server address was already added",
+        )
+        .with_detail(json!({"connection_id":id})),
     )
-    .with_detail(json!({"connection_id":id}))
 }
 
 fn not_added() -> ErrorBody {
@@ -272,9 +280,11 @@ impl Request {
         // computer's own desktop app may connect it: never a paired desktop,
         // a phone, an agent's scope or code program, or another computer.
         if !self.on_this_computers_app()? {
-            return Err(ErrorBody::new(
-                "local_server_needs_this_computer",
-                "local servers can be added only from the desktop app on this computer",
+            return Err(RefusalCause::before_change(Why::OnlyOnThisComputer).error(
+                ErrorBody::new(
+                    "local_server_needs_this_computer",
+                    "local servers can be added only from the desktop app on this computer",
+                ),
             ));
         }
         if !crate::local_mcp::valid_server_digest(&params.server_digest) {
@@ -301,7 +311,7 @@ impl Request {
         );
         let labels = catalog_consumer::picked_names(&fleet, &params.picks)
             .await
-            .map_err(|refusal| ErrorBody::new(refusal.code, &refusal.detail))?;
+            .map_err(|refusal| refusal.app_error())?;
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).map_err(|error| store_failure(&error))?;
         let review_id = plexus_core::jcs::sha256_hex(&nonce);
@@ -359,7 +369,7 @@ impl Request {
             digest.to_owned(),
         );
         self.store_work(&store, move |store| {
-            let connection = operator_connection(store, &id)?;
+            let connection = operator_connection(store, &id, true)?;
             let local = || {
                 store
                     .local_server(OPERATOR_OWNER, &id)
@@ -446,7 +456,7 @@ impl Request {
             )
             .await?;
         match accepted {
-            AcceptLocalChange::Missing => Err(unknown_connection()),
+            AcceptLocalChange::Missing => Err(unknown_connection(false)),
             AcceptLocalChange::ServerChanged => {
                 Err(local_refusal(crate::local_mcp::SERVER_CHANGED))
             }
@@ -505,7 +515,7 @@ impl Request {
         );
         let labels = catalog_consumer::picked_names(&fleet, &params.picks)
             .await
-            .map_err(|refusal| ErrorBody::new(refusal.code, &refusal.detail))?;
+            .map_err(|refusal| refusal.app_error())?;
         let key = params.credential_id;
         self.check_mcp_key(state, key.clone()).await?;
         let mut nonce = [0; 16];
@@ -551,20 +561,30 @@ impl Request {
         key: Option<String>,
     ) -> Result<(), ErrorBody> {
         let Some(id) = key else { return Ok(()) };
-        let unavailable = || {
-            ErrorBody::new(
-                "credential_unresolved",
-                "the scoped vault key list is unavailable",
+        let unavailable = |causes: Option<&cortexkit_causes::Causes>| {
+            RefusalCause::before_change(Why::KeysUnavailable).error_from(
+                ErrorBody::new(
+                    "credential_unresolved",
+                    "the scoped vault key list is unavailable",
+                ),
+                causes.map(|causes| (causes, plexus_core::credentials::CLAUSTRUM_MODULE_ID)),
             )
         };
-        let peer = state.runtime.vault_peer.clone().ok_or_else(unavailable)?;
+        let peer = state
+            .runtime
+            .vault_peer
+            .clone()
+            .ok_or_else(|| unavailable(None))?;
         self.store_work(state.store(), move |_| {
-            if !scoped_key_is_listed(peer.as_ref(), &id).map_err(|_| unavailable())? {
-                return Err(invalid(
-                    "credential_id is not an active API key listed for Service Connections",
-                ));
-            }
-            Ok(())
+            let why = match scoped_key_is_listed(peer.as_ref(), &id) {
+                Ok(ScopedKey::Active) => return Ok(()),
+                Ok(ScopedKey::Missing) => Why::KeyGone,
+                Ok(ScopedKey::NotGranted) => Why::KeysUnavailable,
+                Err(causes) => return Err(unavailable(causes.as_ref())),
+            };
+            Err(RefusalCause::before_change(why).error(invalid(
+                "credential_id is not an active API key listed for Service Connections",
+            )))
         })
         .await
     }

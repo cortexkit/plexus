@@ -158,6 +158,8 @@ Each received GitHub event and its hub stream sequence are committed together. O
 
 **Health.** `health.check` answers from cached state. It reports degraded when active subscriptions exist but nothing has completed within three times the longest cadence, measured on the awake clock so host sleep does not count. `metrics.watchGithub` reports the `watch.github` state, epoch, source, holder name and integrity code, plus the lease's state, `candidate` and `candidateReason`. A computer without the lease reads "Standing by" (not degraded) when a peer confirms it holds the lease. `metrics.watchGithub.app` has the counts, the last reading and the last error of CortexKit's GitHub app, and a computer that watches with the app alone says so in its summary. A candidate is degraded with `github_watch_not_held` when nobody is confirmed to watch GitHub; a computer that isn't a candidate is not degraded by it.
 
+**Reasons for apps.** App refusals and connection problems carry typed causes alongside the existing English replies. An app can translate a cause without parsing the old message; install checks send causes only when requested. `ck-plexus --causes` prints the published list offline, and the release carries those same bytes.
+
 ## Restoring a backup
 
 `ck-plexus restore` brings a backup back while the module is stopped; core calls it when a lost computer
@@ -176,6 +178,7 @@ after the start unless they are older than seven days.
 | Area | Location |
 | --- | --- |
 | Manifest model and validation | `crates/plexus-core/src/manifest.rs` |
+| Reasons for apps and the published cause list | `crates/plexus-core/src/causes.rs` |
 | CortexKit's GitHub app: list, watches, events | `crates/plexus-core/src/github_app_list.rs`, `src/app_repository_ownership.rs`, `src/store/github_app.rs`, `src/store/relay.rs`; `crates/plexus-module/src/github_app.rs` |
 | Store, migrations, retention | `crates/plexus-core/src/storage.rs` and its area files in `src/store/` |
 | Offline backup restore and undo | `crates/plexus-core/src/restore.rs` and `src/restore/`; `crates/plexus-module/src/restore.rs` and `src/restore/` |

@@ -11,6 +11,8 @@ use std::error::Error;
 use cortexkit_tls::proxy::{ProxyError, ProxyErrorCode};
 use cortexkit_tls::{fault, Fault};
 
+use crate::causes::{Names, Why};
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum ConnectProblem {
     ProxyUnreachable,
@@ -34,6 +36,18 @@ impl ConnectProblem {
         Self::CertificateWrongHost,
         Self::SignInElsewhere,
     ];
+
+    pub fn why(self, services: Option<Names>) -> Why {
+        match self {
+            Self::ProxyUnreachable => Why::ProxyUnreachable { services },
+            Self::ProxySignIn => Why::ProxySignIn { services },
+            Self::ProxyRefused => Why::ProxyRefused { services },
+            Self::CertificateUntrusted => Why::CertificateUntrusted { services },
+            Self::CertificateExpired => Why::CertificateExpired { services },
+            Self::CertificateWrongHost => Why::CertificateWrongHost { services },
+            Self::SignInElsewhere => Why::SignInElsewhere { services },
+        }
+    }
 
     /// What an error and its sources say, or `None` when it's something else.
     ///

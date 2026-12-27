@@ -176,27 +176,6 @@
       "about": "This connection is no longer available."
     },
     {
-      "code": "database_damaged",
-      "group": "disk",
-      "about": "The database is damaged. Stop Service Connections, move the database files out of the named folder, and start it again.",
-      "values": [
-        {
-          "name": "folder",
-          "type": "name"
-        }
-      ]
-    },
-    {
-      "code": "database_in_use",
-      "group": "wait",
-      "about": "The running module is using the database. Run ck doctor --full to check it."
-    },
-    {
-      "code": "database_newer",
-      "group": "update",
-      "about": "A newer build upgraded the database. Run ck upgrade."
-    },
-    {
       "code": "denial_not_passed_on",
       "group": "connection",
       "about": "Connected Devices hasn't passed on a Don't allow yet."
@@ -647,21 +626,6 @@
       "code": "starting",
       "group": "wait",
       "about": "Service Connections is starting."
-    },
-    {
-      "code": "storage_damaged",
-      "group": "disk",
-      "about": "The Service Connections database is damaged. Run ck doctor for instructions."
-    },
-    {
-      "code": "storage_failed",
-      "group": "disk",
-      "about": "Service Connections couldn't read or write its database."
-    },
-    {
-      "code": "storage_full",
-      "group": "disk",
-      "about": "There is no room to save the change. Free some disk space."
     },
     {
       "code": "too_many_fonsos",

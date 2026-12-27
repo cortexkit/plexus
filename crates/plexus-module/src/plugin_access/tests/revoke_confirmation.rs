@@ -74,11 +74,21 @@ async fn confirm_revoke(method: &str, summary: &str) {
         );
     }
     // The operation name is bound in the request, not embedded in the refusal.
-    let bytes = format!("{}\n", serde_json::to_string_pretty(&refusals).unwrap());
-    assert_eq!(
-        bytes,
-        include_str!("../../../tests/fixtures/plugin-access-v1/revoke-confirmation-refusals.json")
-    );
+    let refusals = Value::Object(refusals);
+    if method == ADMIN_REVOKE {
+        assert_eq!(
+            refusals,
+            json!({
+                "operator_declined": {"error": {"code":"operator_confirmation_declined", "message":"operator_declined: Fixture operator response"}},
+                "operator_presence_unavailable": {"error":{"code":"operator_confirmation_unavailable", "message":"operator_presence_unavailable: Fixture operator response"}},
+                "route_closed": {"error":{"code":"operator_confirmation_unavailable", "message":"the caller route closed while waiting for you to verify it's you"}},
+            })
+        );
+    } else if method == REVOKE
+        || std::env::var("PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES").as_deref() != Ok("1")
+    {
+        pin("revoke-confirmation-refusals.json", refusals);
+    }
 
     let mut call = Call::start(&state, &direct, body.clone());
     let prompt = call.prompt(method, summary).await;
@@ -179,9 +189,8 @@ async fn retirement_sweep_revokes_without_asking_for_presence() {
 /// Fonso. The person has to see whose they end.
 #[tokio::test]
 async fn the_terminals_list_of_grants_names_the_fonso() {
-    let silent = || catalog_consumer::Refusal {
-        code: "fleet_unavailable",
-        detail: "Agents and Projects doesn't answer".into(),
+    let silent = || {
+        catalog_consumer::Refusal::new("fleet_unavailable", "Agents and Projects doesn't answer")
     };
     for (names, label) in [(Ok(fleet()), Some("Ada")), (Err(silent()), None)] {
         let answers = names.is_ok();

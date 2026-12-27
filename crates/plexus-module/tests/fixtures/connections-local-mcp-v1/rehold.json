@@ -99,6 +99,16 @@
       "body": {
         "code": "tool_revision_changed",
         "detail": {
+          "causes": [
+            {
+              "code": "tool_changed",
+              "group": "other",
+              "started": "no",
+              "values": {
+                "tool": "write_note"
+              }
+            }
+          ],
           "tool": "write_note"
         },
         "message": "the tool changed; read its current revision"

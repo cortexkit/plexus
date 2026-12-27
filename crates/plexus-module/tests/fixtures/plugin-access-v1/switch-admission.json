@@ -26,6 +26,15 @@
   "fleet_unavailable": {
     "error": {
       "code": "fleet_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "fonsos_unavailable",
+            "group": "connection",
+            "started": "no"
+          }
+        ]
+      },
       "message": "could not read the Fonso fleet"
     }
   },
@@ -60,6 +69,20 @@
   "unknown_agent": {
     "error": {
       "code": "unknown_agent",
+      "detail": {
+        "causes": [
+          {
+            "code": "fonso_gone",
+            "group": "not_found",
+            "started": "no",
+            "values": {
+              "fonso": {
+                "id": "not-in-fleet"
+              }
+            }
+          }
+        ]
+      },
       "message": "the Fonso is not in the fleet"
     }
   }

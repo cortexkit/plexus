@@ -30,6 +30,15 @@
       "body": {
         "error": {
           "code": "server_changed",
+          "detail": {
+            "causes": [
+              {
+                "code": "local_program_changed",
+                "group": "settings",
+                "started": "no"
+              }
+            ]
+          },
           "message": "this local server's settings changed after they were reviewed"
         }
       },
@@ -69,6 +78,15 @@
       "body": {
         "error": {
           "code": "server_changed",
+          "detail": {
+            "causes": [
+              {
+                "code": "local_program_changed",
+                "group": "settings",
+                "started": "no"
+              }
+            ]
+          },
           "message": "this local server's settings changed after they were reviewed"
         }
       },

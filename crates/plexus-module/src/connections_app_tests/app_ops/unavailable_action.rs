@@ -13,7 +13,7 @@ async fn seeded_rig() -> Rig {
 fn quarantine(rig: &Rig, action: &str) {
     rig.state
         .store()
-        .quarantine_action("direct", SHARED, action, "schema drift")
+        .quarantine_action("direct", SHARED, action, "schema_changed_requires_review")
         .unwrap();
 }
 
@@ -225,6 +225,14 @@ async fn unavailable_action_samples() {
     let rule_params = add_params(SEND, "email", "exact", "bob@example.test", "allow");
     let add = call_without_confirm(&mut rig, ADD, rule_params.clone()).await;
     refused(&add, "action_unavailable");
+    for reply in [&allow, &add] {
+        assert_eq!(
+            body(reply)["detail"]["causes"],
+            json!([
+                {"code":"tool_changed","group":"other","started":"no","values":{"tool":SEND}}
+            ])
+        );
+    }
 
     let clear_params = policy(SEND, "ask_first");
     let clear = call_without_confirm(&mut rig, SET, clear_params.clone()).await;

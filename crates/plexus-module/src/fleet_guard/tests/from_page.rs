@@ -597,7 +597,12 @@ async fn a_signature_that_doesnt_count_now_leaves_nothing() {
     let by_stranger = sign(&page.prepare(&note).await, &stranger());
     let refused = page.add(&note, &by_stranger).await;
     assert_eq!(code(&refused), "signer_unknown");
-    assert_eq!(refused["detail"], json!({"retryable": true}));
+    assert_eq!(
+        refused["detail"],
+        json!({"retryable":true,"causes":[
+            {"code":"device_unknown","group":"wait","started":"no"}
+        ]})
+    );
     assert_eq!(page.rig.records_held(), 0);
     page.rig.meet_the_stranger();
     assert_eq!(page.allows(), (0, 0, 0), "it wasn't kept");
@@ -609,7 +614,12 @@ async fn a_signature_that_doesnt_count_now_leaves_nothing() {
     page.sql("UPDATE catalog_actions SET schema_hash='other' WHERE name='save_note'");
     let refused = page.add(&note, &saved).await;
     assert_eq!(code(&refused), "grant_changed");
-    assert!(refused.get("detail").is_none(), "{refused}");
+    assert_eq!(
+        refused["detail"],
+        json!({"causes":[
+            {"code":"permission_outdated","group":"other","started":"no"}
+        ]})
+    );
     assert_eq!((page.rig.records_held(), page.allows()), (0, (0, 0, 0)));
 
     let page = Page::new("page-paused").await;
@@ -618,7 +628,12 @@ async fn a_signature_that_doesnt_count_now_leaves_nothing() {
     restore(&page.rig);
     let refused = page.add(&note, &container).await;
     assert_eq!(code(&refused), "resync_pending");
-    assert_eq!(refused["detail"], json!({"retryable": true}));
+    assert_eq!(
+        refused["detail"],
+        json!({"retryable":true,"causes":[
+            {"code":"catching_up","group":"wait","started":"no"}
+        ]})
+    );
     assert_eq!(page.rig.records_held(), 1);
 }
 

@@ -298,14 +298,33 @@ impl Reconcile {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ScopedKey {
+    Active,
+    Missing,
+    NotGranted,
+}
+
 pub(crate) fn scoped_key_is_listed(
     peer: &dyn CkcredRoutePeer,
     id: &str,
-) -> Result<bool, &'static str> {
+) -> Result<ScopedKey, Option<cortexkit_causes::Causes>> {
     let reply = peer
-        .call("credential.list_scoped", json!({}))
-        .map_err(|_| "scoped vault list is unavailable")?;
-    Ok(connector_grant(&reply)? && listed_key(&reply, id)?)
+        .call_with_refusal("credential.list_scoped", json!({}))
+        .map_err(|error| error.scoped_list_causes().cloned())?;
+    if let Some(error) = reply.get("error") {
+        return Err(error
+            .get("detail")
+            .and_then(cortexkit_causes::Causes::from_detail));
+    }
+    if !connector_grant(&reply).map_err(|_| None)? {
+        return Ok(ScopedKey::NotGranted);
+    }
+    if listed_key(&reply, id).map_err(|_| None)? {
+        Ok(ScopedKey::Active)
+    } else {
+        Ok(ScopedKey::Missing)
+    }
 }
 
 fn listed_key(reply: &Value, id: &str) -> Result<bool, &'static str> {
@@ -492,7 +511,10 @@ mod tests {
         let id = "apikey:mcp-remote:example.com-0123abcd";
         assert!(listed_key(&reply, id).unwrap());
         assert!(!listed_key(&reply, "apikey:linear").unwrap());
-        assert!(scoped_key_is_listed(&Reply(reply.clone()), id).unwrap());
+        assert_eq!(
+            scoped_key_is_listed(&Reply(reply.clone()), id).unwrap(),
+            ScopedKey::Active
+        );
         // The row carries no vault provider, so plugin candidate selection
         // sees no one to bind; personal keys are excluded either way.
         let keys = active_credentials(&reply).unwrap();

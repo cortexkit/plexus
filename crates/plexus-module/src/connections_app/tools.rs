@@ -37,38 +37,50 @@ pub(super) fn decode_named<T: serde::de::DeserializeOwned>(value: Value) -> Resu
 
 fn refuse(refusal: ToolRefusal) -> ErrorBody {
     match refusal {
-        ToolRefusal::UnknownConnection => unknown_connection(),
+        ToolRefusal::UnknownConnection => unknown_connection(true),
         ToolRefusal::NotServerListed => ErrorBody::new(
             "tools_not_from_server",
             "this connection does not list tools from its server",
         ),
         ToolRefusal::UnknownTool(name) => {
-            named("unknown_tool", "the server does not list this tool", name)
+            let body = named(
+                "unknown_tool",
+                "the server does not list this tool",
+                name.clone(),
+            );
+            RefusalCause::before_change(Why::ToolGone { tool: name }).error(body)
         }
-        ToolRefusal::NotHeld(name) => named(
-            "tool_not_held",
-            "this revision of the tool is not held",
-            name,
-        ),
-        ToolRefusal::RevisionChanged(name) => named(
-            "tool_revision_changed",
-            "the tool changed; read its current revision",
-            name,
-        ),
-        ToolRefusal::CredentialReturning(name) => named(
+        ToolRefusal::NotHeld(name) => {
+            RefusalCause::before_change(Why::ChangedMeanwhile).error(named(
+                "tool_not_held",
+                "this revision of the tool is not held",
+                name,
+            ))
+        }
+        ToolRefusal::RevisionChanged(name) => {
+            RefusalCause::before_change(Why::ToolChanged { tool: name.clone() }).error(named(
+                "tool_revision_changed",
+                "the tool changed; read its current revision",
+                name,
+            ))
+        }
+        ToolRefusal::CredentialReturning(name) => RefusalCause::before_change(
+            Why::ToolReturnsSecrets { tool: name.clone() },
+        )
+        .error(named(
             "credential_returning_tool",
             "tools that return credentials cannot be approved",
             name,
-        ),
+        )),
         ToolRefusal::LocalChangeNeedsThisComputer => local_change_elsewhere(),
     }
 }
 
 pub(super) fn local_change_elsewhere() -> ErrorBody {
-    ErrorBody::new(
+    RefusalCause::before_change(Why::OnlyOnThisComputer).error(ErrorBody::new(
         "local_server_needs_this_computer",
         "a changed local program can be accepted only from the desktop app on this computer",
-    )
+    ))
 }
 
 #[derive(Default)]
@@ -174,7 +186,10 @@ impl Request {
                 store
                     .server_tools_listing(OPERATOR_OWNER, &params.connection_id)
                     .map_err(|error| store_failure(&error))?
-                    .map_err(refuse)
+                    .map_err(|why| match why {
+                        ToolRefusal::UnknownConnection => unknown_connection(false),
+                        other => refuse(other),
+                    })
             })
             .await?;
         state.runtime.probe_waits.shown(OPERATOR_OWNER, &connection);
@@ -245,7 +260,7 @@ impl Request {
                     .map(|name| format!("{name:?}"))
                     .collect::<Vec<_>>()
                     .join(", ");
-                let connection = operator_connection(store, &params.connection_id)?;
+                let connection = operator_connection(store, &params.connection_id, true)?;
                 let manifest = reviewed_manifest(store, &connection)?;
                 let name = connection_display_name(&connection.app_key, Some(&manifest.name));
                 let summary = match &change {
@@ -360,7 +375,7 @@ impl Request {
                         (false, true, true) => ("Re-enable", LOWERED),
                         (false, false, _) => ("Treat", LOWERED),
                     };
-                    let connection = operator_connection(store, &params.connection_id)?;
+                    let connection = operator_connection(store, &params.connection_id, true)?;
                     let manifest = reviewed_manifest(store, &connection)?;
                     let name = connection_display_name(&connection.app_key, Some(&manifest.name));
                     let summary = crate::loosening::fit(

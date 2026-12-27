@@ -7,6 +7,7 @@
 //! show.
 
 use plexus_core::catalog::{check_local_server_entry, CatalogError, LocalEntryCheck};
+use plexus_core::causes::Why;
 use plexus_core::storage::catalog_plugins::LocalServerRecord;
 use plexus_core::{
     LocalServerEntry, LocalServerListing, LocalServerSettings, ServerEntryError, ServerListError,
@@ -20,11 +21,12 @@ use tokio::time::Instant;
 use crate::ModuleState;
 
 /// A refusal about a local server, before it is shaped for one reply format.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub(crate) struct LocalRefusal {
     pub(crate) code: &'static str,
     pub(crate) message: &'static str,
     pub(crate) retryable: Option<bool>,
+    pub(crate) why: &'static Why,
 }
 
 impl LocalRefusal {
@@ -38,24 +40,28 @@ pub(crate) const SERVER_NOT_CONFIGURED: LocalRefusal = LocalRefusal {
     code: "server_not_configured",
     message: "this local server is not in this computer's settings",
     retryable: None,
+    why: &Why::LocalProgramGone,
 };
 
 pub(crate) const SERVER_CHANGED: LocalRefusal = LocalRefusal {
     code: "server_changed",
     message: "this local server's settings changed after they were reviewed",
     retryable: None,
+    why: &Why::LocalProgramChanged,
 };
 
 pub(crate) const ADAPTER_UNAVAILABLE: LocalRefusal = LocalRefusal {
     code: "adapter_unavailable",
     message: "the program that runs local servers on this computer could not be reached",
     retryable: Some(true),
+    why: &Why::LocalProgramsUnavailable,
 };
 
 pub(crate) const ADAPTER_PROTOCOL_ERROR: LocalRefusal = LocalRefusal {
     code: "adapter_protocol_error",
     message: "the program that runs local servers on this computer sent an invalid reply",
     retryable: Some(false),
+    why: &Why::LocalProgramsFailed,
 };
 
 /// A local program's command line for a presence-check summary: the

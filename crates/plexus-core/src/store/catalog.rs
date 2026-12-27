@@ -846,6 +846,7 @@ pub(super) fn map_catalog_action_row(row: &rusqlite::Row<'_>) -> rusqlite::Resul
         ask_first: row.get(11)?,
         generation: row.get(12)?,
         tool_label: row.get(14)?,
+        switched_off: off,
     })
 }
 

@@ -51,7 +51,13 @@ async fn the_overview_shows_a_problem_while_the_connection_is_degraded_for_it() 
             .set_connection_health("direct", id, status, &health)
             .unwrap();
         let overview = body(&rig.call(OVERVIEW, json!({})).await);
-        assert_eq!(row(&overview, id)["problem"], problem, "{status} {health}");
+        let row = row(&overview, id);
+        assert_eq!(row["problem"], problem, "{status} {health}");
+        if let Some(code) = problem["code"].as_str() {
+            assert_eq!(row["causes"], json!([{"code":code,"group":"connection"}]));
+        } else {
+            assert!(row.get("causes").is_none());
+        }
         overview["digest"].as_str().unwrap().to_owned()
     };
     let without = read(

@@ -62,8 +62,8 @@ samples use placeholders for instances minted from random request IDs.
 To recapture the publications, run `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib plugin_access_grant_instances_match_captured_publications`
 and `PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib upgrade_offered_tools_publish_tools_changed_with_the_new_instance`.
 
-`revoke-confirmation-refusals.json` pins the same refusal bytes as grant
-confirmation for direct plugin, Permissions, and admin grant revokes.
+`revoke-confirmation-refusals.json` pins the refusals for direct plugin and
+Permissions revokes. The admin path keeps the earlier reply without causes.
 
 `paired-grant.json` and `paired-revoke.json` record `plugin_access.grant` and
 `plugin_access.revoke` after the person completes Verify it's you for each

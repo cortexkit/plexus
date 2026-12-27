@@ -106,6 +106,7 @@ pub(crate) async fn run<P: Composite>(
                 code: "operator_confirmation_unavailable",
                 reason: "the caller route closed while waiting for you to verify it's you"
                     .to_string(),
+                causes: None,
             },
         ));
     }

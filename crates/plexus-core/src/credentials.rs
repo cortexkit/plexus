@@ -564,6 +564,11 @@ impl<E: std::fmt::Debug> std::fmt::Debug for CredentialFailure<E> {
 }
 
 impl<E> CredentialFailure<E> {
+    /// Keep causes only when listing which keys Service Connections may use.
+    pub fn scoped_list_causes(&self) -> Option<&cortexkit_causes::Causes> {
+        self.vault_refusal.as_ref()?.scoped_list_causes.as_deref()
+    }
+
     fn from_vault(error: E, refusal: VaultRefusal) -> Self {
         Self {
             error,
@@ -600,6 +605,7 @@ pub(crate) struct VaultRefusal {
     /// The checked `reason` and `missing` of a `policy_token_scope_unavailable`
     /// refusal. Never holds raw text from the reply.
     pub(crate) scope_reason: Option<ScopeReason>,
+    scoped_list_causes: Option<Box<cortexkit_causes::Causes>>,
 }
 
 impl VaultRefusal {
@@ -608,6 +614,7 @@ impl VaultRefusal {
             code: error["code"].as_str().map(str::to_owned),
             class: error["class"].as_str().map(str::to_owned),
             scope_reason: None,
+            scoped_list_causes: None,
         }
     }
 }
@@ -1426,6 +1433,7 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
         let Some(runtime) = self.runtime.as_ref() else {
             return Err(CkcredRouteError::Transport.into());
         };
+        let is_scoped_list = operation == "credential.list_scoped";
         let bytes = Zeroizing::new(run_on(runtime, async move {
             Ok(consumer
                 .call(
@@ -1444,6 +1452,14 @@ impl CkcredRoutePeer for SubcCkcredRoutePeer {
                             code: Some(body.code),
                             class: None,
                             scope_reason: None,
+                            scoped_list_causes: is_scoped_list
+                                .then(|| {
+                                    body.detail
+                                        .as_ref()
+                                        .and_then(cortexkit_causes::Causes::from_detail)
+                                })
+                                .flatten()
+                                .map(Box::new),
                         },
                     ),
                     subc_client_rs::CallError::NotSent(_) => CkcredRouteError::NotSent.into(),

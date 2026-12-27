@@ -1,6 +1,15 @@
 {
   "reply": {
     "code": "grant_changed",
+    "detail": {
+      "causes": [
+        {
+          "code": "permission_outdated",
+          "group": "other",
+          "started": "no"
+        }
+      ]
+    },
     "message": "what was signed doesn't count here any more; prepare it again and let the person read it"
   },
   "request": {

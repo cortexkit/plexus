@@ -21,6 +21,7 @@ scripts/                 Test gate, trains, release, staging, deploy acceptance
 
 ## Where new code goes
 
+- **A reason for a person:** define its code, group, and typed values in `crates/plexus-core/src/causes.rs`. Add it beside the reply the app already reads; don't change the old code or English message.
 - **A vendor:** a new `catalog/<vendor>.jsonc`. Core's `manifest::tests::every_shipped_manifest_is_valid` and `crates/plexus-conformance/tests/it/shipped_catalog_ingests.rs` prove the manifest parses. Review output contracts as well as input schemas; credential-returning actions are never declared. See `docs/design/manifest-model.md`.
 - **A wire tool or operation:** a handler in the matching `crates/plexus-module/src/facade*.rs` or `management.rs` file, routed by `tool_dispatch.rs` and declared in `crates/plexus-module/src/manifest.rs`.
 - **A GitHub read:** use the separate `github_read` tool and its shared GitHub read implementation; the `github` facade serves only `bot_request`, `bindings.read`, and `bindings.read_for_agent`.

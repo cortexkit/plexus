@@ -1,0 +1,28 @@
+{
+  "reply": {
+    "result": {
+      "ok": false,
+      "refusals": [
+        {
+          "package": "@example/plugin-demo",
+          "reason": "sha_mismatch: catalog file does not match its signed SHA-256 digest"
+        }
+      ]
+    }
+  },
+  "request": {
+    "method": "catalog_consumer.check",
+    "params": {
+      "packages": [
+        {
+          "archive_sha256": "0eb3e36bfb24dcd9bb1d1bece1531216b59539a8fde17ee80224af0653c92aa3",
+          "kind": "plugin",
+          "manifest_sha256": "4a3cdfae6f291c8f544daea5b72905cf9e74c1ed427d831ad0d7ca00c73c794d",
+          "name": "@example/plugin-demo",
+          "version": "1.0.0"
+        }
+      ],
+      "plan_id": "example-plan"
+    }
+  }
+}

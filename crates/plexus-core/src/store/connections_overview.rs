@@ -10,6 +10,7 @@ use crate::credentials::ConnectionCredentialBinding;
 use crate::scope_labels::scope_label;
 use crate::text::bounded_label;
 use crate::web_search::{connection_status_can_search, providers};
+use cortexkit_causes::Causes;
 use cortexkit_store::StoreError;
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
@@ -73,6 +74,8 @@ struct ConnectionRow {
     /// connection is degraded for it.
     #[serde(skip_serializing_if = "Option::is_none")]
     problem: Option<ProblemRow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    causes: Option<Causes>,
     /// How many agents the plugin is granted to; only on plugin installs.
     #[serde(skip_serializing_if = "Option::is_none")]
     enabled_for: Option<usize>,
@@ -539,11 +542,7 @@ fn read_connections(
         let problem = (state == "degraded")
             .then(|| row.get::<_, String>(10))
             .transpose()?
-            .and_then(|health| health_problem(&health))
-            .map(|problem| ProblemRow {
-                code: problem.code(),
-                text: problem.text(),
-            });
+            .and_then(|health| health_problem(&health));
         let kind: Option<String> = row.get(8)?;
         let key: (String, String) = (row.get(2)?, row.get(0)?);
         let mut local = None;
@@ -592,7 +591,13 @@ fn read_connections(
             credential,
             account,
             state,
-            problem,
+            problem: problem.map(|problem| ProblemRow {
+                code: problem.code(),
+                text: problem.text(),
+            }),
+            causes: problem
+                .and_then(|problem| problem.why(None).cause())
+                .map(Causes::from),
             enabled_for: None,
             tools,
             local,

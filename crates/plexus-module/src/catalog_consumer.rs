@@ -9,12 +9,17 @@ mod picks;
 mod review;
 pub(super) mod skills;
 pub(super) mod uses;
+#[cfg(test)]
+pub(super) use picks::fleet_unavailable;
 pub(super) use picks::{card_fleet_labels, picked_names, plugin_title, EntorhinalFleet, Fleet};
 
 use crate::{
+    app_causes::RefusalCause,
     replies::{blocking_section, send_tool_response, tool_error},
     ModuleError, ModuleState,
 };
+use cortexkit_causes::Causes;
+use plexus_core::causes::Why;
 use plexus_core::manifest::{AppManifest, AuthMode, IngestedManifest, Risk};
 use plexus_core::storage::catalog_plugins::{may_use_its_sign_in, Install, PluginCapability};
 use plexus_core::PlexusStore;
@@ -22,13 +27,16 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::time::Duration;
-use subc_protocol::{Frame, Principal};
+use subc_protocol::{ErrorBody, Frame, Principal};
 use tokio::sync::mpsc;
 
 pub(super) const CAPABILITY: &str = "ck-catalog-consumer-plugin/v1";
 pub(super) const CHECK_REPLACES_CAPABILITY: &str = "ck-catalog-consumer-check-replaces/v1";
 pub(super) const SERVICE: &str = "catalog-consumer";
 pub(super) const CHECK: &str = "catalog_consumer.check";
+
+#[cfg(test)]
+pub(super) use tests::causes_samples;
 pub(super) const PREFETCH: &str = "catalog_consumer.prefetch";
 
 /// The refusal of another publisher's plugin that asks for a stored key, or for
@@ -76,25 +84,77 @@ async fn run(method: &str, params: &Value, state: &ModuleState) -> Value {
     dispatch(method, params, &peer, state.store(), &fleet).await
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Refusal {
     pub(crate) code: &'static str,
     pub(crate) detail: String,
+    cause: Option<Box<RefusalCause>>,
+    upstream: Option<Causes>,
 }
 
 impl Refusal {
-    fn new(code: &'static str, detail: impl Into<String>) -> Self {
+    pub(crate) fn new(code: &'static str, detail: impl Into<String>) -> Self {
         Self {
             code,
             detail: detail.into(),
+            cause: None,
+            upstream: None,
         }
     }
 
-    fn entry(&self, package: &str) -> Value {
+    fn with_why(mut self, why: Why) -> Self {
+        self.cause = Some(Box::new(RefusalCause::new(why)));
+        self
+    }
+
+    fn with_upstream(mut self, error: &ErrorBody) -> Self {
+        self.upstream = error.detail.as_ref().and_then(Causes::from_detail);
+        self
+    }
+
+    fn upstream(&self) -> Option<(&Causes, &str)> {
+        self.upstream.as_ref().map(|causes| (causes, "entorhinal"))
+    }
+
+    pub(crate) fn app_error(&self) -> ErrorBody {
+        let body = ErrorBody::new(self.code, &self.detail);
+        match self.cause.as_deref() {
+            Some(cause) => cause
+                .clone()
+                .not_started(true)
+                .error_from(body, self.upstream()),
+            None => body,
+        }
+    }
+
+    pub(crate) fn app_reply(&self) -> Value {
+        let reply = tool_error(self.code, &self.detail);
+        match self.cause.as_deref() {
+            Some(cause) => cause
+                .clone()
+                .not_started(true)
+                .reply(reply, self.upstream()),
+            None => reply,
+        }
+    }
+
+    fn entry(&self, package: &str, with_causes: bool) -> Value {
         // Entorhinal's check reply carries one reason string per refused
         // package (tests/fixtures/catalog-consumer-v1/check.json), with no
         // separate code field, so the code leads the reason.
-        json!({"package": package, "reason": format!("{}: {}", self.code, self.detail)})
+        let entry =
+            json!({"package": package, "reason": format!("{}: {}", self.code, self.detail)});
+        if with_causes {
+            if let Some(causes) = self
+                .cause
+                .as_deref()
+                .cloned()
+                .and_then(|cause| cause.causes(self.upstream()))
+            {
+                return causes.add_to_object(Some(entry));
+            }
+        }
+        entry
     }
 }
 
@@ -151,6 +211,7 @@ struct Accepts {
     /// A pick section may carry the permissions that its answer signs for
     /// several computers.
     picks_grant: bool,
+    refusals_causes: bool,
 }
 
 /// Which kind of check this is.
@@ -192,6 +253,7 @@ fn decode_accepts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<A
         picks_preselected: accepts("picks.preselected"),
         picks_packages: accepts("picks.packages"),
         picks_grant: accepts("picks.grant"),
+        refusals_causes: accepts("refusals.causes"),
     })
 }
 
@@ -282,7 +344,14 @@ async fn dispatch(
     let compact = params.get("review").and_then(Value::as_str) == Some("compact/v2");
     // Only the compact review reads these pick section members; the consent
     // card refuses them whatever the request lists.
-    let accepts = if compact { accepts } else { Accepts::default() };
+    let accepts = if compact {
+        accepts
+    } else {
+        Accepts {
+            refusals_causes: accepts.refusals_causes,
+            ..Accepts::default()
+        }
+    };
     let mode = CheckMode {
         compact,
         accepts,
@@ -294,7 +363,7 @@ async fn dispatch(
 fn finish_check<'a>(
     reply: Result<Value, Refusal>,
     packages: impl Iterator<Item = &'a CheckPackage>,
-    compact: bool,
+    mode: CheckMode,
 ) -> Value {
     let names = packages
         .filter(|package| package.pin.kind == "plugin")
@@ -303,11 +372,11 @@ fn finish_check<'a>(
     let reply = reply.unwrap_or_else(|error| {
         let refusals = names
             .iter()
-            .map(|name| error.entry(name))
+            .map(|name| error.entry(name, mode.accepts.refusals_causes))
             .collect::<Vec<_>>();
         json!({"result":{"ok":false,"refusals":refusals}})
     });
-    if compact {
+    if mode.compact {
         review::enforce_size_limit(reply, &names)
     } else {
         reply
@@ -327,7 +396,6 @@ async fn check_packages(
     fleet: &impl picks::Fleet,
     mode: CheckMode,
 ) -> Value {
-    let compact = mode.compact;
     let installed = blocking_section(|| {
         let records = store
             .catalog_plugin_installs()
@@ -337,7 +405,7 @@ async fn check_packages(
     });
     let installed = match installed {
         Ok(installed) => installed,
-        Err(error) => return finish_check(Err(error), packages.iter(), compact),
+        Err(error) => return finish_check(Err(error), packages.iter(), mode),
     };
     let reply = review_packages(packages, installed, deadline, peer, store, fleet, mode).await;
     finish_check(
@@ -345,7 +413,7 @@ async fn check_packages(
         packages
             .iter()
             .filter(|entry| entry.status == PackageStatus::Added),
-        compact,
+        mode,
     )
 }
 
@@ -370,10 +438,11 @@ async fn review_packages(
     let mut refusals = Vec::new();
     let mut candidates = Vec::new();
     let mut facts = Vec::new();
+    let with_causes = accepts.refusals_causes;
     for entry in entries {
         let package = &entry.pin;
         if let Err(refusal) = refuse_local_scope(&package.name) {
-            refusals.push(refusal.entry(&package.name));
+            refusals.push(refusal.entry(&package.name, with_causes));
             continue;
         }
         if package.kind != "plugin" {
@@ -388,14 +457,14 @@ async fn review_packages(
             });
         if entry.status == PackageStatus::Present {
             if let Err(refusal) = check_present(package, install, deadline, peer).await {
-                refusals.push(refusal.entry(&package.name));
+                refusals.push(refusal.entry(&package.name, with_causes));
             }
             continue;
         }
         let prior = match review_replaced(entry, install, deadline, peer).await {
             Ok(prior) => prior,
             Err(error) => {
-                refusals.push(error.entry(&package.name));
+                refusals.push(error.entry(&package.name, with_causes));
                 continue;
             }
         };
@@ -434,7 +503,7 @@ async fn review_packages(
                 continue;
             }
             Err(error) => {
-                refusals.push(error.entry(&package.name));
+                refusals.push(error.entry(&package.name, with_causes));
                 continue;
             }
         };
@@ -449,7 +518,7 @@ async fn review_packages(
                 Some(&connector.capability.tag),
                 &connector.tool_names,
             ) {
-                refusals.push(error.entry(&package.name));
+                refusals.push(error.entry(&package.name, with_causes));
                 continue;
             }
             let need = review::sign_in_need(manifest, connector.key_provider.as_deref());
@@ -533,7 +602,7 @@ async fn review_packages(
                     // on it is refused for the same reason.
                     let refusals: Vec<_> = candidates
                         .iter()
-                        .map(|(package, _, _)| error.entry(&package.name))
+                        .map(|(package, _, _)| error.entry(&package.name, with_causes))
                         .collect();
                     return Ok(json!({"result":{"ok":false,"refusals":refusals}}));
                 }
@@ -553,6 +622,7 @@ fn check_timeout() -> Refusal {
         "catalog_check_timeout",
         "could not review package before the deadline",
     )
+    .with_why(Why::PluginReviewSlow)
 }
 
 async fn check_present(
@@ -586,7 +656,8 @@ async fn check_present(
     Err(Refusal::new(
         "present_package_unknown",
         "no installed plugin matches the package name, version and both digests",
-    ))
+    )
+    .with_why(Why::ChangedMeanwhile))
 }
 
 async fn review_replaced<'a>(
@@ -604,7 +675,8 @@ async fn review_replaced<'a>(
             return Err(Refusal::new(
                 "replaces_mismatch",
                 "the installed plugin does not match replaces by version and both digests",
-            ));
+            )
+            .with_why(Why::ChangedMeanwhile));
         }
         return Ok(None);
     }
@@ -622,14 +694,13 @@ async fn review_replaced<'a>(
     })
     .await
     .unwrap_or_else(|_| Err(check_timeout()))
-    .map_err(|error| {
-        Refusal::new(
-            "replaced_package_unavailable",
-            format!(
-                "could not review the replaced package ({}: {})",
-                error.code, error.detail
-            ),
-        )
+    .map_err(|error| Refusal {
+        code: "replaced_package_unavailable",
+        detail: format!(
+            "could not review the replaced package ({}: {})",
+            error.code, error.detail
+        ),
+        ..error
     })?;
     Ok(Some(review::Prior::Replaced(
         replaces,
@@ -665,7 +736,8 @@ fn refuse_local_scope(package: &str) -> Result<(), Refusal> {
         return Err(Refusal::new(
             "reserved_scope",
             "@local is reserved for servers added on this computer",
-        ));
+        )
+        .with_why(Why::PluginInvalid));
     }
     Ok(())
 }
@@ -694,7 +766,8 @@ fn refuse_borrowed_sign_in(package: &str, manifest: &AppManifest) -> Result<(), 
     Err(Refusal::new(
         SIGN_IN_PUBLISHER,
         "For now, only plugins from CortexKit can use this kind of sign-in.",
-    ))
+    )
+    .with_why(Why::SignInOnlyCortexkit))
 }
 
 fn parse_plugin_manifest(
@@ -711,7 +784,8 @@ fn parse_plugin_manifest(
         return Err(Refusal::new(
             "manifest_invalid",
             "ck.json is not the selected plugin manifest",
-        ));
+        )
+        .with_why(Why::PluginInvalid));
     }
     Ok(manifest)
 }
@@ -725,9 +799,9 @@ async fn review_package_bytes(
 ) -> Result<ReviewedPackage, Refusal> {
     let manifest = parse_plugin_manifest(bytes, package, version)?;
     if !blobs::valid_digest(&package.archive_sha256) {
-        return Err(body::invalid(
-            "archive_sha256",
-            "expected a lowercase SHA-256 digest",
+        return Err(Refusal::new(
+            "manifest_invalid",
+            "archive_sha256: expected a lowercase SHA-256 digest",
         ));
     }
     let body::Plugin {
@@ -757,10 +831,10 @@ async fn review_package_bytes(
         oauth_profile,
     } = agent_plugin::Server::parse(&mcp)?.build(&key, &capability)?;
     if key_is_taken(&key)? {
-        return Err(Refusal::new(
-            "connector_key_taken",
-            format!("{key} is already in use"),
-        ));
+        return Err(
+            Refusal::new("connector_key_taken", format!("{key} is already in use"))
+                .with_why(Why::PluginConflicts { name: Some(key) }),
+        );
     }
     let guide = blobs::read_member(package, &capability.guide, body::GUIDE_LIMIT, peer).await?;
     let guide = String::from_utf8(guide)
@@ -824,6 +898,7 @@ fn render_card(package: &str, manifest: &AppManifest) -> Result<String, Refusal>
             "connector_manifest_invalid",
             "plugin transport must name a fixed host",
         )
+        .with_why(Why::PluginInvalid)
     })?;
     let auth = match manifest.auth.mode {
         AuthMode::Oauth => format!(

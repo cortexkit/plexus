@@ -34,13 +34,17 @@ pub(super) fn tool_names(
     }
     let prefix = body::package_name_parts(package)
         .and_then(|(_, name)| name.strip_prefix("plugin-"))
-        .ok_or_else(|| Refusal::new("plugin_tool_name_invalid", "invalid plugin package name"))?
+        .ok_or_else(|| {
+            Refusal::new("plugin_tool_name_invalid", "invalid plugin package name")
+                .with_why(plexus_core::causes::Why::PluginInvalid)
+        })?
         .replace('-', "_");
     let mut names = BTreeSet::new();
     for action in manifest.actions_baseline.iter().filter(|a| !a.facade_only) {
         let name = format!("{prefix}_{}", action.name);
         if !is_name(&action.name) || !is_name(&name) || name.len() > 64 {
-            return Err(Refusal::new("plugin_tool_name_invalid", name));
+            return Err(Refusal::new("plugin_tool_name_invalid", name)
+                .with_why(plexus_core::causes::Why::PluginInvalid));
         }
         let schema = match manifest.transport.kind {
             TransportKind::McpRemote => action.input_schema.as_ref(),
@@ -54,7 +58,8 @@ pub(super) fn tool_names(
                     "served action {:?} requires a valid tool schema",
                     action.name
                 ),
-            ));
+            )
+            .with_why(plexus_core::causes::Why::PluginInvalid));
         }
         names.insert(name);
     }
@@ -62,7 +67,8 @@ pub(super) fn tool_names(
         return Err(Refusal::new(
             "connector_manifest_invalid",
             "plugin must have at least one served action",
-        ));
+        )
+        .with_why(plexus_core::causes::Why::PluginInvalid));
     }
     Ok(names)
 }
@@ -122,7 +128,10 @@ impl Claims {
                 return Err(Refusal::new(
                     "plugin_tool_name_taken",
                     format!("{name} is already in use"),
-                ));
+                )
+                .with_why(plexus_core::causes::Why::PluginConflicts {
+                    name: Some(name.clone()),
+                }));
             }
         }
         if let Some(tag) = tag {
@@ -130,7 +139,10 @@ impl Claims {
                 return Err(Refusal::new(
                     "plugin_capability_taken",
                     format!("{tag} is already in use"),
-                ));
+                )
+                .with_why(plexus_core::causes::Why::PluginConflicts {
+                    name: Some(tag.into()),
+                }));
             }
             self.tags.insert(tag.into(), package.into());
         }

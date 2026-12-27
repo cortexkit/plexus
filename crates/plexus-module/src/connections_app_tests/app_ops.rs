@@ -1,4 +1,6 @@
 use super::*;
+
+mod reasons;
 use subc_protocol::session::{OperatorConfirmKind, OperatorConfirmReply, OperatorConfirmRequest};
 
 mod audit_pairing;
@@ -385,7 +387,21 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
             .await;
         refused(&response, code);
         if let Some(field) = field {
-            assert_eq!(body(&response)["detail"], json!({"field":field}));
+            let mut expected = json!({"field":field});
+            match code {
+                "invalid_target_value" => {
+                    expected["causes"] = json!([
+                        {"code":"destination_unusable","group":"input","started":"no","values":{"kind":kind}}
+                    ])
+                }
+                "public_mail_domain" => {
+                    expected["causes"] = json!([
+                        {"code":"public_mail_domain","group":"input","started":"no","values":{"domain":value}}
+                    ])
+                }
+                _ => {}
+            }
+            assert_eq!(body(&response)["detail"], expected);
         }
     }
     for (action, kind, scope, value) in [
@@ -401,7 +417,12 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
             .call(ADD, add_params(action, kind, scope, value, "allow"))
             .await;
         refused(&response, "invalid_target_value");
-        assert_eq!(body(&response)["detail"], json!({"field":"target.value"}));
+        assert_eq!(
+            body(&response)["detail"],
+            json!({"field":"target.value","causes":[
+                {"code":"destination_unusable","group":"input","started":"no","values":{"kind":kind}}
+            ]})
+        );
     }
     let valid = add_params(SEND, "email", "exact", "bob@example.com", "allow");
     for (key, value, code) in [

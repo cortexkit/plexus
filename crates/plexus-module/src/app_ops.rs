@@ -1,6 +1,8 @@
 //! Owner-bound rule, policy and audit operations for the operator apps.
 
 use super::*;
+use crate::app_causes::RefusalCause;
+use plexus_core::causes::Why;
 use plexus_core::governance::{catalog_policy_effect, PolicySetting};
 use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
 use plexus_core::manifest::{ActionWords, AppManifest, TargetKind};
@@ -52,6 +54,13 @@ pub(super) enum Method {
 }
 
 impl Method {
+    fn changes_something(self) -> bool {
+        !matches!(
+            self,
+            Self::ListPolicies | Self::ListAudit | Self::ListTools | Self::PrepareRule
+        )
+    }
+
     pub(super) const fn name(self) -> &'static str {
         match self {
             Self::AddRule => "rules.add",
@@ -123,22 +132,52 @@ fn invalid(message: &str) -> ErrorBody {
     ErrorBody::new("invalid_request", message)
 }
 
-fn unknown_connection() -> ErrorBody {
-    ErrorBody::new(
-        "unknown_connection",
-        "there is no connection with that id on this route",
-    )
+fn unknown_connection(before_change: bool) -> ErrorBody {
+    RefusalCause::new(Why::ConnectionGone)
+        .not_started(before_change)
+        .error(ErrorBody::new(
+            "unknown_connection",
+            "there is no connection with that id on this route",
+        ))
 }
 
-fn unknown_action() -> ErrorBody {
-    ErrorBody::new("unknown_action", "the connection does not have that action")
+fn unknown_action(action: &str, before_change: bool) -> ErrorBody {
+    RefusalCause::new(Why::ToolGone {
+        tool: action.into(),
+    })
+    .not_started(before_change)
+    .error(ErrorBody::new(
+        "unknown_action",
+        "the connection does not have that action",
+    ))
 }
 
-fn action_unavailable() -> ErrorBody {
-    ErrorBody::new(
+fn action_unavailable(action: &CatalogAction, before_change: bool) -> ErrorBody {
+    let body = ErrorBody::new(
         "action_unavailable",
         "This action is switched off in Service Connections, so it can't run; there is nothing to allow.",
-    )
+    );
+    let tool = action.name.clone();
+    let why = match (action.switched_off, action.quarantine_reason.as_deref()) {
+        (true, _) => Why::ToolOff { tool: Some(tool) },
+        (
+            false,
+            Some(
+                "tool_changed_requires_approval"
+                | "schema_changed_requires_review"
+                | "recipient_schema_requires_review",
+            ),
+        ) => Why::ToolChanged { tool },
+        (false, Some("credential_returning_tool")) => Why::ToolReturnsSecrets { tool },
+        (false, Some("app_retired")) => Why::PluginGone { plugin: None },
+        (false, None) if action.status == "disabled" && action.tool_label.is_some() => {
+            Why::ToolGone { tool }
+        }
+        _ => return body,
+    };
+    RefusalCause::new(why)
+        .not_started(before_change)
+        .error(body)
 }
 
 fn action_available(action: &CatalogAction) -> bool {
@@ -156,12 +195,19 @@ fn store_failure(error: &impl std::fmt::Display) -> ErrorBody {
     .with_detail(json!({"retryable":true}))
 }
 
-fn check_unavailable(reason: &str) -> ErrorBody {
-    ErrorBody::new(
-        "operator_confirmation_unavailable",
-        "Nothing changed. Verifying it's you didn't complete.",
+fn check_unavailable(
+    reason: &str,
+    why: Why,
+    upstream: Option<&cortexkit_causes::Causes>,
+) -> ErrorBody {
+    RefusalCause::before_change(why).error_from(
+        ErrorBody::new(
+            "operator_confirmation_unavailable",
+            "Nothing changed. Verifying it's you didn't complete.",
+        )
+        .with_detail(json!({"reason":reason})),
+        upstream.map(|causes| (causes, "subc")),
     )
-    .with_detail(json!({"reason":reason}))
 }
 
 fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ErrorBody> {
@@ -181,6 +227,7 @@ fn empty_params() -> Value {
 }
 
 pub(super) struct Request {
+    method: Method,
     route: RouteFrameContext,
     principal: Principal,
     route_kind: &'static str,
@@ -191,12 +238,14 @@ pub(super) struct Request {
 impl Request {
     pub(super) fn new(
         frame: &Frame,
+        method: Method,
         principal: Principal,
         phone_route: bool,
         writer: mpsc::Sender<Frame>,
         bindings: Arc<RouteBindings>,
     ) -> Self {
         Self {
+            method,
             route: RouteFrameContext {
                 version: frame.header.ver,
                 channel: frame.header.channel,
@@ -214,10 +263,9 @@ impl Request {
         &self,
         frame: &Frame,
         state: &Arc<ModuleState>,
-        method: Method,
         result: Result<Value, ErrorBody>,
     ) -> Result<(), ModuleError> {
-        let added = match (method, &result) {
+        let added = match (self.method, &result) {
             (Method::AddMcp, Ok(reply)) => reply["connection_id"]
                 .as_str()
                 .map(|id| (id.to_owned(), reply["state"] == "auth_required")),
@@ -234,9 +282,9 @@ impl Request {
     pub(super) async fn run(
         &self,
         state: &Arc<ModuleState>,
-        method: Method,
         body: Value,
     ) -> Result<Value, ErrorBody> {
+        let method = self.method;
         if matches!(method, Method::AddMcp) {
             added_mcp::refuse_local_commands(&body)?;
         }
@@ -299,11 +347,15 @@ impl Request {
         .ok()
         .and_then(Result::ok)
         .ok_or_else(|| {
-            ErrorBody::new(
-                "resource_exhausted",
-                "the operation expired waiting for work capacity",
-            )
-            .with_detail(json!({"retryable":true}))
+            RefusalCause::new(Why::Busy)
+                .not_started(self.method.changes_something())
+                .error(
+                    ErrorBody::new(
+                        "resource_exhausted",
+                        "the operation expired waiting for work capacity",
+                    )
+                    .with_detail(json!({"retryable":true})),
+                )
         })?;
         let store = Arc::clone(store);
         tokio::task::spawn_blocking(move || {
@@ -343,6 +395,8 @@ impl Request {
             {
                 return Err(check_unavailable(
                     "the caller route closed before the change was written",
+                    Why::CheckNotCompleted,
+                    None,
                 ));
             }
             work(
@@ -366,9 +420,11 @@ impl Request {
         let len = summary.chars().count();
         let max = operator_confirmation::MAX_SUMMARY_CHARS;
         let (outcome, result) = if len > max {
-            let error = check_unavailable(&format!(
-                "the Verify it's you summary is {len} characters; the computer accepts at most {max}"
-            ));
+            let error = check_unavailable(
+                &format!("the Verify it's you summary is {len} characters; the computer accepts at most {max}"),
+                Why::CheckNotCompleted,
+                None,
+            );
             ("operator_confirmation_unavailable", Err(error))
         } else {
             match operator_confirmation::confirm(
@@ -384,7 +440,14 @@ impl Request {
                 Err(refusal) if refusal.code == "operator_confirmation_declined" => {
                     ("declined", Ok(false))
                 }
-                Err(refusal) => (refusal.code, Err(check_unavailable(&refusal.reason))),
+                Err(refusal) => (
+                    refusal.code,
+                    Err(check_unavailable(
+                        &refusal.reason,
+                        Why::CheckNotCompleted,
+                        refusal.causes.as_ref(),
+                    )),
+                ),
             }
         };
         let action = match actions {
@@ -412,8 +475,9 @@ impl Request {
         state: &ModuleState,
         params: AddRule,
     ) -> Result<CheckedRule, ErrorBody> {
+        let before_change = self.method.changes_something();
         self.store_work(state.store(), move |store| {
-            let connection = operator_connection(store, &params.connection_id)?;
+            let connection = operator_connection(store, &params.connection_id, before_change)?;
             let manifest = reviewed_manifest(store, &connection)?;
             if manifest
                 .actions_baseline
@@ -434,12 +498,11 @@ impl Request {
             } else {
                 None
             };
-            if allow
-                && catalog
-                    .as_ref()
-                    .is_some_and(|action| !action_available(action))
+            if let Some(action) = catalog
+                .as_ref()
+                .filter(|action| allow && !action_available(action))
             {
-                return Err(action_unavailable());
+                return Err(action_unavailable(action, before_change));
             }
             if allow
                 && store
@@ -450,22 +513,25 @@ impl Request {
                     )
                     .map_err(|error| store_failure(&error))?
             {
-                return Err(destructive_tool_allow_forbidden());
+                return Err(destructive_tool_allow_forbidden(
+                    Some(&params.action),
+                    before_change,
+                ));
             }
             let discovered = manifest.tools.is_some()
                 && catalog
                     .as_ref()
                     .is_some_and(|action| action.tool_label.is_some());
-            let rule = params.rule(&manifest, discovered)?;
+            let rule = params.rule(&manifest, discovered, before_change)?;
             let phrase = if allow {
                 if rule.action != "*" && catalog.is_none() {
-                    return Err(unknown_action());
+                    return Err(unknown_action(&rule.action, before_change));
                 }
                 if let Some(deny) = store
                     .covering_target_deny(&connection.principal, &connection.connection_id, &rule)
                     .map_err(|error| store_failure(&error))?
                 {
-                    return Err(stopped_by_deny(&deny));
+                    return Err(stopped_by_deny(&deny, before_change));
                 }
                 let display_name = store
                     .connection_name_with_account(&connection, Some(&manifest.name))
@@ -526,10 +592,12 @@ impl Request {
             RuleEffect::Allow => None,
         };
         self.write(state.store(), Method::AddRule, move |store, actor| {
-            let connection = operator_connection(store, &connection)?;
+            let connection = operator_connection(store, &connection, true)?;
             if reviewed_manifest(store, &connection)? != manifest {
                 return Err(check_unavailable(
                     "the connection's reviewed actions changed before the rule could be saved",
+                    Why::ChangedMeanwhile,
+                    None,
                 ));
             }
             let (outcome, id) = match store
@@ -548,12 +616,12 @@ impl Request {
                     let outcome = if added { "added" } else { "unchanged" };
                     return Ok(json!({"outcome":outcome,"rule_id":row_id,"shared":true}));
                 }
-                AddRuleOutcome::ConnectionNotFound => return Err(unknown_connection()),
+                AddRuleOutcome::ConnectionNotFound => return Err(unknown_connection(false)),
                 AddRuleOutcome::InvalidRule => return Err(invalid("the rule is not valid")),
                 AddRuleOutcome::DestructiveToolAllowForbidden => {
-                    return Err(destructive_tool_allow_forbidden())
+                    return Err(destructive_tool_allow_forbidden(Some(&rule.action), true))
                 }
-                AddRuleOutcome::StoppedByDeny(deny) => return Err(stopped_by_deny(&deny)),
+                AddRuleOutcome::StoppedByDeny(deny) => return Err(stopped_by_deny(&deny, false)),
             };
             Ok(json!({"outcome":outcome,"rule_id":id}))
         })
@@ -568,7 +636,7 @@ impl Request {
         let now = state.runtime.web_search.now_ms();
         let (manifest, actions, stored, mut rules, shared) = self
             .store_work(state.store(), move |store| {
-                let connection = operator_connection(store, &params.connection_id)?;
+                let connection = operator_connection(store, &params.connection_id, false)?;
                 let manifest = reviewed_manifest(store, &connection)?;
                 let owner = &connection.principal;
                 let connection = &connection.connection_id;
@@ -677,7 +745,7 @@ impl Request {
         let (params, expected_manifest) = if effect == "allow" {
             let (params, check) = self
                 .store_work(state.store(), move |store| {
-                    let connection = operator_connection(store, &params.connection_id)?;
+                    let connection = operator_connection(store, &params.connection_id, true)?;
                     let manifest = reviewed_manifest(store, &connection)?;
                     if params.action != "*"
                         && manifest.actions_baseline.iter().any(|action| {
@@ -693,9 +761,9 @@ impl Request {
                         let action = store
                             .catalog_action(owner, &params.connection_id, &params.action)
                             .map_err(|error| store_failure(&error))?
-                            .ok_or_else(unknown_action)?;
+                            .ok_or_else(|| unknown_action(&params.action, true))?;
                         if !action_available(&action) {
-                            return Err(action_unavailable());
+                            return Err(action_unavailable(&action, true));
                         }
                         // Such a tool asks each time whatever is set, so the
                         // person must not verify a setting that does nothing.
@@ -707,7 +775,10 @@ impl Request {
                             )
                             .map_err(|error| store_failure(&error))?
                         {
-                            return Err(destructive_tool_allow_forbidden());
+                            return Err(destructive_tool_allow_forbidden(
+                                Some(&params.action),
+                                true,
+                            ));
                         }
                         action_title(&action).to_owned()
                     };
@@ -759,7 +830,7 @@ impl Request {
         let written = self
             .write_policy(state, &params, Some(expected_manifest), None)
             .await?;
-        policy_reply(written)
+        policy_reply(written, &params.action)
     }
 
     /// Save an `ask_first` or `block`. The person verifies it first when it holds
@@ -772,7 +843,7 @@ impl Request {
     ) -> Result<Value, ErrorBody> {
         let lifted = match self.write_policy(state, &params, None, None).await? {
             LooseningWrite::NeedsCheck(lifted) => lifted,
-            written => return policy_reply(written),
+            written => return policy_reply(written, &params.action),
         };
         let (action, effect) = (params.action.clone(), params.effect.name());
         let stored = lifted.clone();
@@ -797,7 +868,7 @@ impl Request {
         let written = self
             .write_policy(state, &params, None, Some(lifted))
             .await?;
-        policy_reply(written)
+        policy_reply(written, &params.action)
     }
 
     /// Save a setting. `expected_manifest` is the one that an `allow` was
@@ -813,7 +884,7 @@ impl Request {
         let effect = params.effect.name();
         let (connection_id, action) = (params.connection_id.clone(), params.action.clone());
         self.write(state.store(), Method::SetPolicy, move |store, actor| {
-            let connection = operator_connection(store, &connection_id)?;
+            let connection = operator_connection(store, &connection_id, true)?;
             let owner = &connection.principal;
             // The service can call the tool destructive while the person
             // verifies.
@@ -823,12 +894,14 @@ impl Request {
                     .destructive_tool_allow_forbidden(owner, &connection_id, &action)
                     .map_err(|error| store_failure(&error))?
             {
-                return Err(destructive_tool_allow_forbidden());
+                return Err(destructive_tool_allow_forbidden(Some(&action), true));
             }
             if let Some(expected) = expected_manifest {
                 if reviewed_manifest(store, &connection)? != expected {
                     return Err(check_unavailable(
                         "the connection's reviewed actions changed while waiting for you to verify it's you",
+                        Why::ChangedMeanwhile,
+                        None,
                     ));
                 }
             }
@@ -875,7 +948,7 @@ impl Request {
             if set {
                 return Ok(json!({"connection_id": connection_id, "ask_for_access": on}));
             }
-            operator_connection(store, &connection_id)?;
+            operator_connection(store, &connection_id, true)?;
             Err(invalid(
                 "this connection's sign-in can't get more access through a card",
             ))
@@ -968,12 +1041,18 @@ struct CheckedRule {
 }
 
 impl AddRule {
-    fn rule(&self, manifest: &AppManifest, discovered: bool) -> Result<NewTargetRule, ErrorBody> {
+    fn rule(
+        &self,
+        manifest: &AppManifest,
+        discovered: bool,
+        before_change: bool,
+    ) -> Result<NewTargetRule, ErrorBody> {
         if !discovered || self.target.is_some() {
             validate_rule_action(
                 manifest,
                 &self.action,
                 self.target.as_ref().map(|target| target.kind),
+                before_change,
             )?;
         }
         let target = match &self.target {
@@ -982,17 +1061,27 @@ impl AddRule {
                 kind: *kind,
                 scope: *scope,
                 value: kind.validate_rule_value(*scope, value).map_err(|error| {
-                    match error {
-                        RuleValueError::InvalidValue => ErrorBody::new(
-                            "invalid_target_value",
-                            "that target value cannot be used with this scope",
+                    let (body, why) = match error {
+                        RuleValueError::InvalidValue => (
+                            ErrorBody::new(
+                                "invalid_target_value",
+                                "that target value cannot be used with this scope",
+                            ),
+                            Why::DestinationUnusable { kind: *kind },
                         ),
-                        RuleValueError::PublicMailDomain => ErrorBody::new(
-                            "public_mail_domain",
-                            "a domain rule cannot cover a public mail domain",
+                        RuleValueError::PublicMailDomain => (
+                            ErrorBody::new(
+                                "public_mail_domain",
+                                "a domain rule cannot cover a public mail domain",
+                            ),
+                            Why::PublicMailDomain {
+                                domain: value.clone(),
+                            },
                         ),
-                    }
-                    .with_detail(json!({"field":"target.value"}))
+                    };
+                    RefusalCause::new(why)
+                        .not_started(before_change)
+                        .error(body.with_detail(json!({"field":"target.value"})))
                 })?,
             },
         };
@@ -1030,33 +1119,38 @@ pub(super) fn allow_all_listed_tools_summary(service: &str) -> String {
     format!("Let Fonsos read with {service} without asking. Changes still ask you first")
 }
 
-fn destructive_tool_allow_forbidden() -> ErrorBody {
-    ErrorBody::new(
+fn destructive_tool_allow_forbidden(tool: Option<&str>, before_change: bool) -> ErrorBody {
+    RefusalCause::new(Why::AsksEachTime {
+        tool: tool.filter(|name| *name != "*").map(str::to_owned),
+    })
+    .not_started(before_change)
+    .error(ErrorBody::new(
         "destructive_tool_allow_forbidden",
         DESTRUCTIVE_ASKS_EACH_TIME,
-    )
+    ))
 }
 
 /// Neither a rule nor a policy lets a tool send email without asking.
 fn no_rule_for_email(action: &str) -> ErrorBody {
-    ErrorBody::new(
+    RefusalCause::before_change(Why::EmailAllowedOnCard { tool: Some(action.into()) }).error(ErrorBody::new(
         "email_rule_required",
         "This tool sends email. You can allow that on the card of an email, or block the tool here.",
     )
-    .with_detail(json!({"field":"action", "action":plexus_core::text::refusal_echo(action)}))
+    .with_detail(json!({"field":"action", "action":plexus_core::text::refusal_echo(action)})))
 }
 
 fn validate_rule_action(
     manifest: &AppManifest,
     action: &str,
     kind: Option<TargetKind>,
+    before_change: bool,
 ) -> Result<(), ErrorBody> {
     let actions = manifest
         .actions_baseline
         .iter()
         .filter(|baseline| action == "*" || baseline.name == action);
     if action != "*" && actions.clone().next().is_none() {
-        return Err(unknown_action());
+        return Err(unknown_action(action, before_change));
     }
     if let Some(kind) = kind {
         if !actions
@@ -1127,11 +1221,12 @@ fn route_kind(principal: &Principal, phone: bool) -> &'static str {
 fn operator_connection(
     store: &PlexusStore,
     connection: &str,
+    before_change: bool,
 ) -> Result<ConnectionRecord, ErrorBody> {
     store
         .connection(OPERATOR_OWNER, connection)
         .map_err(|error| store_failure(&error))?
-        .ok_or_else(unknown_connection)
+        .ok_or_else(|| unknown_connection(before_change))
 }
 
 fn reviewed_manifest(
@@ -1166,18 +1261,22 @@ struct SetPolicy {
 
 type PolicyWrite = LooseningWrite<OwnedPolicyOutcome, Vec<LiftedRestriction>>;
 
-fn policy_reply(written: PolicyWrite) -> Result<Value, ErrorBody> {
+fn policy_reply(written: PolicyWrite, action: &str) -> Result<Value, ErrorBody> {
     match written {
         LooseningWrite::Written(OwnedPolicyOutcome::Set) => Ok(json!({"outcome":"set"})),
         LooseningWrite::Written(OwnedPolicyOutcome::Unchanged) => {
             Ok(json!({"outcome":"unchanged"}))
         }
         LooseningWrite::Written(OwnedPolicyOutcome::ConnectionNotFound) => {
-            Err(unknown_connection())
+            Err(unknown_connection(false))
         }
-        LooseningWrite::Written(OwnedPolicyOutcome::ActionNotFound) => Err(unknown_action()),
+        LooseningWrite::Written(OwnedPolicyOutcome::ActionNotFound) => {
+            Err(unknown_action(action, false))
+        }
         LooseningWrite::NeedsCheck(_) | LooseningWrite::Changed => Err(check_unavailable(
             "the connection's settings changed while waiting for you to verify it's you",
+            Why::ChangedMeanwhile,
+            None,
         )),
     }
 }
@@ -1408,7 +1507,7 @@ fn shared_deny_row(
     value
 }
 
-fn stopped_by_deny(deny: &CoveringDeny) -> ErrorBody {
+fn stopped_by_deny(deny: &CoveringDeny, before_change: bool) -> ErrorBody {
     let scope = plexus_core::text::refusal_echo(&deny.scope);
     let message = if deny.shared {
         format!(
@@ -1418,7 +1517,15 @@ fn stopped_by_deny(deny: &CoveringDeny) -> ErrorBody {
     } else {
         format!("A \"Don't allow\" for {scope} is in force. Remove it first.")
     };
-    ErrorBody::new("stopped_by_deny", message).with_detail(json!({"rule_id":deny.rule_id}))
+    let target = deny.target.clone();
+    let why = if deny.shared {
+        Why::ForbiddenEverywhere { target }
+    } else {
+        Why::ForbiddenHere { target }
+    };
+    RefusalCause::new(why).not_started(before_change).error(
+        ErrorBody::new("stopped_by_deny", message).with_detail(json!({"rule_id":deny.rule_id})),
+    )
 }
 
 fn bounded_policy_list(
@@ -1436,10 +1543,10 @@ fn bounded_policy_list(
         .map_err(|error| store_failure(&error))?
         .len();
     if bytes >= POLICY_LIST_BYTES {
-        return Err(ErrorBody::new(
+        return Err(RefusalCause::new(Why::TooManyRules).error(ErrorBody::new(
             "resource_exhausted",
             "the connection's policies exceed the reply size limit",
-        ));
+        )));
     }
     let included = body["rules"].as_array_mut().expect("rules array");
     for row in rules {

@@ -109,6 +109,7 @@ fn action(risk: &str) -> CatalogAction {
         reconciliation: None,
         generation: 1,
         tool_label: None,
+        switched_off: false,
     }
 }
 

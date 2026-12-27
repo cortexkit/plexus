@@ -82,6 +82,7 @@ pub(crate) fn plugin_revoke_summary(agent: &str, plugin: &str) -> String {
 pub(crate) struct Refusal {
     pub code: &'static str,
     pub reason: String,
+    pub causes: Option<cortexkit_causes::Causes>,
 }
 
 impl Refusal {
@@ -89,6 +90,7 @@ impl Refusal {
         Self {
             code: "operator_confirmation_unavailable",
             reason: reason.to_string(),
+            causes: None,
         }
     }
 }
@@ -280,9 +282,8 @@ impl ConfirmRoute<'_> {
     /// The device check before a change that can widen access, such as
     /// removing a standing denial. `operation` must not be in the manifest's
     /// `confirm_operations`, so the daemon always asks the person and never
-    /// confirms silently for a trusted app. A check that could not complete
-    /// refuses exactly like a declined one, `operator_confirmation_declined`,
-    /// so apps show one outcome: nothing was removed.
+    /// confirms silently for a trusted app. An incomplete check keeps the
+    /// legacy declined code; the cause distinguishes it from a person's No.
     pub async fn check_device(
         &self,
         state: &crate::ModuleState,
@@ -321,13 +322,34 @@ impl ConfirmRoute<'_> {
             }
             Ok(()) => return Ok(None),
         };
+        let incomplete = refusal.code != "operator_confirmation_declined";
         if failure_declines {
             refusal.code = "operator_confirmation_declined";
         }
         Ok(Some(crate::blocking_section(|| {
-            audit_refusal(state, method, &refusal)
+            let reply = audit_refusal(state, method, &refusal);
+            if incomplete
+                && matches!(
+                    method,
+                    crate::plugin_access::REVOKE
+                        | plexus_core::permissions::REVOKE_METHOD
+                        | crate::permissions::UNBLOCK_OPERATION
+                )
+            {
+                app_check_cause(&refusal, reply)
+            } else {
+                reply
+            }
         })))
     }
+}
+
+pub(crate) fn app_check_cause(refusal: &Refusal, reply: Value) -> Value {
+    crate::app_causes::RefusalCause::before_change(plexus_core::causes::Why::CheckNotCompleted)
+        .reply(
+            reply,
+            refusal.causes.as_ref().map(|causes| (causes, "subc")),
+        )
 }
 
 struct Withdrawal<'a> {
@@ -400,6 +422,7 @@ pub(crate) async fn confirm_with_timeout(
         return Err(Refusal {
             code: "operator_summary_invalid",
             reason: "the Verify it's you summary must be 1–200 characters, with no surrounding whitespace, control characters or invisible formatting characters".to_string(),
+            causes: None,
         });
     }
     let deadline = tokio::time::Instant::now() + timeout;
@@ -466,6 +489,10 @@ pub(crate) async fn confirm_with_timeout(
                 || format!("{}: {}", error.code, error.message),
                 str::to_owned,
             ),
+            causes: error
+                .detail
+                .as_ref()
+                .and_then(cortexkit_causes::Causes::from_detail),
         }),
         _ => Err(Refusal::unavailable("unreadable Verify it's you refusal")),
     }
