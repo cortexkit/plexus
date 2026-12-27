@@ -22,9 +22,7 @@
             "values": {
               "address": "abc@example.com",
               "place": "exact",
-              "what": {
-                "text": "send mail to"
-              },
+              "what": "send mail to",
               "who": {
                 "id": "agent-a",
                 "name": "ALF"
@@ -64,9 +62,7 @@
             "values": {
               "address": "example.com",
               "place": "everyone_at",
-              "what": {
-                "text": "send mail to"
-              },
+              "what": "send mail to",
               "who": {
                 "id": "agent-a",
                 "name": "ALF"
@@ -147,9 +143,7 @@
             "values": {
               "address": "x@example.com",
               "place": "exact",
-              "what": {
-                "text": "send mail to"
-              }
+              "what": "send mail to"
             }
           },
           "subject_label": {
@@ -183,9 +177,7 @@
             "values": {
               "address": "example.com",
               "place": "everyone_at",
-              "what": {
-                "text": "send mail to"
-              }
+              "what": "send mail to"
             }
           },
           "subject_label": {

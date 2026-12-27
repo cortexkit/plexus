@@ -286,9 +286,6 @@ macro_rules! add {
     ($out:ident, $key:literal, $field:ident, permissions) => {
         $out.with_value($key, $field.value()?)
     };
-    ($out:ident, $key:literal, $field:ident, Quote) => {
-        $out.with_value($key, Value::quote($field))
-    };
     ($out:ident, $key:literal, $field:ident, destination) => {{
         let (place, address) = $field.facts();
         $out.with_value($key, Value::choice(place))

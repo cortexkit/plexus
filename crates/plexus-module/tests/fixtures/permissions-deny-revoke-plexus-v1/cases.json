@@ -213,9 +213,7 @@
               "values": {
                 "address": "example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -306,9 +304,7 @@
               "values": {
                 "address": "anyone.example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -349,9 +345,7 @@
               "values": {
                 "address": "example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -457,9 +451,7 @@
               "values": {
                 "address": "anyone.example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -550,9 +542,7 @@
               "values": {
                 "address": "anyone.example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -593,9 +583,7 @@
               "values": {
                 "address": "example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -701,9 +689,7 @@
               "values": {
                 "address": "anyone.example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -744,9 +730,7 @@
               "values": {
                 "address": "example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -837,9 +821,7 @@
               "values": {
                 "address": "anyone.example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -880,9 +862,7 @@
               "values": {
                 "address": "example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -988,9 +968,7 @@
               "values": {
                 "address": "anyone.example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -1031,9 +1009,7 @@
               "values": {
                 "address": "example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -1124,9 +1100,7 @@
               "values": {
                 "address": "anyone.example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"
@@ -1167,9 +1141,7 @@
               "values": {
                 "address": "example.test",
                 "place": "everyone_at",
-                "what": {
-                  "text": "send mail to"
-                },
+                "what": "send mail to",
                 "who": {
                   "id": "agent-alf",
                   "name": "agent-alf"

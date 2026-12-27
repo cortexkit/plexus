@@ -1334,17 +1334,6 @@
       ]
     },
     {
-      "code": "row_bot_issues_on_heading",
-      "as": "label",
-      "about": "The heading of a GitHub bot permission.",
-      "values": [
-        {
-          "name": "bot",
-          "type": "name"
-        }
-      ]
-    },
-    {
       "code": "row_bot_pull_requests",
       "as": "sentence",
       "about": "The line below a GitHub bot permission.",
@@ -1378,17 +1367,6 @@
         {
           "name": "repositories",
           "type": "names"
-        }
-      ]
-    },
-    {
-      "code": "row_bot_pull_requests_on_heading",
-      "as": "label",
-      "about": "The heading of a GitHub bot permission.",
-      "values": [
-        {
-          "name": "bot",
-          "type": "name"
         }
       ]
     },
@@ -1546,7 +1524,7 @@
         },
         {
           "name": "what",
-          "type": "quote"
+          "type": "name"
         },
         {
           "name": "who",
@@ -1577,7 +1555,7 @@
         },
         {
           "name": "what",
-          "type": "quote"
+          "type": "name"
         }
       ]
     },
@@ -1603,7 +1581,7 @@
         },
         {
           "name": "what",
-          "type": "quote"
+          "type": "name"
         }
       ]
     },
@@ -1659,7 +1637,7 @@
         },
         {
           "name": "what",
-          "type": "quote"
+          "type": "name"
         },
         {
           "name": "who",
@@ -1690,7 +1668,7 @@
         },
         {
           "name": "what",
-          "type": "quote"
+          "type": "name"
         }
       ]
     },
@@ -1716,7 +1694,7 @@
         },
         {
           "name": "what",
-          "type": "quote"
+          "type": "name"
         }
       ]
     },

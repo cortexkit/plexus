@@ -213,15 +213,11 @@ row_bot_speak_on = { $bot } can comment, review, react, edit, close and reopen i
 
 row_bot_issues_heading = Open issues as { $bot }
 
-row_bot_issues_on_heading = Open issues as { $bot }
-
 row_bot_issues = { $bot } can open new issues. No repository is bound to it now.
 
 row_bot_issues_on = { $bot } can open new issues on { $repositories }.
 
 row_bot_pull_requests_heading = Open pull requests as { $bot }
-
-row_bot_pull_requests_on_heading = Open pull requests as { $bot }
 
 row_bot_pull_requests = { $bot } can open new pull requests. No repository is bound to it now.
 

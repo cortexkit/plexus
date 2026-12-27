@@ -604,7 +604,7 @@ impl PermissionRow {
                 Phrase::RowBotIssues { bot },
             ),
             (Capability::OpenIssues, false) => (
-                Phrase::RowBotIssuesOnHeading { bot: heading_bot },
+                Phrase::RowBotIssuesHeading { bot: heading_bot },
                 Phrase::RowBotIssuesOn { bot, repositories },
             ),
             (Capability::OpenPullRequests, true) => (
@@ -612,7 +612,7 @@ impl PermissionRow {
                 Phrase::RowBotPullRequests { bot },
             ),
             (Capability::OpenPullRequests, false) => (
-                Phrase::RowBotPullRequestsOnHeading { bot: heading_bot },
+                Phrase::RowBotPullRequestsHeading { bot: heading_bot },
                 Phrase::RowBotPullRequestsOn { bot, repositories },
             ),
         }

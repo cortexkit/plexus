@@ -361,9 +361,7 @@
             "values": {
               "address": "anna@example.com",
               "place": "exact",
-              "what": {
-                "text": "send mail to"
-              },
+              "what": "send mail to",
               "who": {
                 "id": "agent-cedar",
                 "name": "Cedar"
@@ -752,9 +750,7 @@
             "values": {
               "address": "anna@example.com",
               "place": "exact",
-              "what": {
-                "text": "send mail to"
-              },
+              "what": "send mail to",
               "who": {
                 "id": "agent-cedar",
                 "name": "Cedar"
@@ -1084,9 +1080,7 @@
             "values": {
               "address": "anna@example.com",
               "place": "exact",
-              "what": {
-                "text": "send mail to"
-              }
+              "what": "send mail to"
             }
           },
           "subject_label": {
@@ -1421,9 +1415,7 @@
             "values": {
               "address": "anna@example.com",
               "place": "exact",
-              "what": {
-                "text": "send mail to"
-              }
+              "what": "send mail to"
             }
           },
           "subject_label": {
@@ -1749,9 +1741,7 @@
             "values": {
               "address": "anna@example.com",
               "place": "exact",
-              "what": {
-                "text": "send mail to"
-              }
+              "what": "send mail to"
             }
           },
           "subject_label": {
@@ -2086,9 +2076,7 @@
             "values": {
               "address": "anna@example.com",
               "place": "exact",
-              "what": {
-                "text": "send mail to"
-              }
+              "what": "send mail to"
             }
           },
           "subject_label": {
@@ -2122,9 +2110,7 @@
             "code": "row_may_do",
             "module": "plexus",
             "values": {
-              "what": {
-                "text": "save a draft"
-              },
+              "what": "save a draft",
               "who": {
                 "id": "agent-cedar",
                 "name": "Cedar"
@@ -2806,7 +2792,7 @@
             }
           },
           "subject_label": {
-            "code": "row_bot_issues_on_heading",
+            "code": "row_bot_issues_heading",
             "module": "plexus",
             "values": {
               "bot": "speak-bot[bot]"
@@ -2842,7 +2828,7 @@
             }
           },
           "subject_label": {
-            "code": "row_bot_issues_on_heading",
+            "code": "row_bot_issues_heading",
             "module": "plexus",
             "values": {
               "bot": "speak-bot[bot]"
@@ -2906,7 +2892,7 @@
             }
           },
           "subject_label": {
-            "code": "row_bot_pull_requests_on_heading",
+            "code": "row_bot_pull_requests_heading",
             "module": "plexus",
             "values": {
               "bot": "speak-bot[bot]"
@@ -2942,7 +2928,7 @@
             }
           },
           "subject_label": {
-            "code": "row_bot_pull_requests_on_heading",
+            "code": "row_bot_pull_requests_heading",
             "module": "plexus",
             "values": {
               "bot": "speak-bot[bot]"

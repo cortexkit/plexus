@@ -70,7 +70,7 @@
             }
           },
           "subject_label": {
-            "code": "row_bot_issues_on_heading",
+            "code": "row_bot_issues_heading",
             "module": "plexus",
             "values": {
               "bot": "all-bot[bot]"
@@ -105,7 +105,7 @@
             }
           },
           "subject_label": {
-            "code": "row_bot_pull_requests_on_heading",
+            "code": "row_bot_pull_requests_heading",
             "module": "plexus",
             "values": {
               "bot": "all-bot[bot]"

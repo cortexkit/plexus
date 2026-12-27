@@ -150,8 +150,19 @@ async fn a_page_open_after_a_restore_hears_when_the_permissions_count_again() {
     let rows = paused["result"]["grants"].as_array_mut().unwrap();
     assert_eq!(rows.len(), 4);
     for row in rows {
-        let problem = row.as_object_mut().unwrap().remove("problem");
-        assert_eq!(problem.is_none(), row["effect"] == "deny", "{row}");
+        let row = row.as_object_mut().unwrap();
+        let problem = row.remove("problem");
+        assert_eq!(
+            problem.is_none(),
+            row.get("effect") == Some(&json!("deny")),
+            "{row:?}"
+        );
+        // The words for the apps say it, too.
+        let said = row
+            .get_mut("words")
+            .and_then(Value::as_object_mut)
+            .and_then(|words| words.remove("problem"));
+        assert_eq!(said.is_some(), problem.is_some(), "{row:?}");
     }
     assert_eq!(paused, before);
 

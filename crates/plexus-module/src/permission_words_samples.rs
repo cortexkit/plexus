@@ -15,9 +15,6 @@ fn show(value: &Value) -> String {
             .as_str()
             .unwrap()
             .into(),
-        Value::Object(object) if object.contains_key("text") => {
-            object["text"].as_str().unwrap().into()
-        }
         Value::Object(object) if object.contains_key("names") => {
             let names = object["names"].as_array().unwrap();
             assert_eq!(names.len() as u64, object["total"].as_u64().unwrap());
