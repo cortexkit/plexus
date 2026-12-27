@@ -61,13 +61,14 @@ pub(crate) fn primary_writes() -> impl Iterator<Item = &'static str> {
     BotAction::ALL.iter().map(|kind| kind.description().write)
 }
 
-/// A separate vault permission can add its write and required reads to an
-/// existing grant for the module that carries bot requests.
+/// A separate vault permission can add its writes and required reads to an
+/// existing grant for the module that carries bot requests. Each write of the
+/// action counts, because each one is checked by itself before it's sent.
 pub(crate) fn vault_supplies_carrier_grant(action: &str) -> bool {
     use crate::github::bot_action::Owner;
     BotAction::ALL.iter().any(|kind| {
         let description = kind.description();
-        description.write == action
+        description.writes.iter().any(|leg| leg.action == action)
             && (description.sent == Sent::Run
                 || matches!(
                     description.owner,

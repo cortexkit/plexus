@@ -257,12 +257,17 @@ fn issue_label_old_vault_and_missing_permission_never_reach_the_label_list() {
         assert_eq!(run.wire().len(), 1);
         assert!(run.receipt().authority_baseline.get("write_plan").is_none());
         assert_eq!(run.receipt().effects[0].effect, OLD_ADD);
-        if code == "bot_permission_not_given" {
-            assert!(reply["result"]["detail"]["message"]
-                .as_str()
-                .unwrap()
-                .contains("issue_label on org/repo"));
-        }
+        // The request was right, so the reply says what is missing instead of how
+        // to ask.
+        let told = reply["result"]["detail"]["message"].as_str().unwrap();
+        assert!(
+            told.contains(if code == "bot_permission_not_given" {
+                "issue_label on org/repo"
+            } else {
+                "only after an update of Credential Vault"
+            }),
+            "{told}"
+        );
         run.server.join().unwrap();
     }
 }

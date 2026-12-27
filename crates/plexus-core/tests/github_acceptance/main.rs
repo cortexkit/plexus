@@ -1153,7 +1153,10 @@ fn issue_author_mismatch_is_stored_before_write() {
         told.contains("#42 was opened by someone-else[bot]"),
         "{told}"
     );
-    assert!(told.contains("labels"), "{told}");
+    assert!(
+        told.contains("Labels can be changed on their own"),
+        "{told}"
+    );
     assert_eq!(f.github.actions(), ["github.issue.get"]);
     assert_eq!(
         f.store

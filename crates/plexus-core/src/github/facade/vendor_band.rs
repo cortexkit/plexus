@@ -556,13 +556,22 @@ fn pr_not_own_remedy(sent: Sent) -> &'static str {
     }
 }
 
-fn issue_not_own(issue: &Value, number: &Value, login: &str) -> taxonomy::Failure {
+/// `labels_only`: the request would do, but Plexus or the vault doesn't know
+/// the permission for it yet.
+fn issue_not_own(
+    issue: &Value,
+    number: &Value,
+    login: &str,
+    labels_only: bool,
+) -> taxonomy::Failure {
     let author = issue["user"]["login"]
         .as_str()
         .and_then(|author| crate::text::bounded_label(author, crate::text::REFUSAL_ECHO_BYTES));
     let author = crate::text::refusal_echo(author.as_deref().unwrap_or("unknown"));
     let message = if issue_labels::is_pull_request(issue) {
         format!("#{number} is a pull request, and this bot didn't open it. Ask the person to change its labels on GitHub.")
+    } else if labels_only {
+        format!("#{number} was opened by {author}. This bot can change labels on other people's issues only after an update of Credential Vault on this computer. Ask the person to update CortexKit, or to set the labels on GitHub.")
     } else {
         format!("'issue edit' changes only issues this repository's bot opened ({login}); #{number} was opened by {author}. Labels can be changed on their own, with --add-label and --remove-label alone.")
     };
@@ -1502,7 +1511,8 @@ fn run_with_clock<C: CredentialSource + ?Sized, T: Transport + ?Sized>(
     ) {
         let issue = issue_read.as_ref().expect("issue edit reads the issue");
         let own = owned(issue, &login);
-        let refuse_owner = || issue_not_own(issue, &args["issue_number"], &login);
+        let labels_only = !own && mapped.labels_only();
+        let refuse_owner = || issue_not_own(issue, &args["issue_number"], &login, labels_only);
         if kind == BotAction::IssueLabel || !own {
             if issue_labels::is_pull_request(issue)
                 || own
