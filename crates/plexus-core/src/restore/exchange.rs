@@ -5,6 +5,7 @@ use super::*;
 
 const RECORD: &str = "undo.json";
 const TEMP_PREFIX: &str = ".restore-";
+const TAKEN_BACK: &str = "taken-back";
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) enum Phase {
@@ -22,10 +23,26 @@ pub(super) struct Exchange {
     pub backup: PathBuf,
     old: Vec<String>,
     prepared: Vec<String>,
+    #[serde(default)]
+    placed_lengths: Option<BTreeMap<String, u64>>,
+    #[serde(default)]
+    aside_done: bool,
+    #[serde(default)]
+    carried: bool,
     pub summary: Summary,
 }
 
 pub(super) fn atomic_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+    atomic_write(path, |file| {
+        serde_json::to_writer(&mut *file, value)?;
+        file.write_all(b"\n")
+    })
+}
+
+pub(super) fn atomic_write(
+    path: &Path,
+    write: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<()> {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let parent = path.parent().expect("state file has a parent");
     let (temporary, mut file) = loop {
@@ -45,8 +62,7 @@ pub(super) fn atomic_json(path: &Path, value: &impl Serialize) -> io::Result<()>
         }
     };
     let result = (|| {
-        serde_json::to_writer(&mut file, value)?;
-        file.write_all(b"\n")?;
+        write(&mut file)?;
         file.sync_all()?;
         drop(file);
         fs::rename(&temporary, path)?;
@@ -76,10 +92,7 @@ pub(super) fn rename(from: &Path, to: &Path, work: &Work) -> Result<(), Error> {
     if source != destination {
         sync_directory(source)?;
     }
-    work.tick();
-    #[cfg(test)]
-    work.after_move()?;
-    Ok(())
+    work.after_change()
 }
 
 fn names_at(folder: &Path, allowed: &[String]) -> Result<Vec<String>, Error> {
@@ -140,13 +153,22 @@ impl Exchange {
         summary: Summary,
         work: &Work,
     ) -> Result<Self, Error> {
+        let prepared = names_at(ready, &files.backup)?;
+        let placed_lengths = prepared
+            .iter()
+            .filter(|name| **name != files.database)
+            .map(|name| Ok((name.clone(), fs::metadata(ready.join(name))?.len())))
+            .collect::<io::Result<_>>()?;
         let mut state = Self {
             version: 1,
             phase: Phase::Placing,
             data: data.to_owned(),
             backup: backup.to_owned(),
             old: names_at(data, &files.live)?,
-            prepared: names_at(ready, &files.backup)?,
+            prepared,
+            placed_lengths: Some(placed_lengths),
+            aside_done: false,
+            carried: false,
             summary,
         };
         state.save(undo)?;
@@ -174,9 +196,9 @@ impl Exchange {
         Ok(state)
     }
 
-    pub(super) fn undo(&mut self, undo: &Path, files: &Files, work: &Work) -> Result<bool, Error> {
+    pub(super) fn undo(&mut self, undo: &Path, files: &Files, work: &Work) -> Result<Undo, Error> {
         match self.phase {
-            Phase::Undone => return Ok(false),
+            Phase::Undone => return Ok(Undo::default()),
             Phase::Placed => {
                 // Verify all original files before the first move of an explicit undo.
                 if !self
@@ -192,36 +214,88 @@ impl Exchange {
             Phase::Placing | Phase::Undoing => {}
         }
 
-        let old_saved = names_at(undo, &self.old)?;
         let placing = self.phase == Phase::Placing;
-        let names = if placing { &self.prepared } else { &files.live };
-        for name in names.iter().rev() {
-            let live = self.data.join(name);
-            if self.old.contains(name) && !old_saved.contains(name) {
-                // The old file was either never moved or has already come back.
-                if !file_exists(&live)? {
-                    return Err(Error::UndoMissing);
+        let taken_back = undo.join(TAKEN_BACK);
+        ensure_dir(&taken_back)?;
+        if !self.aside_done {
+            let names = if placing { &self.prepared } else { &files.live };
+            for name in names.iter().rev() {
+                let live = self.data.join(name);
+                let aside = taken_back.join(name);
+                // An interrupted placement can leave old files in their original places.
+                // A retry never moves an old file or replaces one already taken back.
+                if file_exists(&aside)?
+                    || (self.old.contains(name) && !file_exists(&undo.join(name))?)
+                {
+                    continue;
                 }
-                continue;
+                if file_exists(&live)? {
+                    rename(&live, &aside, work)?;
+                }
             }
-            if !file_exists(&live)? {
-                continue;
+            self.aside_done = true;
+            self.save(undo)?;
+        }
+        for name in self.old.iter().rev() {
+            let saved = undo.join(name);
+            let live = self.data.join(name);
+            if file_exists(&saved)? {
+                rename(&saved, &live, work)?;
+            } else if !file_exists(&live)? {
+                return Err(Error::UndoMissing);
             }
-            // Only the copied state is removed, never an old file that has
-            // not moved yet or has already come back on a previous call.
-            fs::remove_file(&live)?;
-            sync_directory(&self.data)?;
-            work.tick();
-            #[cfg(test)]
-            work.after_move()?;
         }
-        for name in old_saved.iter().rev() {
-            rename(&undo.join(name), &self.data.join(name), work)?;
+        let mut usage_unreadable = false;
+        // No module ran with a partial placement, so there is no new work to carry over.
+        if !placing {
+            usage_unreadable = self.carry_over(undo, files, &taken_back, work)?;
         }
+
         remove_ready(&self.data.join(READY))?;
         self.phase = Phase::Undone;
         self.save(undo)?;
-        Ok(true)
+        Ok(Undo {
+            carried: self.carried,
+            usage_unreadable,
+        })
+    }
+
+    fn carry_over(
+        &mut self,
+        undo: &Path,
+        files: &Files,
+        taken_back: &Path,
+        work: &Work,
+    ) -> Result<bool, Error> {
+        for name in files.backup.iter().filter(|name| **name != files.database) {
+            let live = self.data.join(name);
+            let offset = self
+                .placed_lengths
+                .as_ref()
+                .and_then(|lengths| lengths.get(name).copied())
+                .unwrap_or(0);
+            let Some(contents) = carry::journal(&taken_back.join(name), &live, name, offset, work)?
+            else {
+                continue;
+            };
+            self.mark_carried(undo)?;
+            atomic_write(&live, |file| file.write_all(&contents))?;
+            work.after_change()?;
+        }
+        let live = self.data.join(&files.database);
+        restore_data::carry_back_usage(&taken_back.join(&files.database), &live, work, || {
+            self.mark_carried(undo)
+        })
+    }
+
+    fn mark_carried(&mut self, undo: &Path) -> Result<(), Error> {
+        // Remember the change before writing it. A retry will finish the write or
+        // find the same records already there, but should give the same answer.
+        if !self.carried {
+            self.carried = true;
+            self.save(undo)?;
+        }
+        Ok(())
     }
 
     fn save(&self, undo: &Path) -> Result<(), Error> {

@@ -130,30 +130,45 @@ fn restore_check_and_place_do_not_change_the_handoff() {
     assert_eq!(fs::read(f.original()).unwrap(), original);
     assert!(!f.data.join(READY).exists());
     assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
-    assert!(matches!(f.undo(0), Ok(Outcome::Undone)));
+    assert!(matches!(f.undo(0), Ok(Outcome::Undone(_))));
     assert_eq!(f.live_files(), here);
     assert!(matches!(f.undo(0), Ok(Outcome::Nothing)));
 }
 
 #[test]
-fn restore_cut_at_every_install_move_recovers_with_either_entry_point() {
-    for undo_first in [false, true] {
+fn restore_cut_at_every_install_move_recovers_with_undo_or_by_hand() {
+    for service in [false, true] {
         let initial = Fixture::new();
         initial.old_sidecars();
         let moves = initial.live_files().len() + initial.files.backup.len();
         for cut in 1..=moves {
-            let f = Fixture::new();
+            let mut f = Fixture::new();
+            if !service {
+                f.backup.undo = None;
+            }
             f.old_sidecars();
             let here = f.live_files();
             assert!(matches!(f.apply(false, cut), Err(Error::Cut)), "cut {cut}");
-            if undo_first {
-                assert!(matches!(f.undo(0), Ok(Outcome::Undone)), "cut {cut}");
+            if service {
+                let cut_state = f.live_files();
+                assert!(
+                    matches!(f.apply(false, 0), Err(Error::EarlierTry)),
+                    "cut {cut}"
+                );
+                assert_eq!(f.live_files(), cut_state, "cut {cut}");
+                assert!(matches!(f.undo(0), Ok(Outcome::Undone(_))), "cut {cut}");
                 assert_eq!(f.live_files(), here, "cut {cut}");
+                fs::remove_dir_all(&f.undo).unwrap();
+                fs::create_dir(&f.undo).unwrap();
             }
-            assert!(
-                matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))),
-                "cut {cut}"
-            );
+            let Ok(Outcome::Placed(_, undo_folder)) = f.apply(false, 0) else {
+                panic!("expected a new placement after cut {cut}");
+            };
+            if !service {
+                let first = f.data.join(format!("before-restore-{}", f.backup.run));
+                assert_ne!(undo_folder, first);
+                assert!(first.join("taken-back").is_dir());
+            }
             assert_eq!(label(&f.live()), "from-old-user", "cut {cut}");
             for name in [
                 "store.db-wal",
@@ -167,7 +182,10 @@ fn restore_cut_at_every_install_move_recovers_with_either_entry_point() {
                 fs::read(f.data.join("engram-catalog.json")).unwrap(),
                 b"catalog"
             );
-            assert!(matches!(f.undo(0), Ok(Outcome::Undone)));
+            assert!(matches!(
+                undo(&f.storage, &f.files, &undo_folder, work(0)),
+                Ok(Outcome::Undone(_))
+            ));
             assert_eq!(f.live_files(), here, "cut {cut}");
         }
     }
@@ -185,9 +203,117 @@ fn restore_cut_at_every_undo_operation_puts_back_the_previous_files() {
         assert!(matches!(f.undo(0), Ok(Outcome::Nothing)));
         assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
         assert!(matches!(f.undo(cut), Err(Error::Cut)), "cut {cut}");
-        assert!(matches!(f.undo(0), Ok(Outcome::Undone)), "cut {cut}");
+        assert!(matches!(f.undo(0), Ok(Outcome::Undone(_))), "cut {cut}");
         assert_eq!(f.live_files(), here, "cut {cut}");
     }
+}
+
+#[test]
+fn restore_undo_cut_repeats_journal_and_usage_carry_over() {
+    const OLD: &[u8] = b"{\"principal\":\"direct\",\"grant_id\":\"old\",\"revoked_at_ms\":1}\n";
+    const BACKUP: &[u8] =
+        b"{\"principal\":\"direct\",\"grant_id\":\"backup\",\"revoked_at_ms\":2}\n";
+    const NEW: &[u8] = b"{\"principal\":\"direct\",\"grant_id\":\"new\",\"revoked_at_ms\":3}\n";
+    let name = "grant-revocations.jsonl";
+    for legacy in [false, true] {
+        // Use the files on disk to count every move in the first two parts of undo.
+        // Carry over then replaces one journal and commits one outbox transaction.
+        for cut in 1.. {
+            let f = Fixture::new();
+            fs::write(f.data.join(name), OLD).unwrap();
+            fs::write(&f.backup.sources[name], BACKUP).unwrap();
+            let old_count = f.live_files().len();
+            assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
+            let after = [BACKUP, OLD, b"{broken}\n", NEW].concat();
+            fs::write(f.data.join(name), &after).unwrap();
+            let live = Connection::open(f.live()).unwrap();
+            live.execute(
+                "INSERT INTO usage_outbox(producer_ref,params_json,next_attempt_at_ms,failures)
+                 VALUES ('new-search','{}',123,2)",
+                [],
+            )
+            .unwrap();
+            drop(live);
+            fs::write(f.data.join("fleet-guard.mark"), b"new marker").unwrap();
+            let archived = f.live_files();
+            if cut > old_count + archived.len() + 2 {
+                break;
+            }
+            if legacy {
+                let record = f.undo.join("undo.json");
+                let mut state: serde_json::Value =
+                    serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+                let state = state.as_object_mut().unwrap();
+                for field in ["placed_lengths", "aside_done", "carried"] {
+                    state.remove(field).unwrap();
+                }
+                fs::write(record, serde_json::to_vec(state).unwrap()).unwrap();
+            }
+            let case = format!("legacy {legacy}, cut {cut}");
+            assert!(matches!(f.undo(cut), Err(Error::Cut)), "{case}");
+            assert!(
+                matches!(
+                    f.undo(0),
+                    Ok(Outcome::Undone(Undo {
+                        carried: true,
+                        usage_unreadable: false
+                    }))
+                ),
+                "{case}"
+            );
+            assert_eq!(label(&f.live()), "existing", "{case}");
+            let expected = if legacy {
+                [OLD, BACKUP, NEW].concat()
+            } else {
+                [OLD, NEW].concat()
+            };
+            assert_eq!(fs::read(f.data.join(name)).unwrap(), expected, "{case}");
+            for (file, bytes) in archived {
+                assert_eq!(
+                    fs::read(f.undo.join("taken-back").join(&file)).unwrap(),
+                    bytes,
+                    "{case}: {file}"
+                );
+            }
+            assert!(!f.data.join("fleet-guard.mark").exists(), "{case}");
+            let reports = read_only(&f.live())
+                .query_row(
+                    "SELECT count(*), producer_ref, next_attempt_at_ms, failures FROM usage_outbox",
+                    [],
+                    |row| {
+                        Ok((
+                            row.get::<_, i64>(0)?,
+                            row.get::<_, String>(1)?,
+                            row.get::<_, i64>(2)?,
+                            row.get::<_, i64>(3)?,
+                        ))
+                    },
+                )
+                .unwrap();
+            assert_eq!(reports, (1, "new-search".into(), 123, 2), "{case}");
+            assert!(matches!(f.undo(0), Ok(Outcome::Nothing)), "{case}");
+        }
+    }
+}
+
+#[test]
+fn restore_undo_returns_old_files_even_when_new_store_is_unreadable() {
+    let f = Fixture::new();
+    let here = f.live_files();
+    assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
+    fs::write(f.live(), b"damaged store").unwrap();
+    assert!(matches!(
+        f.undo(0),
+        Ok(Outcome::Undone(Undo {
+            carried: false,
+            usage_unreadable: true
+        }))
+    ));
+    assert_eq!(f.live_files(), here);
+    assert_eq!(
+        fs::read(f.undo.join("taken-back/store.db")).unwrap(),
+        b"damaged store"
+    );
 }
 
 #[test]
@@ -197,8 +323,10 @@ fn restore_can_retry_if_power_went_out_before_the_first_undo_record() {
     fs::write(f.undo.join(".restore-512-0.tmp"), b"{\"version\":").unwrap();
     assert!(matches!(f.undo(0), Ok(Outcome::Nothing)));
     assert_eq!(f.live_files(), here);
+    assert!(matches!(f.apply(false, 0), Err(Error::EarlierTry)));
+    fs::remove_file(f.undo.join(".restore-512-0.tmp")).unwrap();
     assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
-    assert!(matches!(f.undo(0), Ok(Outcome::Undone)));
+    assert!(matches!(f.undo(0), Ok(Outcome::Undone(_))));
     assert_eq!(f.live_files(), here);
 }
 
@@ -258,7 +386,7 @@ fn restore_same_computer_keeps_live_revocations_and_repairs_each_tail() {
             assert_eq!(mode & 0o777, 0o600);
         }
         assert_eq!(fs::read(&f.backup.sources[name]).unwrap(), backup);
-        assert!(matches!(f.undo(0), Ok(Outcome::Undone)));
+        assert!(matches!(f.undo(0), Ok(Outcome::Undone(_))));
         assert_eq!(fs::read(f.data.join(name)).unwrap(), here);
     }
 }
@@ -347,7 +475,7 @@ fn restore_by_hand_uses_a_new_undo_folder_after_each_finished_placement() {
     assert_eq!(label(&first.join("store.db")), "existing");
     assert!(matches!(
         undo(&f.storage, &f.files, &second, work(0)),
-        Ok(Outcome::Undone)
+        Ok(Outcome::Undone(_))
     ));
     assert_eq!(label(&f.live()), "work done later");
 }
@@ -402,6 +530,50 @@ fn read_only(path: &Path) -> Connection {
         rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY | rusqlite::OpenFlags::SQLITE_OPEN_URI,
     )
     .unwrap()
+}
+
+#[test]
+fn restore_undo_keeps_a_revocation_and_paid_search() {
+    let f = Fixture::new();
+    for db in [&f.live(), f.original()] {
+        let store = open_store(&plexus_store_descriptor(db.to_str().unwrap())).unwrap();
+        store
+            .create_connection("direct", "fixture", "test")
+            .unwrap();
+        store
+            .insert_grant(&crate::storage::GrantInput {
+                grant_id: "same-grant".into(),
+                principal: "direct".into(),
+                connection_id: "fixture".into(),
+                grantee_principal: "user".into(),
+                risk_ceiling: "read".into(),
+                action_selectors: vec!["read".into()],
+                authority_kind: "invoke".into(),
+                expires_at: None,
+            })
+            .unwrap();
+    }
+    assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
+    let store = open_store(&f.storage).unwrap();
+    assert!(store.revoke_grant("direct", "same-grant").unwrap());
+    let report = crate::usage::Report::request("paid-search", "example", "web-search", 20, None);
+    store.write_usage_and_audit(&report, |_| Ok(())).unwrap();
+    drop(store);
+
+    assert!(f.undo(0).is_ok());
+    assert_eq!(label(&f.live()), "existing");
+    let store = open_store(&f.storage).unwrap();
+    assert!(
+        !store.revoke_grant("direct", "same-grant").unwrap(),
+        "undo brought back a grant that was revoked"
+    );
+    let pending = store.pending_usage(10).unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].producer_ref, "paid-search");
+    assert_eq!(
+        pending[0].params_json,
+        serde_json::to_string(&report).unwrap()
+    );
 }
 
 #[test]

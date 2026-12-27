@@ -313,11 +313,16 @@ fn execute(
             answer.needs_bytes = Some(0);
             answer
         }
-        Ok(Outcome::Undone) => plain(
-            ResultKind::Undone,
-            "undone",
-            "Your previous files are back.",
-        ),
+        Ok(Outcome::Undone(undo)) => {
+            let mut sentence = "Your previous files are back.".to_owned();
+            if undo.carried {
+                sentence.push_str(" What you revoked since the restore stays revoked.");
+            }
+            if undo.usage_unreadable {
+                sentence.push_str(" Spending reports couldn't be read or carried over; the files are kept in the undo folder.");
+            }
+            plain(ResultKind::Undone, "undone", &sentence)
+        }
         Ok(Outcome::Here(counts, unreadable)) => {
             let sentence = if unreadable {
                 "What's here can't be read. It's kept for 30 days, and the backup takes its place."
@@ -455,6 +460,10 @@ fn count_sentence(counts: Counts) -> String {
 fn refused(error: Error) -> Answer {
     let (code, sentence) = match error {
         Error::WrongFolder => ("folder_unreadable", "This backup folder can't be used."),
+        Error::EarlierTry => (
+            "folder_unreadable",
+            "Take back the earlier restore and empty its undo folder before trying again.",
+        ),
         Error::NoDestination => (
             "no_destination",
             "There's no place to bring these files back to.",

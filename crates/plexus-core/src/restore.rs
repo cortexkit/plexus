@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::storage::{plexus_store_descriptor, restore_data};
 
+mod carry;
 mod exchange;
 mod prepare;
 #[cfg(test)]
@@ -28,6 +29,7 @@ pub enum Error {
     UpdateRequired,
     DamagedBackup,
     InUse,
+    EarlierTry,
     UndoMissing,
     /// With the reason, for whoever has to find out why.
     Failed(String),
@@ -75,8 +77,14 @@ pub enum Outcome {
     WouldPlace(Summary),
     Placed(Summary, PathBuf),
     Nothing,
-    Undone,
+    Undone(Undo),
     Here(Counts, bool),
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Undo {
+    pub carried: bool,
+    pub usage_unreadable: bool,
 }
 
 pub struct Backup {
@@ -181,8 +189,15 @@ impl Work {
         )
     }
 
+    pub(crate) fn after_change(&self) -> Result<(), Error> {
+        self.tick();
+        #[cfg(test)]
+        self.cut_here()?;
+        Ok(())
+    }
+
     #[cfg(test)]
-    fn after_move(&self) -> Result<(), Error> {
+    fn cut_here(&self) -> Result<(), Error> {
         use std::sync::atomic::Ordering::Relaxed;
         match self.cut.load(Relaxed).checked_sub(1) {
             Some(remaining) => {
@@ -220,10 +235,18 @@ pub fn apply(
         return Ok(Outcome::Nothing);
     }
     let ready = data.join(READY);
-    let (undo, existing) = if backup.undo.is_none() {
-        manual_undo_folder(&data, undo.file_name().ok_or(Error::WrongFolder)?, files)?
+    let manual_base = undo.file_name().map(std::ffi::OsStr::to_owned);
+    let (mut undo, existing) = if backup.undo.is_none() {
+        manual_undo_folder(
+            &data,
+            manual_base.as_deref().ok_or(Error::WrongFolder)?,
+            files,
+        )?
     } else {
-        let state = exchange::Exchange::read(&data, &undo, files)?;
+        let state = exchange::Exchange::read(&data, &undo, files).map_err(|error| match error {
+            Error::UndoMissing if !check => Error::EarlierTry,
+            error => error,
+        })?;
         (undo, state)
     };
     if data.starts_with(&undo)
@@ -236,7 +259,9 @@ pub fn apply(
         return Err(Error::WrongFolder);
     }
     if let Some(mut state) = existing {
-        if state.backup != backup.root {
+        if state.backup != backup.root
+            && (state.phase == exchange::Phase::Placed || backup.undo.is_none())
+        {
             return Err(Error::WrongFolder);
         }
         if state.phase == exchange::Phase::Placed {
@@ -246,9 +271,18 @@ pub fn apply(
                 Outcome::Placed(state.summary, undo)
             });
         }
-        if !check {
+        if !check && backup.undo.is_none() {
             state.undo(&undo, files, &work)?;
+            undo = manual_undo_folder(
+                &data,
+                manual_base.as_deref().ok_or(Error::WrongFolder)?,
+                files,
+            )?
+            .0;
         }
+    }
+    if !check && backup.undo.is_some() && fs::read_dir(&undo)?.next().transpose()?.is_some() {
+        return Err(Error::EarlierTry);
     }
     let live_db = data.join(&files.database);
     let here = restore_data::inspect_existing(&live_db, !check, &work);
@@ -282,11 +316,14 @@ fn manual_undo_folder(
             return Ok((folder, None));
         }
         let state = exchange::Exchange::read(data, &folder, files)?;
-        if !state
-            .as_ref()
-            .is_some_and(|state| state.phase == exchange::Phase::Placed)
-        {
-            return Ok((folder, state));
+        match state {
+            Some(ref state)
+                if matches!(
+                    state.phase,
+                    exchange::Phase::Placed | exchange::Phase::Undone
+                ) => {}
+            None if fs::read_dir(&folder)?.next().transpose()?.is_some() => {}
+            _ => return Ok((folder, state)),
         }
     }
     unreachable!("every undo folder suffix is in use")
@@ -317,8 +354,7 @@ pub fn undo(
     work.what = "Putting the previous files back";
     match exchange::Exchange::read(&data, &folder, files)? {
         Some(mut state) if state.phase != exchange::Phase::Undone => {
-            state.undo(&folder, files, &work)?;
-            Ok(Outcome::Undone)
+            Ok(Outcome::Undone(state.undo(&folder, files, &work)?))
         }
         _ => Ok(Outcome::Nothing),
     }

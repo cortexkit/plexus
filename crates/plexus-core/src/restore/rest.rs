@@ -98,19 +98,8 @@ pub(crate) fn inspect_existing(path: &Path, read_usage: bool, work: &Work) -> In
             }
         }
     }
-    let sidecar = |suffix: &str| {
-        let mut path = path.as_os_str().to_os_string();
-        path.push(suffix);
-        file_exists(Path::new(&path)).ok()
-    };
-    // Opening in immutable mode does not start a write-ahead log (WAL). Do not use it to
-    // count a running store's committed changes. Use its already open WAL only
-    // when both sidecars exist; otherwise omit counts rather than create one.
-    // A concurrent daemon shutdown can remove them between this check and open.
-    let immutable = match (sidecar("-wal"), sidecar("-shm"), sidecar("-journal")) {
-        (Some(false), _, Some(false)) => true,
-        (Some(true), Some(true), Some(false)) => false,
-        _ => return Inspected::default(),
+    let Some(immutable) = existing_mode(path) else {
+        return Inspected::default();
     };
     match read_only(path, immutable, work).and_then(|conn| {
         conn.query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
@@ -138,11 +127,86 @@ pub(crate) fn inspect_existing(path: &Path, read_usage: bool, work: &Work) -> In
     }
 }
 
+fn existing_mode(path: &Path) -> Option<bool> {
+    let sidecar = |suffix: &str| {
+        let mut path = path.as_os_str().to_os_string();
+        path.push(suffix);
+        crate::restore::file_exists(Path::new(&path)).ok()
+    };
+    // Opening in immutable mode does not start a write-ahead log (WAL). Do not use it to
+    // count a running store's committed changes. Use its already open WAL only
+    // when both sidecars exist; otherwise omit counts rather than create one.
+    // A concurrent daemon shutdown can remove them between this check and open.
+    match (sidecar("-wal"), sidecar("-shm"), sidecar("-journal")) {
+        (Some(false), _, Some(false)) => Some(true),
+        (Some(true), Some(true), Some(false)) => Some(false),
+        _ => None,
+    }
+}
+
 type UsageRow = (String, String, i64, i64);
 
 fn pending_usage(conn: &Connection) -> rusqlite::Result<Vec<UsageRow>> {
     conn.prepare("SELECT producer_ref,params_json,next_attempt_at_ms,failures FROM usage_outbox ORDER BY sequence")?
         .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()
+}
+
+fn insert_usage(conn: &Connection, rows: &[UsageRow]) -> rusqlite::Result<bool> {
+    let mut inserted = false;
+    for (producer_ref, params_json, next_attempt, failures) in rows {
+        inserted |= conn.execute(
+            "INSERT INTO usage_outbox(producer_ref,params_json,next_attempt_at_ms,failures)
+             VALUES (?1,?2,?3,?4) ON CONFLICT(producer_ref) DO NOTHING",
+            (producer_ref, params_json, next_attempt, failures),
+        )? != 0;
+    }
+    Ok(inserted)
+}
+
+/// A store that cannot be read stays in the undo folder; it must not prevent
+/// the old files from coming back. Do not start either store or replay journals.
+pub(crate) fn carry_back_usage(
+    taken: &Path,
+    live: &Path,
+    work: &Work,
+    mark_carried: impl FnOnce() -> Result<(), Error>,
+) -> Result<bool, Error> {
+    if !crate::restore::file_exists(taken)? {
+        return Ok(false);
+    }
+    let Some(rows) = existing_mode(taken).and_then(|immutable| {
+        read_only(taken, immutable, work)
+            .and_then(|conn| pending_usage(&conn))
+            .ok()
+    }) else {
+        return Ok(true);
+    };
+    if rows.is_empty() {
+        return Ok(false);
+    }
+    let Ok(mut conn) =
+        Connection::open_with_flags(live, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+    else {
+        return Ok(true);
+    };
+    let Ok(transaction) = conn.transaction() else {
+        return Ok(true);
+    };
+    let Ok(inserted) = insert_usage(&transaction, &rows) else {
+        return Ok(true);
+    };
+    if inserted {
+        mark_carried()?;
+        transaction.commit().map_err(|error| {
+            if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+                Error::NoRoom
+            } else {
+                Error::Failed(error.to_string())
+            }
+        })?;
+        work.after_change()?;
+    }
+    Ok(false)
 }
 
 fn group(conn: &Connection) -> Option<String> {
@@ -334,15 +398,7 @@ fn rest(
         .to_string(),
     );
     append_audit_on_conn(conn, &row, None, None, None, None)?;
-    // Keep the backup's removal reports, including on another computer. Approvals uses
-    // their original ids to recognize a press it may already have recorded.
-    for (producer_ref, params_json, next_attempt, failures) in &here.pending_usage {
-        conn.execute(
-            "INSERT INTO usage_outbox(producer_ref,params_json,next_attempt_at_ms,failures)
-             VALUES (?1,?2,?3,?4) ON CONFLICT(producer_ref) DO NOTHING",
-            (producer_ref, params_json, next_attempt, failures),
-        )?;
-    }
+    insert_usage(conn, &here.pending_usage)?;
     let names = if backup.this_computer {
         Vec::new()
     } else {
