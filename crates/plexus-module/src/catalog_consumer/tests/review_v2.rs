@@ -944,6 +944,36 @@ async fn compact_shipped_slack_first_install_labels_each_scope() {
     assert_sample("slack-first-install.json", &at_recorded_version(reply));
 }
 
+/// One phrase takes 20 permissions. Slack asks for 34, and the person has to see all of them.
+#[tokio::test]
+async fn a_long_list_of_permissions_is_whole_and_has_words() {
+    let package = SignedPackage::shipped("slack");
+    let mut params = review_params(&[&package], Some(json!("compact/v2")));
+    params["accepts"] = json!(["card.words"]);
+    let reply = dispatch(
+        CHECK,
+        &params,
+        &PackagesPeer(&[&package]),
+        &memory_store(),
+        &EmptyFleet,
+    )
+    .await;
+    let lines = reply["result"]["card_section_words"]["of"][0]["of"]
+        .as_array()
+        .expect("the card has words");
+    let mut listed = Vec::new();
+    for line in lines {
+        if let Some(choices) = line["values"]["permissions"]["choices"].as_array() {
+            assert!(choices.len() <= 20, "{line}");
+            assert_eq!(line["values"]["permissions"]["total"], choices.len());
+            listed.extend(choices.iter().cloned());
+        }
+    }
+    assert_eq!(listed.len(), 34);
+    let english = reply["result"]["card_section"].as_str().unwrap();
+    assert!(!english.contains(" more"), "{english}");
+}
+
 #[tokio::test]
 async fn compact_shipped_gmail_first_install_discloses_draft_exemptions() {
     let package = SignedPackage::shipped("google-gmail");

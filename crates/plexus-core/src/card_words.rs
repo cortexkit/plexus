@@ -30,6 +30,10 @@ impl fmt::Display for Thing {
     }
 }
 
+/// The most names or permissions that one phrase takes. With more, the whole card would
+/// stay English.
+pub const MAX_LISTED: usize = cortexkit_causes::MAX_NAMES;
+
 #[derive(Clone, Debug)]
 pub struct Names {
     pub shown: Vec<String>,

@@ -114,7 +114,7 @@ fn sanitize(label: &str) -> String {
 ///
 /// The process retains the parent scratch directory because stores and their
 /// descriptors may outlive the thread that creates them. A later run's scratch
-/// sweep removes the process directory after it ages out. Creating a store
+/// sweep removes the process directory. Creating a store
 /// refreshes the process directory, but writes to an existing store do not, so
 /// a run idle for over an hour could be swept by another test process.
 pub fn store_path() -> String {
@@ -382,7 +382,7 @@ fn sweep_once() {
 }
 
 /// Remove scratch entries in `root` last touched more than `max_age` before
-/// `now`, and report how many were removed.
+/// `now`, or whose process has ended, and report how many were removed.
 ///
 /// Reads `root` only, never the shared temp directory that contains it.
 /// Enumerating that directory is the cost this whole module exists to avoid —
@@ -422,7 +422,7 @@ fn sweep(root: &Path, now: SystemTime, max_age: Duration) -> usize {
             .duration_since(touched)
             .map(|age| age > max_age)
             .unwrap_or(false);
-        if !aged {
+        if !aged && !process_is_over(name) {
             continue;
         }
         let outcome = if file_type.is_dir() {
@@ -435,6 +435,26 @@ fn sweep(root: &Path, now: SystemTime, max_age: Duration) -> usize {
         }
     }
     removed
+}
+
+/// Whether the process that made the scratch entry `name` has ended.
+///
+/// The test stores of a whole run stay behind, up to 2 GB, and on a developer's
+/// Mac many runs can follow each other within [`ORPHAN_AGE`]. Only macOS asks:
+/// on Linux two containers can share the directory without seeing each other's
+/// processes, so there a missing process is no proof.
+#[cfg(target_os = "macos")]
+fn process_is_over(name: &str) -> bool {
+    name.strip_prefix(SCRATCH_PREFIX)
+        .and_then(|rest| rest.split('-').next())
+        .and_then(|pid| pid.parse().ok())
+        .and_then(rustix::process::Pid::from_raw)
+        .is_some_and(|pid| rustix::process::test_kill_process(pid) == Err(rustix::io::Errno::SRCH))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn process_is_over(_name: &str) -> bool {
+    false
 }
 
 /// The most recent moment anything at `path` was written, including one level
@@ -759,6 +779,23 @@ mod tests {
 
         assert_eq!(removed, 0, "a young scratch directory was swept");
         assert!(young.exists(), "a young scratch directory was removed");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_sweep_removes_what_an_ended_process_left_and_keeps_a_running_ones() {
+        let mut ended = std::process::Command::new("/usr/bin/true").spawn().unwrap();
+        ended.wait().unwrap();
+        let harness = isolated_root("sweep-process");
+        let entry = |pid: u32| {
+            let entry = harness.join(format!("plexus-{pid}-test-stores-1-0"));
+            fs::create_dir(&entry).unwrap();
+            entry
+        };
+        let (left, used) = (entry(ended.id()), entry(std::process::id()));
+
+        assert_eq!(sweep(&harness, SystemTime::now(), ORPHAN_AGE), 1);
+        assert!(!left.exists() && used.exists());
     }
 
     /// Push one entry's modification time back, so the sweep sees the age an

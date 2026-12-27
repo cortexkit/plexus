@@ -1,6 +1,6 @@
 use super::{Package, ReviewedConnector};
 use plexus_core::{
-    card_words::{Names, Permissions, Phrase, Say},
+    card_words::{Names, Permissions, Phrase, Say, MAX_LISTED},
     jcs,
     manifest::{ActionBaseline, AppManifest, AuthMode, Risk},
     permissions::action_short_title,
@@ -64,19 +64,23 @@ pub(super) fn append_card_scopes(
                 word
             })
             .collect::<Vec<_>>();
-        let line = if shown.iter().all(|word| !word.known()) {
-            Phrase::SignInAccessNames {
-                names: Names::all(shown.into_iter().map(|word| word.label).collect()),
-            }
-        } else {
-            Phrase::SignInAccess {
-                permissions: Permissions {
-                    total: shown.len() as u64,
-                    shown,
-                },
-            }
-        };
-        card.push(line.into());
+        // The person has to see every permission before the plugin is installed, so a long list
+        // goes on in another line instead of ending in "and 14 more".
+        for shown in shown.chunks(MAX_LISTED) {
+            let line = if shown.iter().all(|word| !word.known()) {
+                Phrase::SignInAccessNames {
+                    names: Names::all(shown.iter().map(|word| word.label.clone()).collect()),
+                }
+            } else {
+                Phrase::SignInAccess {
+                    permissions: Permissions {
+                        total: shown.len() as u64,
+                        shown: shown.to_vec(),
+                    },
+                }
+            };
+            card.push(line.into());
+        }
     }
 }
 

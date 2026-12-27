@@ -7,7 +7,7 @@
 //! same card, and any of them being gone must not keep it from being closed.
 
 use super::*;
-use crate::card_words::{Names, PermissionHow, Permissions};
+use crate::card_words::{Names, PermissionHow, Permissions, MAX_LISTED};
 use crate::scope_labels::{scope_words, PermissionWord};
 use crate::storage::access_requests::{AccessRequest, CardSignIn};
 use crate::text::{bounded_label, prefix_within_chars};
@@ -211,7 +211,7 @@ fn hosted_parts(
             chars <= LISTED_CHARS
         })
         .count()
-        .max(1);
+        .clamp(1, MAX_LISTED);
     shown.truncate(fit);
     let permissions = Permissions { shown, total };
     let prompt = if request.signed_in_without && !request.missing.is_empty() {
@@ -370,10 +370,12 @@ fn mcp_parts(request: &AccessRequest, plugin: Thing, wish: Phrase) -> CardParts 
     let prompt = if not_ticked.is_empty() {
         [wish, Phrase::SignInLacksIt, decision]
     } else {
+        let mut not_ticked_yet = fit_names(not_ticked, 2);
+        not_ticked_yet.shown.truncate(MAX_LISTED);
         [
             Phrase::SignedInWithout {
                 service: service.clone(),
-                missing: fit_names(not_ticked, 2),
+                missing: not_ticked_yet,
             },
             wish,
             decision,
@@ -811,6 +813,23 @@ mod tests {
         }
         let wide = set(["x".repeat(400), "y".repeat(256)]);
         assert_eq!(lines(wide), format!("{}\nand 1 more", "x".repeat(400)));
+    }
+
+    /// Many short names would fit by their length, but one phrase takes only 20 of them.
+    #[test]
+    fn many_short_permissions_leave_the_card_its_words() {
+        let mut card = request(
+            &[("cedar", "Execute")],
+            (0..32).map(|n| format!("s{n:02}")).collect(),
+        );
+        card.signed_in_without = true;
+        let body =
+            build_card(&card, &labels(), false, "@cortexkit/plugin-cloudflare").with_words(true);
+        let prompt = body["prompt"].as_str().unwrap().split(". ").next().unwrap();
+        assert!(prompt.ends_with("s18, s19 and 12 more"), "{prompt}");
+        let missing = &body["words"]["prompt"]["of"][0]["values"]["missing"];
+        assert_eq!(missing["names"].as_array().unwrap().len(), 20);
+        assert_eq!(missing["total"], 32);
     }
 
     #[test]
