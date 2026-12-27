@@ -37,10 +37,15 @@ async fn registration_channel_hello_omits_nonce_and_stays_warming() {
 
     // Every other member is pinned as a readable file, so that a change of the
     // manifest shows up in review line by line. Build provenance changes with
-    // the checkout and the dependency pins.
+    // the checkout and the dependency pins, the version with every release.
     let mut hello = body;
     assert!(hello["manifest"]["provenance"].is_object());
     hello["manifest"]["provenance"] = Value::Null;
+    assert_eq!(
+        hello["manifest"]["module_version"],
+        env!("CARGO_PKG_VERSION")
+    );
+    hello["manifest"]["module_version"] = Value::Null;
     if std::env::var_os("PLEXUS_REGENERATE_REGISTRATION_HELLO").is_some() {
         let text = serde_json::to_string_pretty(&hello).unwrap() + "\n";
         let path = concat!(

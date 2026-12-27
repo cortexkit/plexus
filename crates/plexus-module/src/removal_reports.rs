@@ -87,7 +87,7 @@ fn pass(
         return retry(store, &report.id, report.tries, now);
     };
     let Ok(body) = serde_json::from_str(&report.body) else {
-        tracing::warn!(target: "removal_reports", "An unreadable permission removal report was dropped");
+        tracing::warn!(target: "consent", "An unreadable permission removal report was dropped");
         store.finish_removal_report(&report.id)?;
         return Ok(Some(Duration::ZERO));
     };
@@ -100,7 +100,7 @@ fn pass(
                 "invalid_params" | "elicitation_requester_refused"
             ) =>
         {
-            tracing::warn!(target: "removal_reports", code = %error.code(), "Approvals refused a permission removal report for good");
+            tracing::warn!(target: "consent", code = %error.code(), "Approvals refused a permission removal report for good");
             store.finish_removal_report(&report.id)?;
         }
         _ => {
@@ -138,7 +138,7 @@ pub(super) fn spawn(
             let wait = match wait {
                 Ok(wait) => wait,
                 Err(_) => {
-                    tracing::warn!(target: "removal_reports", "Permission removal history could not be updated");
+                    tracing::warn!(target: "consent", "Permission removal history could not be updated");
                     Some(Duration::from_secs(60))
                 }
             };

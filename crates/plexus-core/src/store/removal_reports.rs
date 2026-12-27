@@ -50,7 +50,7 @@ pub(crate) fn snapshot<T>(read: impl FnOnce() -> rusqlite::Result<T>) -> Option<
     match read() {
         Ok(rows) => Some(rows),
         Err(_) => {
-            tracing::warn!(target: "removal_reports", "Permission history could not be read before the removal");
+            tracing::warn!(target: "consent", "Permission history could not be read before the removal");
             None
         }
     }
@@ -96,7 +96,7 @@ pub(crate) fn enqueue(
     }
     let mut nonce = [0; 16];
     if getrandom::fill(&mut nonce).is_err() {
-        tracing::warn!(target: "removal_reports", "Permission history could not get an identifier for the removal");
+        tracing::warn!(target: "consent", "Permission history could not get an identifier for the removal");
         return Ok(false);
     }
     let id = hex::encode(nonce);
@@ -125,7 +125,7 @@ fn prune(conn: &Connection, now: i64) -> rusqlite::Result<()> {
         (now.saturating_sub(MAX_AGE_MS), MAX_PRESS_COUNT),
     )?;
     if count > 0 {
-        tracing::warn!(target: "removal_reports", count = %count, "Old permission removal reports were dropped");
+        tracing::warn!(target: "consent", count = %count, "Old permission removal reports were dropped");
     }
     Ok(())
 }
