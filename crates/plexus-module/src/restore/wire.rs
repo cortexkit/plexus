@@ -226,13 +226,7 @@ pub(super) struct Count {
     pub count: Option<u64>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Todo {
-    pub code: String,
-    pub values: serde_json::Value,
-}
-
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub(super) struct Answer {
     pub result: ResultKind,
     pub code: String,
@@ -245,8 +239,9 @@ pub(super) struct Answer {
     pub needs_bytes: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub undo: Option<PathBuf>,
+    /// What is left for the person, in the form of a cause.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub todo: Vec<Todo>,
+    pub todo: Vec<cortexkit_causes::Cause>,
 }
 
 impl Answer {

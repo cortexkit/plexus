@@ -75,7 +75,9 @@ impl ReadingSubject {
     }
 }
 
-const TARGET_KINDS: &[&str] = &["email", "web.host"];
+// Not `TargetKind`'s own spelling: a sentence chooses its words by these, and
+// its language has no dot in such a name.
+const TARGET_KINDS: &[&str] = &["email", "web_host"];
 
 macro_rules! field_spec {
     ($key:literal, name) => {
@@ -95,6 +97,9 @@ macro_rules! field_spec {
     };
     ($key:literal, computer) => {
         StaticValueSpec::thing($key, "computer")
+    };
+    ($key:literal, plugin) => {
+        StaticValueSpec::thing($key, "plugin")
     };
     ($key:literal, target_kind) => {
         StaticValueSpec::choice($key, TARGET_KINDS)
@@ -123,10 +128,13 @@ macro_rules! field_value {
     ($value:expr, computer) => {
         $value.value()
     };
+    ($value:expr, plugin) => {
+        $value.value()
+    };
     ($value:expr, target_kind) => {
         Some(Value::choice(match $value {
             TargetKind::Email => "email",
-            TargetKind::WebHost => "web.host",
+            TargetKind::WebHost => "web_host",
         }))
     };
     ($value:expr, reading_subject) => {
@@ -232,7 +240,7 @@ causes! {
         => "forbidden_here", PERMISSION, "A Don't allow on this computer covers it. Remove that rule first.";
     ForbiddenEverywhere { target: Option<String> => "target": name[?] = Some("example.test".into()) }
         => "forbidden_everywhere", PERMISSION, "A Don't allow on all computers covers it. Take it back on the Permissions page first.";
-    PluginGone { plugin: Option<String> => "plugin": name[?] = Some("Example Plugin".into()) }
+    PluginGone { plugin: Option<Thing> => "plugin": plugin[?] = Some(Thing { id: "@example/plugin-demo".into(), name: Some("Example Plugin".into()) }) }
         => "plugin_gone", NOT_FOUND, "The reviewed plugin is no longer installed.";
     PermissionOutdated => "permission_outdated", OTHER, "The permission that was signed doesn't fit now. Read it again and sign again.";
     DeviceUnknown => "device_unknown", WAIT, "This computer doesn't know the device that signed yet.";
@@ -243,6 +251,7 @@ causes! {
         => "fonso_gone", NOT_FOUND, "That Fonso is no longer available.";
     FonsosUnavailable => "fonsos_unavailable", CONNECTION, "Agents and Projects didn't answer.";
     KeysUnavailable => "keys_unavailable", CONNECTION, "Credential Vault didn't answer.";
+    KeysNotAllowed => "keys_not_allowed", PERMISSION, "Credential Vault doesn't let Service Connections see the keys. Look at its permissions.";
     KeyGone => "key_gone", NOT_FOUND, "The chosen key is no longer available.";
     ServerAlreadyAdded => "server_already_added", INPUT, "This server has already been added.";
     ServerNameTaken => "server_name_taken", INPUT, "Another added server uses this name. Choose a different name.";
@@ -328,13 +337,17 @@ causes! {
     RemovalNotPassedOn => "removal_not_passed_on", CONNECTION, "Connected Devices hasn't passed on a permission removal for over an hour.";
     DenialNotPassedOn => "denial_not_passed_on", CONNECTION, "Connected Devices hasn't passed on a Don't allow yet.";
     AnswerNotPassedOn => "answer_not_passed_on", CONNECTION, "Connected Devices hasn't passed on which shared permissions count here yet.";
-    WatchedElsewhere { computer: Option<Thing> => "computer": computer[?] = Some(Thing { id: "computer-example".into(), name: None }) }
+    WatchedElsewhere { watcher: Option<Thing> => "watcher": computer[?] = Some(Thing { id: "computer-example".into(), name: None }) }
         => "watched_elsewhere", OTHER, "Another computer is watching GitHub.";
     WatchingThroughApp {
         watched: Option<u64> => "watched": count[?] = Some(1),
         repositories: Option<u64> => "repositories": count[?] = Some(2),
     } => "watching_through_app", OTHER, "CortexKit's GitHub app is watching repositories without a key.";
     Starting => "starting", WAIT, "Service Connections is starting.";
+
+    // What a restore leaves for the person to do.
+    AddLocalServers { servers: Names => "servers": names = example_names() }
+        => "add_local_servers", SETTINGS, "After a restore onto another computer: these programs of the person are connected, but their commands aren't in this computer's settings. Add each under the same name in Settings, MCP servers.";
 
     ListDamaged {
         files: Names => "files": names = example_names(),

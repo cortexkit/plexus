@@ -579,7 +579,7 @@ impl Request {
             let why = match scoped_key_is_listed(peer.as_ref(), &id) {
                 Ok(ScopedKey::Active) => return Ok(()),
                 Ok(ScopedKey::Missing) => Why::KeyGone,
-                Ok(ScopedKey::NotGranted) => Why::KeysUnavailable,
+                Ok(ScopedKey::NotGranted) => Why::KeysNotAllowed,
                 Err(causes) => return Err(unavailable(causes.as_ref())),
             };
             Err(RefusalCause::before_change(why).error(invalid(

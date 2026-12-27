@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use plexus_core::causes::{Names, Why};
 use plexus_core::restore::{self, Backup, Counts, Error, Files, Outcome, Summary, Work};
 
 use crate::engram_catalog::{portable_entries, PortableEntry};
@@ -16,7 +17,7 @@ mod run;
 #[path = "restore/tests.rs"]
 mod tests;
 mod wire;
-use wire::{Answer, Count, Progress, ProgressLine, ResultKind, Todo};
+use wire::{Answer, Count, Progress, ProgressLine, ResultKind};
 
 pub(crate) const USAGE: &str = "Bring back a backup while the module is stopped:\n  ck-plexus restore <folder> [--check] [--run <id>] [--json]\n  ck-plexus restore --undo <undo folder> [--run <id>] [--json]\n  ck-plexus restore --here [--run <id>] [--json]";
 
@@ -419,10 +420,11 @@ fn answered(summary: Summary, undo: Option<PathBuf>) -> Answer {
     answer.needs_bytes = Some(summary.needs_bytes);
     answer.undo = undo;
     if !summary.local_servers.is_empty() && answer.result == ResultKind::Placed {
-        answer.todo.push(Todo {
-            code: "add_local_servers".into(),
-            values: serde_json::json!({"names": summary.local_servers}),
-        });
+        let servers = Names {
+            total: summary.local_servers.len() as u64,
+            names: summary.local_servers.clone(),
+        };
+        answer.todo.extend(Why::AddLocalServers { servers }.cause());
     }
     answer
 }

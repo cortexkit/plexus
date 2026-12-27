@@ -11,11 +11,20 @@ use std::net::{IpAddr, SocketAddr};
 
 use reqwest::dns::{Name, Resolve, Resolving};
 
-/// Whether a test may connect to this host.
-pub fn allows(host: &str) -> bool {
+fn is_this_computer(host: &str) -> bool {
     let host = host.trim_start_matches('[').trim_end_matches(']');
     host.eq_ignore_ascii_case("localhost")
         || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Whether a test may try to connect to this host. Names under `.example`,
+/// `.invalid` and `.test` belong to nobody. A test uses one to show that a
+/// connection goes through its own proxy, which alone knows where it leads.
+pub fn allows(host: &str) -> bool {
+    is_this_computer(host)
+        || [".example", ".invalid", ".test"]
+            .iter()
+            .any(|reserved| host.to_ascii_lowercase().ends_with(reserved))
 }
 
 /// Knows `localhost` and no other name. An address given as a number never
@@ -25,7 +34,7 @@ pub(crate) struct OnlyThisComputer;
 impl Resolve for OnlyThisComputer {
     fn resolve(&self, name: Name) -> Resolving {
         let answer: Result<reqwest::dns::Addrs, Box<dyn std::error::Error + Send + Sync>> =
-            if allows(name.as_str()) {
+            if is_this_computer(name.as_str()) {
                 Ok(Box::new(
                     [SocketAddr::from(([127, 0, 0, 1], 0))].into_iter(),
                 ))
@@ -41,7 +50,7 @@ mod tests {
     use super::allows;
 
     #[test]
-    fn only_this_computer_is_allowed() {
+    fn only_this_computer_and_names_of_nobody_are_allowed() {
         for host in [
             "localhost",
             "LOCALHOST",
@@ -49,12 +58,14 @@ mod tests {
             "127.8.9.1",
             "[::1]",
             "::1",
+            "wrong.example",
         ] {
             assert!(allows(host), "{host}");
         }
         for host in [
             "hooks.cortexkit.io",
             "localhost.example.com",
+            "example",
             "10.0.0.1",
             "192.168.1.1",
             "",

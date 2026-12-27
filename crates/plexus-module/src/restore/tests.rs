@@ -319,6 +319,24 @@ fn restore_here_reads_the_running_stores_committed_wal_without_the_lease() {
 #[test]
 fn restore_records_the_cli_examples() {
     let f = Fixture::new();
+    // A program of the person's own: its connection comes back, its command doesn't.
+    let store = open_store(&plexus_core::storage::plexus_store_descriptor(
+        f.source.to_str().unwrap(),
+    ))
+    .unwrap();
+    store
+        .insert_connection("direct", "own-notes", "local_notes", "active", &json!({}))
+        .unwrap();
+    drop(store);
+    rusqlite::Connection::open(&f.source)
+        .unwrap()
+        .execute_batch(
+            r#"UPDATE connections SET transport_config='{"server":"notes"}';
+               INSERT INTO catalog_plugin_installs
+                 (package,version,manifest_sha256,archive_sha256,key,connection_id,generation_id)
+               VALUES ('@local/plugin-notes','1.0.0','','','local_notes','own-notes','');"#,
+        )
+        .unwrap();
     let check = f.call(&["<folder>", "--check"], &f.backup);
     // SQLite file length depends on the platform and test build.
     assert!(check.needs_bytes.unwrap() > 0);

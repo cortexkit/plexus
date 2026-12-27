@@ -3,6 +3,17 @@
   "owner": "plexus",
   "causes": [
     {
+      "code": "add_local_servers",
+      "group": "settings",
+      "about": "After a restore onto another computer: these programs of the person are connected, but their commands aren't in this computer's settings. Add each under the same name in Settings, MCP servers.",
+      "values": [
+        {
+          "name": "servers",
+          "type": "names"
+        }
+      ]
+    },
+    {
       "code": "answer_not_passed_on",
       "group": "connection",
       "about": "Connected Devices hasn't passed on which shared permissions count here yet."
@@ -190,7 +201,7 @@
           "type": "choice",
           "options": [
             "email",
-            "web.host"
+            "web_host"
           ]
         }
       ]
@@ -297,6 +308,11 @@
       "code": "key_gone",
       "group": "not_found",
       "about": "The chosen key is no longer available."
+    },
+    {
+      "code": "keys_not_allowed",
+      "group": "permission",
+      "about": "Credential Vault doesn't let Service Connections see the keys. Look at its permissions."
     },
     {
       "code": "keys_unavailable",
@@ -408,7 +424,8 @@
       "values": [
         {
           "name": "plugin",
-          "type": "name",
+          "type": "thing",
+          "of": "plugin",
           "optional": true
         }
       ]
@@ -698,7 +715,7 @@
       "about": "Another computer is watching GitHub.",
       "values": [
         {
-          "name": "computer",
+          "name": "watcher",
           "type": "thing",
           "of": "computer",
           "optional": true
