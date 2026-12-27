@@ -386,7 +386,7 @@ jobs:
           path: built-assets
           merge-multiple: true
 
-      - name: Verify inventory and checksums, then package the catalog and manifest
+      - name: Verify packages and assemble the catalog, causes and manifest
         if: needs.verify.outputs.packages == ''
         shell: bash
         env:

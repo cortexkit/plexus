@@ -1,0 +1,783 @@
+{
+  "schema": "cortexkit.causes/v1",
+  "owner": "plexus",
+  "causes": [
+    {
+      "code": "answer_not_passed_on",
+      "group": "connection",
+      "about": "Connected Devices hasn't passed on which shared permissions count here yet."
+    },
+    {
+      "code": "asks_each_time",
+      "group": "permission",
+      "about": "A destructive tool always asks before it runs; it can't be allowed in advance.",
+      "values": [
+        {
+          "name": "tool",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "bot_app_inactive",
+      "group": "not_found",
+      "about": "Credential Vault doesn't list this bot's GitHub app as active.",
+      "values": [
+        {
+          "name": "bot",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "bot_has_several_apps",
+      "group": "settings",
+      "about": "Several GitHub apps are stored for this Fonso's bot.",
+      "values": [
+        {
+          "name": "bot",
+          "type": "name"
+        },
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        }
+      ]
+    },
+    {
+      "code": "bot_has_several_owners",
+      "group": "settings",
+      "about": "Several GitHub owners are configured for this Fonso's bot.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "owners",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "bot_identity_taken",
+      "group": "settings",
+      "about": "This GitHub bot identity is already in use.",
+      "values": [
+        {
+          "name": "bot",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "bot_is_second",
+      "group": "settings",
+      "about": "This Fonso already has a GitHub bot. Each Fonso can have one.",
+      "values": [
+        {
+          "name": "bot",
+          "type": "name"
+        },
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "other",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "bot_permissions_waiting",
+      "group": "other",
+      "about": "New permissions for GitHub bots don't count on this computer yet."
+    },
+    {
+      "code": "bus_unreachable",
+      "group": "connection",
+      "about": "The shared bus can't be reached.",
+      "values": [
+        {
+          "name": "for",
+          "type": "duration"
+        }
+      ]
+    },
+    {
+      "code": "busy",
+      "group": "wait",
+      "about": "There was no work slot before the operation expired. Try again."
+    },
+    {
+      "code": "catalog_unreadable",
+      "group": "disk",
+      "about": "Service Connections can't read its catalog. Run ck setup plexus to put the files back."
+    },
+    {
+      "code": "catching_up",
+      "group": "wait",
+      "about": "This computer is still receiving permissions from the others."
+    },
+    {
+      "code": "certificate_expired",
+      "group": "connection",
+      "about": "The certificate expired or isn't valid yet. Check the computer's date and time.",
+      "values": [
+        {
+          "name": "services",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "certificate_untrusted",
+      "group": "connection",
+      "about": "The certificate isn't trusted. If the connection is inspected, add the inspecting program's certificate to the computer's trusted list.",
+      "values": [
+        {
+          "name": "services",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "certificate_wrong_host",
+      "group": "connection",
+      "about": "The certificate is for another server. Check the address.",
+      "values": [
+        {
+          "name": "services",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "changed_meanwhile",
+      "group": "other",
+      "about": "What the person read has changed. Open it again."
+    },
+    {
+      "code": "check_not_completed",
+      "group": "permission",
+      "about": "Verify it's you didn't complete."
+    },
+    {
+      "code": "connection_gone",
+      "group": "not_found",
+      "about": "This connection is no longer available."
+    },
+    {
+      "code": "database_damaged",
+      "group": "disk",
+      "about": "The database is damaged. Stop Service Connections, move the database files out of the named folder, and start it again.",
+      "values": [
+        {
+          "name": "folder",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "database_in_use",
+      "group": "wait",
+      "about": "The running module is using the database. Run ck doctor --full to check it."
+    },
+    {
+      "code": "database_newer",
+      "group": "update",
+      "about": "A newer build upgraded the database. Run ck upgrade."
+    },
+    {
+      "code": "denial_not_passed_on",
+      "group": "connection",
+      "about": "Connected Devices hasn't passed on a Don't allow yet."
+    },
+    {
+      "code": "destination_unusable",
+      "group": "input",
+      "about": "The text can't be used as this kind of destination.",
+      "values": [
+        {
+          "name": "kind",
+          "type": "choice",
+          "options": [
+            "email",
+            "web.host"
+          ]
+        }
+      ]
+    },
+    {
+      "code": "device_unknown",
+      "group": "wait",
+      "about": "This computer doesn't know the device that signed yet."
+    },
+    {
+      "code": "email_allowed_on_card",
+      "group": "input",
+      "about": "Allow sending on the card of an email, or block the tool here.",
+      "values": [
+        {
+          "name": "tool",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "fault_recovered",
+      "group": "defect",
+      "about": "Service Connections recovered a connection after an internal fault.",
+      "values": [
+        {
+          "name": "count",
+          "type": "count"
+        }
+      ]
+    },
+    {
+      "code": "fonso_gone",
+      "group": "not_found",
+      "about": "That Fonso is no longer available.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "fonsos_unavailable",
+      "group": "connection",
+      "about": "Agents and Projects didn't answer."
+    },
+    {
+      "code": "forbidden_everywhere",
+      "group": "permission",
+      "about": "A Don't allow on all computers covers it. Take it back on the Permissions page first.",
+      "values": [
+        {
+          "name": "target",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "forbidden_here",
+      "group": "permission",
+      "about": "A Don't allow on this computer covers it. Remove that rule first.",
+      "values": [
+        {
+          "name": "target",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "github_app_sign_in",
+      "group": "sign_in",
+      "about": "Connect CortexKit's GitHub app again to resume watching."
+    },
+    {
+      "code": "github_key_sign_in",
+      "group": "sign_in",
+      "about": "The GitHub key needs a new sign-in. Anything that relies on the key alone can't arrive.",
+      "values": [
+        {
+          "name": "repositories",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "hub_unreachable",
+      "group": "connection",
+      "about": "The GitHub event hub can't be reached.",
+      "values": [
+        {
+          "name": "for",
+          "type": "duration"
+        }
+      ]
+    },
+    {
+      "code": "key_gone",
+      "group": "not_found",
+      "about": "The chosen key is no longer available."
+    },
+    {
+      "code": "keys_unavailable",
+      "group": "connection",
+      "about": "Credential Vault didn't answer."
+    },
+    {
+      "code": "list_damaged",
+      "group": "disk",
+      "about": "The listed permission journals are damaged. Move them out of the named folder only if you haven't restored an older database.",
+      "values": [
+        {
+          "name": "files",
+          "type": "names"
+        },
+        {
+          "name": "folder",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "local_program_changed",
+      "group": "settings",
+      "about": "The local program's settings differ from the entry shown. Open it again."
+    },
+    {
+      "code": "local_program_gone",
+      "group": "not_found",
+      "about": "The local program is no longer in this computer's settings."
+    },
+    {
+      "code": "local_programs_failed",
+      "group": "defect",
+      "about": "The reply from the part that starts local programs couldn't be read."
+    },
+    {
+      "code": "local_programs_unavailable",
+      "group": "connection",
+      "about": "The part that starts local programs can't be reached."
+    },
+    {
+      "code": "newer_version_for_denial",
+      "group": "update",
+      "about": "Update Service Connections to read a Don't allow from another computer."
+    },
+    {
+      "code": "newer_version_for_device",
+      "group": "update",
+      "about": "Update Service Connections so it can check a paired device or computer."
+    },
+    {
+      "code": "not_watching",
+      "group": "other",
+      "about": "No computer is watching GitHub."
+    },
+    {
+      "code": "notices_failing",
+      "group": "connection",
+      "about": "Service Connections can't publish notices."
+    },
+    {
+      "code": "notices_skipped",
+      "group": "defect",
+      "about": "Service Connections skipped notices it couldn't publish.",
+      "values": [
+        {
+          "name": "count",
+          "type": "count"
+        }
+      ]
+    },
+    {
+      "code": "notices_stopped",
+      "group": "defect",
+      "about": "The task that publishes notices has stopped."
+    },
+    {
+      "code": "only_on_this_computer",
+      "group": "permission",
+      "about": "This works only in Alfonso on this computer."
+    },
+    {
+      "code": "permission_outdated",
+      "group": "other",
+      "about": "The permission that was signed doesn't fit now. Read it again and sign again."
+    },
+    {
+      "code": "plugin_conflicts",
+      "group": "input",
+      "about": "Another plugin uses the same key, tool name, or tag.",
+      "values": [
+        {
+          "name": "name",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "plugin_damaged",
+      "group": "other",
+      "about": "The plugin's files aren't what the publisher signed."
+    },
+    {
+      "code": "plugin_gone",
+      "group": "not_found",
+      "about": "The reviewed plugin is no longer installed.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "plugin_invalid",
+      "group": "provider",
+      "about": "The package itself is wrong. Only its publisher can repair it."
+    },
+    {
+      "code": "plugin_review_slow",
+      "group": "wait",
+      "about": "The package couldn't be reviewed before the deadline. Try again."
+    },
+    {
+      "code": "plugin_unreadable",
+      "group": "connection",
+      "about": "The plugin's files didn't arrive. Try again."
+    },
+    {
+      "code": "proxy_refused",
+      "group": "connection",
+      "about": "The proxy refused this address. Ask whoever runs the network to allow it.",
+      "values": [
+        {
+          "name": "services",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "proxy_sign_in",
+      "group": "connection",
+      "about": "The proxy wants a sign-in. Ask whoever runs the network.",
+      "values": [
+        {
+          "name": "services",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "proxy_unreachable",
+      "group": "connection",
+      "about": "The computer's proxy doesn't answer. Check its address.",
+      "values": [
+        {
+          "name": "services",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "public_mail_domain",
+      "group": "input",
+      "about": "A public mail domain can't be allowed as a whole. Choose a specific address.",
+      "values": [
+        {
+          "name": "domain",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "reading_fails",
+      "group": "provider",
+      "about": "Reading this part of these repositories keeps failing. Check the GitHub key's permissions if the problem persists.",
+      "values": [
+        {
+          "name": "repositories",
+          "type": "names"
+        },
+        {
+          "name": "subject",
+          "type": "choice",
+          "options": [
+            "issues",
+            "pull_requests",
+            "builds",
+            "releases",
+            "something"
+          ]
+        }
+      ]
+    },
+    {
+      "code": "relay_not_for_account",
+      "group": "sign_in",
+      "about": "The GitHub relay doesn't serve this account."
+    },
+    {
+      "code": "relay_replaced",
+      "group": "other",
+      "about": "Another computer took over the connection that receives GitHub notices."
+    },
+    {
+      "code": "relay_sign_in",
+      "group": "sign_in",
+      "about": "The GitHub relay refused the sign-in. Use Connect GitHub again."
+    },
+    {
+      "code": "relay_silent",
+      "group": "connection",
+      "about": "The GitHub relay isn't delivering notices. Polling still works."
+    },
+    {
+      "code": "relay_unreachable",
+      "group": "connection",
+      "about": "GitHub notices can't arrive through the CortexKit relay."
+    },
+    {
+      "code": "removal_not_passed_on",
+      "group": "connection",
+      "about": "Connected Devices hasn't passed on a permission removal for over an hour."
+    },
+    {
+      "code": "repositories_unknown",
+      "group": "settings",
+      "about": "The GitHub Actions connection was removed. Remove and add the GitHub key again to watch new repositories.",
+      "values": [
+        {
+          "name": "repositories",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "repositories_unreadable",
+      "group": "permission",
+      "about": "The GitHub key can't read these repositories.",
+      "values": [
+        {
+          "name": "repositories",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "server_already_added",
+      "group": "input",
+      "about": "This server has already been added."
+    },
+    {
+      "code": "server_name_taken",
+      "group": "input",
+      "about": "Another added server uses this name. Choose a different name."
+    },
+    {
+      "code": "service_changed_tools",
+      "group": "update",
+      "about": "A service changed tools Service Connections needs. Update Service Connections to use them again.",
+      "values": [
+        {
+          "name": "service",
+          "type": "name"
+        },
+        {
+          "name": "tools",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "service_lost_tools",
+      "group": "provider",
+      "about": "A service stopped listing tools Service Connections needs.",
+      "values": [
+        {
+          "name": "service",
+          "type": "name"
+        },
+        {
+          "name": "tools",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "shared_permissions_full",
+      "group": "limit",
+      "about": "There is no room for another shared permission."
+    },
+    {
+      "code": "sign_in_broken",
+      "group": "sign_in",
+      "about": "These services need a new sign-in.",
+      "values": [
+        {
+          "name": "services",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "sign_in_elsewhere",
+      "group": "connection",
+      "about": "The sign-in is kept on another computer that can't be reached. Turn that computer on.",
+      "values": [
+        {
+          "name": "services",
+          "type": "names",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "sign_in_only_cortexkit",
+      "group": "permission",
+      "about": "Only plugins from CortexKit can use this kind of stored sign-in."
+    },
+    {
+      "code": "starting",
+      "group": "wait",
+      "about": "Service Connections is starting."
+    },
+    {
+      "code": "storage_damaged",
+      "group": "disk",
+      "about": "The Service Connections database is damaged. Run ck doctor for instructions."
+    },
+    {
+      "code": "storage_failed",
+      "group": "disk",
+      "about": "Service Connections couldn't read or write its database."
+    },
+    {
+      "code": "storage_full",
+      "group": "disk",
+      "about": "There is no room to save the change. Free some disk space."
+    },
+    {
+      "code": "too_many_fonsos",
+      "group": "limit",
+      "about": "There are more Fonsos than one install card can ask about."
+    },
+    {
+      "code": "too_many_plugins",
+      "group": "limit",
+      "about": "Too many plugins were chosen. Choose fewer at once."
+    },
+    {
+      "code": "too_many_rules",
+      "group": "limit",
+      "about": "The rules don't fit into one reply."
+    },
+    {
+      "code": "tool_changed",
+      "group": "other",
+      "about": "The tool differs from the one shown. Review the current definition.",
+      "values": [
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "tool_gone",
+      "group": "not_found",
+      "about": "The service no longer lists this tool.",
+      "values": [
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "tool_off",
+      "group": "settings",
+      "about": "The tool is switched off here. Switch it on before allowing it.",
+      "values": [
+        {
+          "name": "tool",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "tool_returns_secrets",
+      "group": "permission",
+      "about": "A tool that returns credentials can't be approved.",
+      "values": [
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "vault_too_old",
+      "group": "update",
+      "about": "Update Credential Vault to use GitHub bots."
+    },
+    {
+      "code": "watched_elsewhere",
+      "group": "other",
+      "about": "Another computer is watching GitHub.",
+      "values": [
+        {
+          "name": "computer",
+          "type": "thing",
+          "of": "computer",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "watching_not_allowed",
+      "group": "permission",
+      "about": "Agents and Projects hasn't allowed this computer to watch GitHub yet."
+    },
+    {
+      "code": "watching_stalled",
+      "group": "connection",
+      "about": "The watcher has active work but hasn't completed a poll for this long.",
+      "values": [
+        {
+          "name": "for",
+          "type": "duration"
+        }
+      ]
+    },
+    {
+      "code": "watching_stopped",
+      "group": "defect",
+      "about": "The task that watches subscriptions has stopped."
+    },
+    {
+      "code": "watching_through_app",
+      "group": "other",
+      "about": "CortexKit's GitHub app is watching repositories without a key.",
+      "values": [
+        {
+          "name": "repositories",
+          "type": "count",
+          "optional": true
+        },
+        {
+          "name": "watched",
+          "type": "count",
+          "optional": true
+        }
+      ]
+    }
+  ]
+}

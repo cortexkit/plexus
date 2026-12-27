@@ -23,6 +23,7 @@ NOTICES = "THIRD-PARTY-NOTICES.md"
 # The documentation site takes each module's page from its newest release.
 MODULE_PAGE_SOURCE = "docs/module/plexus.md"
 MODULE_PAGE = "module-plexus.md"
+CAUSES = "causes-plexus.json"
 # `ck upgrade` copies only the databases the release manifest names, and an undo
 # puts that copy back. Without this entry, undoing an update that moved the
 # schema would start a program that can't open the store.
@@ -318,6 +319,27 @@ def assemble_module_page(output, revision):
     (output / f"{MODULE_PAGE}.sha256").write_bytes(checksum(page))
 
 
+def assemble_causes(output):
+    # The assembly runner is Linux x64. Read the verified release ZIP rather
+    # than rebuilding a program or serializing the list again here.
+    with ZipFile(archive_path(output, "linux-x64", "ck-plexus")) as archive, tempfile.TemporaryDirectory() as scratch:
+        member = archive_member(archive, "linux-x64", "ck-plexus")
+        executable = Path(scratch) / "ckdev-plexus"
+        with archive.open(member) as source, executable.open("xb") as destination:
+            shutil.copyfileobj(source, destination)
+        executable.chmod(0o755)
+        checked = subprocess.run([str(executable), "--causes"], capture_output=True, timeout=15)
+        if checked.returncode != 0:
+            detail = checked.stderr.decode(errors="replace").strip()
+            raise ValueError(f"ck-plexus-linux-x64 --causes exited {checked.returncode}: {detail}")
+    listing = json.loads(checked.stdout)
+    if listing["schema"] != "cortexkit.causes/v1" or listing["owner"] != "plexus":
+        raise ValueError("ck-plexus-linux-x64 --causes did not report the Plexus causes list")
+    path = output / CAUSES
+    path.write_bytes(checked.stdout)
+    (output / f"{CAUSES}.sha256").write_bytes(checksum(path))
+
+
 def store_schema(revision):
     # A Rust test keeps this line format in step with the real migration list.
     source = subprocess.check_output(["git", "show", f"{revision}:{MIGRATIONS_SOURCE}"], text=True)
@@ -354,6 +376,7 @@ def assemble(args):
 
     assemble_catalog(args.output, args.revision, publish_targets)
     assemble_module_page(args.output, args.revision)
+    assemble_causes(args.output)
     manifest: dict[str, object] = {
         "binaries": {binary: {"reports": args.revision} for binary in BINARIES},
         "stores": {STORE: store_schema(args.revision)},

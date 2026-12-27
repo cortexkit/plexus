@@ -5,6 +5,7 @@ mod fixture_launcher;
 #[path = "../support/rust_sources.rs"]
 mod rust_sources;
 
+mod causes_flag;
 mod check_catalog;
 mod cli_help;
 mod consent_requester;
