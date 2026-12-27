@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 
+use cortexkit_causes::Cause;
 use cortexkit_doctor::module::{self, CheckError, FixOutcome, FixRefusal};
 use cortexkit_doctor::{
     Evidence, EvidenceValue, Finding, FindingId, Fix, Mode, PathCategory, Severity,
 };
+use plexus_core::causes::{Names, Why};
 
 use crate::{catalog_loader, settings, DEFAULT_MODULE_ID};
 
@@ -111,15 +113,20 @@ fn finding(
     severity: Severity,
     summary: &str,
     evidence: Vec<Evidence>,
+    cause: Option<Cause>,
 ) -> Result<Finding, CheckError> {
-    Finding::new(
+    let finding = Finding::new(
         FindingId::new(id).map_err(|_| CheckError)?,
         severity,
         summary,
         evidence,
         Fix::none(false),
     )
-    .map_err(|_| CheckError)
+    .map_err(|_| CheckError)?;
+    match cause {
+        Some(cause) => finding.with_causes(vec![cause]).map_err(|_| CheckError),
+        None => Ok(finding),
+    }
 }
 
 /// Adds what a person should know before they follow the summary, and its commands.
@@ -180,6 +187,11 @@ fn check_journals(data_dir: &Path, findings: &mut Vec<Finding>) -> Result<(), Ch
         Severity::Error,
         &journal_unreadable(&files),
         evidence,
+        Why::ListDamaged {
+            files: Names::from_names(files.iter().copied()),
+            folder: data_folder!().into(),
+        }
+        .cause(),
     )?;
     let detail = format!("Damaged: {}.\n{JOURNAL_AFTER}", files.join(", "));
     findings.push(with_steps(damaged, &detail)?);
@@ -239,9 +251,13 @@ fn check_settings_and_catalog(
         Severity::Error,
         CATALOG_UNREADABLE,
         evidence,
+        Why::CatalogUnreadable.cause(),
     )?);
     Ok(())
 }
+
+#[cfg(test)]
+pub(crate) use tests::{health_cause_cases, recorded_damaged_list};
 
 #[cfg(test)]
 mod tests {
@@ -260,9 +276,104 @@ mod tests {
         ] {
             assert!((1..=200).contains(&summary.chars().count()), "{summary}");
             assert!(
-                finding("test", Severity::Info, summary, vec![]).is_ok(),
+                finding("test", Severity::Info, summary, vec![], None).is_ok(),
                 "{summary}"
             );
         }
+    }
+
+    #[test]
+    fn doctor_damaged_list_sample_has_the_finding_and_cause() {
+        use serde_json::json;
+
+        let report = recorded_damaged_list();
+        let findings = report["findings"].as_array().unwrap();
+        assert_eq!(findings.len(), 1);
+        let finding = &findings[0];
+        assert_eq!(finding["id"], "journal.unreadable");
+        assert_eq!(
+            finding["summary"],
+            journal_unreadable(&["rule-revocations.jsonl"])
+        );
+        assert_eq!(
+            finding["causes"],
+            json!([{
+                "code":"list_damaged", "group":"disk",
+                "values":{"files":{"names":["rule-revocations.jsonl"], "total":1}, "folder":data_folder!()}
+            }])
+        );
+        let path = &finding["evidence"][0]["value"]["path"];
+        assert_eq!(
+            path,
+            "/home/example/.local/share/cortexkit/plexus/rule-revocations.jsonl"
+        );
+    }
+
+    fn damaged_list_at(data_dir: &Path) -> Vec<Finding> {
+        std::fs::write(
+            data_dir.join("rule-revocations.jsonl"),
+            b"{\"rule_id\":\"\",\"revoked_at_ms\":1}\n",
+        )
+        .unwrap();
+        let mut findings = Vec::new();
+        check_journals(data_dir, &mut findings).unwrap();
+        findings
+    }
+
+    pub(crate) fn recorded_damaged_list() -> serde_json::Value {
+        let dir = plexus_core::test_scratch::Scratch::directory("doctor-damaged-list");
+        let output = cortexkit_doctor::CheckOutput::new(damaged_list_at(dir.path())).unwrap();
+        let mut sample = serde_json::to_value(output).unwrap();
+        for evidence in sample["findings"][0]["evidence"].as_array_mut().unwrap() {
+            if evidence["name"] == "journal_file_1" {
+                evidence["value"]["path"] = serde_json::json!(
+                    "/home/example/.local/share/cortexkit/plexus/rule-revocations.jsonl"
+                );
+            }
+        }
+        sample
+    }
+
+    pub(crate) fn health_cause_cases() -> Vec<(&'static str, Finding)> {
+        use cortexkit_doctor::store::NotRead;
+        use plexus_core::test_scratch::Scratch;
+
+        let dir = Scratch::directory("doctor-cause-cases");
+        let path = dir.path().join("store.db");
+        let mut cases = Vec::new();
+        for (state, code) in [
+            (NotRead::InUse, "not_checked_in_use"),
+            (NotRead::NetworkFileSystem, "not_checked_network_disk"),
+            (NotRead::LogWithoutLease, "not_checked_maybe_in_use"),
+            (NotRead::LogNeedsWrite, "not_checked_needs_start"),
+            (NotRead::InterruptedWrite, "not_checked_needs_start"),
+            (NotRead::LinkElsewhere, "not_checked_elsewhere"),
+            (
+                NotRead::CannotAsk(std::io::ErrorKind::PermissionDenied.into()),
+                "not_checked_unreadable",
+            ),
+        ] {
+            cases.push((code, store::unchecked(state, &path).unwrap()));
+        }
+        let setup = rusqlite::Connection::open(&path).unwrap();
+        setup
+            .execute_batch("PRAGMA user_version=9999; CREATE TABLE example (name TEXT);")
+            .unwrap();
+        drop(setup);
+        let mut findings = Vec::new();
+        store::check(Mode::Quick, &path, &mut findings).unwrap();
+        assert_eq!(findings.len(), 1);
+        cases.push(("database_newer", findings.pop().unwrap()));
+        std::fs::write(&path, [b'x'; 1024]).unwrap();
+        store::check(Mode::Full, &path, &mut findings).unwrap();
+        assert_eq!(findings.len(), 1);
+        cases.push(("database_damaged", findings.pop().unwrap()));
+        let mut damaged = damaged_list_at(dir.path());
+        assert_eq!(damaged.len(), 1);
+        cases.push(("list_damaged", damaged.pop().unwrap()));
+        check_settings_and_catalog(dir.path(), dir.path(), &mut findings).unwrap();
+        assert_eq!(findings.len(), 1);
+        cases.push(("catalog_unreadable", findings.pop().unwrap()));
+        cases
     }
 }

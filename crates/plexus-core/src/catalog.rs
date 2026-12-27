@@ -290,30 +290,42 @@ pub fn record_local_server_entry(
     connection_id: &str,
     settings: &LocalServerSettings,
 ) -> Result<LocalEntryCheck, CatalogError> {
-    match store.observe_local_server_entry(principal, connection_id, settings)? {
-        crate::storage::catalog_plugins::LocalEntryObservation::Missing => {
-            Err(CatalogError::Manifest)
-        }
-        crate::storage::catalog_plugins::LocalEntryObservation::Unchanged => {
-            Ok(LocalEntryCheck::Unchanged)
-        }
-        crate::storage::catalog_plugins::LocalEntryObservation::Changed => {
-            tracing::info!(
-                target: "catalog",
-                %connection_id,
-                "local MCP server settings changed; its tools are held for review"
-            );
-            Ok(LocalEntryCheck::Changed)
-        }
-        crate::storage::catalog_plugins::LocalEntryObservation::Restored => {
-            tracing::info!(
-                target: "catalog",
-                %connection_id,
-                "local MCP server settings are the reviewed ones again; the tools held for the change are active"
-            );
-            Ok(LocalEntryCheck::Changed)
-        }
-    }
+    try_record_local_server_entry(store, principal, connection_id, settings)?
+        .ok_or(CatalogError::Manifest)
+}
+
+/// Like [`record_local_server_entry`], but keeps storage errors typed for the
+/// app. A successful read with no matching connection returns `None`.
+pub fn try_record_local_server_entry(
+    store: &PlexusStore,
+    principal: &str,
+    connection_id: &str,
+    settings: &LocalServerSettings,
+) -> Result<Option<LocalEntryCheck>, StoreError> {
+    Ok(
+        match store.observe_local_server_entry(principal, connection_id, settings)? {
+            crate::storage::catalog_plugins::LocalEntryObservation::Missing => None,
+            crate::storage::catalog_plugins::LocalEntryObservation::Unchanged => {
+                Some(LocalEntryCheck::Unchanged)
+            }
+            crate::storage::catalog_plugins::LocalEntryObservation::Changed => {
+                tracing::info!(
+                    target: "catalog",
+                    %connection_id,
+                    "local MCP server settings changed; its tools are held for review"
+                );
+                Some(LocalEntryCheck::Changed)
+            }
+            crate::storage::catalog_plugins::LocalEntryObservation::Restored => {
+                tracing::info!(
+                    target: "catalog",
+                    %connection_id,
+                    "local MCP server settings are the reviewed ones again; the tools held for the change are active"
+                );
+                Some(LocalEntryCheck::Changed)
+            }
+        },
+    )
 }
 
 fn mark_refresh_failed(

@@ -133,7 +133,7 @@ async fn regression_silent_websocket_has_a_receive_deadline() {
 fn regression_supersede_names_the_other_computer() {
     let status = Status::default();
     status.superseded();
-    assert!(status.degraded_message().unwrap().contains("another"));
+    assert!(status.degraded_finding().unwrap().text.contains("another"));
     assert!(status.status()["sources"][0]["message"]
         .as_str()
         .unwrap()
@@ -1732,7 +1732,7 @@ async fn the_watch_role_is_checked_before_dial_and_again_on_superseded() {
         1,
         "4009 must recheck the role before preparing a reconnect"
     );
-    assert_eq!(status.degraded_message(), None);
+    assert!(status.degraded_finding().is_none());
     drop(stop);
     bounded(task).await.unwrap();
 }

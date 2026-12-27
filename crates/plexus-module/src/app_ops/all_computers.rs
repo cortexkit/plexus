@@ -112,11 +112,12 @@ impl Request {
             return Ok(None);
         };
         let agent_id = allow.agent_id.clone();
+        let changes = self.method.changes_something();
         let to_sign = self
             .store_work(state.store(), move |store| {
                 store
                     .page_allow_to_sign(&allow)
-                    .map_err(|error| store_failure(&error))
+                    .map_err(|error| store_read_failure(&error, changes))
             })
             .await?;
         let Some(to_sign) = to_sign else {
@@ -141,7 +142,7 @@ impl Request {
                 &mut || shared.new_record_id(),
             )
         })
-        .map_err(|error| store_failure(&error))?;
+        .map_err(|error| store_read_failure(&error, changes))?;
         let prepared = match prepared {
             Preparation::Ready(prepared) => prepared,
             Preparation::StaysHere(from_ms) => return Ok(Some(stays_here_reply(from_ms))),

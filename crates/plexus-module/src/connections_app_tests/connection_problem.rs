@@ -140,10 +140,8 @@ async fn probes_bring_change_and_clear_the_problem() {
         let overview = body(&rig.call(OVERVIEW, json!({})).await);
         assert_eq!(notice["digest"], overview["digest"]);
         let row = row(&overview, PLUGIN);
-        let detail = match crate::background::health_report(&rig.state) {
-            ModuleControlResponse::HealthCheck { detail, .. } => detail.unwrap_or_default(),
-            other => panic!("expected health check, got {other:?}"),
-        };
+        let report = crate::background::health_report(&rig.state);
+        let detail = report.report().detail.as_deref().unwrap_or_default();
         match problem {
             Some(problem) => {
                 let error = probed.unwrap_err().to_string();

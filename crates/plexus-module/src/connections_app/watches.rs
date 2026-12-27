@@ -199,7 +199,7 @@ async fn stream(
             })
         })
         .await
-        .map_err(|error| store_failure(&error))?
+        .map_err(|error| operation_failure(&error))?
         .clone()
         .unwrap();
     let mut sequence = first.sequence;
@@ -212,7 +212,7 @@ async fn stream(
             &json!({"digest":digest}),
         )
         .await
-        .map_err(|error| store_failure(&error))?;
+        .map_err(|error| operation_failure(&error))?;
     }
     loop {
         let next = match history.recv().await {
@@ -231,7 +231,7 @@ async fn stream(
                 &json!({"digest":digest}),
             )
             .await
-            .map_err(|error| store_failure(&error))?;
+            .map_err(|error| operation_failure(&error))?;
             sequence = next.sequence;
         }
     }
@@ -276,7 +276,7 @@ async fn observe(
                     .map_err(|error| store_failure(&error))?;
                 let until_next_month = facts.month_starts_again_ms.saturating_sub(search.now_ms());
                 let mut reply =
-                    serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
+                    serde_json::to_value(&facts).map_err(|error| operation_failure(&error))?;
                 add_adapter_rows(&state, &facts.added_local_servers, &mut reply);
                 let list_expires = state.runtime.adapter_servers.expires_in();
                 let left_out = subtract_left_out_tools(&state, &mut reply);
@@ -292,7 +292,7 @@ async fn observe(
                 ))
             })
             .await
-            .map_err(|error| store_failure(&error))
+            .map_err(|error| operation_failure(&error))
             .and_then(|read| read);
             let (result, until_timer) = match read {
                 Ok((digest, until_timer)) => (Ok(digest), until_timer),

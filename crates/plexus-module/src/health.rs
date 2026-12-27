@@ -1,12 +1,80 @@
 //! Health-v2 reports for the wire control lane are generated independently of transport operations.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
+use cortexkit_causes::{Cause, Causes, MAX_CAUSES};
+use plexus_core::causes::{Names, Why};
 use serde_json::{json, Value};
-use subc_protocol::session::{HealthStatus, ModuleControlResponse};
+#[cfg(test)]
+use subc_protocol::session::ModuleControlResponse;
+use subc_protocol::session::{HealthAnswer, HealthReport, HealthStatus};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Priority {
+    Degrades,
+    Note,
+    Information,
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct Finding {
+    pub(crate) text: String,
+    pub(crate) priority: Priority,
+    pub(crate) why: Why,
+    pub(crate) after: Option<Cause>,
+}
+
+impl Finding {
+    pub(crate) fn new(text: impl Into<String>, priority: Priority, why: Why) -> Self {
+        Self {
+            text: text.into(),
+            priority,
+            why,
+            after: None,
+        }
+    }
+
+    pub(crate) fn degrades(text: impl Into<String>, why: Why) -> Self {
+        Self::new(text, Priority::Degrades, why)
+    }
+
+    pub(crate) fn note(text: impl Into<String>, why: Why) -> Self {
+        Self::new(text, Priority::Note, why)
+    }
+}
+
+/// A report with an unexplained finding falls back to English rather than
+/// letting a partial list hide something the person may need to act on.
+pub(crate) fn answer(report: HealthReport, findings: &[Finding]) -> HealthAnswer {
+    let causes = (|| {
+        let mut causes = Vec::new();
+        for priority in [Priority::Degrades, Priority::Note, Priority::Information] {
+            for finding in findings
+                .iter()
+                .filter(|finding| finding.priority == priority)
+            {
+                let cause = finding.why.cause()?;
+                if causes.len() < MAX_CAUSES {
+                    causes.push(cause);
+                }
+                if causes.len() < MAX_CAUSES {
+                    causes.extend(finding.after.iter().cloned());
+                }
+            }
+        }
+        Causes::new(causes).ok()
+    })();
+    HealthAnswer::new(report).with_causes(causes)
+}
+
+pub(crate) struct Snapshot {
+    pub(crate) report: HealthReport,
+    pub(crate) findings: Vec<Finding>,
+    pub(crate) bot_findings: Vec<Finding>,
+}
 
 /// Healthy passes normally finish in well under a second, with occasional
 /// outliers of a few seconds, so three full subscription cadences
@@ -126,6 +194,7 @@ pub struct HealthState {
     pub(crate) connection_probe_observed: tokio::sync::Notify,
     connections_total: AtomicU64,
     connections_degraded: AtomicU64,
+    pub(crate) connection_display_names: std::sync::Mutex<BTreeMap<String, String>>,
     /// When the scheduler last began a pass. Reported as a metric only, never
     /// as a verdict — a pass is sequential over subscriptions and each poll can
     /// legitimately take tens of seconds against a slow vendor, so any staleness
@@ -367,6 +436,7 @@ impl HealthState {
             connection_probe_observed: tokio::sync::Notify::new(),
             connections_total: AtomicU64::new(0),
             connections_degraded: AtomicU64::new(0),
+            connection_display_names: std::sync::Mutex::default(),
             last_scheduler_pass_ms: AtomicU64::new(now),
             scheduler_polls_attempted: AtomicU64::new(0),
             scheduler_uncompleted_since_success: AtomicU64::new(0),
@@ -735,27 +805,39 @@ impl HealthState {
     /// uses the awake clock directly and does not depend on detecting a wake.
     #[cfg(test)]
     pub fn report(&self) -> ModuleControlResponse {
-        self.report_with_transports(None)
+        self.report_with_transports(None).report.into()
     }
 
-    /// [`Self::report`], also judging the vendor transports' panic-recovery
-    /// counts (connections healed after a panic poisoned their lock). `None`
+    /// Also judges the vendor transports' panic-recovery counts (connections
+    /// healed after a panic poisoned their lock). `None`
     /// means no transports were supplied: the counts are reported as null, and
     /// health is degraded only by a recovery an earlier report saw within the
     /// last hour.
-    pub fn report_with_transports(
+    pub(crate) fn report_with_transports(
         &self,
         recoveries: Option<TransportPanicRecoveries>,
-    ) -> ModuleControlResponse {
+    ) -> Snapshot {
         let now = now_ms();
         let monotonic_elapsed_ms = self.monotonic_elapsed_ms();
         self.note_host_suspension_at(now, monotonic_elapsed_ms);
-        self.report_with_transports_at(now, self.awake_ms_at(monotonic_elapsed_ms), recoveries)
+        self.findings_at(now, self.awake_ms_at(monotonic_elapsed_ms), recoveries)
     }
 
     #[cfg(test)]
     fn report_at(&self, now: u64, awake_now_ms: u64) -> ModuleControlResponse {
         self.report_with_transports_at(now, awake_now_ms, None)
+    }
+
+    #[cfg(test)]
+    fn report_with_transports_at(
+        &self,
+        now: u64,
+        awake_now_ms: u64,
+        recoveries: Option<TransportPanicRecoveries>,
+    ) -> ModuleControlResponse {
+        self.findings_at(now, awake_now_ms, recoveries)
+            .report
+            .into()
     }
 
     /// Record a rise in the transports' panic-recovery count, and return how
@@ -784,12 +866,12 @@ impl HealthState {
         Some(awake_now_ms.saturating_sub(self.last_panic_recovery_awake_ms.load(Ordering::Acquire)))
     }
 
-    fn report_with_transports_at(
+    fn findings_at(
         &self,
         now: u64,
         awake_now_ms: u64,
         recoveries: Option<TransportPanicRecoveries>,
-    ) -> ModuleControlResponse {
+    ) -> Snapshot {
         let heartbeat_wall_age_ms =
             now.saturating_sub(self.last_heartbeat_ms.load(Ordering::Relaxed));
         let lifetime_ms = now.saturating_sub(self.started_at_ms);
@@ -836,41 +918,54 @@ impl HealthState {
         let seen_panic_recoveries = self.transport_panic_recoveries_seen.load(Ordering::Acquire);
         // Independent task-liveness and useful-progress facts can each degrade
         // the module. A live scheduler may still fail every due poll.
-        let mut failures = Vec::new();
+        let mut findings = Vec::new();
         if !scheduler_alive {
-            failures.push(
-                "trigger scheduler task is not running; subscriptions are not being polled"
-                    .to_string(),
-            );
+            findings.push(Finding::degrades(
+                "trigger scheduler task is not running; subscriptions are not being polled",
+                Why::WatchingStopped,
+            ));
         }
         if scheduler_stalled {
-            failures.push(format!(
-                "trigger scheduler has active work but no poll has completed for \
+            findings.push(Finding::degrades(
+                format!(
+                    "trigger scheduler has active work but no poll has completed for \
                      {scheduler_stall_age_ms}ms (threshold {scheduler_stall_threshold_ms}ms)"
+                ),
+                Why::WatchingStalled {
+                    elapsed_ms: scheduler_stall_age_ms,
+                },
             ));
         }
         if outbox_drain_stopped {
-            failures.push(
-                "outbox drain task is not running; event notices are not being published"
-                    .to_string(),
-            );
+            findings.push(Finding::degrades(
+                "outbox drain task is not running; event notices are not being published",
+                Why::NoticesStopped,
+            ));
         }
         if self.last_publish_error().is_some() {
-            failures.push("event notice publishing is failing; see lastPublishError".into());
+            findings.push(Finding::degrades(
+                "event notice publishing is failing; see lastPublishError",
+                Why::NoticesFailing,
+            ));
         }
         let bus = *self.bus.lock().unwrap_or_else(|p| p.into_inner());
         if let BusHealth::UnreachableSince(since) = bus {
             let seconds = since.elapsed().as_secs();
             if seconds >= BUS_UNREACHABLE_AFTER_SECS {
-                failures.push(format!(
+                findings.push(Finding::degrades(format!(
                     "bus_unreachable: the shared outbox, route fact, and wake reader connection has been unreachable for {seconds} s"
-                ));
+                ), Why::BusUnreachable { elapsed_ms: seconds.saturating_mul(MILLIS_PER_SECOND) }));
             }
         }
         if outbox_unpublishable > 0 {
-            failures.push(format!(
-                "{outbox_unpublishable} outbox event(s) cannot be published and are skipped; \
+            findings.push(Finding::degrades(
+                format!(
+                    "{outbox_unpublishable} outbox event(s) cannot be published and are skipped; \
                      the bus log names each one"
+                ),
+                Why::NoticesSkipped {
+                    count: outbox_unpublishable,
+                },
             ));
         }
         // While CortexKit's GitHub app brings notices, a GitHub key that ran out
@@ -895,23 +990,39 @@ impl HealthState {
                 .map(|(connection, code)| format!("{connection} ({code})"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            failures.push(format!(
-                "credential needs repair by a person for {} connection(s): {connections}",
-                credential_repair.len()
+            let names = self
+                .connection_display_names
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            let services = Names::from_names(
+                credential_repair
+                    .keys()
+                    .filter_map(|connection| names.get(connection).map(String::as_str))
+                    .collect::<BTreeSet<_>>(),
+            );
+            findings.push(Finding::degrades(
+                format!(
+                    "credential needs repair by a person for {} connection(s): {connections}",
+                    credential_repair.len()
+                ),
+                Why::SignInBroken { services },
             ));
         }
         if let Some(age_ms) =
             panic_recovery_age_ms.filter(|age_ms| *age_ms <= PANIC_RECOVERY_DEGRADED_MS)
         {
-            failures.push(format!(
-                "a vendor transport healed a connection after a panic poisoned its lock \
+            findings.push(Finding::degrades(
+                format!(
+                    "a vendor transport healed a connection after a panic poisoned its lock \
                      {age_ms}ms ago ({seen_panic_recoveries} recovery(ies) since boot); \
                      the transport log names each one at ERROR"
+                ),
+                Why::FaultRecovered {
+                    count: seen_panic_recoveries,
+                },
             ));
         }
-        if let Some(message) = self.relay.degraded_message() {
-            failures.push(message.into_owned());
-        }
+        findings.extend(self.relay.degraded_finding());
         let hub = *self
             .github_hub_consumer
             .lock()
@@ -921,18 +1032,27 @@ impl HealthState {
             .map(|since| since.elapsed().as_secs())
             .filter(|seconds| *seconds >= BUS_UNREACHABLE_AFTER_SECS)
         {
-            failures.push(format!(
-                "GitHub hub event consumer has been unreachable for {seconds} s"
+            findings.push(Finding::degrades(
+                format!("GitHub hub event consumer has been unreachable for {seconds} s"),
+                Why::HubUnreachable {
+                    elapsed_ms: seconds.saturating_mul(MILLIS_PER_SECOND),
+                },
             ));
         }
-        let status = if failures.is_empty() {
+        let status = if findings.is_empty() {
             HealthStatus::Ok
         } else {
             HealthStatus::Degraded
         };
-        failures.extend(key_note);
-        failures.extend(self.relay.unreachable_note());
-        let detail = (!failures.is_empty()).then(|| failures.join("; "));
+        findings.extend(key_note);
+        findings.extend(self.relay.unreachable_note());
+        let detail = (!findings.is_empty()).then(|| {
+            findings
+                .iter()
+                .map(|finding| finding.text.as_str())
+                .collect::<Vec<_>>()
+                .join("; ")
+        });
         // Null only when no pass has polled anything. A pass whose polls all
         // fail fast finishes in under a millisecond and legitimately measures
         // zero, so keying the null on the VALUE would report a scheduler that is
@@ -965,10 +1085,17 @@ impl HealthState {
         } else {
             (Value::Null, Value::Null)
         };
+        let (bot_status, bot_findings) = {
+            let bots = self
+                .bot_permissions
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            (bots.status(), bots.findings().cloned().collect())
+        };
         let metrics = {
             let mut metrics = json!({
                 "githubPolling": self.relay.polling_status(),
-                "botPermissions": self.bot_permissions.lock().unwrap_or_else(|p| p.into_inner()).status(),
+                "botPermissions": bot_status,
                 "githubAppsRelay": self.relay.apps_state(),
                 "githubHubConsumer": {
                     "connected": hub.connected,
@@ -1041,11 +1168,15 @@ impl HealthState {
             }
             metrics
         };
-        ModuleControlResponse::HealthCheck {
-            status,
-            detail,
-            summary: None,
-            metrics: Some(metrics),
+        Snapshot {
+            report: HealthReport {
+                status,
+                detail,
+                summary: None,
+                metrics: Some(metrics),
+            },
+            findings,
+            bot_findings,
         }
     }
 }
@@ -1159,3 +1290,6 @@ fn credential_repair_from_poll_accounting(metrics: &Value) -> BTreeMap<String, S
 #[cfg(test)]
 #[path = "health_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+pub(crate) use tests::recorded_health_samples;

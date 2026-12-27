@@ -24,6 +24,14 @@ pub struct Names {
 }
 
 impl Names {
+    pub fn from_names(names: impl IntoIterator<Item = impl Into<String>>) -> Self {
+        let names: Vec<_> = names.into_iter().map(Into::into).collect();
+        Self {
+            total: names.len() as u64,
+            names,
+        }
+    }
+
     fn value(&self) -> Option<Value> {
         let names: Vec<_> = self
             .names
@@ -75,6 +83,25 @@ impl ReadingSubject {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+pub enum ToolLossAffects {
+    Notices,
+    CodeSearch,
+    WebSearch,
+}
+
+impl ToolLossAffects {
+    const OPTIONS: &'static [&'static str] = &["notices", "code_search", "web_search"];
+
+    fn value(self) -> Value {
+        Value::choice(match self {
+            Self::Notices => "notices",
+            Self::CodeSearch => "code_search",
+            Self::WebSearch => "web_search",
+        })
+    }
+}
+
 // Not `TargetKind`'s own spelling: a sentence chooses its words by these, and
 // its language has no dot in such a name.
 const TARGET_KINDS: &[&str] = &["email", "web_host"];
@@ -106,6 +133,9 @@ macro_rules! field_spec {
     };
     ($key:literal, reading_subject) => {
         StaticValueSpec::choice($key, ReadingSubject::OPTIONS)
+    };
+    ($key:literal, tool_loss_affects) => {
+        StaticValueSpec::choice($key, ToolLossAffects::OPTIONS)
     };
 }
 
@@ -140,6 +170,9 @@ macro_rules! field_value {
     ($value:expr, reading_subject) => {
         Some($value.value())
     };
+    ($value:expr, tool_loss_affects) => {
+        Some($value.value())
+    };
 }
 
 macro_rules! value_field {
@@ -163,29 +196,29 @@ macro_rules! value_field {
 // The same declaration constructs Why, its wire entries, the published list,
 // and a sample for every variant. A field's wire key and type cannot drift.
 macro_rules! causes {
-    ($(
+    ($( $section:ident { $(
         $variant:ident $( { $( $field:ident : $ty:ty => $key:literal : $kind:ident $([$optional:tt])? = $sample:expr ),+ $(,)? } )?
         => $code:literal, $group:ident, $about:literal;
-    )+) => {
+    )+ } )+) => {
         #[derive(Clone, Debug)]
         pub enum Why {
-            $( $variant $( { $( $field: $ty ),+ } )?, )+
+            $( $( $variant $( { $( $field: $ty ),+ } )?, )+ )+
         }
 
         const LIST: StaticCauseList = StaticCauseList::new("plexus", &[
-            $( StaticCauseDefinition::new($code, Group::$group, $about)
-                .with_values(&[ $( $( value_field!(spec $key, $kind $($optional)?) ),+ )? ]), )+
+            $( $( StaticCauseDefinition::new($code, Group::$group, $about)
+                .with_values(&[ $( $( value_field!(spec $key, $kind $($optional)?) ),+ )? ]), )+ )+
         ]);
 
         impl Why {
             /// An unusable required value leaves no entry; an optional one is omitted.
             pub fn cause(&self) -> Option<Cause> {
                 let cause = match self {
-                    $( Self::$variant $( { $( $field ),+ } )? => {
+                    $( $( Self::$variant $( { $( $field ),+ } )? => {
                         let cause = Cause::new($code, Group::$group);
                         $( $( let cause = value_field!(add cause, $field, $key, $kind $($optional)?); )+ )?
                         cause
-                    } )+
+                    } )+ )+
                 };
                 cause.check().ok()?;
                 Some(cause)
@@ -194,12 +227,18 @@ macro_rules! causes {
 
         #[cfg(test)]
         fn samples() -> Vec<Why> {
-            vec![ $( Why::$variant $( { $( $field: $sample ),+ } )?, )+ ]
+            vec![ $( $( Why::$variant $( { $( $field: $sample ),+ } )?, )+ )+ ]
         }
+
+        #[cfg(feature = "test-support")]
+        const SECTIONS: &[(&str, &[&str])] = &[
+            $( (stringify!($section), &[$($code),+]), )+
+        ];
     };
 }
 
 causes! {
+    REACHING_SERVICES {
     ProxyUnreachable { services: Option<Names> => "services": names[?] = sample_names() }
         => "proxy_unreachable", CONNECTION, "The computer's proxy doesn't answer. Check its address.";
     ProxySignIn { services: Option<Names> => "services": names[?] = sample_names() }
@@ -214,7 +253,9 @@ causes! {
         => "certificate_wrong_host", CONNECTION, "The certificate is for another server. Check the address.";
     SignInElsewhere { services: Option<Names> => "services": names[?] = sample_names() }
         => "sign_in_elsewhere", CONNECTION, "The sign-in is kept on another computer that can't be reached. Turn that computer on.";
+    }
 
+    REFUSALS {
     CheckNotCompleted => "check_not_completed", PERMISSION, "Verify it's you didn't complete.";
     ChangedMeanwhile => "changed_meanwhile", OTHER, "What the person read has changed. Open it again.";
     OnlyOnThisComputer => "only_on_this_computer", PERMISSION, "This works only in Alfonso on this computer.";
@@ -264,15 +305,18 @@ causes! {
     PluginDamaged => "plugin_damaged", OTHER, "The plugin's files aren't what the publisher signed.";
     PluginInvalid => "plugin_invalid", PROVIDER, "The package itself is wrong. Only its publisher can repair it.";
     SignInOnlyCortexkit => "sign_in_only_cortexkit", PERMISSION, "Only plugins from CortexKit can use this kind of stored sign-in.";
-    PluginConflicts { name: Option<String> => "name": name[?] = Some("example_tool".into()) }
+    PluginConflicts {
+        name: Option<String> => "name": name[?] = Some("example_tool".into()),
+        other: Option<Thing> => "other": plugin[?] = Some(Thing { id: "@example/plugin-demo".into(), name: Some("Example Plugin".into()) }),
+    }
         => "plugin_conflicts", INPUT, "Another plugin uses the same key, tool name, or tag.";
     PluginReviewSlow => "plugin_review_slow", WAIT, "The package couldn't be reviewed before the deadline. Try again.";
     TooManyPlugins => "too_many_plugins", LIMIT, "Too many plugins were chosen. Choose fewer at once.";
     TooManyFonsos => "too_many_fonsos", LIMIT, "There are more Fonsos than one install card can ask about.";
+    }
 
-    // What the module's health and `ck doctor` report. Neither sends these codes
-    // yet. They stand in the list already, so that the apps have words for them
-    // when it does.
+    // What the module's health reports.
+    HEALTH {
     WatchingStopped => "watching_stopped", DEFECT, "The task that watches subscriptions has stopped.";
     WatchingStalled { elapsed_ms: u64 => "for": duration = 1_000 }
         => "watching_stalled", CONNECTION, "The watcher has active work but hasn't completed a poll for this long.";
@@ -309,10 +353,12 @@ causes! {
     ServiceLostTools {
         service: String => "service": name = "Example Service".into(),
         tools: Names => "tools": names = example_names(),
+        affects: ToolLossAffects => "affects": tool_loss_affects = ToolLossAffects::Notices,
     } => "service_lost_tools", PROVIDER, "A service stopped listing tools Service Connections needs.";
     ServiceChangedTools {
         service: String => "service": name = "Example Service".into(),
         tools: Names => "tools": names = example_names(),
+        affects: ToolLossAffects => "affects": tool_loss_affects = ToolLossAffects::CodeSearch,
     } => "service_changed_tools", UPDATE, "A service changed tools Service Connections needs. Update Service Connections to use them again.";
     BotPermissionsWaiting => "bot_permissions_waiting", OTHER, "New permissions for GitHub bots don't count on this computer yet.";
     BotHasSeveralOwners {
@@ -345,16 +391,30 @@ causes! {
         repositories: Option<u64> => "repositories": count[?] = Some(2),
     } => "watching_through_app", OTHER, "CortexKit's GitHub app is watching repositories without a key.";
     Starting => "starting", WAIT, "Service Connections is starting.";
+    }
 
     // What a restore leaves for the person to do.
+    RESTORE {
     AddLocalServers { servers: Names => "servers": names = example_names() }
         => "add_local_servers", SETTINGS, "After a restore onto another computer: these programs of the person are connected, but their commands aren't in this computer's settings. Add each under the same name in Settings, MCP servers.";
+    }
 
+    DOCTOR {
     ListDamaged {
         files: Names => "files": names = example_names(),
         folder: String => "folder": name = "plexus".into(),
     } => "list_damaged", DISK, "The listed permission journals are damaged. Move them out of the named folder only if you haven't restored an older database.";
     CatalogUnreadable => "catalog_unreadable", DISK, "Service Connections can't read its catalog. Run ck setup plexus to put the files back.";
+    }
+}
+
+/// Codes from the list that need to be reachable from health and doctor checks.
+#[cfg(feature = "test-support")]
+pub fn health_and_doctor_codes() -> impl Iterator<Item = &'static str> {
+    SECTIONS
+        .iter()
+        .filter(|(section, _)| matches!(*section, "REACHING_SERVICES" | "HEALTH" | "DOCTOR"))
+        .flat_map(|(_, codes)| codes.iter().copied())
 }
 
 pub fn list() -> CauseList {

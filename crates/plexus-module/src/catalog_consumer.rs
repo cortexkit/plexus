@@ -18,8 +18,8 @@ use crate::{
     replies::{blocking_section, send_tool_response, tool_error},
     ModuleError, ModuleState,
 };
-use cortexkit_causes::Causes;
-use plexus_core::causes::Why;
+use cortexkit_causes::{Cause, Causes};
+use plexus_core::causes::{Thing, Why};
 use plexus_core::manifest::{AppManifest, AuthMode, IngestedManifest, Risk};
 use plexus_core::storage::catalog_plugins::{may_use_its_sign_in, Install, PluginCapability};
 use plexus_core::PlexusStore;
@@ -90,6 +90,7 @@ pub(crate) struct Refusal {
     pub(crate) detail: String,
     cause: Option<Box<RefusalCause>>,
     upstream: Option<Causes>,
+    store_cause: Option<Box<Cause>>,
 }
 
 impl Refusal {
@@ -99,6 +100,7 @@ impl Refusal {
             detail: detail.into(),
             cause: None,
             upstream: None,
+            store_cause: None,
         }
     }
 
@@ -116,26 +118,51 @@ impl Refusal {
         self.upstream.as_ref().map(|causes| (causes, "entorhinal"))
     }
 
+    fn with_store(mut self, error: &cortexkit_store::StoreError) -> Self {
+        self.store_cause = Some(Box::new(crate::app_causes::store_cause(
+            error,
+            crate::app_causes::StorePhase::Unproven,
+        )));
+        self
+    }
+
+    fn causes(&self, before_change: bool) -> Option<Causes> {
+        let store = self.store_cause.as_deref().map(|cause| {
+            let cause = cause.clone();
+            Causes::from(if before_change {
+                cause.with_started(cortexkit_causes::Started::NO)
+            } else {
+                cause
+            })
+        });
+        self.cause
+            .as_deref()
+            .cloned()
+            .and_then(|cause| {
+                cause.not_started(before_change).causes(
+                    store
+                        .as_ref()
+                        .map(|causes| (causes, "cortexkit-store"))
+                        .or_else(|| self.upstream()),
+                )
+            })
+            .or(store)
+    }
+
     pub(crate) fn app_error(&self) -> ErrorBody {
         let body = ErrorBody::new(self.code, &self.detail);
-        match self.cause.as_deref() {
-            Some(cause) => cause
-                .clone()
-                .not_started(true)
-                .error_from(body, self.upstream()),
+        match self.causes(true) {
+            Some(causes) => body.with_detail(causes.add_to_detail(None)),
             None => body,
         }
     }
 
     pub(crate) fn app_reply(&self) -> Value {
-        let reply = tool_error(self.code, &self.detail);
-        match self.cause.as_deref() {
-            Some(cause) => cause
-                .clone()
-                .not_started(true)
-                .reply(reply, self.upstream()),
-            None => reply,
+        let mut reply = tool_error(self.code, &self.detail);
+        if let Some(causes) = self.causes(true) {
+            reply["error"]["detail"] = causes.add_to_detail(None);
         }
+        reply
     }
 
     fn entry(&self, package: &str, with_causes: bool) -> Value {
@@ -145,12 +172,7 @@ impl Refusal {
         let entry =
             json!({"package": package, "reason": format!("{}: {}", self.code, self.detail)});
         if with_causes {
-            if let Some(causes) = self
-                .cause
-                .as_deref()
-                .cloned()
-                .and_then(|cause| cause.causes(self.upstream()))
-            {
+            if let Some(causes) = self.causes(false) {
                 return causes.add_to_object(Some(entry));
             }
         }
@@ -515,6 +537,7 @@ async fn review_packages(
             let manifest = &connector.manifest.manifest;
             if let Err(error) = claims.claim(
                 &package.name,
+                &manifest.name,
                 Some(&connector.capability.tag),
                 &connector.tool_names,
             ) {
@@ -709,12 +732,28 @@ async fn review_replaced<'a>(
 }
 
 fn key_is_loaded(store: &PlexusStore, package: &str, key: &str) -> Result<bool, Refusal> {
-    store.catalog_plugin_key_taken(package, key).map_err(|_| {
-        Refusal::new(
-            "connector_catalog_unavailable",
-            "could not read the loaded connector keys",
-        )
-    })
+    let owner = store
+        .catalog_plugin_key_owner(package, key)
+        .map_err(|error| {
+            Refusal::new(
+                "connector_catalog_unavailable",
+                "could not read the loaded connector keys",
+            )
+            .with_store(&error)
+        })?;
+    match owner {
+        None => Ok(false),
+        Some(other) => Err(key_conflict(key, other)),
+    }
+}
+
+fn key_conflict(key: &str, other: Option<Thing>) -> Refusal {
+    Refusal::new("connector_key_taken", format!("{key} is already in use")).with_why(
+        Why::PluginConflicts {
+            name: Some(key.into()),
+            other,
+        },
+    )
 }
 
 struct ReviewedPackage {
@@ -831,10 +870,7 @@ async fn review_package_bytes(
         oauth_profile,
     } = agent_plugin::Server::parse(&mcp)?.build(&key, &capability)?;
     if key_is_taken(&key)? {
-        return Err(
-            Refusal::new("connector_key_taken", format!("{key} is already in use"))
-                .with_why(Why::PluginConflicts { name: Some(key) }),
-        );
+        return Err(key_conflict(&key, None));
     }
     let guide = blobs::read_member(package, &capability.guide, body::GUIDE_LIMIT, peer).await?;
     let guide = String::from_utf8(guide)

@@ -241,7 +241,7 @@ impl Request {
         let binding = self
             .bindings
             .binding(self.route.channel, self.route.epoch)
-            .map_err(|error| store_failure(&error))?;
+            .map_err(|error| operation_failure(&error))?;
         Ok(matches!(self.principal, Principal::Direct)
             && binding.is_some_and(|binding| {
                 binding.connections_app
@@ -295,7 +295,7 @@ impl Request {
         self.store_work(state.store(), move |store| {
             match store
                 .added_local_mcp_conflict(&server)
-                .map_err(|error| store_failure(&error))?
+                .map_err(|error| store_read_failure(&error, true))?
             {
                 Some(AddLocalMcpOutcome::Duplicate(id)) => Err(local_duplicate(id)),
                 Some(AddLocalMcpOutcome::NameInUse(id)) => Err(name_in_use(id)),
@@ -313,7 +313,7 @@ impl Request {
             .await
             .map_err(|refusal| refusal.app_error())?;
         let mut nonce = [0; 16];
-        getrandom::fill(&mut nonce).map_err(|error| store_failure(&error))?;
+        getrandom::fill(&mut nonce).map_err(|error| operation_failure(&error))?;
         let review_id = plexus_core::jcs::sha256_hex(&nonce);
         if !params.picks.is_empty() {
             let summary = local_summary(manifest.name(), entry.entry(), &labels);
@@ -380,8 +380,18 @@ impl Request {
             };
             let settings =
                 crate::local_mcp::present_entry(&state, &record.server).map_err(local_refusal)?;
-            plexus_core::catalog::record_local_server_entry(store, OPERATOR_OWNER, &id, &settings)
-                .map_err(|error| store_failure(&error))?;
+            plexus_core::catalog::try_record_local_server_entry(
+                store,
+                OPERATOR_OWNER,
+                &id,
+                &settings,
+            )
+            .map_err(|error| {
+                let body =
+                    operation_failure(&format_args!("catalog store operation failed: {error}"));
+                crate::app_causes::store_error(body, &error, StorePhase::Unproven)
+            })?
+            .ok_or_else(|| operation_failure(&plexus_core::CatalogError::Manifest))?;
             let entry = settings.entry().clone();
             if entry.server_digest != digest {
                 return Err(local_refusal(crate::local_mcp::SERVER_CHANGED));
@@ -503,7 +513,7 @@ impl Request {
         self.store_work(state.store(), move |store| {
             if let Some(id) = store
                 .added_mcp_duplicate(&url)
-                .map_err(|error| store_failure(&error))?
+                .map_err(|error| store_read_failure(&error, true))?
             {
                 return Err(duplicate(id));
             }
@@ -519,7 +529,7 @@ impl Request {
         let key = params.credential_id;
         self.check_mcp_key(state, key.clone()).await?;
         let mut nonce = [0; 16];
-        getrandom::fill(&mut nonce).map_err(|error| store_failure(&error))?;
+        getrandom::fill(&mut nonce).map_err(|error| operation_failure(&error))?;
         let review_id = plexus_core::jcs::sha256_hex(&nonce);
         if !self
             .confirm(Method::AddMcp, "-", &[], &add_summary(&manifest, &labels))
@@ -599,7 +609,7 @@ impl Request {
             .store_work(state.store(), move |store| {
                 store
                     .added_mcp_target(&id)
-                    .map_err(|error| store_failure(&error))?
+                    .map_err(|error| store_read_failure(&error, true))?
                     .ok_or_else(not_added)
             })
             .await?;

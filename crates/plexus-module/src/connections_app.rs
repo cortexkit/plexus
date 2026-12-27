@@ -88,13 +88,21 @@ pub(super) fn unadmitted() -> ErrorBody {
     )
 }
 
-fn store_failure(error: &impl std::fmt::Display) -> ErrorBody {
+fn operation_failure(error: &impl std::fmt::Display) -> ErrorBody {
     tracing::warn!(target: "storage", %error, "connections app store operation failed");
     ErrorBody::new(
         "store_failure",
         "connections app data could not be read or changed",
     )
     .with_detail(json!({"retryable":true}))
+}
+
+fn store_failure(error: &cortexkit_store::StoreError) -> ErrorBody {
+    crate::app_causes::store_error(
+        operation_failure(error),
+        error,
+        crate::app_causes::StorePhase::Unproven,
+    )
 }
 
 pub(super) fn execute(
@@ -110,7 +118,8 @@ pub(super) fn execute(
                 .store()
                 .connections_overview(state.runtime.web_search.now_ms(), true)
                 .map_err(|error| store_failure(&error))?;
-            let mut reply = serde_json::to_value(&facts).map_err(|error| store_failure(&error))?;
+            let mut reply =
+                serde_json::to_value(&facts).map_err(|error| operation_failure(&error))?;
             add_adapter_rows(state, &facts.added_local_servers, &mut reply);
             let left_out = subtract_left_out_tools(state, &mut reply);
             reply["digest"] = json!(digest(
@@ -308,7 +317,7 @@ fn digest(
     if let Some(left_out) = left_out {
         structure["server_tools_left_out"] = left_out;
     }
-    jcs_sha256(&structure).map_err(|error| store_failure(&error))
+    jcs_sha256(&structure).map_err(|error| operation_failure(&error))
 }
 
 pub(super) async fn reply(

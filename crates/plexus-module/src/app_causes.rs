@@ -1,9 +1,47 @@
 //! Adding a reason for an app must not replace the error it already reads.
 
-use cortexkit_causes::{Causes, Started};
+use cortexkit_causes::{Cause, Causes, Started};
+use cortexkit_store::StoreError;
 use plexus_core::causes::Why;
 use serde_json::Value;
 use subc_protocol::ErrorBody;
+
+#[derive(Clone, Copy)]
+pub(crate) enum StorePhase {
+    Unproven,
+    BeforeChange,
+    SingleTransaction,
+}
+
+pub(crate) fn store_cause(error: &StoreError, phase: StorePhase) -> Cause {
+    let cause = error.cause(crate::DEFAULT_MODULE_ID);
+    if matches!(phase, StorePhase::BeforeChange)
+        || matches!(phase, StorePhase::SingleTransaction)
+            && matches!(error, StoreError::StorageFull(_))
+    {
+        cause.with_started(Started::NO)
+    } else {
+        cause
+    }
+}
+
+pub(crate) fn store_error(mut body: ErrorBody, error: &StoreError, phase: StorePhase) -> ErrorBody {
+    body.detail = Some(Causes::from(store_cause(error, phase)).add_to_detail(body.detail));
+    body
+}
+
+pub(crate) fn store_reply(op: &str, message: &str, error: &StoreError, phase: StorePhase) -> Value {
+    let mut reply = crate::wire::store_failure(op, message, error);
+    let detail = reply["error"]
+        .as_object_mut()
+        .expect("store refusal has an error object");
+    let old = detail.remove("detail");
+    detail.insert(
+        "detail".into(),
+        Causes::from(store_cause(error, phase)).add_to_detail(old),
+    );
+    reply
+}
 
 #[derive(Clone, Debug)]
 pub(crate) struct RefusalCause {

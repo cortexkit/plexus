@@ -186,6 +186,6 @@ async fn health_and_status_name_the_proxy_until_the_relay_answers() {
     );
 
     health.relay.connected("stream".into(), None);
-    assert_eq!(health.relay.unreachable_note(), None);
+    assert!(health.relay.unreachable_note().is_none());
     assert!(health.relay.status()["sources"][0]["message"].is_null());
 }

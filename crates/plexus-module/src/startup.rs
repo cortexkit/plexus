@@ -412,19 +412,8 @@ pub(super) async fn handle_warming_frame(
             if frame.header.channel == 0 {
                 match serde_json::from_slice::<ModuleControlRequest>(&frame.body) {
                     Ok(ModuleControlRequest::HealthCheck {}) => {
-                        let ModuleControlResponse::HealthCheck { metrics, .. } =
-                            health.report_with_transports(None)
-                        else {
-                            unreachable!("health report is a health.check response");
-                        };
-                        let mut metrics = metrics.unwrap_or_else(|| json!({}));
-                        metrics["ready"] = json!(false);
-                        let body = ModuleControlResponse::HealthCheck {
-                            status: subc_protocol::session::HealthStatus::Degraded,
-                            detail: Some(subc_protocol::error_codes::MODULE_WARMING.into()),
-                            summary: None,
-                            metrics: Some(metrics),
-                        };
+                        let metrics = health.report_with_transports(None).report.metrics;
+                        let body = warming_report(metrics);
                         let response = Frame::build_with_version(
                             frame.header.ver,
                             FrameType::Response,
@@ -479,4 +468,24 @@ pub(super) async fn handle_warming_frame(
     .map_err(|error| ModuleError::Message(error.to_string()))?;
     send(writer, response).await?;
     Ok(true)
+}
+
+pub(super) fn warming_report(
+    metrics: Option<serde_json::Value>,
+) -> subc_protocol::session::HealthAnswer {
+    use subc_protocol::session::{HealthReport, HealthStatus};
+
+    let mut metrics = metrics.unwrap_or_else(|| json!({}));
+    metrics["ready"] = json!(false);
+    let finding = crate::health::Finding::degrades(
+        subc_protocol::error_codes::MODULE_WARMING,
+        plexus_core::causes::Why::Starting,
+    );
+    let report = HealthReport {
+        status: HealthStatus::Degraded,
+        detail: Some(finding.text.clone()),
+        summary: None,
+        metrics: Some(metrics),
+    };
+    crate::health::answer(report, &[finding])
 }

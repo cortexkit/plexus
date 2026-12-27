@@ -282,6 +282,29 @@ impl PlexusStore {
         })
     }
 
+    /// Connection names for health messages, keyed as `principal/connection_id`.
+    pub fn connection_display_names(&self) -> Result<BTreeMap<String, String>, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut statement = conn.prepare(
+                "SELECT c.principal, c.connection_id, c.app_key,
+                    CASE WHEN json_valid(m.manifest_json) THEN
+                        CASE WHEN json_type(m.manifest_json,'$.name')='text' THEN json_extract(m.manifest_json,'$.name') END
+                    END
+                 FROM connections c
+                 LEFT JOIN app_manifests m ON m.principal = ?1 AND m.key = c.app_key
+                 WHERE c.status <> 'revoked'",
+            )?;
+            let rows = statement.query_map([CATALOG_PRINCIPAL], |row| {
+                let principal: String = row.get(0)?;
+                let connection: String = row.get(1)?;
+                let app: String = row.get(2)?;
+                let name: Option<String> = row.get(3)?;
+                Ok((format!("{principal}/{connection}"), connection_display_name(&app, name.as_deref())))
+            })?;
+            rows.collect()
+        })
+    }
+
     /// The Overview name and account, joined for display in a single label.
     pub fn connection_name_with_account(
         &self,

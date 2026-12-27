@@ -68,7 +68,7 @@ pub(crate) struct Snapshot {
     view_error: Option<String>,
     /// What a person should know about the vault's view, or none for something
     /// that goes away by itself.
-    view_note: Option<String>,
+    view_note: Option<crate::health::Finding>,
     /// The last view waits for Agents and Projects to say where a listed Fonso
     /// lives.
     residence_unknown: bool,
@@ -83,7 +83,7 @@ pub(crate) struct ImportStatus {
     pub(crate) conflicts: Vec<ImportIssue>,
     /// What a person should know about them, a sentence each.
     #[serde(skip)]
-    pub(crate) notes: Vec<String>,
+    pub(crate) notes: Vec<crate::health::Finding>,
 }
 
 #[derive(Serialize)]
@@ -93,6 +93,10 @@ pub(crate) struct ImportIssue {
 }
 
 impl Snapshot {
+    pub(crate) fn findings(&self) -> impl Iterator<Item = &crate::health::Finding> {
+        self.view_note.iter().chain(&self.imports.notes)
+    }
+
     pub(crate) fn status(&self) -> Value {
         let mut status = json!({
             "state": self.view,
@@ -104,7 +108,7 @@ impl Snapshot {
             "plan": self.plan.clone().unwrap_or_else(|| json!({"agents": [], "unchanged_agents": 0})),
             "imports": self.imports,
             "token_legs": self.token_legs,
-            "notes": self.view_note.iter().chain(&self.imports.notes).collect::<Vec<_>>(),
+            "notes": self.findings().map(|finding| &finding.text).collect::<Vec<_>>(),
         });
         if self.apply_failed {
             status["error"] = json!("store_failure");
@@ -141,7 +145,7 @@ impl Snapshot {
 
     /// Log a new error about the vault's view, and tell the person if they can
     /// do something about it.
-    fn view_failed(&mut self, error: Option<String>, note: Option<String>) {
+    fn view_failed(&mut self, error: Option<String>, note: Option<crate::health::Finding>) {
         if error != self.view_error {
             if let Some(error) = &error {
                 tracing::warn!(
@@ -256,18 +260,33 @@ fn read_catalog(state: &ModuleState) -> Option<Arc<AppManifest>> {
 }
 
 /// What a person has to know when the vault's view wasn't applied in full.
-fn grants_note(kept: &BindingsKept) -> Option<String> {
+pub(super) fn grants_note(kept: &BindingsKept) -> Option<crate::health::Finding> {
+    use crate::health::Finding;
+    use plexus_core::causes::{Names, Thing, Why};
+
     match kept {
         // It is asked again within half a minute.
         BindingsKept::ResidenceUnknown { .. } => None,
-        BindingsKept::Refused(reason) => Some(format!(
-            "new permissions for GitHub bots don't take effect on this computer yet: {reason}"
+        BindingsKept::Refused(reason) => Some(Finding::note(
+            format!(
+                "new permissions for GitHub bots don't take effect on this computer yet: {reason}"
+            ),
+            Why::BotPermissionsWaiting,
         )),
-        BindingsKept::SeveralOwners { agent, owners } => Some(format!(
+        BindingsKept::SeveralOwners { agent, owners } => Some(Finding::note(
+            format!(
             "the GitHub bot of {agent} has permissions for repositories of several owners ({}), \
              so nothing changes for it; remove the ones that are no longer right on the \
              Permissions page",
             owners.join(", ")
+        ),
+            Why::BotHasSeveralOwners {
+                fonso: Thing {
+                    id: agent.clone(),
+                    name: None,
+                },
+                owners: Names::from_names(owners.iter().map(String::as_str)),
+            },
         )),
     }
 }
@@ -347,8 +366,12 @@ fn lose_view(state: &ModuleState) {
     snapshot.residence_unknown = false;
     snapshot.view_failed(
         has_bot.then(|| "the vault doesn't answer with its bot grants".to_owned()),
-        has_bot.then(|| VAULT_TOO_OLD.to_owned()),
+        has_bot.then(vault_too_old_note),
     );
+}
+
+pub(super) fn vault_too_old_note() -> crate::health::Finding {
+    crate::health::Finding::note(VAULT_TOO_OLD, plexus_core::causes::Why::VaultTooOld)
 }
 
 /// The 30-second maintenance check. Returns whether to read the vault again:

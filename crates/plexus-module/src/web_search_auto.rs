@@ -19,6 +19,8 @@ use crate::{blocking_section, web_search_provider_admin, ModuleState};
 
 #[path = "web_search_auto_app_import.rs"]
 mod app_import;
+#[cfg(test)]
+pub(crate) use app_import::conflict_finding;
 
 const OWNER: &str = "direct";
 const CATEGORY: &str = "web-search";

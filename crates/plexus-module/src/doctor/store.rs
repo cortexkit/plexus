@@ -21,17 +21,8 @@ pub(super) fn check(
     let inspected = match Store::new(path).read(|uri| inspect(uri, full)) {
         Ok(None) => return Ok(()),
         Ok(Some(inspected)) => inspected.map_err(|_| CheckError)?,
-        Err(NotRead::InUse) => {
-            findings.push(finding(
-                "store.in_use",
-                Severity::Info,
-                STORE_IN_USE,
-                vec![path_evidence("store_file", PathCategory::Data, path)?],
-            )?);
-            return Ok(());
-        }
         Err(not_read) => {
-            findings.push(not_read.finding());
+            findings.push(unchecked(not_read, path)?);
             return Ok(());
         }
     };
@@ -51,6 +42,7 @@ pub(super) fn check(
                 count_evidence("store_version", inspected.version)?,
                 count_evidence("supported_version", supported)?,
             ],
+            Some(cortexkit_store::causes::database_newer(DEFAULT_MODULE_ID)),
         )?);
     }
     if let Some(problem) = inspected.damage.filter(|_| full) {
@@ -62,10 +54,26 @@ pub(super) fn check(
                 path_evidence("store_file", PathCategory::Data, path)?,
                 detail_evidence("first_problem", &problem)?,
             ],
+            Some(cortexkit_store::StoreError::Damaged(problem).cause(DEFAULT_MODULE_ID)),
         )?;
         findings.push(with_steps(damaged, STORE_AFTER)?);
     }
     Ok(())
+}
+
+pub(super) fn unchecked(not_read: NotRead, path: &Path) -> Result<Finding, CheckError> {
+    let standard = not_read.finding();
+    if matches!(not_read, NotRead::InUse) {
+        finding(
+            "store.in_use",
+            Severity::Info,
+            STORE_IN_USE,
+            vec![path_evidence("store_file", PathCategory::Data, path)?],
+            standard.causes().first().cloned(),
+        )
+    } else {
+        Ok(standard)
+    }
 }
 
 /// Damage is an answer here, too: SQLite may meet it with the first page.

@@ -333,6 +333,13 @@ pub(crate) fn count_connections(state: &ModuleState, principals: &[String]) {
             degraded += u64::from(summary.status == "degraded");
         }
     }
+    if let Ok(names) = state.store().connection_display_names() {
+        *state
+            .health
+            .connection_display_names
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = names;
+    }
     state.health.stamp_connections(total, degraded);
 }
 

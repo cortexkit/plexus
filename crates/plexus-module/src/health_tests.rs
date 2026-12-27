@@ -962,3 +962,409 @@ fn a_github_key_that_ran_out_is_no_failure_while_the_app_goes_on() {
         "{detail}"
     );
 }
+#[test]
+fn health_and_doctor_findings_reach_their_published_causes() {
+    use crate::{background::role_finding, bot_permissions, watching_health};
+    use plexus_core::storage::github_bot_grants::BindingsKept;
+
+    let health = HealthState::new().with_credential_repair_source(|| {
+        ["direct/b", "direct/a", "direct/c", "direct/removed"]
+            .into_iter()
+            .map(|id| (id.into(), "credential_missing".into()))
+            .collect()
+    });
+    health.connection_display_names.lock().unwrap().extend([
+        ("direct/a".into(), "Notion".into()),
+        ("direct/b".into(), "GitHub".into()),
+        ("direct/c".into(), "Notion".into()),
+    ]);
+    let now = health.started_at_ms;
+    health
+        .scheduler_active_subscriptions
+        .store(1, Ordering::Relaxed);
+    health
+        .scheduler_max_active_cadence_ms
+        .store(1_000, Ordering::Relaxed);
+    health
+        .scheduler_uncompleted_since_success
+        .store(1, Ordering::Relaxed);
+    health.outbox_drain_stopped.store(true, Ordering::Relaxed);
+    health.stamp_outbox_unpublishable(2);
+    health.record_publish_error("fixture failure");
+    let since = tokio::time::Instant::now() - std::time::Duration::from_secs(90);
+    *health.bus.lock().unwrap() = BusHealth::UnreachableSince(since);
+    health.github_hub_consumer.lock().unwrap().down_since = Some(since);
+    let snapshot = health.findings_at(
+        now,
+        now + 4_000,
+        Some(TransportPanicRecoveries { mcp: 2, rest: 0 }),
+    );
+    let expected = [
+        "watching_stalled",
+        "notices_stopped",
+        "notices_failing",
+        "bus_unreachable",
+        "notices_skipped",
+        "sign_in_broken",
+        "fault_recovered",
+        "hub_unreachable",
+    ];
+    assert_eq!(snapshot.findings.len(), expected.len());
+    assert_eq!(
+        snapshot.findings[5].why.cause().unwrap().to_json_value()["values"]["services"],
+        json!({"names":["GitHub", "Notion"], "total":2})
+    );
+    let mut cases: Vec<_> = expected.into_iter().zip(snapshot.findings).collect();
+    health.scheduler_alive.store(false, Ordering::Relaxed);
+    cases.push((
+        "watching_stopped",
+        health.findings_at(now, now, None).findings.remove(0),
+    ));
+    cases.extend(crate::relay::health_cause_cases());
+    let app = |status| json!({"alone":true, "status":status,"watched":2,"repositories":3,"lastReadAtMs":1});
+    cases.extend([
+        (
+            "watched_elsewhere",
+            role_finding(
+                &json!({"held_elsewhere":true,"holder_name":"Birch"}),
+                false,
+                None,
+            ),
+        ),
+        ("watching_not_allowed", role_finding(&json!({}), true, None)),
+        ("not_watching", role_finding(&json!({}), false, None)),
+        (
+            "watching_through_app",
+            watching_health::app_summary(&app("connected")).unwrap(),
+        ),
+        (
+            "github_app_sign_in",
+            watching_health::app_summary(&app("needs_sign_in")).unwrap(),
+        ),
+        (
+            "github_key_sign_in",
+            watching_health::AppHealth {
+                metrics: app("connected"),
+                key: plexus_core::storage::github_app::KeyShare {
+                    waits: true,
+                    ..Default::default()
+                },
+            }
+            .refused_key_note(&BTreeMap::new())
+            .unwrap(),
+        ),
+    ]);
+
+    for (metrics, code) in [
+        (
+            json!({"unreadableRepositories":["org/repo"]}),
+            "repositories_unreadable",
+        ),
+        (
+            json!({"repositoriesWithoutNumber":["org/repo"]}),
+            "repositories_unknown",
+        ),
+        (
+            json!({"failingWatches":[{"action":"list_issues","repository":"org/repo"}]}),
+            "reading_fails",
+        ),
+        (
+            json!({"heldTools":[{"app":"github","tool":"list_issues","missing":true}]}),
+            "service_lost_tools",
+        ),
+        (
+            json!({"heldTools":[{"app":"github","tool":"list_issues"}]}),
+            "service_changed_tools",
+        ),
+    ] {
+        let mut findings = watching_health::notes(&metrics);
+        assert_eq!(findings.len(), 1, "{metrics}");
+        cases.push((code, findings.remove(0)));
+    }
+    for code in [
+        "proxy_unreachable",
+        "proxy_sign_in",
+        "proxy_refused",
+        "certificate_untrusted",
+        "certificate_expired",
+        "certificate_wrong_host",
+        "sign_in_elsewhere",
+    ] {
+        let mut findings =
+            watching_health::notes(&json!({"connectionProblems":[{"name":"GitHub","code":code}]}));
+        assert_eq!(findings.len(), 1, "{code}");
+        cases.push((code, findings.remove(0)));
+    }
+    for (metric, value, code) in [
+        ("unread_denies", json!(1), "newer_version_for_denial"),
+        ("unread_keys", json!(true), "newer_version_for_device"),
+        ("removals_overdue", json!(true), "removal_not_passed_on"),
+        ("denies_overdue", json!(true), "denial_not_passed_on"),
+        ("answers_overdue", json!(true), "answer_not_passed_on"),
+    ] {
+        let mut findings =
+            crate::fleet_guard::health_findings(&json!({"sharedPermissions":{(metric):value}}));
+        assert_eq!(findings.len(), 1, "{metric}");
+        cases.push((code, findings.remove(0)));
+    }
+    cases.extend([
+        (
+            "bot_permissions_waiting",
+            bot_permissions::grants_note(&BindingsKept::Refused("fixture".into())).unwrap(),
+        ),
+        (
+            "bot_has_several_owners",
+            bot_permissions::grants_note(&BindingsKept::SeveralOwners {
+                agent: "agent_0123456789abcdef".into(),
+                owners: vec!["one".into(), "two".into()],
+            })
+            .unwrap(),
+        ),
+        ("vault_too_old", bot_permissions::vault_too_old_note()),
+    ]);
+    for (previous, several_apps, code) in [
+        (None, false, "bot_identity_taken"),
+        (Some(("first", true)), false, "bot_is_second"),
+        (Some(("first", false)), true, "bot_has_several_apps"),
+        (Some(("first", false)), false, "bot_app_inactive"),
+    ] {
+        cases.push((
+            code,
+            crate::web_search_auto::conflict_finding(
+                "example-bot",
+                "agent_0123456789abcdef",
+                "handle_import_conflict",
+                previous,
+                several_apps,
+            )
+            .unwrap(),
+        ));
+    }
+    let mut reached = BTreeSet::new();
+    let list = plexus_core::causes::list();
+    let mut check = |expected: &str, observed: &Cause| {
+        assert_eq!(observed.code, expected);
+        assert!(observed.started.is_none(), "{observed:?}");
+        if observed.module.is_none() {
+            list.allows(observed).unwrap();
+            reached.insert(observed.code.clone());
+        }
+    };
+    for (code, finding) in cases {
+        let reply = answer(
+            HealthReport {
+                status: HealthStatus::Ok,
+                detail: None,
+                summary: None,
+                metrics: None,
+            },
+            &[finding],
+        );
+        check(code, reply.causes().expect(code).first());
+    }
+    check(
+        "starting",
+        crate::startup::warming_report(None)
+            .causes()
+            .unwrap()
+            .first(),
+    );
+    for (code, finding) in crate::doctor::health_cause_cases() {
+        assert_eq!(finding.causes().len(), 1, "{code}");
+        check(code, &finding.causes()[0]);
+    }
+    assert_eq!(
+        reached,
+        plexus_core::causes::health_and_doctor_codes()
+            .map(str::to_owned)
+            .collect()
+    );
+}
+
+#[test]
+fn health_prioritizes_degradations_and_caps_the_list_at_eight() {
+    let report = || HealthReport {
+        status: HealthStatus::Degraded,
+        summary: Some("An English summary.".into()),
+        detail: Some("The original detail.".into()),
+        metrics: None,
+    };
+    let mut findings = vec![
+        Finding::new(
+            "standby",
+            Priority::Information,
+            Why::WatchedElsewhere { watcher: None },
+        ),
+        Finding::note("relay can't connect", Why::RelayUnreachable),
+        Finding::degrades("scheduler stopped", Why::WatchingStopped),
+        Finding::new(
+            "app watches",
+            Priority::Information,
+            Why::WatchingThroughApp {
+                watched: None,
+                repositories: None,
+            },
+        ),
+        Finding::note("key rejected", Why::GithubKeySignIn { repositories: None }),
+        Finding::degrades("notices stopped", Why::NoticesStopped),
+    ];
+    findings[1].after = Why::ProxySignIn { services: None }.cause();
+    let codes = |findings: &[Finding]| {
+        let reply = answer(report(), findings);
+        assert_eq!(reply.report(), &report());
+        reply
+            .causes()
+            .unwrap()
+            .iter()
+            .map(|cause| cause.code.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        codes(&findings),
+        [
+            "watching_stopped",
+            "notices_stopped",
+            "relay_unreachable",
+            "proxy_sign_in",
+            "github_key_sign_in",
+            "watched_elsewhere",
+            "watching_through_app"
+        ]
+    );
+    findings.extend([
+        Finding::degrades("skipped notices", Why::NoticesSkipped { count: 2 }),
+        Finding::note("bots need the vault", Why::VaultTooOld),
+        Finding::degrades("bus down", Why::BusUnreachable { elapsed_ms: 60_000 }),
+    ]);
+    assert_eq!(
+        codes(&findings),
+        [
+            "watching_stopped",
+            "notices_stopped",
+            "notices_skipped",
+            "bus_unreachable",
+            "relay_unreachable",
+            "proxy_sign_in",
+            "github_key_sign_in",
+            "vault_too_old"
+        ]
+    );
+}
+
+#[test]
+fn health_with_any_unexplained_finding_keeps_the_english_report() {
+    let health = HealthState::new().with_credential_repair_source(|| {
+        BTreeMap::from([(
+            "direct/not-in-the-cache".into(),
+            "credential_missing".into(),
+        )])
+    });
+    health.record_publish_error("fixture failure");
+    let mut snapshot = health.report_with_transports(None);
+    snapshot.report.summary = Some("A summary for this report.".into());
+    assert_eq!(snapshot.report.status, HealthStatus::Degraded);
+    assert_eq!(snapshot.findings.len(), 2);
+    assert_eq!(
+        snapshot.findings[0].why.cause().unwrap().code,
+        "notices_failing"
+    );
+    assert!(matches!(snapshot.findings[1].why, Why::SignInBroken { .. }));
+    let reply = answer(snapshot.report.clone(), &snapshot.findings);
+    assert!(reply.causes().is_none());
+    assert_eq!(reply.report(), &snapshot.report);
+    assert_eq!(reply.report().detail.as_deref(), Some("event notice publishing is failing; see lastPublishError; credential needs repair by a person for 1 connection(s): direct/not-in-the-cache (credential_missing)"));
+}
+
+#[test]
+fn lost_and_changed_tools_name_what_the_connection_affects() {
+    for (app, affects) in [
+        ("github", "notices"),
+        ("grep_app", "code_search"),
+        ("zai", "web_search"),
+    ] {
+        for (missing, code) in [
+            (true, "service_lost_tools"),
+            (false, "service_changed_tools"),
+        ] {
+            let findings = crate::watching_health::notes(
+                &json!({"heldTools":[{"app":app,"tool":"list_issues","missing":missing}]}),
+            );
+            assert_eq!(findings.len(), 1);
+            let cause = findings[0].why.cause().unwrap().to_json_value();
+            assert_eq!(cause["code"], code);
+            assert_eq!(cause["values"]["affects"], affects);
+        }
+    }
+}
+
+fn health_samples() -> [(&'static str, HealthAnswer); 2] {
+    struct Standby;
+    impl crate::role_lease::RolePeer for Standby {
+        fn call(&self, _: &str, _: Value) -> Result<Value, subc_protocol::ErrorBody> {
+            Ok(
+                json!({"role":"watch.github","epoch":1,"known":true,"held_here":false,"held_elsewhere":true,"stale":false,"holder":"computer-birch","holder_name":"Birch","source":"engram"}),
+            )
+        }
+    }
+    let health = Arc::new(HealthState::new());
+    let mut runtime = crate::runtime_for_test(Arc::new(crate::test_support::open_memory_store(
+        "health-causes-samples",
+    )));
+    runtime.watch_github = Arc::new(crate::role_lease::RoleLease::new(Arc::new(Standby)));
+    runtime.watch_github.refresh().unwrap();
+    let mut state = crate::ModuleState {
+        health: Arc::clone(&health),
+        runtime,
+    };
+    let healthy = crate::background::health_report(&state);
+    // A computer that doesn't seek the GitHub watching role has no standby
+    // finding, so the task failures are the only findings in this report.
+    state.runtime.watch_github = Arc::new(crate::role_lease::RoleLease::for_test(
+        Arc::new(Standby),
+        Some("github_keys_unavailable"),
+    ));
+    health.scheduler_alive.store(false, Ordering::Relaxed);
+    health.outbox_drain_stopped.store(true, Ordering::Relaxed);
+    health.record_publish_error("fixture failure");
+    let degraded = crate::background::health_report(&state);
+    [
+        ("health-degraded.json", degraded),
+        ("health-healthy.json", healthy),
+    ]
+}
+
+#[test]
+fn health_remains_ok_with_only_information() {
+    let [(_, degraded), (_, healthy)] = health_samples();
+    assert_eq!(healthy.report().status, HealthStatus::Ok);
+    assert_eq!(
+        healthy.report().summary.as_deref(),
+        Some("Standing by: Birch watches GitHub.")
+    );
+    assert!(healthy.report().detail.is_none());
+    assert_eq!(healthy.causes().unwrap().len(), 1);
+    assert_eq!(
+        healthy.causes().unwrap().first().to_json_value(),
+        json!({
+            "code":"watched_elsewhere","group":"other","values":{"watcher":{"id":"computer-birch","name":"Birch"}}
+        })
+    );
+    assert_eq!(degraded.report().status, HealthStatus::Degraded);
+    assert_eq!(
+        degraded
+            .causes()
+            .unwrap()
+            .iter()
+            .map(|cause| cause.code.as_str())
+            .collect::<Vec<_>>(),
+        ["watching_stopped", "notices_stopped", "notices_failing"]
+    );
+}
+
+pub(crate) fn recorded_health_samples() -> [(&'static str, Value); 2] {
+    health_samples().map(|(name, mut answer)| {
+        // Live gauges (including process times and build ids) vary between recordings.
+        answer.report_mut().metrics = None;
+        (name, serde_json::to_value(answer).unwrap())
+    })
+}

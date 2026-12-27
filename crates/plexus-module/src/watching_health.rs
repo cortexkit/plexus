@@ -5,7 +5,9 @@
 //! computer take the GitHub watching role, so one repository with a problem
 //! would end the watching of all the others.
 
+use crate::health::{Finding, Priority};
 use plexus_core::{
+    causes::{Names, ReadingSubject, ToolLossAffects, Why},
     connect_problem::ConnectProblem,
     storage::{
         github_app::{AppSignIn, KeyShare},
@@ -96,7 +98,7 @@ pub(crate) struct AppHealth {
 impl AppHealth {
     /// GitHub refuses the person's key, or `repairs` names one of its
     /// connections, and the app goes on without it.
-    pub(crate) fn refused_key_note(&self, repairs: &BTreeMap<String, String>) -> Option<String> {
+    pub(crate) fn refused_key_note(&self, repairs: &BTreeMap<String, String>) -> Option<Finding> {
         let refused = self.key.waits
             || self
                 .key
@@ -109,10 +111,16 @@ impl AppHealth {
         let missing = names(&json!(self.key.only_by_key))
             .map(|names| format!("nothing is heard from {names}, and "))
             .unwrap_or_default();
-        Some(format!(
+        Some(Finding::note(
+            format!(
             "the GitHub key needs a new sign-in under \"Sign-ins & keys\"; until then {missing}\
              Fonsos can't read the log of a failed build; notices through CortexKit's GitHub app \
              go on"
+        ),
+            Why::GithubKeySignIn {
+                repositories: (!self.key.only_by_key.is_empty())
+                    .then(|| Names::from_names(self.key.only_by_key.iter().map(String::as_str))),
+            },
         ))
     }
 }
@@ -146,90 +154,121 @@ fn app_metrics(store: &PlexusStore) -> Result<Value, cortexkit_store::StoreError
 
 /// One sentence for the computer that watches GitHub, when the app is all it
 /// has for that.
-pub(crate) fn app_summary(app: &Value) -> Option<String> {
+pub(crate) fn app_summary(app: &Value) -> Option<Finding> {
     if app["alone"] != true {
         return None;
     }
     if app["status"] == AppSignIn::NeedsSignIn.as_str() {
-        return Some(
-            "Not watching GitHub: CortexKit's GitHub app has to be connected again.".into(),
-        );
+        return Some(Finding::note(
+            "Not watching GitHub: CortexKit's GitHub app has to be connected again.",
+            Why::GithubAppSignIn,
+        ));
     }
-    Some(if app["lastReadAtMs"].is_null() {
-        "Watching GitHub through CortexKit's app, without a key.".into()
-    } else {
-        format!(
-            "Watching {} of {} repositories on GitHub through CortexKit's app, without a key.",
-            app["watched"], app["repositories"]
+    let (text, watched, repositories) = if app["lastReadAtMs"].is_null() {
+        (
+            "Watching GitHub through CortexKit's app, without a key.".into(),
+            None,
+            None,
         )
-    })
+    } else {
+        (
+            format!(
+                "Watching {} of {} repositories on GitHub through CortexKit's app, without a key.",
+                app["watched"], app["repositories"]
+            ),
+            app["watched"].as_u64(),
+            app["repositories"].as_u64(),
+        )
+    };
+    Some(Finding::new(
+        text,
+        Priority::Information,
+        Why::WatchingThroughApp {
+            watched,
+            repositories,
+        },
+    ))
 }
 
-/// The sentences for what [`read`] found, and for the Fonsos' GitHub bots.
-pub(crate) fn notes(metrics: &Value) -> Vec<String> {
+/// The findings for what [`read`] found.
+pub(crate) fn notes(metrics: &Value) -> Vec<Finding> {
     let mut notes = Vec::new();
     if let Some(names) = names(&metrics["unreadableRepositories"]) {
-        notes.push(format!(
-            "the GitHub key can't read {names}, so nothing there is watched"
+        notes.push(Finding::note(
+            format!("the GitHub key can't read {names}, so nothing there is watched"),
+            Why::RepositoriesUnreadable {
+                repositories: cause_names(&metrics["unreadableRepositories"]),
+            },
         ));
     }
     if let Some(names) = names(&metrics["repositoriesWithoutNumber"]) {
-        notes.push(format!(
+        notes.push(Finding::note(
+            format!(
             "new repositories can't be watched ({names}) because the \"GitHub Actions\" connection \
              was removed; to get it back, remove the GitHub key under \"Sign-ins & keys\" and add \
              it again"
+        ),
+            Why::RepositoriesUnknown {
+                repositories: cause_names(&metrics["repositoriesWithoutNumber"]),
+            },
         ));
     }
     notes.extend(failing_watches(&metrics["failingWatches"]));
     notes.extend(held_tools(&metrics["heldTools"]));
     notes.extend(connection_problems(&metrics["connectionProblems"]));
-    let bots = metrics["botPermissions"]["notes"].as_array();
-    notes.extend(
-        bots.into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .map(str::to_owned),
-    );
     notes
 }
 
 /// What a watch with this action reports.
 fn subject(action: &str) -> &'static str {
+    subject_info(action).0
+}
+
+fn subject_info(action: &str) -> (&'static str, ReadingSubject) {
     match action {
-        "list_issues" => "issues",
-        "list_pull_requests" => "pull requests",
-        "get_latest_release" => "releases",
-        "list_workflow_runs" => "builds",
-        _ => "something",
+        "list_issues" => ("issues", ReadingSubject::Issues),
+        "list_pull_requests" => ("pull requests", ReadingSubject::PullRequests),
+        "get_latest_release" => ("releases", ReadingSubject::Releases),
+        "list_workflow_runs" => ("builds", ReadingSubject::Builds),
+        _ => ("something", ReadingSubject::Something),
     }
 }
 
 /// One sentence per kind of notice that is missing.
-fn failing_watches(watches: &Value) -> Vec<String> {
-    let mut failing = std::collections::BTreeMap::<&str, Vec<&Value>>::new();
+fn failing_watches(watches: &Value) -> Vec<Finding> {
+    let mut failing = BTreeMap::<&str, (ReadingSubject, Vec<&Value>)>::new();
     for watch in watches.as_array().into_iter().flatten() {
         if let Some(action) = watch["action"].as_str() {
+            let (what, subject) = subject_info(action);
             failing
-                .entry(subject(action))
-                .or_default()
+                .entry(what)
+                .or_insert_with(|| (subject, Vec::new()))
+                .1
                 .push(&watch["repository"]);
         }
     }
     failing
         .into_iter()
-        .filter_map(|(what, repositories)| {
-            let names = names(&json!(repositories))?;
-            Some(format!(
-                "reading {what} of {names} at GitHub keeps failing, so there are no notices \
+        .filter_map(|(what, (subject, repositories))| {
+            let repositories = json!(repositories);
+            let names = names(&repositories)?;
+            Some(Finding::note(
+                format!(
+                    "reading {what} of {names} at GitHub keeps failing, so there are no notices \
                  about them; it is tried again every hour, and if it stays like this, the GitHub \
                  key may lack a permission"
+                ),
+                Why::ReadingFails {
+                    subject,
+                    repositories: cause_names(&repositories),
+                },
             ))
         })
         .collect()
 }
 
 /// One sentence per cause, naming the services that can't be reached for it.
-fn connection_problems(problems: &Value) -> Vec<String> {
+fn connection_problems(problems: &Value) -> Vec<Finding> {
     let mut by_cause = BTreeMap::<ConnectProblem, Vec<&Value>>::new();
     for problem in problems.as_array().into_iter().flatten() {
         if let Some(cause) = problem["code"].as_str().and_then(ConnectProblem::from_code) {
@@ -239,14 +278,18 @@ fn connection_problems(problems: &Value) -> Vec<String> {
     by_cause
         .into_iter()
         .filter_map(|(cause, services)| {
-            let names = names(&json!(services))?;
-            Some(format!("{names} can't be reached: {}", cause.cause()))
+            let services = json!(services);
+            let names = names(&services)?;
+            Some(Finding::note(
+                format!("{names} can't be reached: {}", cause.cause()),
+                cause.why(Some(cause_names(&services))),
+            ))
         })
         .collect()
 }
 
 /// Explain both missing and changed tools when a service has some of each.
-fn held_tools(tools: &Value) -> Vec<String> {
+fn held_tools(tools: &Value) -> Vec<Finding> {
     let mut held = BTreeMap::<(&str, bool), Vec<&str>>::new();
     for tool in tools.as_array().into_iter().flatten() {
         let tool_missing = tool["missing"] == true;
@@ -259,10 +302,10 @@ fn held_tools(tools: &Value) -> Vec<String> {
     }
     held.into_iter()
         .map(|((app, tool_missing), tools)| {
-            let missing = match app {
-                "github" => github_loss(&tools),
-                "grep_app" => "code search doesn't work".into(),
-                _ => "web search with it doesn't work".into(),
+            let (missing, affects) = match app {
+                "github" => (github_loss(&tools), ToolLossAffects::Notices),
+                "grep_app" => ("code search doesn't work".into(), ToolLossAffects::CodeSearch),
+                _ => ("web search with it doesn't work".into(), ToolLossAffects::WebSearch),
             };
             let service = match app {
                 "github" => "GitHub",
@@ -276,15 +319,24 @@ fn held_tools(tools: &Value) -> Vec<String> {
                 } else {
                     ""
                 };
-                return format!("{service} didn't list tools that Service Connections needs, so {missing} until it lists them again ({}){advice}", tools.join(", "));
+                return Finding::note(format!("{service} didn't list tools that Service Connections needs, so {missing} until it lists them again ({}){advice}", tools.join(", ")), Why::ServiceLostTools { service: service.into(), tools: Names::from_names(tools), affects });
             }
-            format!(
+            Finding::note(format!(
                 "{service} changed what it expects, so {missing} until Service Connections \
                  is updated ({})",
                 tools.join(", ")
-            )
+            ), Why::ServiceChangedTools { service: service.into(), tools: Names::from_names(tools), affects })
         })
         .collect()
+}
+
+fn cause_names(list: &Value) -> Names {
+    Names::from_names(
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str),
+    )
 }
 
 fn github_loss(tools: &[&str]) -> String {
@@ -323,6 +375,13 @@ fn names(list: &Value) -> Option<String> {
 mod tests {
     use super::*;
 
+    fn notes(metrics: &Value) -> Vec<String> {
+        super::notes(metrics)
+            .into_iter()
+            .map(|finding| finding.text)
+            .collect()
+    }
+
     #[test]
     fn a_sentence_names_five_repositories_and_counts_the_rest() {
         assert!(notes(&json!({})).is_empty());
@@ -330,14 +389,6 @@ mod tests {
         assert_eq!(
             notes(&json!({"unreadableRepositories":["a/1","a/2","a/3","a/4","a/5","a/6","a/7"]})),
             ["the GitHub key can't read a/1, a/2, a/3, a/4, a/5 and 2 more, so nothing there is watched"]
-        );
-    }
-
-    #[test]
-    fn the_bots_own_sentences_are_shown() {
-        assert_eq!(
-            notes(&json!({"botPermissions":{"notes":["a sentence about a bot"]}})),
-            ["a sentence about a bot"]
         );
     }
 
@@ -352,42 +403,46 @@ mod tests {
             },
         };
         let none = BTreeMap::new();
-        assert_eq!(app.refused_key_note(&none), None);
+        assert!(app.refused_key_note(&none).is_none());
         let refused = BTreeMap::from([(
             "direct/conn-github".to_owned(),
             "credential_auth_required".to_owned(),
         )]);
         let note = app.refused_key_note(&refused).unwrap();
         assert_eq!(
-            note,
+            note.text,
             "the GitHub key needs a new sign-in under \"Sign-ins & keys\"; until then nothing is \
              heard from org/other, and Fonsos can't read the log of a failed build; notices \
              through CortexKit's GitHub app go on"
         );
         app.key.waits = true;
-        assert_eq!(app.refused_key_note(&none), Some(note));
+        assert_eq!(app.refused_key_note(&none).unwrap().text, note.text);
         // Without the app nothing goes on, so the key stays a failure.
         app.metrics["status"] = json!("needs_sign_in");
-        assert_eq!(app.refused_key_note(&refused), None);
+        assert!(app.refused_key_note(&refused).is_none());
     }
 
     #[test]
     fn a_computer_with_only_the_app_says_what_it_does() {
         let app = |status: &str, read: Value, alone: bool| json!({"status":status,"repositories":12,"watched":3,"lastReadAtMs":read,"alone":alone});
         assert_eq!(
-            app_summary(&app("connected", json!(5), true)).unwrap(),
+            app_summary(&app("connected", json!(5), true)).unwrap().text,
             "Watching 3 of 12 repositories on GitHub through CortexKit's app, without a key."
         );
         assert_eq!(
-            app_summary(&app("connected", Value::Null, true)).unwrap(),
+            app_summary(&app("connected", Value::Null, true))
+                .unwrap()
+                .text,
             "Watching GitHub through CortexKit's app, without a key."
         );
         assert_eq!(
-            app_summary(&app("needs_sign_in", json!(5), true)).unwrap(),
+            app_summary(&app("needs_sign_in", json!(5), true))
+                .unwrap()
+                .text,
             "Not watching GitHub: CortexKit's GitHub app has to be connected again."
         );
-        assert_eq!(app_summary(&app("connected", json!(5), false)), None);
-        assert_eq!(app_summary(&Value::Null), None);
+        assert!(app_summary(&app("connected", json!(5), false)).is_none());
+        assert!(app_summary(&Value::Null).is_none());
     }
 
     #[test]

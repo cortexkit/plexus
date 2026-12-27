@@ -108,6 +108,7 @@ struct RoleAnswer {
     held_here: bool,
     held_elsewhere: bool,
     stale: bool,
+    holder: Option<String>,
     holder_name: Option<String>,
     source: Option<String>,
 }
@@ -130,7 +131,6 @@ impl RoleAnswer {
             return Err(malformed());
         }
         // Even nullable fields must be present: a partial answer cannot establish ownership.
-        text("holder")?;
         Ok(Self {
             epoch: value
                 .get("epoch")
@@ -153,6 +153,7 @@ impl RoleAnswer {
                 .get("stale")
                 .and_then(Value::as_bool)
                 .ok_or_else(malformed)?,
+            holder: text("holder")?,
             holder_name: text("holder_name")?,
             source: text("source")?,
         })
@@ -172,6 +173,7 @@ struct Snapshot {
     state: &'static str,
     held_elsewhere: bool,
     epoch: Option<u64>,
+    holder: Option<String>,
     holder_name: Option<String>,
     code: Option<String>,
     lease_refusal: Option<String>,
@@ -184,6 +186,7 @@ impl Default for Snapshot {
             state: "unknown",
             held_elsewhere: false,
             epoch: None,
+            holder: None,
             holder_name: None,
             code: None,
             lease_refusal: None,
@@ -210,6 +213,7 @@ pub(crate) struct RoleHealth {
     pub status: Value,
     pub candidate: bool,
     pub refused: bool,
+    pub watcher: Option<plexus_core::causes::Thing>,
 }
 
 impl RoleLease {
@@ -288,6 +292,7 @@ impl RoleLease {
                     };
                     next.held_elsewhere = answer.held_elsewhere;
                     next.epoch = Some(answer.epoch);
+                    next.holder = answer.holder;
                     next.holder_name = answer.holder_name;
                     next.source = answer.source;
                     next.code = None;
@@ -372,6 +377,13 @@ impl RoleLease {
             status,
             candidate,
             refused: snapshot.lease_refusal.is_some(),
+            watcher: snapshot
+                .holder
+                .as_ref()
+                .map(|id| plexus_core::causes::Thing {
+                    id: id.clone(),
+                    name: snapshot.holder_name.clone(),
+                }),
         }
     }
 
