@@ -284,7 +284,8 @@ impl<'a> Server<'a> {
             "tools":"from_server",
             "actions_baseline":self.actions, "defaults":{"ask_first_risk":["write","destructive"]},
             "availability":"ga",
-        })).map_err(|error| Refusal::new("connector_manifest_invalid", error.to_string()))?;
+        })).map_err(|error| Refusal::new("connector_manifest_invalid", error.to_string())
+            .with_why(plexus_core::causes::Why::PluginInvalid))?;
         Ok(BuiltConnector {
             manifest,
             key_provider,

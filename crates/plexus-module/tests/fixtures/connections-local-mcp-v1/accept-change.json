@@ -491,6 +491,13 @@
         "body": {
           "code": "adapter_protocol_error",
           "detail": {
+            "causes": [
+              {
+                "code": "local_programs_failed",
+                "group": "defect",
+                "started": "no"
+              }
+            ],
             "retryable": false
           },
           "message": "the program that runs local servers on this computer sent an invalid reply"
@@ -510,6 +517,13 @@
         "body": {
           "code": "adapter_unavailable",
           "detail": {
+            "causes": [
+              {
+                "code": "local_programs_unavailable",
+                "group": "connection",
+                "started": "no"
+              }
+            ],
             "retryable": true
           },
           "message": "the program that runs local servers on this computer could not be reached"
@@ -580,6 +594,15 @@
       "reply": {
         "body": {
           "code": "local_server_needs_this_computer",
+          "detail": {
+            "causes": [
+              {
+                "code": "only_on_this_computer",
+                "group": "permission",
+                "started": "no"
+              }
+            ]
+          },
           "message": "a changed local program can be accepted only from the desktop app on this computer"
         },
         "type": "Error"
@@ -612,6 +635,15 @@
       "reply": {
         "body": {
           "code": "server_changed",
+          "detail": {
+            "causes": [
+              {
+                "code": "local_program_changed",
+                "group": "settings",
+                "started": "no"
+              }
+            ]
+          },
           "message": "this local server's settings changed after they were reviewed"
         },
         "type": "Error"
@@ -636,6 +668,15 @@
       "reply": {
         "body": {
           "code": "server_changed",
+          "detail": {
+            "causes": [
+              {
+                "code": "local_program_changed",
+                "group": "settings",
+                "started": "no"
+              }
+            ]
+          },
           "message": "this local server's settings changed after they were reviewed"
         },
         "type": "Error"
@@ -690,6 +731,15 @@
       "reply": {
         "body": {
           "code": "server_not_configured",
+          "detail": {
+            "causes": [
+              {
+                "code": "local_program_gone",
+                "group": "not_found",
+                "started": "no"
+              }
+            ]
+          },
           "message": "this local server is not in this computer's settings"
         },
         "type": "Error"
@@ -706,6 +756,15 @@
       "reply": {
         "body": {
           "code": "unknown_connection",
+          "detail": {
+            "causes": [
+              {
+                "code": "connection_gone",
+                "group": "not_found",
+                "started": "no"
+              }
+            ]
+          },
           "message": "there is no connection with that id on this route"
         },
         "type": "Error"

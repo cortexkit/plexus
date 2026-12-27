@@ -344,6 +344,7 @@ fn governance_reads_handle_grants_policy_and_agent_bound_approval() {
         generation: 0,
         ask_first: false,
         tool_label: None,
+        switched_off: false,
     };
     let inputs = seams
         .policy_inputs(&connection, "agent-a", &action)

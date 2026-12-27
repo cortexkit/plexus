@@ -8,12 +8,30 @@
   "operator_presence_unavailable": {
     "error": {
       "code": "operator_confirmation_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "check_not_completed",
+            "group": "permission",
+            "started": "no"
+          }
+        ]
+      },
       "message": "operator_presence_unavailable: Fixture operator response"
     }
   },
   "route_closed": {
     "error": {
       "code": "operator_confirmation_unavailable",
+      "detail": {
+        "causes": [
+          {
+            "code": "check_not_completed",
+            "group": "permission",
+            "started": "no"
+          }
+        ]
+      },
       "message": "the caller route closed while waiting for you to verify it's you"
     }
   }

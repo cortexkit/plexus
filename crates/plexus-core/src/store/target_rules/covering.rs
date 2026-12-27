@@ -225,30 +225,43 @@ pub struct CoveringDeny {
     pub row_id: String,
     /// What it's about, for a person.
     pub scope: String,
+    /// An address, host or domain, as distinct from the English name of an action.
+    pub target: Option<String>,
     /// It counts on several computers, so it can't be removed here.
     pub shared: bool,
 }
 
 impl CoveringDeny {
     fn new(no: &No<'_>) -> Self {
-        let local = |id: &str, scope: String| Self {
+        let local = |id: &str, scope: String, target| Self {
             rule_id: id.to_owned(),
             row_id: id.to_owned(),
             scope,
+            target,
             shared: false,
         };
         match no {
             No::Rule(row) => {
                 let action = &row.rule.action;
-                let scope = match &row.rule.target {
-                    RuleTarget::Action => {
-                        crate::permissions::rule_short_title(action, action, None)
+                match &row.rule.target {
+                    RuleTarget::Action => local(
+                        &row.rule_id,
+                        crate::permissions::rule_short_title(action, action, None),
+                        None,
+                    ),
+                    RuleTarget::Target { value, .. } => {
+                        local(&row.rule_id, value.clone(), Some(value.clone()))
                     }
-                    RuleTarget::Target { value, .. } => value.clone(),
-                };
-                local(&row.rule_id, scope)
+                }
             }
-            No::Mail(block) => local(&block.rule_id, block.recipients.label()),
+            No::Mail(block) => {
+                let target = match &block.recipients {
+                    crate::email::Recipients::Exact(value)
+                    | crate::email::Recipients::Domain(value) => Some(value.clone()),
+                    crate::email::Recipients::Anyone => None,
+                };
+                local(&block.rule_id, block.recipients.label(), target)
+            }
             No::Shared(deny, row) => Self {
                 rule_id: deny.rule_id(),
                 row_id: deny.row_id(row),
@@ -261,6 +274,7 @@ impl CoveringDeny {
                     }
                     (None, None) => "all actions".into(),
                 },
+                target: row.resource().map(|resource| resource.label.clone()),
                 shared: true,
             },
         }

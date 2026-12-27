@@ -147,6 +147,13 @@
     "body": {
       "code": "operator_confirmation_unavailable",
       "detail": {
+        "causes": [
+          {
+            "code": "check_not_completed",
+            "group": "permission",
+            "started": "no"
+          }
+        ],
         "reason": "the Verify it's you summary is 311 characters; the computer accepts at most 200"
       },
       "message": "Nothing changed. Verifying it's you didn't complete."
@@ -166,6 +173,13 @@
       "body": {
         "code": "operator_confirmation_unavailable",
         "detail": {
+          "causes": [
+            {
+              "code": "check_not_completed",
+              "group": "permission",
+              "started": "no"
+            }
+          ],
           "reason": "OPERATOR_UNAVAILABLE: fixture check refusal"
         },
         "message": "Nothing changed. Verifying it's you didn't complete."
@@ -192,6 +206,15 @@
   "foreign_connection": {
     "body": {
       "code": "unknown_connection",
+      "detail": {
+        "causes": [
+          {
+            "code": "connection_gone",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "there is no connection with that id on this route"
     },
     "type": "Error"
@@ -251,6 +274,16 @@
       "body": {
         "code": "invalid_target_value",
         "detail": {
+          "causes": [
+            {
+              "code": "destination_unusable",
+              "group": "input",
+              "started": "no",
+              "values": {
+                "kind": "email"
+              }
+            }
+          ],
           "field": "target.value"
         },
         "message": "that target value cannot be used with this scope"
@@ -492,6 +525,13 @@
       "body": {
         "code": "operator_confirmation_unavailable",
         "detail": {
+          "causes": [
+            {
+              "code": "check_not_completed",
+              "group": "permission",
+              "started": "no"
+            }
+          ],
           "reason": "OPERATOR_UNAVAILABLE: fixture check refusal"
         },
         "message": "Nothing changed. Verifying it's you didn't complete."
@@ -512,6 +552,16 @@
       "body": {
         "code": "public_mail_domain",
         "detail": {
+          "causes": [
+            {
+              "code": "public_mail_domain",
+              "group": "input",
+              "started": "no",
+              "values": {
+                "domain": "yahoo.com"
+              }
+            }
+          ],
           "field": "target.value"
         },
         "message": "a domain rule cannot cover a public mail domain"
@@ -598,6 +648,16 @@
       "body": {
         "code": "stopped_by_deny",
         "detail": {
+          "causes": [
+            {
+              "code": "forbidden_here",
+              "group": "permission",
+              "started": "no",
+              "values": {
+                "target": "example.com"
+              }
+            }
+          ],
           "rule_id": "plxr_fixture_deny"
         },
         "message": "A \"Don't allow\" for example.com is in force. Remove it first."
@@ -695,6 +755,18 @@
   "unknown_action": {
     "body": {
       "code": "unknown_action",
+      "detail": {
+        "causes": [
+          {
+            "code": "tool_gone",
+            "group": "not_found",
+            "started": "no",
+            "values": {
+              "tool": "missing"
+            }
+          }
+        ]
+      },
       "message": "the connection does not have that action"
     },
     "type": "Error"
@@ -702,6 +774,15 @@
   "unknown_connection": {
     "body": {
       "code": "unknown_connection",
+      "detail": {
+        "causes": [
+          {
+            "code": "connection_gone",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "there is no connection with that id on this route"
     },
     "type": "Error"

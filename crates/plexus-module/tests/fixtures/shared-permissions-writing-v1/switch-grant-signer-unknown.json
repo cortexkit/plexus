@@ -2,6 +2,15 @@
   "reply": {
     "error": {
       "code": "signer_unknown",
+      "detail": {
+        "causes": [
+          {
+            "code": "device_unknown",
+            "group": "wait",
+            "started": "no"
+          }
+        ]
+      },
       "message": "this computer doesn't know the device that signed yet",
       "retryable": true
     }

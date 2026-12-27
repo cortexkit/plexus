@@ -2,12 +2,30 @@
   "plugin_install_changed": {
     "error": {
       "code": "plugin_install_changed",
+      "detail": {
+        "causes": [
+          {
+            "code": "changed_meanwhile",
+            "group": "other",
+            "started": "no"
+          }
+        ]
+      },
       "message": "the plugin install changed while waiting for you to verify it's you"
     }
   },
   "plugin_not_installed": {
     "error": {
       "code": "plugin_not_installed",
+      "detail": {
+        "causes": [
+          {
+            "code": "plugin_gone",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "the package does not have a reviewed plugin install"
     }
   }

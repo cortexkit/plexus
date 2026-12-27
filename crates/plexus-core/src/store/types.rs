@@ -369,6 +369,9 @@ pub struct CatalogAction {
     /// of whether the server, reviewed manifest, or operator supplied the label.
     #[serde(skip)]
     pub tool_label: Option<String>,
+    /// The person switched the action off, independently of its catalog status.
+    #[serde(skip)]
+    pub switched_off: bool,
 }
 
 impl CatalogAction {

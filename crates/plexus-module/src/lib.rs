@@ -31,6 +31,7 @@ compile_error!(
 
 mod agent_move;
 mod answer_shape;
+mod app_causes;
 mod app_ops;
 mod background;
 mod card_retries;

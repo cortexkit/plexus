@@ -60,19 +60,20 @@ pub(super) fn tool_allow(checked: &CheckedRule) -> Option<PageAllow> {
 
 fn refusal(refused: PageAllowRefused) -> ErrorBody {
     let refused = match refused {
-        PageAllowRefused::StoppedByDeny(deny) => return stopped_by_deny(&deny),
-        PageAllowRefused::Destructive => return destructive_tool_allow_forbidden(),
+        PageAllowRefused::StoppedByDeny(deny) => return stopped_by_deny(&deny, true),
+        PageAllowRefused::Destructive => return destructive_tool_allow_forbidden(None, true),
         PageAllowRefused::Record(refused) => refused,
     };
-    let Some((code, message, retryable)) = grant_refusal(refused) else {
+    let Some((code, message, retryable, why)) = grant_refusal(refused) else {
         return wrong_field(CONTAINER, "not_this_permission");
     };
     let refused = ErrorBody::new(code, message);
-    if retryable {
+    let body = if retryable {
         refused.with_detail(json!({"retryable":true}))
     } else {
         refused
-    }
+    };
+    RefusalCause::before_change(why).error(body)
 }
 
 impl Request {

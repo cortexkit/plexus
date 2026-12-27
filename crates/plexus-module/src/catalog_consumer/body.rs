@@ -60,7 +60,8 @@ pub(super) fn parse(manifest: &Value) -> Result<Plugin<'_>, Refusal> {
                 return Err(Refusal::new(
                     "capability_name_mismatch",
                     "body.capability.tag: expected a tag derived from the package name",
-                ));
+                )
+                .with_why(plexus_core::causes::Why::PluginInvalid));
             }
             let title = title.ok_or_else(|| invalid("title", "required with mcp.json"))?;
             let summary = text(manifest.get("summary"), "summary")?;
@@ -206,4 +207,5 @@ pub(super) fn package_name_parts(name: &str) -> Option<(&str, &str)> {
 
 pub(super) fn invalid(field: &str, detail: &str) -> Refusal {
     Refusal::new("manifest_invalid", format!("{field}: {detail}"))
+        .with_why(plexus_core::causes::Why::PluginInvalid)
 }

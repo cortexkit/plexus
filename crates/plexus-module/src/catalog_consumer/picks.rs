@@ -64,7 +64,10 @@ pub(crate) trait Fleet: Sync {
                 .into_iter()
                 .find(|agent| agent.id == agent_id)
                 .map(|agent| agent.label)
-                .ok_or_else(|| Refusal::new("unknown_agent", "the Fonso is not in the fleet"))
+                .ok_or_else(|| {
+                    Refusal::new("unknown_agent", "the Fonso is not in the fleet")
+                        .with_why(fonso_gone(agent_id))
+                })
         }
     }
 }
@@ -119,8 +122,9 @@ impl Fleet for EntorhinalFleet<'_> {
             .with_call_timeout(Duration::from_secs(3));
             let reply = peer
                 .call_service(FLEET_IDENTITY, json!({}))
-                .map_err(|_| fleet_unavailable())?;
-            crate::role_lease::role_reply(reply).map_err(|_| fleet_unavailable())
+                .map_err(|error| fleet_unavailable().with_upstream(&error))?;
+            crate::role_lease::role_reply(reply)
+                .map_err(|error| fleet_unavailable().with_upstream(&error))
         })
         .await
         .map_err(|_| fleet_unavailable())?
@@ -218,8 +222,18 @@ mod card_fleet_tests {
     }
 }
 
-pub(super) fn fleet_unavailable() -> Refusal {
+pub(crate) fn fleet_unavailable() -> Refusal {
     Refusal::new("fleet_unavailable", "could not read the Fonso fleet")
+        .with_why(plexus_core::causes::Why::FonsosUnavailable)
+}
+
+fn fonso_gone(id: &str) -> plexus_core::causes::Why {
+    plexus_core::causes::Why::FonsoGone {
+        fonso: Some(plexus_core::causes::Thing {
+            id: id.into(),
+            name: None,
+        }),
+    }
 }
 
 #[derive(Deserialize)]
@@ -263,6 +277,7 @@ pub(crate) async fn picked_names(
         .map(|id| {
             agents.get(id).cloned().ok_or_else(|| {
                 Refusal::new("unknown_agent", "a Fonso in picks is not in the fleet")
+                    .with_why(fonso_gone(id))
             })
         })
         .collect()
@@ -684,7 +699,8 @@ pub(super) async fn offer(
         return Err(Refusal::new(
             TOO_MANY_OPTIONS,
             "the Fonso fleet exceeds the 500-option limit for an install card",
-        ));
+        )
+        .with_why(plexus_core::causes::Why::TooManyFonsos));
     }
     let fleet_ids: BTreeSet<_> = agents.iter().map(|agent| agent.id.clone()).collect();
     if fleet_ids.len() != agents.len() || !fleet_ids.iter().all(|id| pick_id(id)) {
@@ -761,7 +777,10 @@ pub(super) async fn offer(
     }
 
     let options = pick_options(&agents);
-    let too_large = || Refusal::new(TOO_MANY_OPTIONS, "Choose fewer plugins at once.");
+    let too_large = || {
+        Refusal::new(TOO_MANY_OPTIONS, "Choose fewer plugins at once.")
+            .with_why(plexus_core::causes::Why::TooManyPlugins)
+    };
     if questions.len() > MAX_CARD_SECTIONS || questions.len() * options.len() > MAX_CARD_OPTIONS {
         return Err(too_large());
     }

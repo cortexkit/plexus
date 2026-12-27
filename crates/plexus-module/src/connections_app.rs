@@ -284,6 +284,13 @@ fn digest(
     if let Some(fields) = structure.as_object_mut() {
         fields.remove("digest");
     }
+    // The existing problem already identifies the cause. Adding its typed
+    // form must not move the digest for an unchanged connection.
+    if let Some(rows) = structure["connections"].as_array_mut() {
+        for row in rows.iter_mut().filter_map(Value::as_object_mut) {
+            row.remove("causes");
+        }
+    }
     if let Some(rows) = structure["search"].as_array_mut() {
         for row in rows.iter_mut().filter_map(Value::as_object_mut) {
             row.remove("used_this_month");

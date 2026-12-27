@@ -1,11 +1,13 @@
 //! The operator grant and Prefrontal's read/revoke switch for installed plugins.
 
 use super::*;
+use crate::app_causes::RefusalCause;
 use crate::catalog_consumer::Fleet;
 use crate::fleet_guard::writing;
 use crate::routes::RouteBinding;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::Tap;
+use plexus_core::causes::Why;
 use plexus_core::fleet_guard::{
     prepare_switch, PageNames, PluginDescription, Preparation, PreparedRecord,
 };
@@ -153,7 +155,8 @@ fn parse_grant(params: &Value, signed: bool) -> Result<GrantParams<'_>, Value> {
 }
 
 fn local_refusal(refusal: crate::local_mcp::LocalRefusal) -> Value {
-    tool_error(refusal.code, refusal.message)
+    RefusalCause::before_change(refusal.why.clone())
+        .reply(tool_error(refusal.code, refusal.message), None)
 }
 
 fn parse_list(params: &Value) -> Result<&str, Value> {
@@ -331,7 +334,8 @@ const NOT_INSTALLED: (&str, &str) = (
 );
 
 fn not_installed() -> Value {
-    tool_error(NOT_INSTALLED.0, NOT_INSTALLED.1)
+    RefusalCause::before_change(Why::PluginGone { plugin: None })
+        .reply(tool_error(NOT_INSTALLED.0, NOT_INSTALLED.1), None)
 }
 
 pub(super) fn recover(state: &ModuleState) -> Result<(), cortexkit_store::StoreError> {
@@ -412,7 +416,7 @@ pub(super) async fn prepare_grant(
     );
     let name = match name {
         Ok(name) => name,
-        Err(refusal) => return Ok(tool_error(refusal.code, &refusal.detail)),
+        Err(refusal) => return Ok(refusal.app_reply()),
     };
     let shared = &state.runtime.fleet_guard;
     let prepared = blocking_section(|| {
@@ -499,29 +503,35 @@ pub(super) fn decode_container(text: &str) -> Option<Vec<u8>> {
 
 /// Code and message for a signed permission that wasn't taken, and whether the same call can work
 /// later. `None` when it's the request itself that is wrong.
-pub(super) fn grant_refusal(refused: GrantRefused) -> Option<(&'static str, &'static str, bool)> {
+pub(super) fn grant_refusal(
+    refused: GrantRefused,
+) -> Option<(&'static str, &'static str, bool, Why)> {
     Some(match refused {
         GrantRefused::Invalid => return None,
-        GrantRefused::NotInstalled => (NOT_INSTALLED.0, NOT_INSTALLED.1, false),
+        GrantRefused::NotInstalled => (NOT_INSTALLED.0, NOT_INSTALLED.1, false, Why::PluginGone { plugin: None }),
         GrantRefused::Changed => (
             "grant_changed",
             "what was signed doesn't count here any more; prepare it again and let the person read it",
             false,
+            Why::PermissionOutdated,
         ),
         GrantRefused::SignerUnknown => (
             "signer_unknown",
             "this computer doesn't know the device that signed yet",
             true,
+            Why::DeviceUnknown,
         ),
         GrantRefused::CatchingUp => (
             "resync_pending",
             "this computer is still catching up with the others",
             true,
+            Why::CatchingUp,
         ),
         GrantRefused::Full => (
             "state_full",
             "there's no room for another shared permission now",
             true,
+            Why::SharedPermissionsFull,
         ),
     })
 }
@@ -531,12 +541,12 @@ fn grant_signed(state: &ModuleState, agent_id: &str, package: &str, container: &
     match writing::take_grant(state, container, agent_id, package) {
         Ok(Ok(_)) => state_reply(PluginAccessState::Granted),
         Ok(Err(refused)) => match grant_refusal(refused) {
-            Some((code, message, retryable)) => {
+            Some((code, message, retryable, why)) => {
                 let mut reply = tool_error(code, message);
                 if retryable {
                     reply["error"]["retryable"] = json!(true);
                 }
-                reply
+                RefusalCause::before_change(why).reply(reply, None)
             }
             None => invalid(CONTAINER, "not_this_permission"),
         },
@@ -592,7 +602,7 @@ pub(super) async fn grant(
     }
     let name = match fleet.display_name(agent_id).await {
         Ok(name) => name,
-        Err(refusal) => return Ok(tool_error(refusal.code, &refusal.detail)),
+        Err(refusal) => return Ok(refusal.app_reply()),
     };
     let summary = confirmation_summary(
         &name,
@@ -604,16 +614,23 @@ pub(super) async fn grant(
             .await;
     if let Err(refusal) = confirmed {
         return Ok(blocking_section(|| {
-            operator_confirmation::audit_refusal(state, GRANT, &refusal)
+            let reply = operator_confirmation::audit_refusal(state, GRANT, &refusal);
+            if refusal.code == "operator_confirmation_declined" {
+                reply
+            } else {
+                operator_confirmation::app_check_cause(&refusal, reply)
+            }
         }));
     }
     if bindings.binding(route.channel, route.epoch)?.is_none() {
         let refusal = operator_confirmation::Refusal {
             code: "operator_confirmation_unavailable",
             reason: "the caller route closed while waiting for you to verify it's you".to_string(),
+            causes: None,
         };
         return Ok(blocking_section(|| {
-            operator_confirmation::audit_refusal(state, GRANT, &refusal)
+            let reply = operator_confirmation::audit_refusal(state, GRANT, &refusal);
+            operator_confirmation::app_check_cause(&refusal, reply)
         }));
     }
     Ok(blocking_section(|| {
@@ -634,10 +651,15 @@ pub(super) async fn grant(
             Ok(PluginGrantOutcome::ServerChanged) => {
                 local_refusal(crate::local_mcp::SERVER_CHANGED)
             }
-            Ok(PluginGrantOutcome::InstallChanged) => tool_error(
-                "plugin_install_changed",
-                "the plugin install changed while waiting for you to verify it's you",
-            ),
+            Ok(PluginGrantOutcome::InstallChanged) => {
+                RefusalCause::before_change(Why::ChangedMeanwhile).reply(
+                    tool_error(
+                        "plugin_install_changed",
+                        "the plugin install changed while waiting for you to verify it's you",
+                    ),
+                    None,
+                )
+            }
             Ok(PluginGrantOutcome::Applied {
                 state: access,
                 pair_changes,
@@ -841,13 +863,7 @@ pub(crate) mod tests {
 
     impl Fleet for FixtureFleet {
         async fn identity(&self) -> Result<Value, catalog_consumer::Refusal> {
-            self.0
-                .as_ref()
-                .cloned()
-                .map_err(|error| catalog_consumer::Refusal {
-                    code: error.code,
-                    detail: error.detail.clone(),
-                })
+            self.0.clone()
         }
     }
 
@@ -1681,10 +1697,7 @@ pub(crate) mod tests {
         }
         let (offline, _, _) = module(
             store.clone(),
-            FixtureFleet(Err(catalog_consumer::Refusal {
-                code: "fleet_unavailable",
-                detail: "could not read the Fonso fleet".into(),
-            })),
+            FixtureFleet(Err(catalog_consumer::fleet_unavailable())),
         );
         let direct = bind(&offline, Principal::Direct, CallMode::Classic, None).await;
         let unavailable = switch(&offline, &direct, GRANT, A).await;

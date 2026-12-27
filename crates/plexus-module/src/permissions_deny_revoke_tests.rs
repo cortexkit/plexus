@@ -579,6 +579,16 @@ async fn own_cases_check_denials_and_match_the_recorded_samples() {
             reply["error"]["code"], "operator_confirmation_declined",
             "{name}"
         );
+        if name == "direct-revoke-deny-check-unavailable" {
+            assert_eq!(
+                reply["error"]["detail"]["causes"],
+                json!([
+                    {"code":"check_not_completed","group":"permission","started":"no"}
+                ])
+            );
+        } else {
+            assert!(reply["error"].get("detail").is_none());
+        }
         assert_eq!(live(&g), rows, "{name}");
         assert_eq!(journal(&g), "", "{name}");
         cases.insert(name.into(), case);

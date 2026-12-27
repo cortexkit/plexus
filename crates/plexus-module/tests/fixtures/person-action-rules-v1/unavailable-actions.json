@@ -152,6 +152,18 @@
     "reply": {
       "body": {
         "code": "action_unavailable",
+        "detail": {
+          "causes": [
+            {
+              "code": "tool_changed",
+              "group": "other",
+              "started": "no",
+              "values": {
+                "tool": "send"
+              }
+            }
+          ]
+        },
         "message": "This action is switched off in Service Connections, so it can't run; there is nothing to allow."
       },
       "type": "Error"
@@ -194,6 +206,18 @@
     "reply": {
       "body": {
         "code": "action_unavailable",
+        "detail": {
+          "causes": [
+            {
+              "code": "tool_changed",
+              "group": "other",
+              "started": "no",
+              "values": {
+                "tool": "send"
+              }
+            }
+          ]
+        },
         "message": "This action is switched off in Service Connections, so it can't run; there is nothing to allow."
       },
       "type": "Error"

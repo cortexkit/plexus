@@ -57,7 +57,7 @@
         "route_epoch": 3,
         "summary": "Remove the \"Don't allow\" rule \"A Fonso (agent-alf) may not send mail to anyone at example.test\" for a Fonso (agent-alf) in Service Connections"
       },
-      "reply_body": "{\"error\":{\"code\":\"operator_confirmation_declined\",\"message\":\"operator_presence_unavailable: The device check could not complete.\"}}",
+      "reply_body": "{\"error\":{\"code\":\"operator_confirmation_declined\",\"detail\":{\"causes\":[{\"code\":\"check_not_completed\",\"group\":\"permission\",\"started\":\"no\"}]},\"message\":\"operator_presence_unavailable: The device check could not complete.\"}}",
       "reply_frame_type": "Response",
       "request": {
         "method": "permissions.revoke",

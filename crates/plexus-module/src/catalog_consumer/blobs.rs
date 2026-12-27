@@ -101,10 +101,13 @@ pub(super) fn catalog_reply(
     method: &str,
     reply: Result<Vec<u8>, CallError>,
 ) -> Result<Value, Refusal> {
-    peer_reply(reply).map_err(|error| match error.code.as_str() {
-        "catalog_read_failed" => unavailable(),
-        "catalog_reply_malformed" => malformed(),
-        code => operation_refusal(method, code),
+    peer_reply(reply).map_err(|error| {
+        match error.code.as_str() {
+            "catalog_read_failed" => unavailable(),
+            "catalog_reply_malformed" => malformed(),
+            code => operation_refusal(method, code),
+        }
+        .with_upstream(&error)
     })
 }
 
@@ -132,6 +135,7 @@ fn peer_error(code: &str, message: &str) -> ErrorBody {
 
 fn unavailable() -> Refusal {
     Refusal::new("catalog_read_failed", "Entorhinal route unavailable")
+        .with_why(plexus_core::causes::Why::PluginUnreadable)
 }
 
 fn peer_refusal(code: &str) -> Refusal {
@@ -142,6 +146,7 @@ fn peer_refusal(code: &str) -> Refusal {
             crate::replies::diagnostic_label(code)
         ),
     )
+    .with_why(plexus_core::causes::Why::PluginUnreadable)
 }
 
 fn operation_refusal(method: &str, code: &str) -> Refusal {
@@ -189,6 +194,7 @@ fn malformed() -> Refusal {
         "catalog_read_failed",
         "Entorhinal returned a malformed chunk",
     )
+    .with_why(plexus_core::causes::Why::PluginUnreadable)
 }
 
 pub(super) async fn manifest(
@@ -284,10 +290,12 @@ async fn read(
     limit: u64,
 ) -> Result<Vec<u8>, Refusal> {
     if !valid_digest(digest) {
-        return Err(Refusal::new(
-            "manifest_invalid",
-            "expected a lowercase SHA-256 digest",
-        ));
+        let refusal = Refusal::new("manifest_invalid", "expected a lowercase SHA-256 digest");
+        return Err(if expected_size.is_some() {
+            refusal.with_why(plexus_core::causes::Why::PluginInvalid)
+        } else {
+            refusal
+        });
     }
     let mut bytes = Vec::new();
     let mut total = expected_size;
@@ -307,10 +315,11 @@ async fn read(
             return Err(Refusal::new(
                 "catalog_read_failed",
                 format!("catalog file exceeds {limit} bytes"),
-            ));
+            )
+            .with_why(plexus_core::causes::Why::PluginInvalid));
         }
         if total.is_some_and(|total| total != chunk.total) {
-            return Err(malformed());
+            return Err(malformed().with_why(plexus_core::causes::Why::PluginDamaged));
         }
         bytes.extend_from_slice(&chunk.decode(offset, length)?);
         if bytes.len() as u64 == chunk.total {
@@ -322,7 +331,8 @@ async fn read(
         return Err(Refusal::new(
             "sha_mismatch",
             "catalog file does not match its signed SHA-256 digest",
-        ));
+        )
+        .with_why(plexus_core::causes::Why::PluginDamaged));
     }
     Ok(bytes)
 }

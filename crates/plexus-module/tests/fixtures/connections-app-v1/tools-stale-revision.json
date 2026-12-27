@@ -3,6 +3,16 @@
     "body": {
       "code": "tool_revision_changed",
       "detail": {
+        "causes": [
+          {
+            "code": "tool_changed",
+            "group": "other",
+            "started": "no",
+            "values": {
+              "tool": "remove"
+            }
+          }
+        ],
         "tool": "remove"
       },
       "message": "the tool changed; read its current revision"

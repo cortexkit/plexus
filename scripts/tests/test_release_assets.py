@@ -203,10 +203,14 @@ class ReleaseAssetsTests(Scratch):
 
         built = self.tmp / "built"
         built.mkdir()
+        causes_bytes = b'{"schema": "cortexkit.causes/v1", "owner": "plexus", "causes": []}\n\n'
         for target in TARGETS:
             for binary in BINARIES:
                 member = binary + (".exe" if target.startswith("windows-") else "")
-                executable = write_executable(self.tmp / member, "placeholder")
+                program = "placeholder"
+                if (target, binary) == ("linux-x64", "ck-plexus"):
+                    program = f"#!/bin/sh\ntest \"$1\" = --causes || exit 2\nprintf '%s' '{causes_bytes.decode()}'\n"
+                executable = write_executable(self.tmp / member, program)
                 path = built / f"{binary}-{target}.zip"
                 if target == "darwin-arm64" and binary == "ck-plexus":
                     self.write_app_zip(path)
@@ -226,7 +230,13 @@ class ReleaseAssetsTests(Scratch):
                 output = self.tmp / name
                 result = self.invoke("assemble", built, output, revision, *flags, floor=floor)
                 self.assertEqual(result.returncode, 0, result.stderr)
-                expected = {"release-manifest.json", "module-plexus.md", "module-plexus.md.sha256"}
+                expected = {"release-manifest.json", "module-plexus.md", "module-plexus.md.sha256",
+                            "causes-plexus.json", "causes-plexus.json.sha256"}
+                self.assertEqual((output / "causes-plexus.json").read_bytes(), causes_bytes)
+                self.assertEqual(
+                    (output / "causes-plexus.json.sha256").read_text(),
+                    f"{hashlib.sha256(causes_bytes).hexdigest()}  causes-plexus.json\n",
+                )
                 # The module page comes from the release commit, not the edited checkout.
                 self.assertEqual((output / "module-plexus.md").read_bytes(), page_bytes)
                 self.assertEqual(

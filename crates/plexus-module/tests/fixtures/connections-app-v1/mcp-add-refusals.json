@@ -88,6 +88,13 @@
       "body": {
         "code": "server_already_added",
         "detail": {
+          "causes": [
+            {
+              "code": "server_already_added",
+              "group": "input",
+              "started": "no"
+            }
+          ],
           "connection_id": "plugin-added__teamdocs"
         },
         "message": "this exact server address was already added"
@@ -271,6 +278,13 @@
       "body": {
         "code": "operator_confirmation_unavailable",
         "detail": {
+          "causes": [
+            {
+              "code": "check_not_completed",
+              "group": "permission",
+              "started": "no"
+            }
+          ],
           "reason": "OPERATOR_UNAVAILABLE: fixture check refusal"
         },
         "message": "Nothing changed. Verifying it's you didn't complete."
@@ -291,6 +305,15 @@
     "reply": {
       "body": {
         "code": "invalid_request",
+        "detail": {
+          "causes": [
+            {
+              "code": "key_gone",
+              "group": "not_found",
+              "started": "no"
+            }
+          ]
+        },
         "message": "credential_id is not an active API key listed for Service Connections"
       },
       "type": "Error"
@@ -332,6 +355,20 @@
     "reply": {
       "body": {
         "code": "unknown_agent",
+        "detail": {
+          "causes": [
+            {
+              "code": "fonso_gone",
+              "group": "not_found",
+              "started": "no",
+              "values": {
+                "fonso": {
+                  "id": "not-in-fleet"
+                }
+              }
+            }
+          ]
+        },
         "message": "a Fonso in picks is not in the fleet"
       },
       "type": "Error"

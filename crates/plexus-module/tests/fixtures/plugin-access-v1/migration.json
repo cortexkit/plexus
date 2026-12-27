@@ -8,6 +8,15 @@
   "grant_before_backfill": {
     "error": {
       "code": "plugin_not_installed",
+      "detail": {
+        "causes": [
+          {
+            "code": "plugin_gone",
+            "group": "not_found",
+            "started": "no"
+          }
+        ]
+      },
       "message": "the package does not have a reviewed plugin install"
     }
   },

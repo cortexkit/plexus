@@ -269,8 +269,7 @@ impl SubcCkcredRoutePeer {
                                 Unavailable,
                                 VaultRefusal {
                                     code: Some(error.code),
-                                    class: None,
-                                    scope_reason: None,
+                                    ..Default::default()
                                 },
                             ))
                         }

@@ -1,0 +1,38 @@
+{
+  "reply": {
+    "body": {
+      "code": "stopped_by_deny",
+      "detail": {
+        "causes": [
+          {
+            "code": "forbidden_here",
+            "group": "permission",
+            "started": "no",
+            "values": {
+              "target": "example.com"
+            }
+          }
+        ],
+        "rule_id": "plxr_fixture_deny"
+      },
+      "message": "A \"Don't allow\" for example.com is in force. Remove it first."
+    },
+    "type": "Error"
+  },
+  "request": {
+    "method": "rules.add",
+    "params": {
+      "action": "send",
+      "connection_id": "shared",
+      "effect": "allow",
+      "holder": {
+        "kind": "any_local"
+      },
+      "target": {
+        "kind": "email",
+        "scope": "exact",
+        "value": "bob@example.com"
+      }
+    }
+  }
+}

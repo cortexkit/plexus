@@ -54,6 +54,7 @@ path = "tests/poller.rs"
 required-features = ["test-support"]
 
 [dependencies]
+cortexkit-causes = { workspace = true }
 cortexkit-role-agent-data = "0.5.1"
 cortexkit-role-llm-runner = "=0.7.0"
 cortexkit-role-budget = { workspace = true }

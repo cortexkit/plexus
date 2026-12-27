@@ -17,6 +17,17 @@ fn main() -> ExitCode {
         Some(command) if command == "restore" => {
             return plexus_module::restore::run(&args.collect::<Vec<_>>());
         }
+        Some(command) if command == "--causes" => {
+            if let Some(argument) = args.next() {
+                eprintln!(
+                    "ck-plexus: unexpected argument {}; see --help",
+                    argument.to_string_lossy()
+                );
+                return ExitCode::from(2);
+            }
+            print!("{}", plexus_core::causes::list().to_json());
+            return ExitCode::SUCCESS;
+        }
         _ => {}
     }
     // Choose the process default before any client builds a rustls config:

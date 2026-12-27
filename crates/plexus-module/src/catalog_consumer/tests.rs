@@ -15,6 +15,57 @@ const CHECK_SAMPLE: &str = include_str!("../../tests/fixtures/catalog-consumer-v
 const PREFETCH_SAMPLE: &str =
     include_str!("../../tests/fixtures/catalog-consumer-v1/prefetch.json");
 const BLOB_RECORDS: &str = include_str!("../../tests/fixtures/catalog-generation-v1/records.json");
+
+pub(crate) async fn causes_samples() -> Vec<(&'static str, Value)> {
+    let store = crate::test_support::open_memory_store("catalog-causes");
+    let fleet = EntorhinalFleet(None);
+    let package = "@example/plugin-demo";
+    let pin = json!({
+        "name": package, "kind": "plugin", "version": "1.0.0",
+        "manifest_sha256": sha256_hex(b"signed"), "archive_sha256": sha256_hex(b"archive")
+    });
+    let peer =
+        |_, _: Value| Ok(json!({"offset": 0, "total": 8, "bytes": STANDARD.encode("not-mine")}));
+    let legacy = json!({"result":{"ok":false,"refusals":[{"package":package,
+        "reason":"sha_mismatch: catalog file does not match its signed SHA-256 digest"}]}});
+    let legacy_bytes = serde_json::to_vec(&legacy).unwrap();
+    let mut samples = Vec::new();
+    for compact in [false, true] {
+        let mut params = json!({"plan_id":"example-plan","packages":[pin]});
+        if compact {
+            params["review"] = json!("compact/v2");
+        }
+        let reply = dispatch(CHECK, &params, &peer, &store, &fleet).await;
+        assert_eq!(serde_json::to_vec(&reply).unwrap(), legacy_bytes);
+        if !compact {
+            samples.push((
+                "install-refusal-legacy.json",
+                json!({"request":{"method":CHECK,"params":params},"reply":reply}),
+            ));
+        }
+        params["accepts"] = json!(["refusals.causes"]);
+        let reply = dispatch(CHECK, &params, &peer, &store, &fleet).await;
+        let mut projected = reply.clone();
+        assert_eq!(
+            projected["result"]["refusals"][0]
+                .as_object_mut()
+                .unwrap()
+                .remove("causes"),
+            Some(json!([{"code":"plugin_damaged","group":"other"}])),
+        );
+        assert_eq!(serde_json::to_vec(&projected).unwrap(), legacy_bytes);
+        if !compact {
+            samples.push((
+                "install-refusal-with-causes.json",
+                json!({"request":{"method":CHECK,"params":params},"reply":reply}),
+            ));
+        }
+        params["packages"][0]["manifest_sha256"] = json!("not-a-digest");
+        let malformed = dispatch(CHECK, &params, &peer, &store, &fleet).await;
+        assert!(malformed["result"]["refusals"][0].get("causes").is_none());
+    }
+    samples
+}
 mod agent_plugins;
 mod google_plugins;
 mod google_slack_recordings;

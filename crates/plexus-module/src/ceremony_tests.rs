@@ -770,6 +770,7 @@ fn review_action_returns_store_failure_when_the_pinned_schema_hash_fails() {
             reconciliation: None,
             generation: 2,
             tool_label: None,
+            switched_off: false,
         },
         reviewed_schema: Some(json!({"type": "object"})),
     };
