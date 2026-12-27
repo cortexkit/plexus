@@ -11,6 +11,12 @@ pub(super) const PLUGIN_OAUTH_SCOPES_MIGRATION: Migration = Migration {
 
 /// The connector schema, beginning with the complete fresh-store schema.
 ///
+/// A step after whose changes the public version before still works as it did
+/// says so in a comment behind its number: `// older programs work with this`.
+/// Then an update doesn't copy the store, and undoing the update leaves it as it
+/// is. For any other step the copy comes back, and with it everything that was
+/// done since the update is lost. The release script reads these comments.
+///
 /// The base schema is numbered 23 because migration versions are schema
 /// generation markers, not a count of steps in the current binary. Stores that
 /// completed the fresh-schema cutover already record generation 23.
@@ -2354,14 +2360,14 @@ CREATE TABLE hub_event_progress (
     // Retire stored script watches so no poll picks them up. The table and the
     // 'probe' cursor kind stay so an older binary can still open this database.
     Migration {
-        version: 124,
+        version: 124, // older programs work with this
         statements: "
 UPDATE trigger_subscriptions SET status = 'retired', suspended_reason = 'wake_scripts_removed'
 WHERE cursor_kind = 'probe';
 ",
     },
     Migration {
-        version: 125,
+        version: 125, // older programs work with this
         statements: "CREATE TABLE restored_keys (credential_id TEXT PRIMARY KEY NOT NULL);",
     },
 ];

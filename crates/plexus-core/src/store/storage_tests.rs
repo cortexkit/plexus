@@ -5723,16 +5723,23 @@ fn random_ids_from_consecutive_calls_are_distinct() {
     assert!(first.starts_with("event_") && second.starts_with("event_"));
 }
 
-/// The release script reads the store's schema number from the source of the
-/// migration list, where a differently written entry would go unnoticed.
+/// The release script reads from the source of the migration list which step a
+/// program has to know. An entry written differently would go unnoticed there.
 #[test]
-fn the_release_script_finds_the_last_migration_version() {
-    let found = include_str!("migrations.rs")
+fn the_release_script_can_read_every_migration_version() {
+    let versions: Vec<u32> = include_str!("migrations.rs")
         .lines()
-        .filter_map(|line| line.strip_prefix("        version: ")?.strip_suffix(','))
-        .next_back()
-        .unwrap();
-    assert_eq!(found, MIGRATIONS.last().unwrap().version.to_string());
+        .filter_map(|line| line.strip_prefix("        version: "))
+        .map(|line| {
+            let (version, rest) = line.split_once(',').unwrap();
+            assert!(
+                ["", " // older programs work with this"].contains(&rest),
+                "{line}"
+            );
+            version.parse().unwrap()
+        })
+        .collect();
+    assert_eq!(versions.last(), Some(&MIGRATIONS.last().unwrap().version));
 }
 
 /// Opening a database that holds a hand-made script watch retires the watch

@@ -24,9 +24,9 @@ NOTICES = "THIRD-PARTY-NOTICES.md"
 MODULE_PAGE_SOURCE = "docs/module/plexus.md"
 MODULE_PAGE = "module-plexus.md"
 CAUSES = "causes-plexus.json"
-# `ck upgrade` copies only the databases the release manifest names, and an undo
-# puts that copy back. Without this entry, undoing an update that moved the
-# schema would start a program that can't open the store.
+# `ck upgrade` copies a database that the release manifest names when its number
+# there rises, and an undo puts that copy back. Without this entry, undoing an
+# update that moved the schema would start a program that can't open the store.
 STORE = "store.db"
 MIGRATIONS_SOURCE = "crates/plexus-core/src/store/migrations.rs"
 # How core brings our data back when a lost computer returns: it calls `ck-plexus
@@ -341,12 +341,17 @@ def assemble_causes(output):
 
 
 def store_schema(revision):
+    """The lowest step of the database that a program has to know to work with it.
+
+    `ck upgrade` copies the store only when this number rises, and an undo puts
+    that copy back. So a step that older programs can work with doesn't count.
+    """
     # A Rust test keeps this line format in step with the real migration list.
     source = subprocess.check_output(["git", "show", f"{revision}:{MIGRATIONS_SOURCE}"], text=True)
-    versions = re.findall(r"^ {8}version: ([0-9]+),$", source, re.MULTILINE)
-    if not versions:
+    needed = re.findall(r"^ {8}version: ([0-9]+),$", source, re.MULTILINE)
+    if not needed:
         raise ValueError(f"{MIGRATIONS_SOURCE}: found no migration version")
-    return int(versions[-1])
+    return int(needed[-1])
 
 
 def assemble(args):
