@@ -412,7 +412,7 @@ async fn restore_divergence_uses_only_local_checkpoints_for_tombstones_and_live_
     receipt(&sql, "after-restore-checkpoint", "{}");
     let changed = check(dispatch(&destination, &NoDoor, &archive()).await.unwrap());
     assert_eq!(changed.state, DivergedState::Advanced);
-    assert!(changed.reason.unwrap().contains("github_bot_receipt"));
+    assert!(changed.reason.unwrap().contains("what it wrote"));
 }
 
 #[tokio::test]

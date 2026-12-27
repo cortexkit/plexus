@@ -247,7 +247,7 @@ impl Document {
                 || !same_json(Some(&local.effects), Some(&incoming.effects))
             {
                 return Ok(Some(
-                    "The local GitHub bot has a different receipt for an incoming nonce".into(),
+                    "The destination has a different record of something that this GitHub bot wrote.".into(),
                 ));
             }
         }

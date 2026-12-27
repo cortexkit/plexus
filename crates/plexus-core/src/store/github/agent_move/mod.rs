@@ -924,7 +924,7 @@ impl PlexusStore {
                         return Ok(Err(ErrorBody::new(
                             RefusalCode::LocalAdvanced,
                             local.conflict(&document).unwrap_or_else(|| {
-                                "The local GitHub bot changed after import".into()
+                                "The GitHub bot on the destination changed during the move.".into()
                             }),
                         )));
                     }
@@ -1016,7 +1016,9 @@ impl LocalState {
             .iter()
             .find(|(_, agent, _)| agent != document.agent_id())
         {
-            return Some(format!("Repository {repo} is bound to another Fonso's bot"));
+            return Some(format!(
+                "On the destination, the GitHub bot of another Fonso works in {repo}."
+            ));
         }
         if self.incoming_connection_exists
             || self
@@ -1024,7 +1026,9 @@ impl LocalState {
                 .as_deref()
                 .is_some_and(|agent| agent != document.agent_id())
         {
-            return Some("Another connection already holds this GitHub bot's identity".into());
+            return Some(
+                "On the destination, another connection has the name of this GitHub bot.".into(),
+            );
         }
         None
     }
@@ -1042,9 +1046,9 @@ fn live_app_conflict(conn: &Connection, agent: &str, app: i64) -> rusqlite::Resu
             let app: i64 = row.get(0)?;
             let owner: String = row.get(1)?;
             Ok(if owner == agent {
-                format!("This Fonso already has a bot for a different GitHub App ({app})")
+                format!("The destination has another GitHub bot for this Fonso (GitHub App {app}).")
             } else {
-                format!("GitHub App {app} already has another Fonso's bot")
+                format!("On the destination, GitHub App {app} is the bot of another Fonso.")
             })
         },
     )
@@ -1071,6 +1075,8 @@ fn save_checkpoint(
     Ok(())
 }
 
+/// The reasons in this file for keeping two versions apart are read by a person, on
+/// both computers of the move.
 fn checkpoint_conflict(conn: &Connection, agent: &str) -> rusqlite::Result<Option<String>> {
     if restored::unused(conn, agent)? {
         return Ok(None);
@@ -1087,20 +1093,25 @@ fn checkpoint_conflict(conn: &Connection, agent: &str) -> rusqlite::Result<Optio
         ORDER BY rowid DESC LIMIT 1", [agent], |row| row.get(0)).optional()?;
     let Some(stored) = stored else {
         return Ok(Some(format!(
-            "This Fonso already has GitHub App {app} without a move checkpoint"
+            "The destination already has a GitHub bot for this Fonso (GitHub App {app}), and that one never moved."
         )));
     };
     let previous: BotRowsFingerprint = serde_json::from_str(&stored).map_err(json_error)?;
     let actual = bot_rows_fingerprint(conn, agent, &owner, &connection)?;
-    let changes: Vec<_> = actual
+    let changes: std::collections::BTreeSet<_> = actual
         .iter()
         .filter(|(table, digest)| previous.get(*table) != Some(*digest))
-        .map(|(table, _)| table.as_str())
+        .map(|(table, _)| match table.as_str() {
+            "github_bot_receipt" => "what it wrote",
+            "github_repo_binding" => "its repositories",
+            "grants" | "policies" | "policy_applied" | "catalog_actions" => "its permissions",
+            _ => "its settings",
+        })
         .collect();
     Ok((!changes.is_empty()).then(|| {
         format!(
-            "Local GitHub bot rows for App {app} changed since the last move: {}",
-            changes.join(", ")
+            "The destination's own copy of this Fonso's GitHub bot (GitHub App {app}) changed since its last move: {}.",
+            changes.into_iter().collect::<Vec<_>>().join(", ")
         )
     }))
 }

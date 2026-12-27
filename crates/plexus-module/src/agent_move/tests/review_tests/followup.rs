@@ -112,7 +112,10 @@ async fn import_rejects_receipts_if_any_identity_or_result_field_disagrees() {
             .await
             .unwrap_err();
         assert_eq!(refusal.code, RefusalCode::LocalAdvanced, "{column}");
-        assert!(refusal.message.contains("receipt"), "{refusal:?}");
+        assert!(
+            refusal.message.contains("a different record"),
+            "{refusal:?}"
+        );
         assert!(destination.github_handle_for_repo("o/x").unwrap().is_none());
     }
 }

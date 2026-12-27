@@ -38,7 +38,9 @@ async fn an_unchanged_live_checkpoint_cannot_be_replaced_by_a_different_app() {
         .unwrap_err();
     assert_eq!(refusal.code, RefusalCode::LocalAdvanced);
     assert!(
-        refusal.message.contains("different GitHub App"),
+        refusal
+            .message
+            .contains("another GitHub bot for this Fonso"),
         "{refusal:?}"
     );
     let app: i64 = rusqlite::Connection::open(&scratch)
