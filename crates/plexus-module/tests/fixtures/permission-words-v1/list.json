@@ -2562,6 +2562,14 @@
       },
       {
         "agent_id": "agent-cedar",
+        "fleet": {
+          "computers": [
+            "abcdef0123456789abcdef0123456789"
+          ],
+          "grant_id": "00000000000000000000000000000001",
+          "record_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+          "row_key": "agent:agent-cedar|package:files|*"
+        },
         "granted_at_ms": 1000,
         "holder": {
           "agent_id": "agent-cedar",
@@ -2596,6 +2604,14 @@
       },
       {
         "agent_id": "agent-cedar",
+        "fleet": {
+          "computers": [
+            "abcdef0123456789abcdef0123456789"
+          ],
+          "grant_id": "00000000000000000000000000000001",
+          "record_digest": "0000000000000000000000000000000000000000000000000000000000000000",
+          "row_key": "agent:agent-cedar|package:files|*"
+        },
         "granted_at_ms": 1000,
         "holder": {
           "agent_id": "agent-cedar",

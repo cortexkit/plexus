@@ -127,8 +127,11 @@ fn gh_route_request_contract_vectors_match_request_map() {
         }
     }
 
+    // Nobody asks for `issue_label`: an `issue edit` becomes one once Plexus has
+    // read that somebody else opened the issue.
     let missing: Vec<_> = BotAction::ALL
         .iter()
+        .filter(|kind| **kind != BotAction::IssueLabel)
         .map(|kind| kind.description().name)
         .filter(|name| !accepted_kinds.contains(name))
         .collect();

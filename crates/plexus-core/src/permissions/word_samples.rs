@@ -192,7 +192,13 @@ fn grant_rows() -> Vec<Value> {
                 title: "Files".into(),
                 granted_at_ms: WHEN,
                 expires_at_ms: None,
-                fleet: None,
+                // Only a permission for several computers can be held back.
+                fleet: held_back.map(|_| FleetRow {
+                    grant_id: "00000000000000000000000000000001".into(),
+                    record_digest: "0".repeat(64),
+                    row_key: "agent:agent-cedar|package:files|*".into(),
+                    computers: vec![PEER.into()],
+                }),
                 held_back,
             })
             .to_wire(),
