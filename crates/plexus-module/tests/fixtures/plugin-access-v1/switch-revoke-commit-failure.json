@@ -12,6 +12,20 @@
   "revoke": {
     "error": {
       "code": "store_failure",
+      "detail": {
+        "causes": [
+          {
+            "code": "database_unavailable",
+            "group": "disk",
+            "module": "cortexkit-store",
+            "values": {
+              "module": {
+                "id": "plexus"
+              }
+            }
+          }
+        ]
+      },
       "message": "plugin access could not be read or changed"
     }
   }

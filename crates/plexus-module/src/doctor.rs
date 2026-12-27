@@ -294,12 +294,13 @@ mod tests {
         assert_eq!(
             finding["summary"],
             journal_unreadable(&["rule-revocations.jsonl"])
+                .replace(data_folder!(), "~/.local/share/cortexkit/plexus")
         );
         assert_eq!(
             finding["causes"],
             json!([{
                 "code":"list_damaged", "group":"disk",
-                "values":{"files":{"names":["rule-revocations.jsonl"], "total":1}, "folder":data_folder!()}
+                "values":{"files":{"names":["rule-revocations.jsonl"], "total":1}, "folder":"~/.local/share/cortexkit/plexus"}
             }])
         );
         let path = &finding["evidence"][0]["value"]["path"];
@@ -323,7 +324,17 @@ mod tests {
     pub(crate) fn recorded_damaged_list() -> serde_json::Value {
         let dir = plexus_core::test_scratch::Scratch::directory("doctor-damaged-list");
         let output = cortexkit_doctor::CheckOutput::new(damaged_list_at(dir.path())).unwrap();
-        let mut sample = serde_json::to_value(output).unwrap();
+        // The sample is the same on every system, so Windows says the other one's folder.
+        let folder = |text: &str| {
+            serde_json::to_string(text)
+                .unwrap()
+                .trim_matches('"')
+                .to_owned()
+        };
+        let text = serde_json::to_string(&output)
+            .unwrap()
+            .replace(&folder(data_folder!()), "~/.local/share/cortexkit/plexus");
+        let mut sample: serde_json::Value = serde_json::from_str(&text).unwrap();
         for evidence in sample["findings"][0]["evidence"].as_array_mut().unwrap() {
             if evidence["name"] == "journal_file_1" {
                 evidence["value"]["path"] = serde_json::json!(
