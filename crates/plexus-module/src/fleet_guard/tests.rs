@@ -270,6 +270,10 @@ pub(crate) struct SharingRig {
 }
 
 impl SharingRig {
+    pub(crate) fn pause_after_restore(&self) {
+        always::restore(self);
+    }
+
     pub(crate) fn new(label: &str, fonsos: Value) -> Self {
         let (scratch, mut state) = module(label);
         let approvals = Arc::new(ToApprovals(Mutex::new(Approvals {

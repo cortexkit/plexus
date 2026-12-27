@@ -1315,9 +1315,10 @@ impl PlexusStore {
         })
     }
 
-    /// Read the title for a revoke prompt only when the agent has an invoke
-    /// grant to remove. A partial pair still has a grant, even if access reads
-    /// as `None`. This read never runs journal recovery.
+    /// Read the title for a revoke prompt only when the agent has a permission
+    /// to remove. A signed permission can still count on another computer, or
+    /// once this one catches up, even without a local grant. This read never
+    /// runs journal recovery.
     pub fn catalog_plugin_revoke_title(
         &self,
         agent_id: &str,
@@ -1329,10 +1330,14 @@ impl PlexusStore {
             };
             let now = now_ms();
             let grants = Grants::read(conn, &install.connection_id, false)?;
-            if !grants
+            let local = grants
                 .0
                 .iter()
-                .any(|grant| grant.live(now) && grant.agent_id.as_deref() == Some(agent_id))
+                .any(|grant| grant.live(now) && grant.agent_id.as_deref() == Some(agent_id));
+            if !local
+                && self
+                    .plugin_access_signed_at_on_conn(conn, agent_id, package, now)?
+                    .is_none()
             {
                 return Ok(None);
             }
