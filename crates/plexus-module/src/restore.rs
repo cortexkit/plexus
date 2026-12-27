@@ -315,7 +315,7 @@ fn execute(
         }
         Ok(Outcome::Undone(undo)) => {
             let mut sentence = "Your previous files are back.".to_owned();
-            if undo.carried {
+            if undo.carried_journals {
                 sentence.push_str(" What you revoked since the restore stays revoked.");
             }
             if undo.usage_unreadable {

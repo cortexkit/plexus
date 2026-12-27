@@ -165,12 +165,7 @@ fn insert_usage(conn: &Connection, rows: &[UsageRow]) -> rusqlite::Result<bool> 
 
 /// A store that cannot be read stays in the undo folder; it must not prevent
 /// the old files from coming back. Do not start either store or replay journals.
-pub(crate) fn carry_back_usage(
-    taken: &Path,
-    live: &Path,
-    work: &Work,
-    mark_carried: impl FnOnce() -> Result<(), Error>,
-) -> Result<bool, Error> {
+pub(crate) fn carry_back_usage(taken: &Path, live: &Path, work: &Work) -> Result<bool, Error> {
     if !crate::restore::file_exists(taken)? {
         return Ok(false);
     }
@@ -196,7 +191,6 @@ pub(crate) fn carry_back_usage(
         return Ok(true);
     };
     if inserted {
-        mark_carried()?;
         transaction.commit().map_err(|error| {
             if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
                 Error::NoRoom

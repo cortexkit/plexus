@@ -22,6 +22,7 @@ mod tests;
 mod trial;
 
 const READY: &str = "restore-ready";
+const FLEET_MARK: &str = "fleet-guard.mark";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -85,7 +86,7 @@ pub enum Outcome {
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Undo {
-    pub carried: bool,
+    pub carried_journals: bool,
     pub usage_unreadable: bool,
 }
 
@@ -131,7 +132,7 @@ impl Files {
         backup.extend(journals.iter().map(|name| (*name).to_owned()));
         let mut live = backup.clone();
         live.extend(["-wal", "-shm", "-journal"].map(|suffix| format!("{database}{suffix}")));
-        live.push("fleet-guard.mark".into());
+        live.push(FLEET_MARK.into());
         Ok(Self {
             database: database.into(),
             backup,

@@ -186,6 +186,9 @@ fn restore_cut_at_every_install_move_recovers_with_undo_or_by_hand() {
                 undo(&f.storage, &f.files, &undo_folder, work(0)),
                 Ok(Outcome::Undone(_))
             ));
+            let mut here = here;
+            let mark = here.remove(FLEET_MARK).unwrap();
+            assert_eq!(fs::read(undo_folder.join(FLEET_MARK)).unwrap(), mark);
             assert_eq!(f.live_files(), here, "cut {cut}");
         }
     }
@@ -195,16 +198,70 @@ fn restore_cut_at_every_install_move_recovers_with_undo_or_by_hand() {
 fn restore_cut_at_every_undo_operation_puts_back_the_previous_files() {
     let initial = Fixture::new();
     initial.old_sidecars();
-    let operations = initial.live_files().len() + initial.files.backup.len();
+    let operations = initial.live_files().len() + initial.files.backup.len() - 1;
     for cut in 1..=operations {
         let f = Fixture::new();
         f.old_sidecars();
-        let here = f.live_files();
+        let mut here = f.live_files();
+        let mark = here.remove(FLEET_MARK).unwrap();
         assert!(matches!(f.undo(0), Ok(Outcome::Nothing)));
         assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
         assert!(matches!(f.undo(cut), Err(Error::Cut)), "cut {cut}");
         assert!(matches!(f.undo(0), Ok(Outcome::Undone(_))), "cut {cut}");
         assert_eq!(f.live_files(), here, "cut {cut}");
+        assert_eq!(
+            fs::read(f.undo.join(FLEET_MARK)).unwrap(),
+            mark,
+            "cut {cut}"
+        );
+    }
+}
+
+fn legacy_undo_record(f: &Fixture) {
+    let record = f.undo.join("undo.json");
+    let mut state: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+    let state = state.as_object_mut().unwrap();
+    for field in ["placed_lengths", "aside_done", "carried_journals"] {
+        state.remove(field).unwrap();
+    }
+    fs::write(record, serde_json::to_vec(state).unwrap()).unwrap();
+}
+
+#[test]
+fn restore_undo_keeps_last_word_from_journal() {
+    let path = crate::restriction_journal::NAME;
+    let line = |restriction: serde_json::Value, at_ms| {
+        serde_json::json!({"kind":"policy", "subject":{
+            "principal":"direct", "connection_id":"fixture", "connection_created_at_ms":null,
+            "action_selector":"read"}, "restriction":restriction, "at_ms":at_ms})
+        .to_string()
+            + "\n"
+    };
+    let block = line(serde_json::json!({"effect":"block", "expires_at":null}), 1);
+    let lift = line(serde_json::Value::Null, 2);
+    for legacy in [false, true] {
+        let f = Fixture::new();
+        fs::write(f.data.join(path), &block).unwrap();
+        fs::write(&f.backup.sources[path], &block).unwrap();
+        assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
+        let placed = fs::read_to_string(f.data.join(path)).unwrap();
+        assert_eq!(placed, block);
+        fs::write(f.data.join(path), format!("{placed}{lift}{block}")).unwrap();
+        if legacy {
+            legacy_undo_record(&f);
+        }
+        assert!(matches!(
+            f.undo(0),
+            Ok(Outcome::Undone(Undo {
+                carried_journals: true,
+                ..
+            }))
+        ));
+        assert_eq!(
+            fs::read_to_string(f.data.join(path)).unwrap(),
+            format!("{block}{lift}{block}"),
+            "legacy: {legacy}"
+        );
     }
 }
 
@@ -240,14 +297,7 @@ fn restore_undo_cut_repeats_journal_and_usage_carry_over() {
                 break;
             }
             if legacy {
-                let record = f.undo.join("undo.json");
-                let mut state: serde_json::Value =
-                    serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
-                let state = state.as_object_mut().unwrap();
-                for field in ["placed_lengths", "aside_done", "carried"] {
-                    state.remove(field).unwrap();
-                }
-                fs::write(record, serde_json::to_vec(state).unwrap()).unwrap();
+                legacy_undo_record(&f);
             }
             let case = format!("legacy {legacy}, cut {cut}");
             assert!(matches!(f.undo(cut), Err(Error::Cut)), "{case}");
@@ -255,7 +305,7 @@ fn restore_undo_cut_repeats_journal_and_usage_carry_over() {
                 matches!(
                     f.undo(0),
                     Ok(Outcome::Undone(Undo {
-                        carried: true,
+                        carried_journals: true,
                         usage_unreadable: false
                     }))
                 ),
@@ -263,9 +313,9 @@ fn restore_undo_cut_repeats_journal_and_usage_carry_over() {
             );
             assert_eq!(label(&f.live()), "existing", "{case}");
             let expected = if legacy {
-                [OLD, BACKUP, NEW].concat()
+                [OLD, BACKUP, OLD, NEW].concat()
             } else {
-                [OLD, NEW].concat()
+                [OLD, OLD, NEW].concat()
             };
             assert_eq!(fs::read(f.data.join(name)).unwrap(), expected, "{case}");
             for (file, bytes) in archived {
@@ -305,7 +355,7 @@ fn restore_undo_returns_old_files_even_when_new_store_is_unreadable() {
     assert!(matches!(
         f.undo(0),
         Ok(Outcome::Undone(Undo {
-            carried: false,
+            carried_journals: false,
             usage_unreadable: true
         }))
     ));

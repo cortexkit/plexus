@@ -28,7 +28,7 @@ pub(super) struct Exchange {
     #[serde(default)]
     aside_done: bool,
     #[serde(default)]
-    carried: bool,
+    carried_journals: bool,
     pub summary: Summary,
 }
 
@@ -168,7 +168,7 @@ impl Exchange {
             prepared,
             placed_lengths: Some(placed_lengths),
             aside_done: false,
-            carried: false,
+            carried_journals: false,
             summary,
         };
         state.save(undo)?;
@@ -239,6 +239,14 @@ impl Exchange {
         for name in self.old.iter().rev() {
             let saved = undo.join(name);
             let live = self.data.join(name);
+            if !placing && name == FLEET_MARK {
+                // The old store hasn't seen changes from other computers made
+                // since placement. Let Connected Devices deliver them again.
+                if !file_exists(&saved)? && file_exists(&live)? {
+                    rename(&live, &saved, work)?;
+                }
+                continue;
+            }
             if file_exists(&saved)? {
                 rename(&saved, &live, work)?;
             } else if !file_exists(&live)? {
@@ -255,7 +263,7 @@ impl Exchange {
         self.phase = Phase::Undone;
         self.save(undo)?;
         Ok(Undo {
-            carried: self.carried,
+            carried_journals: self.carried_journals,
             usage_unreadable,
         })
     }
@@ -272,8 +280,7 @@ impl Exchange {
             let offset = self
                 .placed_lengths
                 .as_ref()
-                .and_then(|lengths| lengths.get(name).copied())
-                .unwrap_or(0);
+                .map(|lengths| lengths.get(name).copied().unwrap_or(0));
             let Some(contents) = carry::journal(&taken_back.join(name), &live, name, offset, work)?
             else {
                 continue;
@@ -283,16 +290,14 @@ impl Exchange {
             work.after_change()?;
         }
         let live = self.data.join(&files.database);
-        restore_data::carry_back_usage(&taken_back.join(&files.database), &live, work, || {
-            self.mark_carried(undo)
-        })
+        restore_data::carry_back_usage(&taken_back.join(&files.database), &live, work)
     }
 
     fn mark_carried(&mut self, undo: &Path) -> Result<(), Error> {
         // Remember the change before writing it. A retry will finish the write or
         // find the same records already there, but should give the same answer.
-        if !self.carried {
-            self.carried = true;
+        if !self.carried_journals {
+            self.carried_journals = true;
             self.save(undo)?;
         }
         Ok(())
