@@ -1172,7 +1172,7 @@ where
                 )
             };
             if email.is_none() {
-                offer.preview_label = Some(self.preview_label(&connection.app_key, &action)?);
+                offer.preview_label = Some(self.local_preview_label(&connection.app_key, &action)?);
             }
             self.reach_other_computers(approvals.as_ref(), &connection, &mut offer);
             // A call that names destinations is refused when its whole text

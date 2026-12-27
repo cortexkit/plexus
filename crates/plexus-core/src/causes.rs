@@ -418,7 +418,7 @@ pub fn health_and_doctor_codes() -> impl Iterator<Item = &'static str> {
 }
 
 pub fn list() -> CauseList {
-    LIST.to_list()
+    LIST.to_list_with_phrases(crate::card_words::DEFINITIONS)
 }
 
 #[cfg(test)]

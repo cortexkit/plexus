@@ -286,7 +286,7 @@ async fn a_hidden_tool_brings_the_card_until_the_service_lists_it() {
     assert_eq!(rig.list_reads(), 2);
     rig.pass(false, 0).await;
     assert!(rig.prompt().starts_with(
-        "You signed in at Sentry, but “Triage Issues” isn't ticked there yet. Cedar wants"
+        "You signed in at Sentry, but this isn't ticked there yet: Triage Issues. Cedar wants"
     ));
     pin("card-hidden-tool-not-ticked.json", filed(&rig.approvals));
     assert_eq!(rig.approvals.states(), ["pending"], "the same card");
@@ -454,7 +454,7 @@ async fn a_failed_list_after_the_sign_in_never_says_not_ticked() {
     rig.pass(false, 0).await;
     assert!(rig
         .prompt()
-        .contains("“Triage Issues” isn't ticked there yet"));
+        .contains("this isn't ticked there yet: Triage Issues"));
     assert!(rig.marked().await.contains(&UPDATE.to_owned()));
 }
 

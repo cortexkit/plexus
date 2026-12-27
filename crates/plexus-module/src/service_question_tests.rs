@@ -2,7 +2,10 @@
 //! server that asks for a confirmation in the middle of the call: the person
 //! gets one card, and the server gets one answer.
 
-use std::sync::{Arc, Mutex};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc, Mutex,
+};
 use std::time::Duration;
 
 use plexus_core::consent_card::{
@@ -58,9 +61,17 @@ fn found() -> Value {
 struct Cards {
     choice: &'static str,
     filed: Mutex<Vec<Value>>,
+    has_words: AtomicBool,
+    refuse_with_words: Mutex<Option<(&'static str, Value)>>,
 }
 
 impl ElicitationRoute for Cards {
+    fn module_provides(&self, module: &str, capability: &str) -> bool {
+        module == "cingulate"
+            && capability == "card-words/v1"
+            && self.has_words.load(Ordering::Relaxed)
+    }
+
     fn supports_transient_preview(&self) -> bool {
         true
     }
@@ -74,6 +85,17 @@ impl ElicitationRoute for Cards {
     ) -> Result<Value, ElicitationCallError> {
         let mut filed = self.filed.lock().unwrap();
         if operation == CONSENT_REQUEST {
+            let mut refusal = self.refuse_with_words.lock().unwrap();
+            if let Some((code, rejected)) =
+                refusal.as_mut().filter(|_| params.get("words").is_some())
+            {
+                assert!(rejected.is_null(), "retried with words");
+                *rejected = params;
+                return Err(ElicitationCallError::Refused {
+                    code: (*code).into(),
+                    message: "words refused".into(),
+                });
+            }
             filed.push(params);
             return Ok(json!({"elicitation_id": "card-1"}));
         }
@@ -196,6 +218,8 @@ fn rig(choice: &'static str, replies: Vec<Value>) -> Rig {
     connection.config.approval_challenge = manifest.manifest.transport.approval_challenge.clone();
     transport.register_config(connection.connection_id, connection.config);
     let cards = Arc::new(Cards {
+        has_words: AtomicBool::new(false),
+        refuse_with_words: Mutex::new(None),
         choice,
         filed: Mutex::default(),
     });
@@ -283,6 +307,63 @@ impl Rig {
                 (row.outcome, event.to_owned())
             })
             .collect()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_filing_uses_words_only_when_approvals_declares_them() {
+    for supports in [false, true] {
+        let rig = rig(
+            "approve",
+            vec![declared_question(), declared_question(), found()],
+        );
+        rig.cards.has_words.store(supports, Ordering::Relaxed);
+        let reply = rig.search(scope(None)).await;
+        assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
+        let filed = rig.filed();
+        assert_eq!(filed.len(), 1);
+        assert_eq!(filed[0].get("words").is_some(), supports, "{}", filed[0]);
+        assert_eq!(filed[0]["title"], "Search threads on Gmail");
+        if supports {
+            assert_eq!(
+                filed[0]["words"]["title"]["values"]["plugin"],
+                json!({"id":"mail","name":"Gmail"})
+            );
+            assert_eq!(
+                filed[0]["words"]["prompt"]["of"][2]["code"],
+                "service_asks_too"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn refusals_of_words_retry_the_same_card_once_in_english() {
+    for code in [
+        "elicitation_invalid_request",
+        "elicitation_request_too_large",
+    ] {
+        let rig = rig(
+            "approve",
+            vec![declared_question(), declared_question(), found()],
+        );
+        rig.cards.has_words.store(true, Ordering::Relaxed);
+        *rig.cards.refuse_with_words.lock().unwrap() = Some((code, Value::Null));
+
+        let reply = rig.search(scope(None)).await;
+        assert_eq!(reply["result"]["transmission"], "completed", "{reply}");
+        let tried = rig.cards.refuse_with_words.lock().unwrap();
+        let mut english = tried.as_ref().unwrap().1.clone();
+        assert!(english.as_object_mut().unwrap().remove("words").is_some());
+        assert_eq!(rig.filed(), [english]);
+        let dispatched = rig.dispatched();
+        assert_eq!(
+            dispatched
+                .iter()
+                .filter(|(result, _)| result.as_deref() == Some("completed"))
+                .count(),
+            1
+        );
     }
 }
 

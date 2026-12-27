@@ -1,9 +1,10 @@
 use super::{Package, ReviewedConnector};
 use plexus_core::{
+    card_words::{Names, Permissions, Phrase, Say},
     jcs,
     manifest::{ActionBaseline, AppManifest, AuthMode, Risk},
     permissions::action_short_title,
-    scope_labels::scope_label,
+    scope_labels::{scope_label, PermissionWord},
     storage::catalog_plugins::{
         is_from_another_publisher, loosened_filters, preserves_plugin_authority, Install,
         LoosenedFilters,
@@ -14,6 +15,28 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 const MAX_REVIEW_BYTES: usize = 1024 * 1024;
+
+pub(super) fn drop_oversized_words(reply: &mut Value) {
+    if serde_json::to_vec(reply).is_ok_and(|bytes| bytes.len() <= MAX_REVIEW_BYTES) {
+        return;
+    }
+    let result = &mut reply["result"];
+    result
+        .as_object_mut()
+        .expect("check result")
+        .remove("card_section_words");
+    if let Some(sections) = result
+        .get_mut("card_picks")
+        .and_then(|picks| picks["sections"].as_array_mut())
+    {
+        for section in sections {
+            section
+                .as_object_mut()
+                .expect("pick section")
+                .remove("words");
+        }
+    }
+}
 
 fn scope_facts<'a>(
     profile: Option<&str>,
@@ -26,38 +49,58 @@ fn scope_facts<'a>(
 }
 
 pub(super) fn append_card_scopes(
-    card: &mut String,
+    card: &mut Vec<Say>,
     profile: Option<&str>,
     scopes: &BTreeSet<String>,
 ) {
     if !scopes.is_empty() {
-        let labels = scopes
+        let shown = scopes
             .iter()
-            .map(|scope| scope_label(profile, scope).unwrap_or(scope))
+            .map(|scope| {
+                let mut word = PermissionWord::new(profile, scope);
+                if !word.known() {
+                    word.label = scope.clone();
+                }
+                word
+            })
             .collect::<Vec<_>>();
-        card.push_str("\nSign-in access: ");
-        card.push_str(&labels.join("; "));
+        let line = if shown.iter().all(|word| !word.known()) {
+            Phrase::SignInAccessNames {
+                names: Names::all(shown.into_iter().map(|word| word.label).collect()),
+            }
+        } else {
+            Phrase::SignInAccess {
+                permissions: Permissions {
+                    total: shown.len() as u64,
+                    shown,
+                },
+            }
+        };
+        card.push(line.into());
     }
 }
 
-pub(super) fn append_server_tools_card(card: &mut String, package: &str, manifest: &AppManifest) {
+pub(super) fn append_server_tools_card(card: &mut Vec<Say>, package: &str, manifest: &AppManifest) {
     // Another publisher's package can't let a tool run without asking.
     let exempt = if is_from_another_publisher(package) {
-        String::new()
+        Vec::new()
     } else {
         exception_names(manifest, ActionBaseline::permits_unprompted_server_write)
     };
-    card.push_str("Its tools are listed after you connect.");
-    if exempt.is_empty() {
-        card.push_str(" Each one asks you first unless the service marks it read-only.");
+    let line = if exempt.is_empty() {
+        Phrase::ServerToolsAskFirst
     } else {
-        card.push_str(" Writes ask you first, except for these tools when the service marks them as non-destructive writes: ");
-        card.push_str(&exempt);
-        card.push('.');
-    }
+        Phrase::ServerToolsWithExceptions {
+            tools: Names::all(exempt),
+        }
+    };
+    card.push(line.into());
 }
 
-fn exception_names(manifest: &AppManifest, predicate: impl Fn(&ActionBaseline) -> bool) -> String {
+fn exception_names(
+    manifest: &AppManifest,
+    predicate: impl Fn(&ActionBaseline) -> bool,
+) -> Vec<String> {
     manifest
         .actions_baseline
         .iter()
@@ -65,8 +108,7 @@ fn exception_names(manifest: &AppManifest, predicate: impl Fn(&ActionBaseline) -
         .map(|action| action_short_title(&action.name, &action.name.replace(['_', '-'], " "), None))
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .collect::<Vec<_>>()
-        .join(", ")
+        .collect()
 }
 
 fn exception_warnings(package: &str, manifest: &AppManifest) -> Vec<String> {
@@ -84,9 +126,11 @@ fn exception_warnings(package: &str, manifest: &AppManifest) -> Vec<String> {
     });
     let mut warnings = Vec::new();
     if !writes.is_empty() {
+        let writes = writes.join(", ");
         warnings.push(format!("Some tools run without asking you when the service marks them as ordinary changes: {writes}."));
     }
     if !reads.is_empty() {
+        let reads = reads.join(", ");
         warnings.push(format!(
             "Some tools are treated as read-only, so they run without asking you: {reads}."
         ));
@@ -191,7 +235,7 @@ fn has_script_extension(path: &str) -> bool {
 
 /// Name each skill with a listed script member. The cap keeps this warning
 /// bounded even when a package contains scripts in hundreds of skills.
-pub(super) fn script_warning(manifest: &Value) -> Option<String> {
+pub(super) fn script_warning(manifest: &Value) -> Option<Say> {
     let skills: BTreeSet<String> = manifest["files"]
         .as_array()?
         .iter()
@@ -204,29 +248,24 @@ pub(super) fn script_warning(manifest: &Value) -> Option<String> {
         // to a card, just like the connector title and host in the card heading.
         .map(super::card_label)
         .collect();
-    let list = |skills: &BTreeSet<String>, count: usize| {
-        skills
-            .iter()
-            .take(count)
-            .cloned()
-            .collect::<Vec<_>>()
-            .join(", ")
-    };
-    match skills.len() {
+    let total = skills.len() as u64;
+    match total {
         0 => None,
-        1 => Some(format!(
-            "The skill \"{}\" includes script files. Nothing runs them by itself.",
-            list(&skills, 1)
-        )),
-        2..=8 => Some(format!(
-            "These skills include script files: {}. Nothing runs them by itself.",
-            list(&skills, skills.len())
-        )),
-        count => Some(format!(
-            "These skills include script files: {} and {} more. Nothing runs them by itself.",
-            list(&skills, 8),
-            count - 8
-        )),
+        1 => Some(
+            Phrase::SkillHasScripts {
+                skill: skills.into_iter().next().unwrap(),
+            }
+            .into(),
+        ),
+        _ => Some(
+            Phrase::SkillsHaveScripts {
+                skills: Names {
+                    shown: skills.into_iter().take(8).collect(),
+                    total,
+                },
+            }
+            .into(),
+        ),
     }
 }
 
@@ -574,6 +613,9 @@ pub(super) fn enforce_size_limit(mut reply: Value, packages: &[&str]) -> Value {
 
 #[cfg(test)]
 mod tests {
+    fn script_warning(manifest: &Value) -> Option<String> {
+        super::script_warning(manifest).map(|warning| warning.english)
+    }
     use super::*;
 
     fn gmail() -> AppManifest {
@@ -601,7 +643,7 @@ mod tests {
                 "skills/deploy/also.runs.PS1",
             ]))
             .as_deref(),
-            Some("These skills include script files: deploy, triage-issue. Nothing runs them by itself.")
+            Some("These skills include script files: deploy and triage-issue. Nothing runs them by itself.")
         );
     }
 

@@ -784,5 +784,956 @@
         }
       ]
     }
+  ],
+  "phrases": [
+    {
+      "code": "a_fonso_wants_plugin",
+      "as": "sentence",
+      "about": "Only the plugin is known for this request for more access.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
+    },
+    {
+      "code": "a_fonso_wants_tool",
+      "as": "sentence",
+      "about": "Name the tool and plugin when the Fonso's name isn't known.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "action",
+      "as": "label",
+      "about": "The heading of the fact about which action will run."
+    },
+    {
+      "code": "add_access",
+      "as": "button",
+      "about": "Open the service's sign-in page to add access."
+    },
+    {
+      "code": "add_permission",
+      "as": "button",
+      "about": "Open the hosted sign-in page to add a permission."
+    },
+    {
+      "code": "after_do_not_ask",
+      "as": "sentence",
+      "about": "Explain what happens if the person turns off requests for this access."
+    },
+    {
+      "code": "allow_once",
+      "as": "button",
+      "about": "Allow this call to run once."
+    },
+    {
+      "code": "allow_tool_once",
+      "as": "sentence",
+      "about": "Ask to run a tool once with the arguments shown.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "allow_tool_once_cut",
+      "as": "sentence",
+      "about": "Ask to run a tool once when not all arguments fit.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "already_installed",
+      "as": "sentence",
+      "about": "This existing plugin won't be changed by this installation.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "also_waiting",
+      "as": "label",
+      "about": "Heading above the other Fonsos waiting for the same permission."
+    },
+    {
+      "code": "always_allow_emails",
+      "as": "button",
+      "about": "Allow later emails to the same address without asking.",
+      "values": [
+        {
+          "name": "address",
+          "type": "name"
+        },
+        {
+          "name": "where",
+          "type": "choice",
+          "options": [
+            "this_computer"
+          ],
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "always_allow_this",
+      "as": "button",
+      "about": "Let the named Fonso do this again without asking.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "where",
+          "type": "choice",
+          "options": [
+            "this_computer"
+          ],
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "always_allow_this_fonso",
+      "as": "button",
+      "about": "Let the Fonso shown with the question do this again without asking.",
+      "values": [
+        {
+          "name": "where",
+          "type": "choice",
+          "options": [
+            "this_computer"
+          ],
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "and_more",
+      "as": "value",
+      "about": "Count missing permissions or tools not named in the preceding lines.",
+      "values": [
+        {
+          "name": "count",
+          "type": "count"
+        }
+      ]
+    },
+    {
+      "code": "calls_service",
+      "as": "label",
+      "about": "Name the remote service host used by the plugin.",
+      "values": [
+        {
+          "name": "host",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "can_delete_data",
+      "as": "sentence",
+      "about": "The effect of a tool that can delete data.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
+    },
+    {
+      "code": "changes_data",
+      "as": "sentence",
+      "about": "The effect of a tool that changes data.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
+    },
+    {
+      "code": "choose_allow",
+      "as": "value",
+      "about": "Ask the reader to press Allow on the sign-in page."
+    },
+    {
+      "code": "counts_for",
+      "as": "label",
+      "about": "Heading above who gets the new access."
+    },
+    {
+      "code": "do_not_allow",
+      "as": "button",
+      "about": "Decline the request to run a tool."
+    },
+    {
+      "code": "do_not_ask_again",
+      "as": "button",
+      "about": "Decline adding access and stop asking for it."
+    },
+    {
+      "code": "do_not_send",
+      "as": "button",
+      "about": "Decline to send the displayed email."
+    },
+    {
+      "code": "effect",
+      "as": "label",
+      "about": "The heading of the fact about the effect of this action."
+    },
+    {
+      "code": "effect_changes",
+      "as": "value",
+      "about": "The action can make changes."
+    },
+    {
+      "code": "effect_deletes",
+      "as": "value",
+      "about": "The action can delete data."
+    },
+    {
+      "code": "effect_reads",
+      "as": "value",
+      "about": "The action reads but does not change anything."
+    },
+    {
+      "code": "email",
+      "as": "label",
+      "about": "Heading above the email that will be sent."
+    },
+    {
+      "code": "every_fonso_with",
+      "as": "value",
+      "about": "The access counts for every Fonso that can use this plugin.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
+    },
+    {
+      "code": "keep_their_access",
+      "as": "sentence",
+      "about": "Reassure the person that the update keeps existing grants."
+    },
+    {
+      "code": "missing",
+      "as": "label",
+      "about": "Heading above the list of missing permissions or tools."
+    },
+    {
+      "code": "missing_permissions",
+      "as": "value",
+      "about": "List the missing permissions in the person's language.",
+      "values": [
+        {
+          "name": "permissions",
+          "type": "choices",
+          "options": [
+            "gmail_compose",
+            "gmail_modify",
+            "gmail_readonly",
+            "gmail_settings_basic",
+            "drive_file",
+            "drive_readonly",
+            "documents",
+            "documents_readonly",
+            "spreadsheets",
+            "spreadsheets_readonly",
+            "presentations",
+            "presentations_readonly",
+            "calendar_calendarlist_readonly",
+            "calendar_events_freebusy",
+            "calendar_events_readonly",
+            "calendar_events",
+            "chat_memberships",
+            "chat_memberships_readonly",
+            "chat_messages_create",
+            "chat_messages_readonly",
+            "chat_spaces",
+            "chat_spaces_readonly",
+            "chat_users_readstate",
+            "chat_users_spacesettings",
+            "tasks",
+            "tasks_readonly",
+            "contacts_readonly",
+            "directory_readonly",
+            "userinfo_profile",
+            "canvases_read",
+            "canvases_write",
+            "channels_history",
+            "channels_read",
+            "channels_write",
+            "chat_write",
+            "emoji_read",
+            "files_read",
+            "files_write",
+            "groups_history",
+            "groups_read",
+            "groups_write",
+            "im_history",
+            "im_read",
+            "im_write",
+            "lists_read",
+            "lists_write",
+            "mpim_history",
+            "mpim_read",
+            "mpim_write",
+            "pins_read",
+            "pins_write",
+            "reactions_read",
+            "reactions_write",
+            "search_read_files",
+            "search_read_im",
+            "search_read_mpim",
+            "search_read_private",
+            "search_read_public",
+            "search_read_users",
+            "todos_read",
+            "todos_write",
+            "users_read",
+            "users_read_email"
+          ]
+        }
+      ]
+    },
+    {
+      "code": "more_fonsos_may_use",
+      "as": "label",
+      "about": "Ask whether to grant access to more Fonsos without ending current access.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "needs_another_permission",
+      "as": "title",
+      "about": "This plugin needs another permission at the same service.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
+    },
+    {
+      "code": "needs_more_access",
+      "as": "title",
+      "about": "This plugin needs a sign-in with more access.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
+    },
+    {
+      "code": "needs_permission_at",
+      "as": "title",
+      "about": "This plugin needs permission on another service's sign-in page.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        },
+        {
+          "name": "service",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "no_service_connection",
+      "as": "sentence",
+      "about": "The plugin you're installing doesn't connect to a service."
+    },
+    {
+      "code": "none_added",
+      "as": "value",
+      "about": "No signature will be added to the email."
+    },
+    {
+      "code": "not_now",
+      "as": "button",
+      "about": "Decline adding access for now."
+    },
+    {
+      "code": "on_that_page",
+      "as": "label",
+      "about": "Heading above instructions for the sign-in page."
+    },
+    {
+      "code": "preview_is_cut",
+      "as": "sentence",
+      "about": "How much of a longer preview is shown.",
+      "values": [
+        {
+          "name": "shown",
+          "type": "size"
+        },
+        {
+          "name": "total",
+          "type": "size"
+        }
+      ]
+    },
+    {
+      "code": "reads_only",
+      "as": "sentence",
+      "about": "The effect of a read-only tool.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
+    },
+    {
+      "code": "secret_is_hidden",
+      "as": "sentence",
+      "about": "A secret is hidden from the preview but will be sent."
+    },
+    {
+      "code": "send",
+      "as": "button",
+      "about": "Send the displayed email once."
+    },
+    {
+      "code": "send_email_with",
+      "as": "title",
+      "about": "The plugin used to send the email.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
+    },
+    {
+      "code": "send_this_email_with",
+      "as": "sentence",
+      "about": "Ask the person to approve sending the displayed email.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
+    },
+    {
+      "code": "sends_nothing",
+      "as": "sentence",
+      "about": "The tool sends no arguments."
+    },
+    {
+      "code": "server_tools_ask_first",
+      "as": "sentence",
+      "about": "After connecting, the service lists its tools; read-only tools don't ask first."
+    },
+    {
+      "code": "server_tools_with_exceptions",
+      "as": "sentence",
+      "about": "The listed tools can make ordinary changes without asking first.",
+      "values": [
+        {
+          "name": "tools",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "service_asks_too",
+      "as": "sentence",
+      "about": "The service itself asked the person for confirmation.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
+    },
+    {
+      "code": "sign_in_access",
+      "as": "label",
+      "about": "Permissions requested at sign-in when we have words for them.",
+      "values": [
+        {
+          "name": "permissions",
+          "type": "choices",
+          "options": [
+            "gmail_compose",
+            "gmail_modify",
+            "gmail_readonly",
+            "gmail_settings_basic",
+            "drive_file",
+            "drive_readonly",
+            "documents",
+            "documents_readonly",
+            "spreadsheets",
+            "spreadsheets_readonly",
+            "presentations",
+            "presentations_readonly",
+            "calendar_calendarlist_readonly",
+            "calendar_events_freebusy",
+            "calendar_events_readonly",
+            "calendar_events",
+            "chat_memberships",
+            "chat_memberships_readonly",
+            "chat_messages_create",
+            "chat_messages_readonly",
+            "chat_spaces",
+            "chat_spaces_readonly",
+            "chat_users_readstate",
+            "chat_users_spacesettings",
+            "tasks",
+            "tasks_readonly",
+            "contacts_readonly",
+            "directory_readonly",
+            "userinfo_profile",
+            "canvases_read",
+            "canvases_write",
+            "channels_history",
+            "channels_read",
+            "channels_write",
+            "chat_write",
+            "emoji_read",
+            "files_read",
+            "files_write",
+            "groups_history",
+            "groups_read",
+            "groups_write",
+            "im_history",
+            "im_read",
+            "im_write",
+            "lists_read",
+            "lists_write",
+            "mpim_history",
+            "mpim_read",
+            "mpim_write",
+            "pins_read",
+            "pins_write",
+            "reactions_read",
+            "reactions_write",
+            "search_read_files",
+            "search_read_im",
+            "search_read_mpim",
+            "search_read_private",
+            "search_read_public",
+            "search_read_users",
+            "todos_read",
+            "todos_write",
+            "users_read",
+            "users_read_email"
+          ]
+        }
+      ]
+    },
+    {
+      "code": "sign_in_access_names",
+      "as": "label",
+      "about": "Permissions requested at sign-in, using the service's own names.",
+      "values": [
+        {
+          "name": "names",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "sign_in_lacks_it",
+      "as": "sentence",
+      "about": "The plugin's current sign-in doesn't give the requested access."
+    },
+    {
+      "code": "sign_in_with",
+      "as": "label",
+      "about": "The plugin's kind of sign-in, and its profile if it uses OAuth.",
+      "values": [
+        {
+          "name": "how",
+          "type": "choice",
+          "options": [
+            "oauth",
+            "api_key",
+            "none"
+          ]
+        },
+        {
+          "name": "profile",
+          "type": "name",
+          "optional": true
+        }
+      ]
+    },
+    {
+      "code": "signature",
+      "as": "label",
+      "about": "The heading of the fact about the email signature."
+    },
+    {
+      "code": "signed_in_without",
+      "as": "sentence",
+      "about": "List the access a sign-in didn't grant, by name.",
+      "values": [
+        {
+          "name": "missing",
+          "type": "names"
+        },
+        {
+          "name": "service",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "signed_in_without_permissions",
+      "as": "sentence",
+      "about": "List the permissions still ungranted at Google or Slack.",
+      "values": [
+        {
+          "name": "how",
+          "type": "choice",
+          "options": [
+            "tick",
+            "allow"
+          ]
+        },
+        {
+          "name": "permissions",
+          "type": "choices",
+          "options": [
+            "gmail_compose",
+            "gmail_modify",
+            "gmail_readonly",
+            "gmail_settings_basic",
+            "drive_file",
+            "drive_readonly",
+            "documents",
+            "documents_readonly",
+            "spreadsheets",
+            "spreadsheets_readonly",
+            "presentations",
+            "presentations_readonly",
+            "calendar_calendarlist_readonly",
+            "calendar_events_freebusy",
+            "calendar_events_readonly",
+            "calendar_events",
+            "chat_memberships",
+            "chat_memberships_readonly",
+            "chat_messages_create",
+            "chat_messages_readonly",
+            "chat_spaces",
+            "chat_spaces_readonly",
+            "chat_users_readstate",
+            "chat_users_spacesettings",
+            "tasks",
+            "tasks_readonly",
+            "contacts_readonly",
+            "directory_readonly",
+            "userinfo_profile",
+            "canvases_read",
+            "canvases_write",
+            "channels_history",
+            "channels_read",
+            "channels_write",
+            "chat_write",
+            "emoji_read",
+            "files_read",
+            "files_write",
+            "groups_history",
+            "groups_read",
+            "groups_write",
+            "im_history",
+            "im_read",
+            "im_write",
+            "lists_read",
+            "lists_write",
+            "mpim_history",
+            "mpim_read",
+            "mpim_write",
+            "pins_read",
+            "pins_write",
+            "reactions_read",
+            "reactions_write",
+            "search_read_files",
+            "search_read_im",
+            "search_read_mpim",
+            "search_read_private",
+            "search_read_public",
+            "search_read_users",
+            "todos_read",
+            "todos_write",
+            "users_read",
+            "users_read_email"
+          ]
+        },
+        {
+          "name": "service",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "skill_has_scripts",
+      "as": "sentence",
+      "about": "One skill contains script files that aren't run automatically.",
+      "values": [
+        {
+          "name": "skill",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "skills_have_scripts",
+      "as": "sentence",
+      "about": "Several skills contain script files that aren't run automatically.",
+      "values": [
+        {
+          "name": "skills",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "tick_again",
+      "as": "value",
+      "about": "Tick one new item and all previously granted items again.",
+      "values": [
+        {
+          "name": "missing",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "tick_all_again",
+      "as": "value",
+      "about": "Tick all missing items and all previously granted items again."
+    },
+    {
+      "code": "tick_each_box",
+      "as": "value",
+      "about": "Explain how to grant the permissions on the sign-in page.",
+      "values": [
+        {
+          "name": "service",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "tick_the_missing",
+      "as": "value",
+      "about": "Explain how to grant the missing permissions on the service's sign-in page.",
+      "values": [
+        {
+          "name": "count",
+          "type": "count"
+        },
+        {
+          "name": "service",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "tool_in_plugin",
+      "as": "label",
+      "about": "Heading above the arguments for a tool listed by its server.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "tool_on_plugin",
+      "as": "title",
+      "about": "The tool and the plugin it runs on.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "unseen_characters",
+      "as": "sentence",
+      "about": "Explain why the preview shows codes rather than invisible characters."
+    },
+    {
+      "code": "use_plugin_for",
+      "as": "value",
+      "about": "Name the action and its connection in the action fact.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "waiting_count",
+      "as": "value",
+      "about": "Count the other Fonsos when none of their names are known.",
+      "values": [
+        {
+          "name": "count",
+          "type": "count"
+        }
+      ]
+    },
+    {
+      "code": "waiting_fonsos",
+      "as": "value",
+      "about": "List other Fonsos and count those that were not named.",
+      "values": [
+        {
+          "name": "fonsos",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "wants_to_use_tool",
+      "as": "sentence",
+      "about": "Name the Fonso, tool and plugin asking for more access.",
+      "values": [
+        {
+          "name": "fonso",
+          "type": "thing",
+          "of": "fonso"
+        },
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "what_it_sends",
+      "as": "label",
+      "about": "Heading on an older call's arguments preview."
+    },
+    {
+      "code": "which_fonsos_after_update",
+      "as": "label",
+      "about": "Ask who may use the updated plugins; anyone not picked loses access.",
+      "values": [
+        {
+          "name": "plugins",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "which_fonsos_may_use",
+      "as": "label",
+      "about": "Ask which Fonsos may use the new plugins.",
+      "values": [
+        {
+          "name": "plugins",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "code": "will_send",
+      "as": "label",
+      "about": "Heading above the tool arguments that will be sent."
+    },
+    {
+      "code": "you_decide_there",
+      "as": "sentence",
+      "about": "Explain where the person can grant permission.",
+      "values": [
+        {
+          "name": "service",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "code": "your_sign_in_lacks_it",
+      "as": "sentence",
+      "about": "The current sign-in at the named service lacks the permission.",
+      "values": [
+        {
+          "name": "service",
+          "type": "name"
+        }
+      ]
+    }
   ]
 }

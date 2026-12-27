@@ -19,6 +19,7 @@ use crate::{
     ModuleError, ModuleState,
 };
 use cortexkit_causes::{Cause, Causes};
+use plexus_core::card_words::{Phrase, Say, SignInHow};
 use plexus_core::causes::{Thing, Why};
 use plexus_core::manifest::{AppManifest, AuthMode, IngestedManifest, Risk};
 use plexus_core::storage::catalog_plugins::{may_use_its_sign_in, Install, PluginCapability};
@@ -233,6 +234,7 @@ struct Accepts {
     /// A pick section may carry the permissions that its answer signs for
     /// several computers.
     picks_grant: bool,
+    card_words: bool,
     refusals_causes: bool,
 }
 
@@ -275,6 +277,7 @@ fn decode_accepts<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<A
         picks_preselected: accepts("picks.preselected"),
         picks_packages: accepts("picks.packages"),
         picks_grant: accepts("picks.grant"),
+        card_words: accepts("card.words"),
         refusals_causes: accepts("refusals.causes"),
     })
 }
@@ -371,6 +374,7 @@ async fn dispatch(
     } else {
         Accepts {
             refusals_causes: accepts.refusals_causes,
+            card_words: accepts.card_words,
             ..Accepts::default()
         }
     };
@@ -521,7 +525,10 @@ async fn review_packages(
                     .and_then(|row| blocking_section(|| store.cached_manifest(&row.key)).ok())
                     .map(|manifest| manifest.name.clone())
                     .unwrap_or_else(|| package.name.clone());
-                sections.push(format!("{title}: already installed, unchanged."));
+                sections.push(Say::list(
+                    "lines",
+                    [Phrase::AlreadyInstalled { plugin: title }.into()],
+                ));
                 continue;
             }
             Err(error) => {
@@ -550,13 +557,12 @@ async fn review_packages(
             }
             connector.card.clone()
         } else {
-            "Adds no service connection.".into()
+            vec![Phrase::NoServiceConnection.into()]
         };
-        if let Some(warning) = script_warning.as_deref() {
-            section.push('\n');
-            section.push_str(warning);
+        if let Some(warning) = &script_warning {
+            section.push(warning.clone());
         }
-        sections.push(section);
+        sections.push(Say::list("lines", section));
         if compact {
             let prior = if let Some(install) = install {
                 Some(review::Prior::Installed(
@@ -571,7 +577,9 @@ async fn review_packages(
                 package,
                 connector.as_ref(),
                 prior.as_ref(),
-                script_warning.as_deref(),
+                script_warning
+                    .as_ref()
+                    .map(|warning| warning.english.as_str()),
             ));
         }
         if let Some(connector) = connector
@@ -592,7 +600,9 @@ async fn review_packages(
         (true, true) => SectionPackages::Several,
     };
     if refusals.is_empty() {
-        let mut reply = json!({"result": {"ok": true, "card_section": sections.join("\n\n")}});
+        let card = Say::list("paragraphs", sections);
+        let mut pick_words = Some(Vec::new());
+        let mut reply = json!({"result": {"ok": true, "card_section": card.english}});
         if !needs.is_empty() {
             reply["result"]["needs"] = Value::Array(needs);
         }
@@ -613,6 +623,7 @@ async fn review_packages(
                 Ok(Some(offer)) => {
                     reply["result"]["card_picks"] = offer.card_picks;
                     reply["result"]["picks_digest"] = json!(offer.digest);
+                    pick_words = offer.words;
                 }
                 Ok(None) => {}
                 // The card was approved already and nobody reads these picks,
@@ -633,6 +644,21 @@ async fn review_packages(
         }
         if compact {
             reply["result"]["facts"] = Value::Array(facts);
+        }
+        if let (true, Some(card_words), Some(pick_words)) =
+            (accepts.card_words, card.words, pick_words)
+        {
+            let result = &mut reply["result"];
+            result["card_section_words"] = json!(card_words);
+            if let Some(sections) = result
+                .get_mut("card_picks")
+                .and_then(|picks| picks["sections"].as_array_mut())
+            {
+                for (section, label) in sections.iter_mut().zip(pick_words) {
+                    section["words"] = json!({"label": label});
+                }
+            }
+            review::drop_oversized_words(&mut reply);
         }
         Ok(reply)
     } else {
@@ -758,14 +784,14 @@ fn key_conflict(key: &str, other: Option<Thing>) -> Refusal {
 
 struct ReviewedPackage {
     connector: Option<ReviewedConnector>,
-    script_warning: Option<String>,
+    script_warning: Option<Say>,
 }
 
 struct ReviewedConnector {
     manifest: IngestedManifest,
     key_provider: Option<String>,
     scopes: BTreeSet<String>,
-    card: String,
+    card: Vec<Say>,
     capability: PluginCapability,
     tool_names: BTreeSet<String>,
 }
@@ -928,7 +954,7 @@ fn action_counts(manifest: &AppManifest) -> (usize, usize) {
     (reads, manifest.actions_baseline.len() - reads)
 }
 
-fn render_card(package: &str, manifest: &AppManifest) -> Result<String, Refusal> {
+fn render_card(package: &str, manifest: &AppManifest) -> Result<Vec<Say>, Refusal> {
     let host = manifest.transport.fixed_host().ok_or_else(|| {
         Refusal::new(
             "connector_manifest_invalid",
@@ -936,26 +962,27 @@ fn render_card(package: &str, manifest: &AppManifest) -> Result<String, Refusal>
         )
         .with_why(Why::PluginInvalid)
     })?;
-    let auth = match manifest.auth.mode {
-        AuthMode::Oauth => format!(
-            "oauth ({})",
-            card_label(
+    let (how, profile) = match manifest.auth.mode {
+        AuthMode::Oauth => (
+            SignInHow::Oauth,
+            Some(card_label(
                 &manifest
                     .auth
                     .oauth
                     .as_ref()
                     .expect("validated OAuth profile")
-                    .profile_id
-            )
+                    .profile_id,
+            )),
         ),
-        AuthMode::ApiKey => "api_key".into(),
-        AuthMode::None => "none".into(),
+        AuthMode::ApiKey => (SignInHow::ApiKey, None),
+        AuthMode::None => (SignInHow::None, None),
         _ => unreachable!("plugin auth was checked against the manifest"),
     };
-    let mut card = format!(
-        "{}\nCalls: mcp_remote · {host}\nSign-in: {auth}\n",
-        card_label(&manifest.name)
-    );
+    let mut card = vec![
+        Say::as_written(card_label(&manifest.name)),
+        Phrase::CallsService { host }.into(),
+        Phrase::SignInWith { how, profile }.into(),
+    ];
     review::append_server_tools_card(&mut card, package, manifest);
     Ok(card)
 }

@@ -15,67 +15,60 @@ fn option(id: &str, label: &str) -> Value {
     json!({"id":id, "label":label, "effect":if id == OPTION_DENY { "decline" } else { "grant" }})
 }
 
-pub(super) fn once_options() -> Value {
-    json!([
-        option(OPTION_APPROVE, "Allow once"),
-        option(OPTION_DENY, "Don't allow")
-    ])
-}
-
-fn use_connection(service: &str, action: &str) -> String {
-    let service = bounded_label(service, 90).unwrap_or_else(|| "connection".into());
-    let service = service.replace('“', "‘").replace('”', "’");
-    let action = bounded_label(action, 90).unwrap_or_else(|| "the action".into());
-    format!("use “{service}” for {action}")
+pub(super) fn once_options(email: bool) -> Vec<CardOption> {
+    if email {
+        return super::email::choices();
+    }
+    vec![
+        CardOption::new(option(OPTION_APPROVE, ""), Phrase::AllowOnce),
+        CardOption::new(option(OPTION_DENY, ""), Phrase::DoNotAllow),
+    ]
 }
 
 pub(super) fn offered_request_body(
     parked: &ParkedApproval<'_>,
     offer: &RuleOffer,
     labels: Option<&BTreeMap<String, String>>,
-) -> Value {
-    let mut body = offered_choices_body(parked, offer, labels);
-    if offer.service_asked {
-        add_service_question(&mut body, parked.service_label);
-    }
-    body
-}
-
-fn offered_choices_body(
-    parked: &ParkedApproval<'_>,
-    offer: &RuleOffer,
-    labels: Option<&BTreeMap<String, String>>,
-) -> Value {
+    plugin_id: &str,
+) -> CardBody {
+    let mut options = once_options(parked.email);
     let Some(agent) = offer.holder.agent_id() else {
-        return consent_request_body(parked);
+        return local_request_body(parked, plugin_id, options, false, offer.service_asked);
     };
     // The card stands beside the call that this Fonso makes, so without a name
     // "this" says who is meant. An id would tell the person nothing.
     let holder = labels
         .and_then(|labels| labels.get(agent))
-        .and_then(|label| bounded_label(label, LABEL_CHARS))
-        .unwrap_or_else(|| "this Fonso".into());
-    let fallback = use_connection(parked.service_label, parked.action_label);
-    let mut options = vec![option(OPTION_APPROVE, "Allow once")];
-    options.extend(standing_rule_options(offer, &holder, &fallback));
-    options.push(option(OPTION_DENY, "Don't allow"));
-    let mut body = local_request_body(
-        parked,
-        json!(options),
-        offer.words.is_none().then_some(fallback),
-    );
-    // An email card replaces the options above with its own.
+        .and_then(|label| bounded_label(label, 64))
+        .map(|name| Thing::new(agent, name));
     if parked.email {
         if let Some(always) = offer.email_rule().and_then(|(_, _, address)| {
-            super::email::always_option(address, Place::of(offer, ALWAYS_EXACT))
+            super::email::always_card_option(address, Place::of(offer, ALWAYS_EXACT))
         }) {
-            body["options"]
-                .as_array_mut()
-                .expect("card options array")
-                .insert(1, always);
+            options.insert(1, always);
         }
+    } else {
+        let (tool, plugin) = card_names(parked.action_label, parked.service_label);
+        let fallback = Phrase::UsePluginFor {
+            plugin: Thing::new(plugin_id, plugin.replace('“', "‘").replace('”', "’")),
+            tool,
+        }
+        .english();
+        let name = holder
+            .as_ref()
+            .map_or("this Fonso", |holder| holder.name.as_str());
+        options.splice(
+            1..1,
+            rule_options(offer, name, &fallback, Some(holder.as_ref())),
+        );
     }
-    body
+    local_request_body(
+        parked,
+        plugin_id,
+        options,
+        offer.words.is_none(),
+        offer.service_asked,
+    )
 }
 
 /// Where a choice counts, as far as its label has to say it.
@@ -97,17 +90,10 @@ impl Place {
         }
     }
 
-    /// Put the label on an option. `label` makes one of at most this many characters.
-    pub(super) fn say(self, option: &mut Value, label: impl Fn(usize) -> String) {
-        let here = || format!("{}{HERE_ONLY}", label(LABEL_CHARS - HERE_ONLY.len()));
-        match self {
-            Self::Unsaid => option["label"] = json!(label(LABEL_CHARS)),
-            Self::Here => option["label"] = json!(here()),
-            Self::Everywhere => {
-                option["label"] = json!(label(LABEL_CHARS));
-                option["local_label"] = json!(here());
-            }
-        }
+    pub(super) fn say(self, body: Value, label: impl Fn(bool) -> Say) -> CardOption {
+        let mut option = CardOption::new(body, label(self == Self::Here));
+        option.local_label = (self == Self::Everywhere).then(|| label(true));
+        option
     }
 }
 
@@ -136,6 +122,18 @@ pub(crate) fn standing_rule_options<H: Clone + PartialEq>(
     holder: &str,
     fallback: &str,
 ) -> Vec<Value> {
+    rule_options(offer, holder, fallback, None)
+        .into_iter()
+        .map(CardOption::into_body)
+        .collect()
+}
+
+fn rule_options<H: Clone + PartialEq>(
+    offer: &RuleOffer<H>,
+    holder: &str,
+    fallback: &str,
+    local: Option<Option<&Thing>>,
+) -> Vec<CardOption> {
     // Leave room for both the action phrase and destination in the label.
     let holder = bounded_label(holder, 64).unwrap_or_else(|| "a paired computer".into());
     let verb = offer
@@ -149,7 +147,9 @@ pub(crate) fn standing_rule_options<H: Clone + PartialEq>(
         let Some(rules) = offer.choices.get(choice) else {
             continue;
         };
-        let label = |chars: usize| {
+        let label = |here: bool| {
+            let suffix = if here { HERE_ONLY } else { "" };
+            let chars = LABEL_CHARS - suffix.len();
             let room = chars - prefix.chars().count();
             let label = match rules.first().map(|rule| &rule.target) {
                 Some(RuleTarget::Target { kind, scope, value }) if rules.len() == 1 => {
@@ -167,19 +167,37 @@ pub(crate) fn standing_rule_options<H: Clone + PartialEq>(
                     };
                     format!("{prefix}these {} {noun}", rules.len())
                 }
-                _ => format!("Always allow {holder} to do this"),
+                _ => {
+                    if let Some(fonso) = local {
+                        return fonso
+                            .map_or_else(
+                                || Phrase::AlwaysAllowThisFonso { only_here: here },
+                                |fonso| Phrase::AlwaysAllowThis {
+                                    fonso: fonso.clone(),
+                                    only_here: here,
+                                },
+                            )
+                            .into();
+                    }
+                    format!("Always allow {holder} to do this")
+                }
             };
-            shorten_label(&label, chars)
+            Say::english_only(shorten_label(&label, chars) + suffix)
         };
-        let mut option = option(choice, "");
-        Place::of(offer, choice).say(&mut option, label);
-        options.push(option);
+        options.push(Place::of(offer, choice).say(option(choice, ""), label));
     }
     options
 }
 
 pub(crate) fn local_request_wire_bound(parked: &ParkedApproval<'_>, offer: &RuleOffer) -> usize {
-    let mut body = consent_request_body(parked);
+    let mut body = local_request_body(
+        parked,
+        "",
+        once_options(parked.email),
+        false,
+        offer.service_asked,
+    )
+    .body;
     if offer.holder.agent_id().is_some() {
         // A refresh may use a wider stored offer than the current coverage
         // suggests. Measure the largest option list without calling the fleet.
@@ -199,9 +217,6 @@ pub(crate) fn local_request_wire_bound(parked: &ParkedApproval<'_>, offer: &Rule
             .as_array_mut()
             .expect("card options array")
             .push(option);
-    }
-    if offer.service_asked {
-        add_service_question(&mut body, parked.service_label);
     }
     // The fallback member takes more bytes than `"everyday":true`.
     body["require_presence"] = Value::Bool(true);

@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use cortexkit_fleet_guard::Tap;
 use serde_json::{json, Value};
 
+use crate::card_words::{Phrase, Say, Thing};
 use crate::scope::CallScope;
 use crate::secret_input::contains_secret_input;
 use crate::storage::PlexusStore;
@@ -19,6 +20,9 @@ pub const CONTROL_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_s
 
 pub const CONSENT_REQUEST: &str = "consent.request";
 const EVERYDAY_CARD_CAPABILITY: &str = "card-check-setting/v1";
+const WORDS_CAPABILITY: &str = "card-words/v1";
+/// Approvals measures the JSON request, including `method` and `params`.
+const APPROVALS_REQUEST_BYTES: usize = 1_310_720;
 pub(crate) const CARD_PRESENCE_CAPABILITY: &str = "consent-card-picks/v1";
 /// What Approvals declares once `target.id` may name the service's plugin.
 const TARGET_ID_CAPABILITY: &str = "card-target-id/v1";
@@ -200,53 +204,141 @@ pub struct ParkedApproval<'a> {
 /// which service, with which arguments. No credential is rendered, and the body as a whole never names a secret-looking
 /// key (`contains_secret_input` holds false for it).
 pub fn consent_request_body(parked: &ParkedApproval<'_>) -> Value {
-    local_request_body(parked, local_options::once_options(), None)
+    local_request_body(
+        parked,
+        "",
+        local_options::once_options(parked.email),
+        false,
+        false,
+    )
+    .body
 }
 
 fn local_request_body(
     parked: &ParkedApproval<'_>,
-    options: Value,
-    action_fact: Option<String>,
-) -> Value {
-    let consequence = match parked.risk {
-        "read" => format!(
-            "It reads data from {} and changes nothing.",
-            parked.service_label
+    plugin_id: &str,
+    options: Vec<CardOption>,
+    use_plugin_fact: bool,
+    service_asked: bool,
+) -> CardBody {
+    let (tool, plugin_name) = card_names(parked.action_label, parked.service_label);
+    let plugin = Thing::new(plugin_id, plugin_name);
+    let (consequence, effect) = match parked.risk {
+        "read" => (
+            Phrase::ReadsOnly {
+                plugin: plugin.clone(),
+            },
+            Phrase::EffectReads,
         ),
-        "destructive" => format!(
-            "It can delete or overwrite data in {} and may not be undoable.",
-            parked.service_label
+        "destructive" => (
+            Phrase::CanDeleteData {
+                plugin: plugin.clone(),
+            },
+            Phrase::EffectDeletes,
         ),
-        _ => format!("It changes data in {}.", parked.service_label),
+        _ => (
+            Phrase::ChangesData {
+                plugin: plugin.clone(),
+            },
+            Phrase::EffectChanges,
+        ),
     };
-    let arguments = if parked.preview.cut {
-        "? Its arguments are too long to show in full."
+    let mut card = CardBody::new(request_shell(parked, OPTION_DENY));
+    let scoped_email = parked.email && parked.email_scope.is_some();
+    if let Some(scope) = parked.email_scope.filter(|_| scoped_email) {
+        card.text(
+            "title",
+            Phrase::SendEmailWith {
+                plugin: plugin.clone(),
+            },
+        );
+        card.text(
+            "prompt",
+            Phrase::SendThisEmailWith {
+                plugin: plugin.clone(),
+            },
+        );
+        card.body["scope"] = scope.wire();
     } else {
-        " with the arguments shown?"
-    };
-    let hidden = if parked.preview.withheld {
-        " Something that looks like a password or key is hidden here, but will be sent."
-    } else {
-        ""
-    };
-    let mut body = request_body(
-        parked,
-        &format!(
-            "Allow {} to run once on {}{arguments}{hidden} {consequence}",
-            parked.action_label, parked.service_label
-        ),
-        options,
-        OPTION_DENY,
-    );
-    body["title"] = Value::String(crate::text::shorten_label(
-        body["title"].as_str().expect("card title"),
-        200,
-    ));
-    // A scoped email card has no "Action" fact to reword.
-    if let Some(action_fact) = action_fact.filter(|_| parked.email_scope.is_none()) {
-        body["facts"][0]["value"] = Value::String(action_fact);
+        card.text(
+            "title",
+            Phrase::ToolOnPlugin {
+                tool: tool.clone(),
+                plugin: plugin.clone(),
+            },
+        );
+        let once = if parked.preview.cut {
+            Phrase::AllowToolOnceCut {
+                tool: tool.clone(),
+                plugin: plugin.clone(),
+            }
+        } else {
+            Phrase::AllowToolOnce {
+                tool: tool.clone(),
+                plugin: plugin.clone(),
+            }
+        };
+        let question = std::iter::once(once)
+            .chain(parked.preview.withheld.then_some(Phrase::SecretIsHidden))
+            .chain(std::iter::once(consequence))
+            .chain(service_asked.then_some(Phrase::ServiceAsksToo {
+                plugin: plugin.clone(),
+            }));
+        card.text("prompt", Say::sentences(question.map(Say::from)));
+        let action = if use_plugin_fact {
+            let mut quoted = plugin.clone();
+            quoted.name = quoted.name.replace('“', "‘").replace('”', "’");
+            Phrase::UsePluginFor {
+                plugin: quoted,
+                tool: tool.clone(),
+            }
+            .into()
+        } else {
+            Say::as_written(tool.clone())
+        };
+        card.fact(Phrase::Action, action);
+        card.fact(Phrase::Effect, effect);
     }
-    body
+    if scoped_email && service_asked {
+        let question = Say::sentences([
+            Phrase::SendThisEmailWith {
+                plugin: plugin.clone(),
+            }
+            .into(),
+            Phrase::ServiceAsksToo {
+                plugin: plugin.clone(),
+            }
+            .into(),
+        ]);
+        card.text("prompt", question);
+    }
+    if parked.email && parked.args.get("includeSignature") == Some(&Value::Bool(false)) {
+        card.fact(Phrase::Signature, Phrase::NoneAdded);
+    }
+    for option in options {
+        card.option(option);
+    }
+    card.body["target"] = json!({"kind": "service"});
+    card.label("target", Say::as_written(plugin.name.clone()));
+    card.label("transient_preview", parked.preview.heading(&tool, plugin));
+    if !parked.preview.notes.is_empty() {
+        card.words.record(
+            "preview_notes",
+            parked
+                .preview
+                .notes
+                .iter()
+                .map(|note| note.words.clone())
+                .collect::<Option<Vec<_>>>(),
+        );
+    }
+    card
+}
+
+fn card_names(tool: &str, plugin: &str) -> (String, String) {
+    let tool = crate::text::bounded_label(tool, 100).unwrap_or_else(|| "action".into());
+    let plugin = crate::text::bounded_label(plugin, 90).unwrap_or_else(|| "connection".into());
+    (tool, plugin)
 }
 
 #[path = "consent_card/local_options.rs"]
@@ -259,16 +351,8 @@ pub(crate) mod email;
 pub mod keep;
 pub(crate) mod own_cards;
 pub mod sign_in;
-
-/// End the prompt with why a card comes for a call that otherwise runs by
-/// itself. It is in the prompt because the apps show facts only under
-/// "Details". Fixed words: the service's own message is never shown.
-fn add_service_question(body: &mut Value, service_label: &str) {
-    let prompt = body["prompt"].as_str().expect("card prompt");
-    body["prompt"] = Value::String(format!(
-        "{prompt} {service_label} asks for your confirmation before it answers this."
-    ));
-}
+#[cfg(feature = "test-support")]
+pub mod word_samples;
 
 /// Requester members shared by local and federated cards. Their prompt and
 /// choices differ, but expiry, call previews and presentation rules do not.
@@ -278,36 +362,23 @@ pub(crate) fn request_body(
     options: Value,
     default: &str,
 ) -> Value {
-    let mut body = json!({
-        "kind": "consent",
-        "title": format!("{} on {}", parked.action_label, parked.service_label),
-        "prompt": prompt,
-        "options": options,
-        "default": default,
-        "urgency": "normal",
-        "on_expiry": "deny",
-        "material_damage": parked.risk != "read",
-        "late_execution": "notify_only",
-        "target": {"kind": "service", "label": parked.service_label},
-        "expires_in_ms": parked.expires_in_ms.clamp(1, MAX_EXPIRES_IN_MS),
-        "requester_ref": parked.request_id,
-        "dedup_key": parked.dedup_key,
-        "args_digest": parked.args_digest,
-        "facts": [
+    let mut body = request_shell(parked, default);
+    body["title"] = json!(Phrase::ToolOnPlugin {
+        tool: parked.action_label.into(),
+        plugin: Thing::new("", parked.service_label),
+    }
+    .english());
+    body["prompt"] = json!(prompt);
+    body["options"] = options;
+    body["target"] = json!({"kind": "service", "label": parked.service_label});
+    body["facts"] = json!([
             {"label": "Action", "value": parked.action_label},
             {"label": "Effect", "value": match parked.risk {
                 "read" => "Reads only",
                 "destructive" => "Can delete data",
                 _ => "Changes data",
             }},
-        ],
-    });
-    // Never the member `preview`: Approvals would store that text.
-    let mut preview = parked.preview.to_wire();
-    if parked.reads_complete && parked.preview.shows_everything() {
-        preview["complete"] = Value::Bool(true);
-    }
-    body["transient_preview"] = preview;
+    ]);
     if parked.email {
         email::apply(
             &mut body,
@@ -318,6 +389,196 @@ pub(crate) fn request_body(
         );
     }
     body
+}
+
+fn request_shell(parked: &ParkedApproval<'_>, default: &str) -> Value {
+    // Never the member `preview`: Approvals would store that text.
+    let mut preview = parked.preview.to_wire();
+    if parked.reads_complete && parked.preview.shows_everything() {
+        preview["complete"] = Value::Bool(true);
+    }
+    json!({
+        "kind": "consent", "default": default, "urgency": "normal", "on_expiry": "deny",
+        "material_damage": parked.risk != "read", "late_execution": "notify_only",
+        "expires_in_ms": parked.expires_in_ms.clamp(1, MAX_EXPIRES_IN_MS),
+        "requester_ref": parked.request_id, "dedup_key": parked.dedup_key,
+        "args_digest": parked.args_digest, "facts": [], "options": [], "transient_preview": preview,
+    })
+}
+
+struct CardOption {
+    body: Value,
+    label: Say,
+    local_label: Option<Say>,
+    detail: Option<Say>,
+}
+
+impl CardOption {
+    fn new(body: Value, label: impl Into<Say>) -> Self {
+        Self {
+            body,
+            label: label.into(),
+            local_label: None,
+            detail: None,
+        }
+    }
+
+    fn into_body(self) -> Value {
+        self.parts().0
+    }
+
+    fn parts(self) -> (Value, Vec<(&'static str, Say)>) {
+        let texts: Vec<_> = std::iter::once(("label", self.label))
+            .chain(self.local_label.map(|say| ("local_label", say)))
+            .chain(self.detail.map(|say| ("detail", say)))
+            .collect();
+        let mut body = self.body;
+        for (field, say) in &texts {
+            body[*field] = json!(say.english);
+        }
+        (body, texts)
+    }
+}
+
+struct CardBody {
+    body: Value,
+    words: CardWords,
+}
+
+impl CardBody {
+    fn new(body: Value) -> Self {
+        Self {
+            body,
+            words: CardWords(Some(json!({}))),
+        }
+    }
+
+    fn text(&mut self, field: &str, say: impl Into<Say>) {
+        let say = say.into();
+        self.body[field] = json!(say.english);
+        if !say.english.is_empty() {
+            self.words.record(field, say.words);
+        }
+    }
+
+    fn label(&mut self, field: &str, say: impl Into<Say>) {
+        let say = say.into();
+        self.body[field]["label"] = json!(say.english);
+        if !say.english.is_empty() {
+            self.words
+                .record(field, say.words.map(|label| json!({"label": label})));
+        }
+    }
+
+    fn fact(&mut self, label: impl Into<Say>, value: impl Into<Say>) {
+        let (label, value) = (label.into(), value.into());
+        self.body["facts"]
+            .as_array_mut()
+            .expect("card facts")
+            .push(json!({"label": label.english, "value": value.english}));
+        if let Some(words) = self.words.0.as_mut() {
+            if let Some(fact) = Self::fields([("label", label), ("value", value)]) {
+                if words.get("facts").is_none() {
+                    words["facts"] = json!([]);
+                }
+                words["facts"]
+                    .as_array_mut()
+                    .expect("fact words")
+                    .push(fact);
+            } else {
+                self.words.0 = None;
+            }
+        }
+    }
+
+    fn option(&mut self, option: CardOption) {
+        let (body, texts) = option.parts();
+        let id = body["id"].as_str().expect("option id").to_owned();
+        self.body["options"]
+            .as_array_mut()
+            .expect("card options")
+            .push(body);
+        if let Some(words) = self.words.0.as_mut() {
+            if let Some(option) = Self::fields(texts) {
+                words["options"][id] = option;
+            } else {
+                self.words.0 = None;
+            }
+        }
+    }
+
+    fn fields(fields: impl IntoIterator<Item = (&'static str, Say)>) -> Option<Value> {
+        let mut words = json!({});
+        for (field, say) in fields {
+            if !say.english.is_empty() {
+                words[field] = json!(say.words?);
+            }
+        }
+        Some(words)
+    }
+
+    fn with_words(mut self, enabled: bool) -> Value {
+        if enabled {
+            self.words.attach(&mut self.body, APPROVALS_REQUEST_BYTES);
+        }
+        self.body
+    }
+}
+
+struct CardWords(Option<Value>);
+
+impl CardWords {
+    fn record(&mut self, field: &str, value: Option<impl serde::Serialize>) {
+        if let Some(words) = self.0.as_mut() {
+            if let Some(value) = value {
+                words[field] = json!(value);
+            } else {
+                self.0 = None;
+            }
+        }
+    }
+
+    fn attach(self, body: &mut Value, wire_limit: usize) {
+        let Some(words) = self.0.filter(|words| json_len(words) <= 262_144) else {
+            return;
+        };
+        body["words"] = words;
+        if json_len(&json!({"method": CONSENT_REQUEST, "params": body})) > wire_limit
+            || contains_secret_input(body)
+        {
+            body.as_object_mut().expect("card body").remove("words");
+        }
+    }
+}
+
+fn json_len(json: &Value) -> usize {
+    serde_json::to_vec(json)
+        .expect("card JSON serializes")
+        .len()
+}
+
+fn file_with_words_fallback(
+    mut body: Value,
+    send: impl Fn(Value) -> Result<Value, ElicitationCallError>,
+) -> Result<Value, ElicitationCallError> {
+    if body.get("words").is_none() {
+        return send(body);
+    }
+    match send(body.clone()) {
+        Err(ElicitationCallError::Refused { code, .. })
+            if matches!(
+                code.as_str(),
+                "elicitation_invalid_request" | "elicitation_request_too_large"
+            ) =>
+        {
+            // These refusals leave no card to find or withdraw. Don't retry a
+            // failed route or any other outcome that might have filed a card.
+            tracing::warn!(target: "consent", code = %code, "Approvals refused a card with words; retrying without them");
+            body.as_object_mut().expect("card body").remove("words");
+            send(body)
+        }
+        result => result,
+    }
 }
 
 /// The app display name shared by local and federated cards: the manifest's
@@ -498,19 +759,38 @@ impl ConsentCards {
             .fleet_labels
             .as_ref()
             .and_then(|lookup| offer.holder.agent_id().map(|agent| lookup(&[agent])));
-        let mut body = local_options::offered_request_body(parked, offer, labels.as_ref());
-        if contains_secret_input(&body) {
+        let plugin_id = approvals
+            .provides(WORDS_CAPABILITY)
+            .then(|| {
+                store.catalog_package_of(connection_id).or_else(|| {
+                    store
+                        .connection(principal, connection_id)
+                        .ok()
+                        .flatten()
+                        .map(|connection| connection.app_key)
+                })
+            })
+            .flatten();
+        let mut card = local_options::offered_request_body(
+            parked,
+            offer,
+            labels.as_ref(),
+            plugin_id.as_deref().unwrap_or(""),
+        );
+        if contains_secret_input(&card.body) {
             return Err(ElicitationCallError::Refused {
                 code: "consent_card_secret_field".into(),
                 message: "the card body names a secret-looking field".into(),
             });
         }
-        local_options::add_record(&mut body, offer);
-        add_card_check(approvals, &mut body);
-        add_logo(approvals, &mut body, store, connection_id);
-        let reply = self
-            .route
-            .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)?;
+        local_options::add_record(&mut card.body, offer);
+        add_card_check(approvals, &mut card.body);
+        add_logo(approvals, &mut card.body, store, connection_id);
+        let body = card.with_words(plugin_id.is_some());
+        let reply = file_with_words_fallback(body, |body| {
+            self.route
+                .call_scoped(scope, CONSENT_REQUEST, body, CONTROL_RPC_TIMEOUT)
+        })?;
         let id = reply
             .get("elicitation_id")
             .and_then(Value::as_str)
@@ -752,6 +1032,56 @@ pub(crate) fn execution_from_dispatch(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn translation_retry_does_not_repeat_other_failures() {
+        use super::*;
+        use std::cell::Cell;
+
+        let invalid = || ElicitationCallError::Refused {
+            code: "elicitation_invalid_request".into(),
+            message: "invalid request".into(),
+        };
+        let denied = ElicitationCallError::Refused {
+            code: "elicitation_not_owner".into(),
+            message: "not the owner".into(),
+        };
+        for (body, first, attempts) in [
+            (json!({"title": "Cedar"}), invalid(), 1),
+            (json!({"words": {}}), denied, 1),
+            (
+                json!({"words": {}}),
+                ElicitationCallError::OutcomeUnknown,
+                1,
+            ),
+            (json!({"words": {}}), invalid(), 2),
+        ] {
+            let calls = Cell::new(0);
+            let result = file_with_words_fallback(body, |_| {
+                calls.set(calls.get() + 1);
+                if calls.get() == 1 {
+                    Err(first.clone())
+                } else {
+                    Err(denial_after_retry())
+                }
+            });
+            assert_eq!(calls.get(), attempts);
+            assert_eq!(
+                result,
+                Err(if attempts == 1 {
+                    first
+                } else {
+                    denial_after_retry()
+                })
+            );
+        }
+    }
+
+    fn denial_after_retry() -> super::ElicitationCallError {
+        super::ElicitationCallError::Refused {
+            code: "elicitation_request_too_large".into(),
+            message: "does not fit without words either".into(),
+        }
+    }
     use super::*;
 
     fn report(
@@ -1117,6 +1447,7 @@ mod tests {
             text: "From: sender@example.com\nTo: recipient@example.com\nSubject: \n\n".into(),
             cut: false,
             withheld: false,
+            notes: Vec::new(),
         };
         let mut unscoped = parked(&args, &preview, "write");
         unscoped.reads_complete = true;

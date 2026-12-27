@@ -3,10 +3,9 @@
 The card of `../plugin-more-access-v1` for a sign-in at Google or Slack. It needs
 an Approvals that declares `consent-sign-in/v2`. `sign_in` has no `resource`, and
 its `scopes` are only the missing ones: the vault adds what is granted already.
-The person reads our words for the permissions, the same as at installation, one
-per line in the fact "Missing". `asked_by` is there as in that set.
-Everything else, such as the closing, the answers and the notices to Fonsos, is
-as in that set.
+The person reads our words for the permissions, the same as at installation,
+quoted together in the fact "Missing". The asking agent (`asked_by`), closing,
+answers and notices work as on the general more-access card.
 
 Recorded from Service Connections' real handlers. The stand-in for Approvals
 applies the rules of its recorded samples (`../consent-sign-in-v2`). The vault's row is that of

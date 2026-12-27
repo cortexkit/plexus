@@ -661,6 +661,21 @@ where
         })
     }
 
+    pub(super) fn local_preview_label(
+        &self,
+        app_key: &str,
+        action: &CatalogAction,
+    ) -> Result<String, Denial> {
+        Ok(if self.server_listed(app_key)? {
+            preview::local_tool_label(
+                &action_label(action, &action.name),
+                &self.service_label(app_key),
+            )
+        } else {
+            preview::LABEL.into()
+        })
+    }
+
     /// What a card with the heading `label` shows of a call's arguments.
     pub(super) fn call_preview(
         &self,

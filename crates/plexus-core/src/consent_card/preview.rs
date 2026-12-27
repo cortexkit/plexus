@@ -10,6 +10,7 @@
 
 use serde_json::{json, Value};
 
+use crate::card_words::{Phrase, Say, Thing};
 use crate::jcs::{self, JcsError};
 use crate::manifest::TargetDeclaration;
 use crate::secret_input::shown_on_card;
@@ -27,11 +28,6 @@ pub(crate) const UNSTORED_LABEL: &str = "What it sends";
 const LABEL_MAX_CHARS: usize = 120;
 /// The largest text Approvals accepts as a temporary preview, in UTF-8 bytes.
 pub const TEXT_MAX_BYTES: usize = 81_920;
-/// Shown for a call that sends no arguments.
-const NO_ARGUMENTS: &str = "(no arguments)";
-/// Says once why codes such as `\u202e` are in the text.
-pub(crate) const UNSEEN_NOTICE: &str =
-    "Characters that can't be seen are shown as codes, such as \\u202e.";
 /// Separates a line about the text from the text, as in Approvals' published
 /// cut sample.
 const NOTICE_SEPARATOR: &str = "\n\n";
@@ -39,7 +35,7 @@ const NOTICE_SEPARATOR: &str = "\n\n";
 const SHORT_VALUE_MAX_BYTES: usize = 200;
 
 /// The heading and text a card shows for its call.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct CardPreview {
     pub label: String,
     pub text: String,
@@ -47,6 +43,8 @@ pub struct CardPreview {
     pub cut: bool,
     /// A credential was left out of the text.
     pub withheld: bool,
+    /// Notes generated while the preview is rendered, never read from its text.
+    pub notes: Vec<Say>,
 }
 
 impl CardPreview {
@@ -59,7 +57,12 @@ impl CardPreview {
     ) -> Result<Self, JcsError> {
         let mut preview = Self::uncut(label, args, targets)?;
         if preview.text.len() > TEXT_MAX_BYTES {
-            preview.text = cut_to_limit(&preview.text);
+            let note = Say::from(Phrase::PreviewIsCut {
+                shown: TEXT_MAX_BYTES as u64,
+                total: preview.text.len() as u64,
+            });
+            preview.text = cut_to_limit(&preview.text, &note.english);
+            preview.notes.insert(0, note);
             preview.cut = true;
         }
         Ok(preview)
@@ -73,19 +76,26 @@ impl CardPreview {
         targets: &[TargetDeclaration],
     ) -> Result<Self, JcsError> {
         let arguments = Arguments::read(args, targets)?;
+        let mut notes = Vec::new();
         let mut text = if arguments.lines.is_empty() {
-            NO_ARGUMENTS.to_owned()
+            let note = Say::from(Phrase::SendsNothing);
+            let english = note.english.clone();
+            notes.push(note);
+            english
         } else {
             arguments.lines.join("\n")
         };
         if arguments.coded {
-            text = format!("{UNSEEN_NOTICE}{NOTICE_SEPARATOR}{text}");
+            let note = Say::from(Phrase::UnseenCharacters);
+            text = format!("{}{NOTICE_SEPARATOR}{text}", note.english);
+            notes.push(note);
         }
         Ok(Self {
             label: label.into(),
             text,
             cut: false,
             withheld: arguments.withheld,
+            notes,
         })
     }
 
@@ -104,6 +114,23 @@ impl CardPreview {
     pub fn digest(&self) -> Result<String, JcsError> {
         Ok(jcs::sha256_hex(&jcs::canonicalize(&self.to_wire())?))
     }
+
+    pub(super) fn heading(&self, tool: &str, plugin: Thing) -> Say {
+        let phrase = match self.label.as_str() {
+            LABEL => Phrase::WillSend,
+            UNSTORED_LABEL => Phrase::WhatItSends,
+            super::email::LABEL => Phrase::Email,
+            _ => tool_heading(tool, plugin),
+        };
+        let said = Say::from(phrase);
+        // A stored heading belongs to the preview's digest, even if an older
+        // release wrote it differently or the service has since changed names.
+        if said.english == self.label {
+            said
+        } else {
+            Say::english_only(&self.label)
+        }
+    }
 }
 
 /// The heading for a tool from a server's own list, for example "Create page in
@@ -114,6 +141,24 @@ pub(crate) fn tool_label(action_label: &str, service_label: &str) -> String {
         LABEL_MAX_CHARS,
     )
     .unwrap_or_else(|| LABEL.into())
+}
+
+pub(crate) fn local_tool_label(action_label: &str, service_label: &str) -> String {
+    let (tool, plugin) = super::card_names(action_label, service_label);
+    tool_heading(&tool, Thing::new("", plugin)).english()
+}
+
+fn tool_heading(tool: &str, mut plugin: Thing) -> Phrase {
+    use crate::text::shorten_label;
+    let mut tool = tool.to_owned();
+    if tool.chars().count() + " in ".len() + plugin.name.chars().count() > LABEL_MAX_CHARS {
+        plugin.name = shorten_label(&plugin.name, 50);
+        tool = shorten_label(
+            &tool,
+            LABEL_MAX_CHARS - " in ".len() - plugin.name.chars().count(),
+        );
+    }
+    Phrase::ToolInPlugin { tool, plugin }
 }
 
 /// The arguments on one line, for a sentence that has no room for a preview.
@@ -241,13 +286,9 @@ fn top_level_name(pointer: &str) -> Option<String> {
 /// of <N> KiB`, then a blank line) and keeps as much of the start as fits, cut on
 /// a character boundary. `<N>` is the full text's size in KiB, rounded up so it
 /// never understates it.
-fn cut_to_limit(full: &str) -> String {
-    let notice = format!(
-        "Showing the first 80 KiB of {} KiB{NOTICE_SEPARATOR}",
-        full.len().div_ceil(1024)
-    );
-    let kept = prefix_within_bytes(full, TEXT_MAX_BYTES - notice.len());
-    notice + kept
+fn cut_to_limit(full: &str, notice: &str) -> String {
+    let kept = prefix_within_bytes(full, TEXT_MAX_BYTES - notice.len() - NOTICE_SEPARATOR.len());
+    format!("{notice}{NOTICE_SEPARATOR}{kept}")
 }
 
 #[cfg(test)]

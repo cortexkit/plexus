@@ -9,7 +9,7 @@
     "facts": [
       {
         "label": "Missing",
-        "value": "Read and change your email, and send email"
+        "value": "“Read and change your email, and send email”"
       },
       {
         "label": "Counts for",
@@ -41,7 +41,7 @@
         "label": "Don't ask again"
       }
     ],
-    "prompt": "You signed in at Google, but “Read and change your email, and send email” isn't ticked there yet. Cedar wants to use “Send message” in Gmail. You decide on Google's own page, and only there a permission is added.",
+    "prompt": "You signed in at Google, but this isn't ticked there yet: “Read and change your email, and send email”. Cedar wants to use “Send message” in Gmail. You decide on Google's own page, and only there a permission is added.",
     "scope": {
       "connection_id": "plugin-cortexkit__google_gmail",
       "request_id": "access-0000000000000000"
