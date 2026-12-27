@@ -124,6 +124,7 @@ pub(crate) fn build(
         cut: false,
         withheld: false,
         notes,
+        earlier_text: None,
     };
     Ok((preview, recipients))
 }

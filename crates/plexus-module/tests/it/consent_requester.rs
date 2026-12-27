@@ -1442,6 +1442,7 @@ async fn transient_preview_samples_decode_through_the_requester_route() {
             cut: false,
             withheld: false,
             notes: Vec::new(),
+            earlier_text: None,
         }
         .digest()
         .unwrap()

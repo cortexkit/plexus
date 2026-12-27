@@ -516,6 +516,7 @@ fn assert_cingulate_contract(card: &Value, source: &str) {
             cut: false,
             withheld: false,
             notes: Vec::new(),
+            earlier_text: None,
         };
         assert_eq!(sampled_preview.label, preview["label"].as_str().unwrap());
         assert_eq!(

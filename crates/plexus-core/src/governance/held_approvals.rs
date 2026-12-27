@@ -536,17 +536,14 @@ where
         // judged by the stored offer, so it must not allow more than the card.
         if offer.email_rule().is_some() && !approvals.supports_option_presence() {
             offer.choices.remove(ALWAYS_EXACT);
-            self.store
-                .narrow_rule_offer(&connection.principal, request_id, &offer)
-                .map_err(|_| Denial::StoreFailure)?;
         }
-        let signable = offer
-            .reach
-            .as_mut()
-            .and_then(|reach| reach.signed.take_if(|_| !approvals.takes_grants()));
-        if signable.is_some() {
+        if let Some(reach) = &mut offer.reach {
+            reach.signed.take_if(|_| !approvals.takes_grants());
+        }
+        offer.preview_digest = Some(preview.digest().map_err(|_| Denial::StoreFailure)?);
+        if request.rule_offer.as_ref() != Some(&offer) {
             self.store
-                .narrow_rule_offer(&connection.principal, request_id, &offer)
+                .save_filed_offer(&connection.principal, request_id, &offer)
                 .map_err(|_| Denial::StoreFailure)?;
         }
         let parked = ParkedApproval {
@@ -797,8 +794,10 @@ where
     }
 
     /// Approvals records the digest of the temporary preview the person read.
-    /// Dispatch only when it is the preview built from the held arguments now;
-    /// otherwise the person approved content other than what would be sent.
+    /// Dispatch only when it is the preview that was built from the held
+    /// arguments; otherwise the person approved content other than what would
+    /// be sent. The digest stored with the offer is the one of the filed card.
+    /// Versions up to 0.1.5 stored none, so the preview is built again then.
     fn approved_preview_refusal(
         &self,
         request: &ActionRequestRecord,
@@ -806,6 +805,10 @@ where
         record: &Value,
     ) -> Option<Denial> {
         let offer = request.rule_offer.as_ref();
+        let filed = offer.and_then(|offer| offer.preview_digest.as_deref());
+        if filed.is_some_and(|filed| preview_digest_matches(record, filed)) {
+            return None;
+        }
         let preview = if let Some(sender) = offer.and_then(|offer| offer.email_sender.as_ref()) {
             crate::consent_card::email::build(&request.args_snapshot, sender, &request.action)
                 .ok()
@@ -826,8 +829,7 @@ where
                     .ok()
                 })
         };
-        let expected = preview.and_then(|preview| preview.digest().ok());
-        if expected.is_some_and(|digest| preview_digest_matches(record, &digest)) {
+        if preview.is_some_and(|preview| preview.is_on(record).unwrap_or(false)) {
             return None;
         }
         // The card id identifies the case; the preview text is never logged.

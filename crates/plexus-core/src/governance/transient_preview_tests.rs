@@ -391,6 +391,56 @@ fn a_call_held_by_an_older_version_is_answered_or_filed_again() {
     assert_cleared(&plugin, &id);
 }
 
+/// The words around the arguments change with a version. An update, or one that
+/// is undone, doesn't take back the yes to a card that was open meanwhile.
+#[test]
+fn a_yes_counts_for_a_card_with_the_words_of_another_version() {
+    // Up to 0.1.5, nothing was stored about the card's text.
+    let plugin = plugin_with(true, None);
+    let id = held(&plugin.engine, send(&"x".repeat(100_000)));
+    plugin.engine.store().sql_for_test(|conn| {
+        conn.execute_batch(
+            "UPDATE action_requests
+             SET offered_rules_json = json_remove(offered_rules_json, '$.preview_digest')",
+        )
+    });
+    let mut filed = plugin.approvals.filed()[0].clone();
+    let shown = filed["transient_preview"]["text"].as_str().unwrap();
+    let (_, start) = shown.split_once("\n\n").unwrap();
+    let notice = "Showing the first 80 KiB of 98 KiB\n\n";
+    // The older sentence is shorter, so more of the start fitted.
+    let more = "x".repeat(shown.len() - notice.len() - start.len());
+    filed["transient_preview"]["text"] = json!(format!("{notice}{start}{more}"));
+    let answer = record(&filed, "card-1", "approve");
+    assert_eq!(
+        settle_with(&plugin, stored(&plugin, &id), answer)
+            .unwrap()
+            .transmission,
+        TransmissionState::Sent
+    );
+
+    // From then on, the request knows the card's digest, whatever its words were.
+    let plugin = plugin_with(true, None);
+    let id = held(&plugin.engine, send("hello"));
+    let mut filed = plugin.approvals.filed()[0].clone();
+    filed["transient_preview"]["text"] = json!("A later version writes: hello");
+    let answer = record(&filed, "card-1", "approve");
+    plugin.engine.store().sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE action_requests
+             SET offered_rules_json = json_set(offered_rules_json, '$.preview_digest', ?1)",
+            [answer["preview_digest"].as_str().unwrap()],
+        )?;
+        Ok(())
+    });
+    assert_eq!(
+        settle_with(&plugin, stored(&plugin, &id), answer)
+            .unwrap()
+            .transmission,
+        TransmissionState::Sent
+    );
+}
+
 /// Without a card there is nobody to show the arguments to, so no call waits for
 /// an operator with them.
 #[test]
