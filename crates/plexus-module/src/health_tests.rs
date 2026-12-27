@@ -1122,6 +1122,10 @@ fn health_and_doctor_findings_reach_their_published_causes() {
             .unwrap(),
         ),
         ("vault_too_old", bot_permissions::vault_too_old_note()),
+        (
+            "bot_home_unknown",
+            bot_permissions::residence_note(std::time::Duration::from_secs(120)),
+        ),
     ]);
     for (previous, several_apps, code) in [
         (None, false, "bot_identity_taken"),

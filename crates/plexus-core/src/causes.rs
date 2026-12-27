@@ -361,6 +361,8 @@ causes! {
         affects: ToolLossAffects => "affects": tool_loss_affects = ToolLossAffects::CodeSearch,
     } => "service_changed_tools", UPDATE, "A service changed tools Service Connections needs. Update Service Connections to use them again.";
     BotPermissionsWaiting => "bot_permissions_waiting", OTHER, "New permissions for GitHub bots don't count on this computer yet.";
+    BotHomeUnknown { elapsed_ms: u64 => "for": duration = 180_000 }
+        => "bot_home_unknown", CONNECTION, "At least one GitHub bot can't write now, because Agents and Projects doesn't say on which computer its Fonso lives.";
     BotHasSeveralOwners {
         fonso: Thing => "fonso": fonso = sample_fonso(),
         owners: Names => "owners": names = example_names(),

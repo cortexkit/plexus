@@ -2495,9 +2495,14 @@ fn bot_cut_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
     }
 }
 
-fn bot_residence_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
-    bot_cut_refusal(state, agent)
-        .or_else(|| residence_refusal(state.runtime.agent_registry.bot_residence(agent)))
+pub(super) fn bot_residence_refusal(state: &ModuleState, agent: &str) -> Option<Value> {
+    bot_cut_refusal(state, agent).or_else(|| {
+        let residence = state.runtime.agent_registry.bot_residence(agent);
+        if residence == plexus_core::agent_registry::BotResidence::Unavailable {
+            crate::bot_permissions::residence_missing(state, agent);
+        }
+        residence_refusal(residence)
+    })
 }
 
 pub(super) fn residence_refusal(
@@ -2519,7 +2524,7 @@ pub(super) fn residence_refusal(
         BotResidence::Moving => Some(bot_move_refusal(&BotMoveGate::Moving)),
         BotResidence::NotHere | BotResidence::Unavailable => Some(
             json!({"error":{"code":"stale_authority","dimension":"residence",
-            "message":"Could not confirm the Fonso's current residence","transmission":"not_sent","retryable":true}}),
+            "message":"Agents and Projects can't say right now on which computer this Fonso lives, so nothing was sent. Try again in a few minutes.","transmission":"not_sent","retryable":true}}),
         ),
     }
 }

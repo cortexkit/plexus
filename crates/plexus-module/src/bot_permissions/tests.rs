@@ -227,6 +227,36 @@ fn a_failed_read_says_nothing_and_leaves_the_last_view_in_force() {
     assert_eq!(health(&state), current);
 }
 
+/// Agents and Projects can lose its own way for hours. The refused bots are then
+/// all that a person sees, so health has to say where the fault is.
+#[test]
+fn health_says_when_no_bot_can_write_because_nobody_knows_where_its_fonso_lives() {
+    use plexus_core::agent_registry::StubAgentRegistry;
+    let (mut state, _) = state_with_a_bot();
+    let registry = Arc::new(StubAgentRegistry::default().with_local_bots());
+    state.runtime.agent_registry = registry.clone();
+    let notes = |state: &ModuleState| health(state)["notes"].clone();
+    let call = || crate::facade::bot_residence_refusal(&state, "agent-ada").is_some();
+    let look = || !crate::bot_setup::Placements::new(&state, "test").admits("agent-ada");
+    let ways: [&dyn Fn() -> bool; 2] = [&call, &look];
+    for refused in ways {
+        assert!(!refused(), "it lives here");
+        registry.set_bot_residence("agent-ada", BotResidence::Unavailable);
+        assert!(refused());
+        assert_eq!(notes(&state), json!([]), "a restart is no news");
+        let since = Instant::now() - RESIDENCE_NOTE_AFTER;
+        snapshot(&state).unplaced.as_mut().unwrap().1 = since;
+        assert!(refused(), "a later refusal doesn't begin anew");
+        recheck_residence(&state);
+        let said = notes(&state).to_string();
+        assert!(said.contains("Agents and Projects"), "{said}");
+
+        registry.set_bot_residence("agent-ada", BotResidence::Local);
+        recheck_residence(&state);
+        assert_eq!(notes(&state), json!([]));
+    }
+}
+
 /// A computer without a bot has nothing that waits. Reading there must neither
 /// warn nor degrade the module's health.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

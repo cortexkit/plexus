@@ -179,7 +179,10 @@ impl<'a> Placements<'a> {
             }
             BotResidence::NotHere => Some((Placement::Elsewhere, "agent_not_here")),
             BotResidence::Moving => Some((Placement::Later, "agent_moving")),
-            BotResidence::Unavailable => Some((Placement::Later, "stale_authority")),
+            BotResidence::Unavailable => {
+                crate::bot_permissions::residence_missing(self.state, agent);
+                Some((Placement::Later, "stale_authority"))
+            }
         });
         note(
             self.state,

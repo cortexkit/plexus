@@ -24,6 +24,8 @@ pub(crate) use tokens::configure_tokens;
 
 pub(crate) const BACKSTOP_INTERVAL: Duration = Duration::from_secs(15 * 60);
 const WATCH_RETRY: Duration = Duration::from_secs(30);
+/// A restart of Agents and Projects takes some seconds and is no news.
+const RESIDENCE_NOTE_AFTER: Duration = Duration::from_secs(120);
 const GITHUB_CATALOG: &str = "github_rest";
 const HEALTH_PLAN_MAX_BYTES: usize = 16 * 1024;
 const VAULT_TOO_OLD: &str = "GitHub bots don't work on this computer: Credential Vault is too old \
@@ -72,6 +74,9 @@ pub(crate) struct Snapshot {
     /// The last view waits for Agents and Projects to say where a listed Fonso
     /// lives.
     residence_unknown: bool,
+    /// A Fonso whose bot was refused because Agents and Projects couldn't say
+    /// where it lives, and since when.
+    unplaced: Option<(String, Instant)>,
     token_legs: tokens::LegCounts,
     pub(crate) imports: ImportStatus,
 }
@@ -93,8 +98,18 @@ pub(crate) struct ImportIssue {
 }
 
 impl Snapshot {
-    pub(crate) fn findings(&self) -> impl Iterator<Item = &crate::health::Finding> {
-        self.view_note.iter().chain(&self.imports.notes)
+    pub(crate) fn findings(&self) -> impl Iterator<Item = crate::health::Finding> + '_ {
+        self.view_note
+            .iter()
+            .chain(&self.imports.notes)
+            .cloned()
+            .chain(
+                self.unplaced
+                    .as_ref()
+                    .map(|(_, since)| since.elapsed())
+                    .filter(|elapsed| *elapsed >= RESIDENCE_NOTE_AFTER)
+                    .map(residence_note),
+            )
     }
 
     pub(crate) fn status(&self) -> Value {
@@ -108,7 +123,7 @@ impl Snapshot {
             "plan": self.plan.clone().unwrap_or_else(|| json!({"agents": [], "unchanged_agents": 0})),
             "imports": self.imports,
             "token_legs": self.token_legs,
-            "notes": self.findings().map(|finding| &finding.text).collect::<Vec<_>>(),
+            "notes": self.findings().map(|finding| finding.text).collect::<Vec<_>>(),
         });
         if self.apply_failed {
             status["error"] = json!("store_failure");
@@ -259,6 +274,22 @@ fn read_catalog(state: &ModuleState) -> Option<Arc<AppManifest>> {
     state.store().cached_manifest(GITHUB_CATALOG).ok()
 }
 
+/// What a person has to know when bots have been refused for this long. It
+/// doesn't degrade: the fault isn't here, and Agents and Projects doesn't give
+/// the GitHub watching role to a degraded computer.
+pub(super) fn residence_note(elapsed: Duration) -> crate::health::Finding {
+    crate::health::Finding::note(
+        format!(
+            "at least one GitHub bot can't write on this computer: for {} s Agents and Projects \
+             hasn't said where its Fonso lives",
+            elapsed.as_secs()
+        ),
+        plexus_core::causes::Why::BotHomeUnknown {
+            elapsed_ms: elapsed.as_millis() as u64,
+        },
+    )
+}
+
 /// What a person has to know when the vault's view wasn't applied in full.
 pub(super) fn grants_note(kept: &BindingsKept) -> Option<crate::health::Finding> {
     use crate::health::Finding;
@@ -370,6 +401,26 @@ fn lose_view(state: &ModuleState) {
     );
 }
 
+/// This Fonso's bot was refused because nobody could say where the Fonso lives.
+/// Most likely that goes for every bot here, so asking again for one is enough.
+pub(crate) fn residence_missing(state: &ModuleState, agent: &str) {
+    snapshot(state)
+        .unplaced
+        .get_or_insert_with(|| (agent.to_owned(), Instant::now()));
+}
+
+/// Ask again where that Fonso lives. A bot that is still refused afterwards
+/// brings the next question itself.
+fn recheck_residence(state: &ModuleState) {
+    let Some((agent, _)) = snapshot(state).unplaced.clone() else {
+        return;
+    };
+    // The answer can take seconds, so health isn't locked meanwhile.
+    if state.runtime.agent_registry.bot_residence(&agent) != BotResidence::Unavailable {
+        snapshot(state).unplaced = None;
+    }
+}
+
 pub(super) fn vault_too_old_note() -> crate::health::Finding {
     crate::health::Finding::note(VAULT_TOO_OLD, plexus_core::causes::Why::VaultTooOld)
 }
@@ -409,6 +460,7 @@ async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<W
                 if !subscribe { watch = None; }
             },
             _ = wakes.catalog.notified() => {
+                blocking_section(|| recheck_residence(&state));
                 if blocking_section(|| recheck_catalog(&state)) {
                     wakes.read.notify_one();
                 } else { blocking_section(|| update_apply(&state)); }

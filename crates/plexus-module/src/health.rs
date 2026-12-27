@@ -1090,7 +1090,7 @@ impl HealthState {
                 .bot_permissions
                 .lock()
                 .unwrap_or_else(|p| p.into_inner());
-            (bots.status(), bots.findings().cloned().collect())
+            (bots.status(), bots.findings().collect())
         };
         let metrics = {
             let mut metrics = json!({
