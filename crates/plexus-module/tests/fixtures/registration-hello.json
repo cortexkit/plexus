@@ -13,6 +13,7 @@
         "tool-provider/v1",
         "permissions/v1",
         "scope-on-behalf-of/v1",
+        "scope-billed-to-parent/v1",
         "bind-no-project/v1",
         "scope-federated/v1",
         "ck-catalog-consumer-plugin/v1",

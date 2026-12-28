@@ -421,8 +421,11 @@ pub(super) async fn handle_control_request(
             // session it belongs to and the agent it may act for. Plexus takes
             // that identity only from this stamp, never from a request
             // payload. A bind without a stamp behaves exactly as before.
+            // A side chat that is billed to a Fonso names it only for that: who
+            // pays says nothing about whose GitHub bot reads.
             let on_behalf_of_agent = scope
                 .as_ref()
+                .filter(|stamp| !stamp.billed_to_parent)
                 .and_then(|stamp| stamp.attributes.on_behalf_of_agent.clone());
             let phone_route = federated::is_callosum(Some(&accepted))
                 && federated::is_phone_harness(&identity.harness);

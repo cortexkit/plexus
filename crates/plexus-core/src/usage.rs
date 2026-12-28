@@ -29,9 +29,11 @@ pub struct Attribution {
 }
 
 impl Attribution {
+    /// A worker's spending is its Fonso's. So is that of a side chat, whatever
+    /// its kind, if the service bills it to the Fonso's session.
     pub fn from_stamp(stamp: &ScopeStamp) -> Self {
         Self {
-            agent_id: if stamp.kind == ScopeKind::Worker {
+            agent_id: if stamp.kind == ScopeKind::Worker || stamp.billed_to_parent {
                 stamp.attributes.on_behalf_of_agent.clone()
             } else {
                 stamp.attributes.agent_id.clone()

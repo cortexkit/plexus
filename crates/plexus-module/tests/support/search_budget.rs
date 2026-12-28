@@ -1210,10 +1210,16 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
         {"ref":"budget-head","scope_epoch":1,"kind":"head","attributes":{"agent_id":"example-head"},"carriers":carriers},
         {"ref":"budget-worker","scope_epoch":1,"kind":"worker","attributes":{"on_behalf_of_agent":"example-alfonso"},
             "parent":{"owner":{"kind":"reserved","module_id":"prefrontal"},"ref":"budget-head","scope_epoch":1},
-            "project_id":"example-project","carriers":carriers}
+            "project_id":"example-project","carriers":carriers},
+        {"ref":"budget-side-chat","scope_epoch":1,"kind":"ephemeral","billed_to_parent":true,
+            "parent":{"owner":{"kind":"reserved","module_id":"prefrontal"},"ref":"budget-worker","scope_epoch":1},
+            "carriers":carriers},
+        {"ref":"budget-side-worker","scope_epoch":1,"kind":"worker","billed_to_parent":true,
+            "parent":{"owner":{"kind":"reserved","module_id":"prefrontal"},"ref":"budget-worker","scope_epoch":1},
+            "carriers":carriers}
     ]})).await;
     let results = synced["results"].as_array().unwrap();
-    assert_eq!(results.len(), 2);
+    assert_eq!(results.len(), 4);
     assert!(
         results.iter().all(|result| result["outcome"] == "created"),
         "{synced}"
@@ -1559,6 +1565,28 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert_eq!(warning_count(OUTAGE), expected_outages);
     assert_eq!(warning_count(RECOVERY), expected_outages);
 
+    // A side chat that is billed to the worker's session spends for its Fonso
+    // and project, whatever its own kind. It doesn't read with the Fonso's bot.
+    for scope in ["budget-side-chat", "budget-side-worker"] {
+        let mut side_chat = search_route(&connection, &nonce, scope, false).await;
+        let body = federated_body(search(&mut side_chat, scope).await);
+        assert_eq!(body["error"]["code"], "spend_limit_reached", "{body}");
+        let asked = budget.calls("budget.verdict").pop().unwrap();
+        assert_eq!(asked["params"]["agent_id"], "example-alfonso", "{scope}");
+        assert_eq!(asked["params"]["project_id"], "example-project", "{scope}");
+        let read = federated_body(
+            send_tool_request(
+                &mut side_chat.0,
+                side_chat.1,
+                4,
+                manifest::GITHUB_READ_TOOL,
+                json!({"action":"github.repo.get","repository":"o/x","args":{"path":""}}),
+            )
+            .await,
+        );
+        assert_eq!(read["error"]["code"], "agent_identity_required", "{read}");
+    }
+
     fs::write(read_log.with_extension("unavailable"), "").unwrap();
     budget.set_answer(Some(sample("verdict-allow-with-hold")));
     let body = federated_body(search(&mut worker, "paid but not sent").await);
@@ -1567,7 +1595,7 @@ async fn live_daemon_web_search_budget_verdicts_attribution_and_outages() {
     assert_eq!(release.len(), 1);
     assert_eq!(release[0]["params"], sample("release-request"));
     let returned_verdicts = budget.calls("budget.verdict");
-    assert_eq!(returned_verdicts.len(), 2);
+    assert_eq!(returned_verdicts.len(), 4);
     budget
         .assert_worker_probe_usage(unchecked_probes, &returned_verdicts)
         .await;

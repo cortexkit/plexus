@@ -260,7 +260,10 @@ pub fn build_with_launch_nonce_source(
         // permissions.list and permissions.revoke for the agents' GitHub bot
         // grants. scope-on-behalf-of/v1 asks the daemon to stamp a worker
         // scope's on_behalf_of_agent, which chooses the bot a worker's GitHub
-        // bot reads use; plexus treats it as attribution only. bind-no-project/v1
+        // bot reads use; plexus treats it as attribution only.
+        // scope-billed-to-parent/v1 asks the daemon to mark a side chat that is
+        // only billed to a Fonso: its searches count for the Fonso's limits, but
+        // it reads nothing with the Fonso's bot. bind-no-project/v1
         // lets the daemon omit legacy project fields from incoming route.bind
         // identities because plexus never reads those fields. scope-workdir/v1
         // enables the daemon-stamped project id used to attribute paid searches.
@@ -276,7 +279,7 @@ pub fn build_with_launch_nonce_source(
         // Automations decides which programs may call them; this module still
         // checks every grant on each call.
     .capabilities(Some(subc_protocol::manifest::CapabilityDeclarations {
-         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), crate::fleet_guard::REVOKE_CAPABILITY.to_string(), crate::fleet_guard::DENY_CAPABILITY.to_string(), crate::fleet_guard::TAP_CAPABILITY.to_string(), crate::fleet_guard::SIGNATURE_LIST_CAPABILITY.to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string(), cortexkit_role_agent_data::PROVIDES.to_string()],
+         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_BILLED_TO_PARENT_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), crate::fleet_guard::REVOKE_CAPABILITY.to_string(), crate::fleet_guard::DENY_CAPABILITY.to_string(), crate::fleet_guard::TAP_CAPABILITY.to_string(), crate::fleet_guard::SIGNATURE_LIST_CAPABILITY.to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string(), cortexkit_role_agent_data::PROVIDES.to_string()],
         requires: vec![],
         must_never_reach: vec![],
     }))
