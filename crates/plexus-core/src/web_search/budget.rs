@@ -263,7 +263,34 @@ impl CatalogBudgetPeer {
         self.check(&request, wait_for_spending_card, CheckPhase::First)
     }
 
+    /// Ask whether `request` may be paid. For a question that files no card, only
+    /// the limit of the key itself is an answer to go on with, because another
+    /// key can have room. Every other limit counts for that key, too, so it's
+    /// asked again in the ordinary way, and the person's setting decides whether
+    /// a card asks them.
     pub(super) fn check(
+        &self,
+        request: &SearchVerdictRequest,
+        wait_for_spending_card: bool,
+        phase: CheckPhase,
+    ) -> Result<Check<'_>, WebSearchRefusal> {
+        let answer = self.check_once(request, wait_for_spending_card, phase);
+        match &answer {
+            Err(refusal @ WebSearchRefusal::SpendLimitReached { .. })
+                if request.files_no_card()
+                    && !is_limit_of_the_key(refusal, request.credential_id()) =>
+            {
+                self.check_once(
+                    &request.clone().with_card(None),
+                    wait_for_spending_card,
+                    phase,
+                )
+            }
+            _ => answer,
+        }
+    }
+
+    fn check_once(
         &self,
         request: &SearchVerdictRequest,
         wait_for_spending_card: bool,
@@ -586,6 +613,25 @@ fn decode_allowance_left_reply(body: &[u8]) -> Option<HashSet<String>> {
     )
 }
 
+/// Whether the limit that stopped a search is the one that the person set for
+/// `key`, which would have paid. If the Tracker couldn't add up all spending, it
+/// doesn't know whether that limit is reached, so that isn't one. Nor is one
+/// about which a card is open: the person's answer decides there.
+pub(super) fn is_limit_of_the_key(refusal: &WebSearchRefusal, key: Option<&str>) -> bool {
+    matches!(
+        refusal,
+        WebSearchRefusal::SpendLimitReached { detail: Some(detail) }
+            if detail.limit.scope == contract::Scope::SignIn
+                && detail.card_id.is_none()
+                && key.is_some()
+                && detail.limit.id.as_deref() == key
+                && matches!(
+                    detail.limit.reason,
+                    None | Some(contract::RefuseReason::LimitReached)
+                )
+    )
+}
+
 pub(super) enum Check<'a> {
     Allow(Option<Hold<'a>>),
     Pending(Box<SpendingCard>),
@@ -652,6 +698,27 @@ impl SearchVerdictRequest {
         }
     }
 
+    /// Ask only whether the key has room, without a card for the person.
+    pub(super) fn without_card(self) -> Self {
+        self.with_card(Some(contract::CardPolicy::Never))
+    }
+
+    fn with_card(mut self, card: Option<contract::CardPolicy>) -> Self {
+        match &mut self {
+            Self::Priced(request) => request.card = card,
+            Self::Unpriced(request) => request.card = card,
+        }
+        self
+    }
+
+    fn files_no_card(&self) -> bool {
+        let card = match self {
+            Self::Priced(request) => request.card,
+            Self::Unpriced(request) => request.card,
+        };
+        card == Some(contract::CardPolicy::Never)
+    }
+
     fn unpriced(&self) -> bool {
         matches!(self, Self::Unpriced(_))
     }
@@ -668,11 +735,18 @@ impl SearchVerdictRequest {
             agent_id,
             project_id,
         } = self.attribution();
-        let credential_id = match self {
-            Self::Priced(request) => &request.credential_id,
-            Self::Unpriced(request) => &request.credential_id,
-        };
-        (agent_id, project_id, credential_id.clone())
+        (
+            agent_id,
+            project_id,
+            self.credential_id().map(str::to_owned),
+        )
+    }
+
+    fn credential_id(&self) -> Option<&str> {
+        match self {
+            Self::Priced(request) => request.credential_id.as_deref(),
+            Self::Unpriced(request) => request.credential_id.as_deref(),
+        }
     }
 
     pub(super) fn attribution(&self) -> Attribution {

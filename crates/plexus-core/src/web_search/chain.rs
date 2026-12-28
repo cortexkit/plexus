@@ -64,6 +64,8 @@ pub enum SkipReason {
     ConnectionUnusable,
     Cooldown,
     Allowance,
+    /// The limit that the person set for this provider's key is reached.
+    SpendLimit,
     RateLimited,
     Deadline,
     Quota,
@@ -750,9 +752,13 @@ impl WebSearchService {
         };
         let selects = eligible.len();
         let mut free_routes = None;
-        for select in 0..selects {
+        // The first choice whose key had no room. The others are tried before a
+        // card asks the person about it, so a search has one card at most.
+        let mut without_room = None::<WithoutRoom>;
+        // One more than there are providers, for that last question.
+        for select in 0..=selects {
             let Some(peer) = peer.as_deref() else { break };
-            if eligible.is_empty() {
+            if eligible.is_empty() && without_room.is_none() {
                 break;
             }
             // Check before selecting, so neither a select nor an attempt starts
@@ -769,106 +775,118 @@ impl WebSearchService {
             }
             let timeout = routing::ROUTING_CALL_TIMEOUT
                 .min(Duration::from_millis(u64::try_from(remaining).unwrap_or(0)));
-            let facts = match self.routing_facts(peer, timeout) {
-                Ok(facts) => facts,
-                Err(why) => {
-                    tracing::warn!(
-                        target: "search",
-                        error = %why,
-                        "web_search routing cannot serve search"
-                    );
-                    return Err(WebSearchRefusal::RoutingUnavailable);
-                }
-            };
-            let routes = eligible
-                .iter()
-                .map(|candidate| candidate.route.clone())
-                .collect::<Vec<_>>();
-            // Read the balance once per search, even if a failed attempt needs
-            // another selection. Only the routing hint uses it.
-            let free_routes = free_routes.get_or_insert_with(|| {
-                let mut free = self.routes_with_tracker_credits(engine.store(), &eligible);
-                // A search on the person's own server costs nothing, whatever
-                // the Tracker says or whether it answers.
-                free.extend(
-                    eligible
-                        .iter()
-                        .filter(|candidate| candidate.connection.instance_url.is_some())
-                        .map(|candidate| candidate.route.clone()),
-                );
-                free
-            });
-            let allowance_left = free_routes
-                .iter()
-                .filter(|route| routes.contains(route))
-                .cloned()
-                .collect::<Vec<_>>();
-            let selection = match routing::read_select_reply(peer.call(
-                "route.select",
-                routing::select_params(&routes, &allowance_left),
-                route_scope.as_ref(),
-                timeout,
-            )) {
-                routing::SelectOutcome::Selected(selection) => selection,
-                routing::SelectOutcome::NoRoute { reason } => {
-                    let added_at = self.routes_added_at_ms.load(AtomicOrdering::Acquire);
-                    if (self.clock)().saturating_sub(added_at) < routing::DECLARATION_GRACE_MS {
-                        // Routing may not have read a route plexus just
-                        // declared, so this is not yet "nothing can serve".
+            let ask_again = eligible.is_empty();
+            let (candidate, selection, facts) = if ask_again {
+                let first = without_room.take().expect("checked at the loop's start");
+                let skipped = &mut audit.chain.as_mut().unwrap().skipped;
+                skipped.retain(|skip| skip.provider != first.candidate.name);
+                (first.candidate, first.selection, first.facts)
+            } else {
+                let facts = match self.routing_facts(peer, timeout) {
+                    Ok(facts) => facts,
+                    Err(why) => {
                         tracing::warn!(
                             target: "search",
-                            refusal_code = reason,
-                            "web_search routing found no route inside the redeclaration window"
+                            error = %why,
+                            "web_search routing cannot serve search"
                         );
                         return Err(WebSearchRefusal::RoutingUnavailable);
                     }
-                    tracing::info!(
-                        target: "search",
-                        refusal_code = reason,
-                        "web_search routing found no adequate route"
+                };
+                let routes = eligible
+                    .iter()
+                    .map(|candidate| candidate.route.clone())
+                    .collect::<Vec<_>>();
+                // Read the balance once per search, even if a failed attempt needs
+                // another selection. Only the routing hint uses it.
+                let free_routes = free_routes.get_or_insert_with(|| {
+                    let mut free = self.routes_with_tracker_credits(engine.store(), &eligible);
+                    // A search on the person's own server costs nothing, whatever
+                    // the Tracker says or whether it answers.
+                    free.extend(
+                        eligible
+                            .iter()
+                            .filter(|candidate| candidate.connection.instance_url.is_some())
+                            .map(|candidate| candidate.route.clone()),
                     );
-                    let connected = eligible
-                        .iter()
-                        .map(|candidate| candidate.provider.title)
-                        .collect::<Vec<_>>();
-                    let skipped = &mut audit.chain.as_mut().unwrap().skipped;
-                    skipped.extend(eligible.drain(..).map(|candidate| ProviderSkip {
-                        provider: candidate.name,
-                        reason: SkipReason::Unavailable,
-                    }));
-                    if select == 0 {
-                        // No provider was asked, so "the request failed" would
-                        // be untrue. An older model catalog can lack the row of
-                        // a provider that this version connects.
-                        return Err(WebSearchRefusal::NoRoute {
-                            connected,
-                            providers: skipped.clone(),
-                        });
+                    free
+                });
+                let allowance_left = free_routes
+                    .iter()
+                    .filter(|route| routes.contains(route))
+                    .cloned()
+                    .collect::<Vec<_>>();
+                let selection = match routing::read_select_reply(peer.call(
+                    "route.select",
+                    routing::select_params(&routes, &allowance_left),
+                    route_scope.as_ref(),
+                    timeout,
+                )) {
+                    routing::SelectOutcome::Selected(selection) => selection,
+                    routing::SelectOutcome::NoRoute { reason } => {
+                        let added_at = self.routes_added_at_ms.load(AtomicOrdering::Acquire);
+                        if (self.clock)().saturating_sub(added_at) < routing::DECLARATION_GRACE_MS {
+                            // Routing may not have read a route plexus just
+                            // declared, so this is not yet "nothing can serve".
+                            tracing::warn!(
+                                target: "search",
+                                refusal_code = reason,
+                                "web_search routing found no route inside the redeclaration window"
+                            );
+                            return Err(WebSearchRefusal::RoutingUnavailable);
+                        }
+                        tracing::info!(
+                            target: "search",
+                            refusal_code = reason,
+                            "web_search routing found no adequate route"
+                        );
+                        let connected = eligible
+                            .iter()
+                            .map(|candidate| candidate.provider.title)
+                            .collect::<Vec<_>>();
+                        let skipped = &mut audit.chain.as_mut().unwrap().skipped;
+                        skipped.extend(eligible.drain(..).map(|candidate| ProviderSkip {
+                            provider: candidate.name,
+                            reason: SkipReason::Unavailable,
+                        }));
+                        if select == 0 {
+                            // No provider was asked, so "the request failed" would
+                            // be untrue. An older model catalog can lack the row of
+                            // a provider that this version connects.
+                            return Err(WebSearchRefusal::NoRoute {
+                                connected,
+                                providers: skipped.clone(),
+                            });
+                        }
+                        // A provider whose key had no room may still be asked about.
+                        continue;
                     }
-                    break;
-                }
-                routing::SelectOutcome::Unavailable(why) => {
-                    self.expire_routing_facts();
+                    routing::SelectOutcome::Unavailable(why) => {
+                        self.expire_routing_facts();
+                        tracing::warn!(
+                            target: "search",
+                            error = %why,
+                            "web_search route.select failed"
+                        );
+                        return Err(WebSearchRefusal::RoutingUnavailable);
+                    }
+                };
+                let Some(index) = eligible
+                    .iter()
+                    .position(|candidate| candidate.route == selection.route)
+                else {
                     tracing::warn!(
                         target: "search",
-                        error = %why,
-                        "web_search route.select failed"
+                        provider = %selection.route.provider,
+                        model = %selection.route.model,
+                        "web_search routing answered a route plexus did not offer"
                     );
                     return Err(WebSearchRefusal::RoutingUnavailable);
-                }
+                };
+                (eligible.remove(index), selection, facts)
             };
-            let Some(index) = eligible
-                .iter()
-                .position(|candidate| candidate.route == selection.route)
-            else {
-                tracing::warn!(
-                    target: "search",
-                    provider = %selection.route.provider,
-                    model = %selection.route.model,
-                    "web_search routing answered a route plexus did not offer"
-                );
-                return Err(WebSearchRefusal::RoutingUnavailable);
-            };
+            // While another key may have room, ask about this one without a card.
+            let without_card = !ask_again && (!eligible.is_empty() || without_room.is_some());
             let Candidate {
                 name,
                 provider,
@@ -878,10 +896,10 @@ impl WebSearchService {
                 connection,
                 action,
                 prepared,
-            } = eligible.remove(index);
-            let name = &name;
+            } = &candidate;
             let mut report = None::<routing::AttemptStatus>;
             let mut terminal_search = None;
+            let mut key_without_room = None;
             let attempt = (|| {
                 let federated_request = audit.federated.as_ref().map(|authority| {
                     let mut request = authority.bind(
@@ -911,7 +929,7 @@ impl WebSearchService {
                         })?;
                 }
                 if audit.federated.is_some() {
-                    self.standing_checks(engine.store(), &connection, &action, now_ms)?;
+                    self.standing_checks(engine.store(), connection, action, now_ms)?;
                 }
                 if let (Some(request), Some(authority)) =
                     (&federated_request, audit.federated.as_mut())
@@ -934,7 +952,7 @@ impl WebSearchService {
                                     Some(WebSearchRefusal::Governance(Box::new(denial)));
                                 SkipReason::Unavailable
                             })?;
-                        self.standing_checks(engine.store(), &connection, &action, now_ms)?;
+                        self.standing_checks(engine.store(), connection, action, now_ms)?;
                     }
                     // Unlike the local cache-first path, a federated cache lookup
                     // follows every backing-connection gate and the search row.
@@ -943,12 +961,14 @@ impl WebSearchService {
                         .web_search_limits(name)
                         .map_err(|_| SkipReason::Unavailable)?
                         .unwrap_or_else(default_limits);
-                    self.limiter
-                        .acquire(name, &caller_key, limits)
-                        .map_err(|retry| {
-                            retry_after = Some(retry_after.map_or(retry, |old| old.min(retry)));
-                            SkipReason::RateLimited
-                        })?;
+                    if !ask_again {
+                        self.limiter
+                            .acquire(name, &caller_key, limits)
+                            .map_err(|retry| {
+                                retry_after = Some(retry_after.map_or(retry, |old| old.min(retry)));
+                                SkipReason::RateLimited
+                            })?;
+                    }
                     engine
                         .consume_federated_search(authority)
                         .map_err(|denial| {
@@ -958,22 +978,22 @@ impl WebSearchService {
                         })?;
                     if let Some(entry) = self.cache.get_served(&cache_key, now_ms) {
                         if entry.served.provider == *name
-                            && instance_digest(name, backend.as_ref(), &connection)
+                            && instance_digest(name, backend.as_ref(), connection)
                                 .is_ok_and(|instance| instance == entry.served.instance_digest)
                         {
-                            audit.search.resolved(&connection, &action);
+                            audit.search.resolved(connection, action);
                             return Ok((
                                 WebSearchResponse {
                                     results: entry.results,
                                     backend: name.clone(),
                                     cached: true,
                                 },
-                                instance_digest(name, backend.as_ref(), &connection),
+                                instance_digest(name, backend.as_ref(), connection),
                             ));
                         }
                     }
                     if let Err(reason) =
-                        self.chain_checks(engine.store(), &connection, &action, now_ms)
+                        self.chain_checks(engine.store(), connection, action, now_ms)
                     {
                         causes.extend(self.cause_of_pause(name, &connection.connection_id, reason));
                         return Err(reason);
@@ -1052,7 +1072,7 @@ impl WebSearchService {
                     };
                     // Every return from here until the dispatch outcome drops
                     // `hold` unsent, which releases the count.
-                    if !second_pass && audit.federated.is_none() {
+                    if !second_pass && !ask_again && audit.federated.is_none() {
                         let limits = engine
                             .store()
                             .web_search_limits(name)
@@ -1082,9 +1102,9 @@ impl WebSearchService {
                     if let Some(origin) = &audit.search.relay_origin {
                         request = request.with_relay_origin(origin.clone());
                     }
-                    audit.search.resolved(&connection, &action);
+                    audit.search.resolved(connection, action);
                     audit.search.new_attempt();
-                    audit.chain.as_mut().unwrap().attempted = Some(identity);
+                    audit.chain.as_mut().unwrap().attempted = Some(*identity);
                     // Local searches ask the dispatch guard only here; federated
                     // searches already asked it before rate and cache.
                     let request = if let Some(authority) = &audit.federated {
@@ -1122,19 +1142,25 @@ impl WebSearchService {
                     // Check spending for that reference before dispatch reads it.
                     let report_usage = reports_search_usage(engine.store(), &reservation);
                     let charge_basis = self.charge_basis(&reservation.credential_fingerprint);
+                    let key = paying_key(engine.store(), &reservation);
                     let mut wait = None;
                     let checked = selection
                         .estimate_nanos(prepared.query.max_results)
                         .and_then(|estimate| {
                             let needs_verdict = estimate.is_some() || selection.omits_price();
                             let question = |request_id| {
-                                budget::SearchVerdictRequest::new(
+                                let question = budget::SearchVerdictRequest::new(
                                     request_id,
                                     cortexkit_role_budget::Kind::Search,
                                     estimate,
                                     audit.budget_attribution.as_ref(),
-                                    paying_key(engine.store(), &reservation),
-                                )
+                                    key.clone(),
+                                );
+                                if without_card {
+                                    question.without_card()
+                                } else {
+                                    question
+                                }
                             };
                             if let Some(waited) = &mut waited {
                                 if audit
@@ -1280,6 +1306,11 @@ impl WebSearchService {
                                 refusal.message(),
                             );
                             audit.search.transmission = Some(dispatched.transmission);
+                            if without_card && budget::is_limit_of_the_key(&refusal, key.as_deref())
+                            {
+                                key_without_room = Some(refusal);
+                                return Err(SkipReason::SpendLimit);
+                            }
                             terminal_search = Some(Err(refusal));
                             return Err(SkipReason::Unavailable);
                         }
@@ -1379,7 +1410,7 @@ impl WebSearchService {
                         backend: name.clone(),
                         cached: false,
                     },
-                    instance_digest(name, backend.as_ref(), &connection),
+                    instance_digest(name, backend.as_ref(), connection),
                 ))
             })();
             if let Some(outcome) = terminal_search {
@@ -1431,6 +1462,18 @@ impl WebSearchService {
                     reason,
                 }),
             }
+            if let (Some(refusal), None) = (key_without_room, &without_room) {
+                without_room = Some(WithoutRoom {
+                    candidate,
+                    selection,
+                    facts,
+                    refusal,
+                });
+            }
+        }
+        // There was no time left to ask about it again.
+        if let Some(first) = without_room {
+            return Err(first.refusal);
         }
         let skipped = &audit.chain.as_ref().unwrap().skipped;
         if !skipped.is_empty()
@@ -1961,6 +2004,14 @@ struct Candidate {
     connection: ConnectionRecord,
     action: CatalogAction,
     prepared: capability::PreparedSearch,
+}
+
+/// The provider that a search would have used if its key had room left.
+struct WithoutRoom {
+    candidate: Candidate,
+    selection: routing::Selection,
+    facts: routing::DescribeFacts,
+    refusal: WebSearchRefusal,
 }
 
 #[cfg(test)]

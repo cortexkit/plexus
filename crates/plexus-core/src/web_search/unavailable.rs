@@ -12,7 +12,7 @@ pub(super) const NOBODY_CAN_TAKE_IT: &str =
 pub(super) fn person_can_act(reason: SkipReason) -> bool {
     matches!(
         reason,
-        SkipReason::Quota | SkipReason::Allowance | SkipReason::Credential
+        SkipReason::Quota | SkipReason::Allowance | SkipReason::SpendLimit | SkipReason::Credential
     )
 }
 
@@ -74,6 +74,10 @@ fn line(title: &str, reason: SkipReason) -> String {
             "The monthly limit that the person set for {title} is reached. It starts again on the \
              1st; the person can change it in Alfonso under 'Sign-ins & keys'."
         ),
+        SkipReason::SpendLimit => format!(
+            "The spending limit that the person set for the {title} key is reached. The person can \
+             change it in Alfonso."
+        ),
         SkipReason::Credential => format!(
             "{title} refused the key. The person can replace it in Alfonso under 'Sign-ins & keys'."
         ),
@@ -108,6 +112,11 @@ mod tests {
                 "The monthly limit that the person set for Tavily is reached. It starts again on \
                  the 1st; the person can change it in Alfonso under 'Sign-ins & keys'.\nSearching \
                  again fails the same way until then.",
+            ),
+            (
+                SkipReason::SpendLimit,
+                "The spending limit that the person set for the Tavily key is reached. The person \
+                 can change it in Alfonso.\nSearching again fails the same way until then.",
             ),
             (
                 SkipReason::Credential,

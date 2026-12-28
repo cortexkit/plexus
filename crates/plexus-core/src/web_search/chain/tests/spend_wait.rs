@@ -4,6 +4,7 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 
 const ALLOW: &str = r#"{"result":{"decision":"allow","hold_id":"example-hold","hold_expires_at_ms":1790000060000,"limits":"set"}}"#;
+const KEY_LIMIT: &str = r#"{"result":{"decision":"refuse","limit":{"scope":"sign_in","id":"test:exa","period":"month","limit_nanos":5000000000,"spent_nanos":5000000000,"resets_at_ms":1900000900000}}}"#;
 const WAIT: &str = r#"{"result":{"decision":"wait","retry_after_ms":250}}"#;
 
 #[derive(Default)]
@@ -199,6 +200,39 @@ impl Setup {
         );
         assert_eq!(self.transport.requests().len(), used as usize);
     }
+}
+
+/// While earlier spending is being added up, the search stays with its key. What
+/// comes out of that can still be the key's limit, and then another key is next.
+#[test]
+fn a_key_that_has_no_room_after_the_wait_leaves_the_search_to_another() {
+    let setup = Setup::new(
+        "spend-wait-key",
+        &[Some(WAIT), Some(WAIT), Some(KEY_LIMIT)],
+        Some(ALLOW),
+    );
+    let service = setup.service(true, true, || ());
+    let answer = setup.search(&service, false, 120, None).unwrap();
+    assert_eq!(answer.backend, "tavily");
+    let keys: Vec<_> = setup
+        .tracker
+        .verdicts()
+        .iter()
+        .map(|(_, params)| {
+            assert_eq!(params["card"], "never");
+            params["credential_id"].as_str().unwrap().to_owned()
+        })
+        .collect();
+    assert_eq!(keys, ["test:exa", "test:exa", "test:exa", "test:search"]);
+    assert_eq!(
+        setup
+            .engine
+            .store()
+            .web_search_allowance_used("exa", "direct", NOW)
+            .unwrap(),
+        0
+    );
+    assert_eq!(setup.transport.requests().len(), 1);
 }
 
 #[test]

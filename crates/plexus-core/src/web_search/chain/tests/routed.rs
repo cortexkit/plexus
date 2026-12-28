@@ -593,45 +593,206 @@ fn monthly_search_limit_offers_priced_routes_and_drops_exhausted_ones() {
     );
 }
 
-/// The person can set a limit for one key. The question names the key that would
-/// pay, and a refusal ends the search, as for any other limit: it doesn't go on to
-/// a provider that is paid with another key.
+/// The person can set a limit for one key. The search then goes on to a provider
+/// that is paid with another one, and no card asks about it. Only when nothing
+/// else can serve is the first choice asked about once more, in the ordinary way.
+/// Every other limit counts for the other key, too, and ends the search.
 #[test]
-fn the_limit_of_the_key_that_would_pay_ends_a_search() {
-    for (limited, served) in [("test:search", false), ("test:exa", true)] {
-        let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-key");
-        add_connection(&engine, "tavily", "tavily", Some("direct"));
-        transport.set_response(hit());
-        let router = router(&["tavily", "exa"]);
-        let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)))
-            .with_router(Arc::new(PricedRouter(router.clone())))
-            .with_budget_peer(budget::CatalogBudgetPeer::stand_in_for_test(
-                false,
-                Arc::new(move |bytes| {
-                    let question: Value = serde_json::from_slice(bytes).unwrap();
-                    let reply = if question["params"]["credential_id"] == limited {
-                        json!({"result": {"decision":"refuse", "limit": {
-                            "scope":"sign_in", "period":"month",
-                            "limit_nanos":5_000_000_000_u64, "spent_nanos":5_000_000_000_u64,
-                            "resets_at_ms":1_900_000_900_000_i64,
-                        }}})
-                    } else {
-                        json!({"result": {"decision":"allow"}})
-                    };
-                    Some(serde_json::to_vec(&reply).unwrap())
-                }),
-            ));
-        let answer = search(&service, &engine, "direct");
-        if served {
-            assert_eq!(answer.unwrap().backend, "tavily");
-        } else {
-            let refused = answer.unwrap_err();
-            assert_eq!(refused.code(), "spend_limit_reached");
-            let error = refused.to_wire()["error"].clone();
-            assert_eq!(error["detail"]["limit"]["scope"], "sign_in", "{error}");
-        }
-        assert_eq!(transport.requests().len(), usize::from(served), "{limited}");
+fn a_search_goes_on_with_another_key_until_none_has_room() {
+    struct Case {
+        name: &'static str,
+        /// The limit that is reached for the keys of Tavily and Exa.
+        limits: [Option<&'static str>; 2],
+        exa_is_down: bool,
+        served_by: Option<&'static str>,
+        /// The key of each question, and whether it may file a card.
+        asked: &'static [(&'static str, bool)],
+        limit: &'static str,
     }
+    const TAVILY: &str = "test:search";
+    const EXA: &str = "test:exa";
+    let cases = [
+        Case {
+            name: "one key",
+            limits: [Some("sign_in"), None],
+            exa_is_down: false,
+            served_by: Some("exa"),
+            asked: &[(TAVILY, false), (EXA, false)],
+            limit: "",
+        },
+        Case {
+            name: "both keys",
+            limits: [Some("sign_in"), Some("sign_in")],
+            exa_is_down: false,
+            served_by: None,
+            asked: &[(TAVILY, false), (EXA, false), (TAVILY, true)],
+            limit: "sign_in",
+        },
+        Case {
+            name: "one key, and the other service is down",
+            limits: [Some("sign_in"), None],
+            exa_is_down: true,
+            served_by: None,
+            asked: &[(TAVILY, false), (EXA, false), (TAVILY, true)],
+            limit: "sign_in",
+        },
+        Case {
+            name: "everything",
+            limits: [Some("overall"), Some("overall")],
+            exa_is_down: false,
+            served_by: None,
+            asked: &[(TAVILY, false), (TAVILY, true)],
+            limit: "overall",
+        },
+        Case {
+            name: "spending that isn't added up yet",
+            limits: [Some("sign_in totals_unsynced"), None],
+            exa_is_down: false,
+            served_by: None,
+            asked: &[(TAVILY, false), (TAVILY, true)],
+            limit: "sign_in",
+        },
+        Case {
+            name: "one key, then the project",
+            limits: [Some("sign_in"), Some("project")],
+            exa_is_down: false,
+            served_by: None,
+            asked: &[(TAVILY, false), (EXA, false), (EXA, true)],
+            limit: "project",
+        },
+    ];
+    for case in cases {
+        for files_cards in [false, true] {
+            let name = format!("{}, cards {files_cards}", case.name);
+            let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-key");
+            add_connection(&engine, "tavily", "tavily", Some("direct"));
+            // Asking again about the first choice mustn't count as another search.
+            engine
+                .store()
+                .set_web_search_limits(
+                    "tavily",
+                    crate::storage::web_search_store::WebSearchLimits {
+                        per_caller_per_minute: 1,
+                        per_backend_per_minute: 1,
+                    },
+                )
+                .unwrap();
+            transport.set_response(if case.exa_is_down {
+                MockResponse::VendorError {
+                    code: "http_503".into(),
+                    message: "down".into(),
+                }
+            } else {
+                hit()
+            });
+            let router = router(&["tavily", "exa"]);
+            let questions = Arc::new(Mutex::new(Vec::<Value>::new()));
+            let captured = questions.clone();
+            let limits = case.limits;
+            let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)))
+                .with_router(Arc::new(PricedRouter(router.clone())))
+                .with_budget_peer(budget::CatalogBudgetPeer::stand_in_for_test(
+                    false,
+                    Arc::new(move |bytes| {
+                        let question: Value = serde_json::from_slice(bytes).unwrap();
+                        let params = question["params"].clone();
+                        let limit = limits[usize::from(params["credential_id"] == EXA)];
+                        let reply = match limit {
+                            None => json!({"result": {"decision":"allow"}}),
+                            Some(scope) => {
+                                // The second word is a reason, as the Tracker sends it.
+                                let (scope, reason) =
+                                    scope.split_once(' ').unwrap_or((scope, "limit_reached"));
+                                let id = match scope {
+                                    "sign_in" => params["credential_id"].clone(),
+                                    "project" => json!("example-project"),
+                                    _ => Value::Null,
+                                };
+                                let mut limit = json!({
+                                    "scope":scope, "period":"month",
+                                    "limit_nanos":5_000_000_000_u64,
+                                    "spent_nanos":5_000_000_000_u64,
+                                    "resets_at_ms":1_900_000_900_000_i64,
+                                });
+                                if !id.is_null() {
+                                    limit["id"] = id;
+                                }
+                                if files_cards && params.get("card").is_none() {
+                                    json!({"result": {"decision":"pending", "limit":limit,
+                                        "card_id":"example-card"}})
+                                } else {
+                                    if reason != "limit_reached" {
+                                        limit["reason"] = json!(reason);
+                                    }
+                                    json!({"result": {"decision":"refuse", "limit":limit}})
+                                }
+                            }
+                        };
+                        captured.lock().unwrap().push(params);
+                        Some(serde_json::to_vec(&reply).unwrap())
+                    }),
+                ));
+            let answer = search(&service, &engine, "direct");
+            match case.served_by {
+                Some(provider) => assert_eq!(answer.unwrap().backend, provider, "{name}"),
+                None => {
+                    let refused = answer.unwrap_err();
+                    assert_eq!(refused.code(), "spend_limit_reached", "{name}");
+                    let detail = refused.to_wire()["error"]["detail"].clone();
+                    assert_eq!(detail["limit"]["scope"], case.limit, "{name}");
+                    assert_eq!(detail["card_id"].is_string(), files_cards, "{name}");
+                }
+            }
+            let questions = questions.lock().unwrap();
+            let asked: Vec<_> = questions
+                .iter()
+                .map(|params| {
+                    let card = params.get("card");
+                    assert!(card.is_none_or(|card| card == "never"), "{name}: {card:?}");
+                    (params["credential_id"].as_str().unwrap(), card.is_none())
+                })
+                .collect();
+            assert_eq!(asked, case.asked, "{name}");
+            // Nothing went to a service whose key had no room.
+            assert_eq!(
+                transport.requests().len(),
+                usize::from(case.served_by.is_some() || case.exa_is_down),
+                "{name}"
+            );
+        }
+    }
+}
+
+/// Without another service, the first question is the ordinary one.
+#[test]
+fn a_search_with_one_key_asks_once() {
+    let (engine, transport) = super::super::super::tests::granted_exa_engine("routed-one-key");
+    let router = router(&["exa"]);
+    let questions = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let captured = questions.clone();
+    let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)))
+        .with_router(Arc::new(PricedRouter(router.clone())))
+        .with_budget_peer(budget::CatalogBudgetPeer::stand_in_for_test(
+            false,
+            Arc::new(move |bytes| {
+                let question: Value = serde_json::from_slice(bytes).unwrap();
+                captured.lock().unwrap().push(question["params"].clone());
+                Some(
+                    serde_json::to_vec(&json!({"result": {"decision":"refuse", "limit": {
+                        "scope":"sign_in", "id":"test:exa", "period":"month",
+                        "limit_nanos":5_000_000_000_u64, "spent_nanos":5_000_000_000_u64,
+                        "resets_at_ms":1_900_000_900_000_i64,
+                    }}}))
+                    .unwrap(),
+                )
+            }),
+        ));
+    let refused = search(&service, &engine, "direct").unwrap_err();
+    assert_eq!(refused.code(), "spend_limit_reached");
+    let questions = questions.lock().unwrap();
+    assert_eq!(questions.len(), 1, "{questions:?}");
+    assert!(questions[0].get("card").is_none(), "{questions:?}");
+    assert!(transport.requests().is_empty());
 }
 
 pub(super) struct PricedRouter(pub(super) Arc<FakeRouter>);
