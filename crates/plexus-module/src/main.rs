@@ -39,16 +39,13 @@ fn main() -> ExitCode {
         eprintln!("ck-plexus: {error}");
         return ExitCode::FAILURE;
     }
-    let runtime = match plexus_module::daemon_runtime::build() {
-        Ok(runtime) => runtime,
+    match plexus_module::daemon_runtime::run(plexus_module::run_entry()) {
         Err(error) => {
             eprintln!("ck-plexus: failed to build runtime: {error}");
-            return ExitCode::FAILURE;
+            ExitCode::FAILURE
         }
-    };
-    match runtime.block_on(plexus_module::run_entry()) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
+        Ok(Ok(())) => ExitCode::SUCCESS,
+        Ok(Err(error)) => {
             eprintln!("ck-plexus: {error}");
             ExitCode::FAILURE
         }

@@ -401,6 +401,50 @@ async fn a_start_a_notice_and_the_backstop_each_read_the_vault() {
     assert!(watch.is_closed(), "stopping the worker releases the watch");
 }
 
+/// A vault that is away while plexus opens the watch.
+struct AwayVault {
+    asked: AtomicUsize,
+    back: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl CkcredRoutePeer for AwayVault {
+    fn call(&self, method: &str, _: Value) -> Result<Value, CkcredRouteError> {
+        panic!("unexpected vault operation {method}")
+    }
+
+    fn bot_grants_active(&self) -> Result<Value, CkcredRouteError> {
+        Err(CkcredRouteError::NotSent)
+    }
+
+    fn watch_bot_grants(&self) -> Result<CkcredWatch, CkcredRouteError> {
+        self.asked.fetch_add(1, Ordering::SeqCst);
+        let _ = self
+            .back
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(60));
+        Err(CkcredRouteError::NotSent)
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_does_not_wait_for_a_vault_that_is_away() {
+    let (mut state, _) = state_with_a_bot();
+    let (come_back, back) = std::sync::mpsc::channel();
+    let vault = Arc::new(AwayVault {
+        asked: AtomicUsize::new(0),
+        back: Mutex::new(back),
+    });
+    state.runtime.vault_peer = Some(vault.clone());
+    let (stop, rx) = mpsc::channel(1);
+    let worker = spawn(Arc::new(state), rx, Arc::new(Wakes::default()));
+    until(|| vault.asked.load(Ordering::SeqCst) == 1).await;
+    drop(stop);
+    let ended = tokio::time::timeout(Duration::from_secs(30), worker).await;
+    drop(come_back);
+    ended.expect("the task waited for the vault").unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_bot_gets_a_grant_while_the_catalog_is_unreadable_and_its_recovery_reads_again() {
     let (mut state, store, _, scratch) = crate::github_read_frame_tests::imported_runtime();

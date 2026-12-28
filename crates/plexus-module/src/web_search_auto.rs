@@ -445,7 +445,11 @@ fn spawn_with_reconnect_delay(
         let mut reconcile = Reconciler::default();
         let mut away_since = tokio::time::Instant::now();
         loop {
-            let watch = blocking_section(|| peer.watch_scoped());
+            let asked = Arc::clone(&peer);
+            let Some(watch) = crate::unless_stopped(&mut stop, move || asked.watch_scoped()).await
+            else {
+                return;
+            };
             let opened = tokio::time::Instant::now();
             if let Ok(mut watch) = watch {
                 let mut tick = tokio::time::interval(Duration::from_secs(1));

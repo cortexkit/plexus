@@ -45,6 +45,22 @@ pub(super) fn blocking_section<T>(work: impl FnOnce() -> T) -> T {
     }
 }
 
+/// Do blocking `work` that can take long, such as opening a watch at a module
+/// that is away, unless the task is stopped first. `None` means stopped; the
+/// work then goes on in its thread and nobody hears of it.
+pub(super) async fn unless_stopped<T: Send + 'static>(
+    stop: &mut tokio::sync::mpsc::Receiver<()>,
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = stop.recv() => None,
+        done = tokio::task::spawn_blocking(work) => {
+            Some(done.unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic())))
+        }
+    }
+}
+
 pub(super) fn retired_identity_field(
     arguments: &serde_json::Map<String, Value>,
 ) -> Option<&'static str> {

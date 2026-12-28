@@ -444,9 +444,10 @@ pub(crate) fn spawn(
 }
 
 async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<Wakes>) {
-    let Some(peer) = state.runtime.vault_peer.as_deref() else {
+    let Some(shared_peer) = state.runtime.vault_peer.clone() else {
         return;
     };
+    let peer = shared_peer.as_ref();
     let mut watch: Option<CkcredWatch> = None;
     let mut next_watch_attempt = Instant::now();
     let mut subscribe = blocking_section(|| refresh(&state, peer));
@@ -496,7 +497,15 @@ async fn run(state: Arc<ModuleState>, mut stop: mpsc::Receiver<()>, wakes: Arc<W
             },
             _ = tokio::time::sleep_until(next_watch_attempt), if subscribe && watch.is_none() => {
                 next_watch_attempt = Instant::now() + WATCH_RETRY;
-                watch = blocking_section(|| peer.watch_bot_grants()).ok();
+                // The watch also ends when plexus is stopped, just before this
+                // task hears of the stop.
+                let peer = Arc::clone(&shared_peer);
+                let Some(opened) =
+                    crate::unless_stopped(&mut stop, move || peer.watch_bot_grants()).await
+                else {
+                    return;
+                };
+                watch = opened.ok();
             },
         }
     }

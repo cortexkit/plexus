@@ -35,15 +35,50 @@ pub fn builder() -> tokio::runtime::Builder {
     builder
 }
 
-/// Build the daemon runtime. Fails only when the OS refuses the threads, in
+/// How long a finished daemon waits for threads that are still in a call.
+const LAST_CALLS: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// Run the daemon to its end. Fails only when the OS refuses the threads, in
 /// which case there is no daemon to run.
-pub fn build() -> std::io::Result<tokio::runtime::Runtime> {
+///
+/// `main` has stopped its own tasks by the end of itself. A call to another
+/// module that nobody waits for any more can still sit in a thread for half a
+/// minute, and Tokio would wait for that thread without a limit. The process
+/// ends without it: every store write is one transaction, so none is left half done.
+pub fn run<T>(main: impl std::future::Future<Output = T>) -> std::io::Result<T> {
+    let runtime = build()?;
+    let result = runtime.block_on(main);
+    runtime.shutdown_timeout(LAST_CALLS);
+    Ok(result)
+}
+
+fn build() -> std::io::Result<tokio::runtime::Runtime> {
     builder().build()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_call_that_hangs_does_not_hold_up_the_end() {
+        let (hang_up, hanging) = std::sync::mpsc::channel::<()>();
+        let started = std::time::Instant::now();
+        let result = run(async {
+            let (entered, inside) = tokio::sync::oneshot::channel();
+            tokio::spawn(async move {
+                tokio::task::block_in_place(|| {
+                    entered.send(()).unwrap();
+                    let _ = hanging.recv_timeout(std::time::Duration::from_secs(30));
+                });
+            });
+            inside.await.unwrap();
+            7
+        });
+        assert_eq!(result.unwrap(), 7);
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+        drop(hang_up);
+    }
 
     #[test]
     fn daemon_runtime_names_workers_and_blocking_threads_without_claiming_roles() {
