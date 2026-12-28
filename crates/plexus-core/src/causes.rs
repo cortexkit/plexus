@@ -314,6 +314,7 @@ causes! {
     TooManyPlugins => "too_many_plugins", LIMIT, "Too many plugins were chosen. Choose fewer at once.";
     TooManyFonsos => "too_many_fonsos", LIMIT, "There are more Fonsos than one install card can ask about.";
     DamagedBackup => "damaged_backup", DISK, "A file of the backup is damaged, so nothing was brought back.";
+    FonsoNotMadeHere => "fonso_not_made_here", OTHER, "A Fonso that moved to this computer with its GitHub bot would lose newer data to the backup of another computer, so nothing was changed.";
     }
 
     // What the module's health reports.

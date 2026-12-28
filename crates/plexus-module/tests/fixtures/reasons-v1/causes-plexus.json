@@ -264,6 +264,11 @@
       ]
     },
     {
+      "code": "fonso_not_made_here",
+      "group": "other",
+      "about": "A Fonso that moved to this computer with its GitHub bot would lose newer data to the backup of another computer, so nothing was changed."
+    },
+    {
       "code": "fonsos_unavailable",
       "group": "connection",
       "about": "Agents and Projects didn't answer."

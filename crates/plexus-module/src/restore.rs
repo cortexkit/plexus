@@ -446,10 +446,14 @@ fn refused(error: Error) -> Answer {
             "Take back the earlier restore and empty its undo folder before trying again.",
         ),
         Error::FonsoNotMadeHere(ids) => {
+            let cause = Why::FonsoNotMadeHere
+                .cause()
+                .expect("this refusal needs no cause values");
             let mut answer = Answer::refused(
                 "fonso_not_made_here",
-                "A Fonso on this computer came from another one, and its GitHub bot with it.",
-            );
+                "A Fonso that moved to this computer would lose newer data with this backup, so nothing was changed.",
+            )
+            .with_causes(&cause.into());
             answer.extra.insert("ids".into(), serde_json::json!(ids));
             return answer;
         }

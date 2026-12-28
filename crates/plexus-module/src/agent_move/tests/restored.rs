@@ -166,6 +166,8 @@ async fn another_computers_backup_does_not_replace_a_bot_that_moved_here() {
         assert_eq!(answer.result, Answered::Refused);
         assert_eq!(answer.code, "fonso_not_made_here");
         assert_eq!(answer.extra["ids"], json!([AGENT]));
+        let answer = serde_json::to_value(&answer).unwrap();
+        assert_eq!(answer["causes"][0]["code"], "fonso_not_made_here");
     }
     fixture.own_backup();
     let answer = fixture.call(&["<folder>", "--check", "--json"], &fixture.backup);
