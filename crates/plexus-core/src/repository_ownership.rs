@@ -399,18 +399,25 @@ fn resume_order<V>(items: &mut [((String, String), V)], after: Option<&(String, 
     }
 }
 
-pub fn reconcile(
+/// One whole pass from the beginning. Its time stands still, because on a busy
+/// computer the budget of a real pass can run out before anything is made.
+#[cfg(test)]
+pub(crate) fn reconcile(
     store: &PlexusStore,
     registry: &dyn RepositoryRegistry,
     now_ms: i64,
 ) -> Result<OwnershipReport, StoreError> {
-    let started = std::time::Instant::now();
-    reconcile_with_budget(store, registry, now_ms, &mut Progress::default(), || {
-        started.elapsed()
-    })
+    reconcile_with_budget(
+        store,
+        registry,
+        now_ms,
+        &mut Progress::default(),
+        Default::default,
+    )
 }
 
-/// [`reconcile`], going on where the passes before it stopped.
+/// One pass, going on where those before it stopped. `elapsed` says how long it
+/// has taken so far.
 fn reconcile_with_budget(
     store: &PlexusStore,
     registry: &dyn RepositoryRegistry,
