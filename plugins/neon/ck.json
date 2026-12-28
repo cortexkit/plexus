@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-neon",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "kind": "plugin",
   "title": "Neon",
   "summary": "Manage Neon Postgres projects, branches, and databases.",
@@ -29,13 +29,13 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "1c477fe06ad069e32d94578c8dc5c1359d2796dcfdced72d25a3aa6419b11873",
+      "sha256": "b3c773c82d36cca7c0b6bc9462ded6476b929349f09984fe72a629ef5d18e12a",
       "bytes": 254
     },
     {
       "path": "skills/neon-ai-gateway/SKILL.md",
-      "sha256": "5170134f9f6cb19db053287f2c315c5157d37ef19e6a5eaa796f6bf045b5b957",
-      "bytes": 22321
+      "sha256": "4e9a7a792a6e1199100de96967fadad43c4cdaefa7294b1d111e6632786d20b9",
+      "bytes": 22968
     },
     {
       "path": "skills/neon-auth/SKILL.md",
@@ -144,8 +144,8 @@
     },
     {
       "path": "skills/neon-postgres/SKILL.md",
-      "sha256": "46bc102ede0f5b47532b3f353cf64bd65491158dbdb7119bd599c156e90ddc01",
-      "bytes": 23594
+      "sha256": "d6469ca8216f5cbc5329c86b9e3958c8afaa8548de583caab23a40577848ac13",
+      "bytes": 23084
     },
     {
       "path": "skills/neon-postgres/references/branching.md",
@@ -269,7 +269,7 @@
     },
     {
       "path": "upstream.json",
-      "sha256": "28cf3d881c3af5a2f878b098726babc79de66471990a746a73d0a836f33d348f",
+      "sha256": "d41e797dc072f1d617760bbb11d8c860948be0a5d3fc120a80ff70bfc89c5136",
       "bytes": 450
     }
   ],
