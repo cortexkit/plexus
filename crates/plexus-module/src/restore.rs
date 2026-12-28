@@ -145,12 +145,13 @@ fn step_for_call(step: &Step, phase: Phase, folder: Option<&Path>) -> Result<(),
 fn read_backup(
     folder: &Path,
     command: &Call,
-    step: Option<&Step>,
+    confirmed: Option<(&Plan, &Step)>,
     entries: &[PortableEntry],
     work: &Work,
 ) -> Result<Backup, Refusal> {
     let handoff = Handoff::open(folder, DEFAULT_MODULE_ID)?;
-    if let Some(step) = step {
+    if let Some((plan, step)) = confirmed {
+        handoff.check_source(plan)?;
         if step.document_sha256.as_deref() != Some(&handoff.document_sha256()?) {
             return Err(Error::WrongFolder.into());
         }
@@ -205,19 +206,9 @@ fn read_backup(
         machine_id: computer.machine_id.unwrap_or_default(),
         made_at_ms: i64::try_from(handoff.made_at_ms.unwrap_or_default()).unwrap_or(i64::MAX),
         this_computer: handoff.this_computer,
-        undo: step.and_then(|step| step.undo.clone()),
+        undo: confirmed.and_then(|(_, step)| step.undo.clone()),
         sources,
     })
-}
-
-/// Whether the folder comes from the computer whose backup the person chose. An old
-/// backup doesn't say which one that was, and then the plan can't name it either.
-fn same_source(plan: &Plan, backup: &Backup) -> bool {
-    let planned = plan.lost.as_ref().map(|lost| lost.machine_id.as_str());
-    plan.this_computer == backup.this_computer
-        // The plan names `lost` for this computer's own backup only if the account has
-        // a second entry for it.
-        && (plan.this_computer || planned.unwrap_or_default() == backup.machine_id)
 }
 
 fn restore_at(
@@ -270,10 +261,7 @@ fn restore_at(
         .or(folder)
         .ok_or(Error::WrongFolder)?;
     let started = now();
-    let backup = read_backup(folder, command, step, &entries, &work)?;
-    if plan.is_some_and(|plan| !same_source(plan, &backup)) {
-        return Err(Error::WrongFolder.into());
-    }
+    let backup = read_backup(folder, command, plan.zip(step), &entries, &work)?;
     Ok(restore::apply(
         &storage,
         &files,

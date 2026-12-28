@@ -97,6 +97,7 @@ mod connection_enrollment_admin;
 mod consent_capacity_tests;
 #[cfg(test)]
 mod consent_test_support;
+mod daemon_calls;
 pub mod daemon_runtime;
 #[doc(hidden)]
 pub mod doctor;
@@ -127,6 +128,7 @@ mod reply_guard;
 mod request_execution;
 #[doc(hidden)]
 pub mod restore;
+mod restore_todo;
 pub mod role_lease;
 #[cfg(test)]
 mod role_lease_tests;

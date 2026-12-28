@@ -1,7 +1,9 @@
 use super::*;
+use crate::scope_reader::PendingControlReplies;
 use cortexkit_store_types::{Isolation, StorageBackend, StorageDescriptor};
 use serde_json::json;
 use std::sync::atomic::{AtomicI64, Ordering};
+use subc_protocol::{Frame, FrameType};
 
 const NOW: i64 = 1_790_000_000_000;
 
@@ -56,11 +58,11 @@ fn declaration_follows_live_connections_and_marks_added_routes() {
     let (writer, outbound) = mpsc::channel::<Frame>(4);
     let pending = Arc::new(PendingControlReplies::default());
     let responder = daemon(outbound, Arc::clone(&pending));
-    let declarations = SearchDeclarations::new(
+    let declarations = SearchDeclarations::new(DaemonCalls::new(
         writer,
         subc_protocol::PROTOCOL_VERSION,
         Arc::clone(&pending),
-    );
+    ));
     let now = Arc::new(AtomicI64::new(NOW));
     let clock = Arc::clone(&now);
     let search = WebSearchService::with_clock(
@@ -111,25 +113,37 @@ fn declaration_follows_live_connections_and_marks_added_routes() {
 }
 
 #[test]
-fn an_error_reply_is_a_failed_update() {
-    let reply = Frame::build_with_version(
+fn a_refused_update_leaves_the_declaration_as_it_was() {
+    let (store, _scratch) = store("refused-search-declarations");
+    let (writer, mut outbound) = mpsc::channel::<Frame>(4);
+    let pending = Arc::new(PendingControlReplies::default());
+    let replies = Arc::clone(&pending);
+    let service = std::thread::spawn(move || {
+        let request = outbound.blocking_recv().unwrap();
+        let error = subc_protocol::ErrorBody::new("invalid_request", "bad map");
+        let reply = Frame::build_with_version(
+            subc_protocol::PROTOCOL_VERSION,
+            FrameType::Error,
+            crate::wire::control_flags(),
+            0,
+            0,
+            request.header.corr,
+            serde_json::to_vec(&error).unwrap(),
+        );
+        assert!(replies.complete(reply.unwrap()));
+    });
+    let declarations = SearchDeclarations::new(DaemonCalls::new(
+        writer,
         subc_protocol::PROTOCOL_VERSION,
-        FrameType::Error,
-        crate::wire::control_flags(),
-        0,
-        0,
-        1,
-        serde_json::to_vec(&ErrorBody {
-            code: "invalid_request".into(),
-            message: "bad map".into(),
-            detail: None,
-        })
-        .unwrap(),
-    )
-    .unwrap();
-    assert!(update_reply(&reply)
-        .unwrap_err()
-        .contains("invalid_request"));
+        pending,
+    ));
+    let search = WebSearchService::with_clock(
+        Arc::new(plexus_core::web_search::ExaRestBackend),
+        Arc::new(|| NOW),
+    );
+    declarations.reconcile(&store, &["direct".to_string()], &search);
+    service.join().unwrap();
+    assert_eq!(declarations.status(), DeclarationStatus::at_hello());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -138,11 +152,11 @@ async fn quiet_scheduler_ticks_do_not_reread_connections_for_declarations() {
     let (writer, outbound) = mpsc::channel::<Frame>(4);
     let pending = Arc::new(PendingControlReplies::default());
     let responder = daemon(outbound, pending.clone());
-    let declarations = Arc::new(SearchDeclarations::new(
+    let declarations = Arc::new(SearchDeclarations::new(DaemonCalls::new(
         writer,
         subc_protocol::PROTOCOL_VERSION,
         pending,
-    ));
+    )));
     let mut runtime = crate::runtime_for_test(store);
     runtime.search_declarations = Some(declarations.clone());
     let state = Arc::new(crate::ModuleState {
@@ -171,11 +185,11 @@ async fn a_new_search_connection_is_declared_without_a_housekeeping_pass() {
     let (writer, outbound) = mpsc::channel::<Frame>(4);
     let pending = Arc::new(PendingControlReplies::default());
     let responder = daemon(outbound, pending.clone());
-    let declarations = Arc::new(SearchDeclarations::new(
+    let declarations = Arc::new(SearchDeclarations::new(DaemonCalls::new(
         writer,
         subc_protocol::PROTOCOL_VERSION,
         pending,
-    ));
+    )));
     store
         .insert_connection("direct", "exa", "exa_rest", "active", &json!({}))
         .unwrap();

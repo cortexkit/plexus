@@ -1699,6 +1699,19 @@ async fn listed_servers_no_connection_uses_show_as_not_added_rows() {
     assert!(entry_reads.iter().any(|server| server == "acme-moved"));
 }
 
+/// After a restore the program is connected, and its command is missing until the
+/// person has added it again.
+#[tokio::test]
+async fn a_connected_program_is_missed_until_its_settings_have_it() {
+    let adapter = FakeAdapter::with_entry(SERVER, first_entry());
+    let (_scratch, rig, _reply) = added_and_listed(&adapter).await;
+    assert!(crate::restore_todo::programs_in_settings(&rig.state));
+    adapter.remove_entry(SERVER);
+    assert!(!crate::restore_todo::programs_in_settings(&rig.state));
+    *adapter.list_reply.lock().unwrap() = Some(Err(McpRouteError::NotSent));
+    assert!(!crate::restore_todo::programs_in_settings(&rig.state));
+}
+
 #[tokio::test]
 async fn the_adapter_list_is_reused_for_a_minute() {
     let adapter = FakeAdapter::with_entry(NOTES, notes_entry());

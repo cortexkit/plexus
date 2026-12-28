@@ -205,6 +205,18 @@ pub(super) fn spawn(
                 // Approval rechecks use this connection after readiness. Do not
                 // hold a writer clone during slow initialization: a stop must
                 // be able to close and drain the daemon connection immediately.
+                let calls = crate::daemon_calls::DaemonCalls::new(
+                    writer.clone(),
+                    PROTOCOL_VERSION,
+                    Arc::clone(&control_replies),
+                );
+                if hello_ack
+                    .subc_capabilities
+                    .iter()
+                    .any(|name| name == subc_protocol::restore::RESTORE_RUN_CAPABILITY)
+                {
+                    state.runtime.restores = Some(calls.clone());
+                }
                 // Only a daemon that lists the op in HELLO_ACK can take a
                 // changed declaration; an older one keeps HELLO's, which
                 // declares every route plexus has a catalog row for.
@@ -212,11 +224,7 @@ pub(super) fn spawn(
                     op == subc_protocol::session::MODULE_TO_SUBC_OP_CATALOG_UPDATE_ROLE_DECLARATIONS
                 }) {
                     state.runtime.search_declarations = Some(Arc::new(
-                        crate::search_declarations::SearchDeclarations::new(
-                            writer.clone(),
-                            PROTOCOL_VERSION,
-                            Arc::clone(&control_replies),
-                        ),
+                        crate::search_declarations::SearchDeclarations::new(calls),
                     ));
                 } else {
                     tracing::info!(

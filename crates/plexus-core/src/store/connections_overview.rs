@@ -282,6 +282,12 @@ impl PlexusStore {
         })
     }
 
+    /// The names under which the MCP adapter's settings have to have the local
+    /// programs that are connected here.
+    pub fn local_servers_in_use(&self) -> Result<Vec<String>, StoreError> {
+        self.inner.with_read(local_servers_in_use)
+    }
+
     /// Connection names for health messages, keyed as `principal/connection_id`.
     pub fn connection_display_names(&self) -> Result<BTreeMap<String, String>, StoreError> {
         self.inner.with_read(|conn| {
@@ -354,6 +360,21 @@ impl PlexusStore {
             None => name,
         })
     }
+}
+
+/// The adapter servers of the local programs that are still connected, by name.
+pub(crate) fn local_servers_in_use(conn: &Connection) -> rusqlite::Result<Vec<String>> {
+    conn.prepare(
+        "SELECT DISTINCT json_extract(c.transport_config, '$.server') AS name
+         FROM connections c JOIN catalog_plugin_installs i
+           ON i.connection_id=c.connection_id AND i.key=c.app_key
+         WHERE c.status<>'revoked' AND i.package GLOB '@local/*'
+           AND CASE WHEN json_valid(c.transport_config)
+               THEN json_type(c.transport_config, '$.server')='text' ELSE 0 END
+         ORDER BY name",
+    )?
+    .query_map([], |row| row.get(0))?
+    .collect()
 }
 
 /// Every adapter server a local connection uses, matched the way adding one

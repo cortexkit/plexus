@@ -178,6 +178,10 @@ record of what will move. To undo, the command first moves the live files into `
 folder. It then puts the previous files back and carries over new journal records and any paid searches
 still waiting to be reported. If the undo is interrupted, running it again picks up where it stopped.
 Undoing a finished restore pauses shared permissions until Connected Devices delivers its records again.
+The folder must be from the computer that the confirmed plan names; an old backup names none, and the plan then
+doesn't, either. After a restore onto another computer, the commands of the person's own local programs are missing
+from its settings. The restore lists that as something to do, and Plexus ticks it off when they are all there again
+(`restore_todo.rs`).
 On the same computer the journals of today stay in force. The vault gives a restored key a new incarnation ID, so
 each known key has a mark (`restored_keys`): the first list of the vault that has the key takes the new one
 over, and a connection that the person removed stays removed. Events that weren't announced yet are announced

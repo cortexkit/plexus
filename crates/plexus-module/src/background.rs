@@ -168,6 +168,9 @@ pub(super) fn spawn_background_tasks(
     tasks.start("search declarations", TASK_SHUTDOWN_GRACE, |stop| {
         crate::search_declarations::spawn(Arc::clone(&state), stop)
     });
+    tasks.start("restore to-do", TASK_SHUTDOWN_GRACE, |stop| {
+        crate::restore_todo::spawn(Arc::clone(&state), stop)
+    });
     tasks.start("built-in connections", TASK_SHUTDOWN_GRACE, |stop| {
         built_in_connections::spawn(Arc::clone(&state), stop)
     });

@@ -390,6 +390,8 @@ pub struct ModuleRuntime {
     /// Keeps routing's view of plexus's search routes current. Set once the
     /// daemon connection is known, after composition.
     pub(crate) search_declarations: Option<Arc<crate::search_declarations::SearchDeclarations>>,
+    /// Set together with it, if the service can bring a computer's data back.
+    pub(crate) restores: Option<crate::daemon_calls::DaemonCalls>,
     pub(crate) display_peer: Option<Arc<dyn crate::tool_display::DisplayPeer>>,
     pub(crate) display_discovery: Arc<crate::tool_display::DisplayDiscovery>,
     /// The one consumer of the usage reports, until its background task takes it.
@@ -546,6 +548,7 @@ impl ModuleRuntime {
             ),
             route_facts,
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
+            restores: None,
             search_declarations: None,
         }
     }
@@ -639,6 +642,7 @@ impl ModuleRuntime {
                 ),
             ),
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
+            restores: None,
             search_declarations: None,
             display_peer: None,
             display_discovery: Default::default(),
@@ -733,6 +737,7 @@ impl ModuleRuntime {
                 ),
             ),
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
+            restores: None,
             search_declarations: None,
             display_peer: None,
             display_discovery: Default::default(),

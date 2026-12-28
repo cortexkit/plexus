@@ -21,18 +21,15 @@ use plexus_core::web_search::routing::{self, RouteRef};
 use plexus_core::web_search::WebSearchService;
 use plexus_core::PlexusStore;
 use subc_protocol::session::{ModuleControlRequestFromModule, ModuleControlResponseToModule};
-use subc_protocol::{ErrorBody, Frame, FrameType};
 use tokio::sync::mpsc;
 
-use crate::scope_reader::PendingControlReplies;
+use crate::daemon_calls::DaemonCalls;
 
 /// How long one declaration update may take before it counts as unanswered.
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(5);
 
 pub struct SearchDeclarations {
-    writer: mpsc::Sender<Frame>,
-    version: u8,
-    pending: Arc<PendingControlReplies>,
+    calls: DaemonCalls,
     /// The routes the daemon catalog currently carries for plexus.
     declared: Mutex<Vec<RouteRef>>,
     /// Connected providers without a catalog row already logged, so each is
@@ -95,15 +92,9 @@ pub(crate) fn spawn(
 }
 
 impl SearchDeclarations {
-    pub fn new(
-        writer: mpsc::Sender<Frame>,
-        version: u8,
-        pending: Arc<PendingControlReplies>,
-    ) -> Self {
+    pub fn new(calls: DaemonCalls) -> Self {
         Self {
-            writer,
-            version,
-            pending,
+            calls,
             // What the HELLO manifest declared.
             declared: Mutex::new(DeclarationStatus::at_hello().routes),
             unrouted_logged: Mutex::new(BTreeSet::new()),
@@ -186,67 +177,19 @@ impl SearchDeclarations {
     fn send(&self, routes: &[RouteRef]) -> Result<(), String> {
         let declarations = serde_json::to_value(crate::manifest::role_declarations(routes))
             .map_err(|error| format!("encode declarations: {error}"))?;
-        let body = serde_json::to_vec(
-            &ModuleControlRequestFromModule::CatalogUpdateRoleDeclarations {
-                role_declarations: declarations,
-            },
-        )
-        .map_err(|error| format!("encode catalog.update_role_declarations: {error}"))?;
-        // One deadline covers queuing the request and waiting for the reply.
-        let deadline = std::time::Instant::now() + UPDATE_TIMEOUT;
-        let (correlation, replies) = self.pending.register().map_err(|error| error.0)?;
-        let mut frame = Frame::build_with_version(
-            self.version,
-            FrameType::Request,
-            crate::wire::control_flags(),
-            0,
-            0,
-            correlation,
-            body,
-        )
-        .map_err(|error| {
-            self.pending.forget(correlation);
-            format!("build catalog.update_role_declarations frame: {error}")
-        })?;
-        loop {
-            match self.writer.try_send(frame) {
-                Ok(()) => break,
-                Err(mpsc::error::TrySendError::Closed(_)) => {
-                    self.pending.forget(correlation);
-                    return Err("the daemon connection is closed".into());
-                }
-                Err(mpsc::error::TrySendError::Full(returned)) => {
-                    if std::time::Instant::now() >= deadline {
-                        self.pending.forget(correlation);
-                        return Err("the daemon connection's send queue stayed full".into());
-                    }
-                    frame = returned;
-                    std::thread::sleep(Duration::from_millis(5));
-                }
-            }
+        let reply = self
+            .calls
+            .call(
+                &ModuleControlRequestFromModule::CatalogUpdateRoleDeclarations {
+                    role_declarations: declarations,
+                },
+                UPDATE_TIMEOUT,
+            )
+            .map_err(|error| format!("catalog.update_role_declarations: {error}"))?;
+        match serde_json::from_slice::<ModuleControlResponseToModule>(&reply) {
+            Ok(ModuleControlResponseToModule::CatalogUpdateRoleDeclarations {}) => Ok(()),
+            _ => Err("unexpected catalog.update_role_declarations reply".into()),
         }
-        let remaining = deadline.saturating_duration_since(std::time::Instant::now());
-        let reply = replies.recv_timeout(remaining).map_err(|_| {
-            self.pending.forget(correlation);
-            "the daemon did not answer catalog.update_role_declarations in time".to_string()
-        })?;
-        update_reply(&reply)
-    }
-}
-
-/// Decode subc's reply to a `catalog.update_role_declarations`.
-fn update_reply(reply: &Frame) -> Result<(), String> {
-    if reply.header.ty == FrameType::Error {
-        let detail = serde_json::from_slice::<ErrorBody>(&reply.body)
-            .map(|body| format!("{}: {}", body.code, body.message))
-            .unwrap_or_else(|_| "an unreadable error body".to_string());
-        return Err(format!(
-            "catalog.update_role_declarations refused: {detail}"
-        ));
-    }
-    match serde_json::from_slice::<ModuleControlResponseToModule>(&reply.body) {
-        Ok(ModuleControlResponseToModule::CatalogUpdateRoleDeclarations {}) => Ok(()),
-        _ => Err("unexpected catalog.update_role_declarations reply".into()),
     }
 }
 

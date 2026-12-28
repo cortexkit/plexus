@@ -263,20 +263,6 @@ fn counts(conn: &Connection, changing_group: bool, another_computer: bool) -> Co
     }
 }
 
-fn local_servers(conn: &Connection) -> rusqlite::Result<Vec<String>> {
-    conn.prepare(
-        "SELECT DISTINCT json_extract(c.transport_config, '$.server') AS name
-         FROM connections c JOIN catalog_plugin_installs i
-           ON i.connection_id=c.connection_id AND i.key=c.app_key
-         WHERE c.status<>'revoked' AND i.package GLOB '@local/*'
-           AND CASE WHEN json_valid(c.transport_config)
-               THEN json_type(c.transport_config, '$.server')='text' ELSE 0 END
-         ORDER BY name",
-    )?
-    .query_map([], |row| row.get(0))?
-    .collect()
-}
-
 pub(crate) fn prepare_database(
     database: &Path,
     lease: &cortexkit_store::StoreLease,
@@ -412,7 +398,7 @@ fn rest(
     let names = if backup.this_computer {
         Vec::new()
     } else {
-        local_servers(conn)?
+        crate::storage::connections_overview::local_servers_in_use(conn)?
     };
     Ok((counts(conn, false, false), names))
 }
