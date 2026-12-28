@@ -74,7 +74,10 @@ impl Reconciler {
         }
         self.logged
             .retain(|(slug, _)| candidates.contains_key(slug.as_str()));
-        let mut health = ImportStatus::default();
+        let mut health = ImportStatus {
+            listed: candidates.len(),
+            ..ImportStatus::default()
+        };
         let mut next_retry = None;
         let placements = Placements::new(state, "App import");
         for (slug, candidate) in candidates {

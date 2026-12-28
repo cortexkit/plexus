@@ -67,7 +67,7 @@ from `words`, `Inspect` from the catalog title or name, or
 `rules` contains the connection's live rules, sorted by action, target (kind,
 scope, value), then ID. Each rule has an `id`, `action`, `action_label`,
 `title` (the same short per-action title as the policy row, except a `*`
-rule reads `All actions`), `effect`
+rule reads `All tools`), `effect`
 (`allow` or `deny`), Permissions `scope_label`, and optional
 `words` and `card_ref`. A target rule also carries its `target` (`kind`, `scope`,
 `value`). The holder is `agent` with `agent_id`, `any_local`, `module`, or
@@ -106,7 +106,7 @@ as `subject_label` and the scope label (`scope.label`) as `scope_label`.
 The subject combines the connection display name with a capitalized verb phrase
 from the manifest (`Test Mail (work): Send mail`) or, if the manifest has no
 phrase for the action, its title (`Test Mail (work): Draft`). For a `*` rule,
-it uses `All actions` in place of the title; the `*` policy row keeps
+it uses `All tools` in place of the title; the `*` policy row keeps
 `Actions without their own setting`. The scope still gives
 the holder and target details.
 `scope` is the `target_rule` or `action_rule` token, not a nested object. There
@@ -152,9 +152,9 @@ PLEXUS_REGENERATE_RULE_ID_JOIN_FIXTURE=1 cargo test --locked -p plexus-module --
 
 `wildcard-action-rule.json` records one whole-action `*` allow rule through the
 real handlers: the `rules.add` check carries the confirmation text
-(`Let any Fonso use Test Mail (work) for all actions without asking`), the
-`policies.list` rule row reads `All actions` for its `title`, and the
-Permissions row reads `Test Mail (work): All actions` for its `subject_label`.
+(`Let any Fonso use all tools in Test Mail (work) without asking`), the
+`policies.list` rule row reads `All tools` for its `title`, and the
+Permissions row reads `Test Mail (work): All tools` for its `subject_label`.
 The generated rule id is replaced with `plxr_fixture_wildcard` everywhere it
 appears, and `granted_at_ms` is set to `NOW_MS` (1767484800000). All other
 fields come from the handlers unchanged.

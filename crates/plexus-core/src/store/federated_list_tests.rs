@@ -413,7 +413,7 @@ fn list_labels_cover_connection_scopes_searches_denials_and_app_name_fallback() 
                 assert_eq!(
                     rows[0]["scope_label"],
                     if deny {
-                        format!("never {expected_scope}")
+                        format!("May never {expected_scope}")
                     } else {
                         expected_scope.clone()
                     }

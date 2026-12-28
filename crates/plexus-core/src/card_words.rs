@@ -175,6 +175,14 @@ impl RowDestination {
             Self::EveryoneAt(domain) => ("everyone_at", domain),
         }
     }
+
+    /// The destination of one call, after "when the destination is".
+    fn one_of(&self) -> String {
+        match self {
+            Self::Subdomains(host) => format!("{host} or one of its subdomains"),
+            _ => self.to_string(),
+        }
+    }
 }
 
 impl fmt::Display for RowDestination {

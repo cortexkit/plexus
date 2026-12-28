@@ -162,7 +162,7 @@
         "operation": "permissions.unblock",
         "route_channel": 17,
         "route_epoch": 3,
-        "summary": "Remove the \"Don't allow\" rule \"never search the web\" for Juniper · any program in Service Connections"
+        "summary": "Remove the \"Don't allow\" rule \"May never search the web\" for Juniper · any program in Service Connections"
       },
       "reply_body": "{\"result\":{\"outcome\":\"revoked\"}}",
       "reply_frame_type": "Response",

@@ -255,7 +255,7 @@ fn attested_app_imports_only_the_reviewed_module_grants_and_registers_transport(
     );
     assert_eq!(
         f.imports(),
-        json!({"imported":[SLUG], "pending":[], "conflicts":[]})
+        json!({"listed":1, "imported":[SLUG], "pending":[], "conflicts":[]})
     );
 }
 

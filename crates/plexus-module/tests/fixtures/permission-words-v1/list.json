@@ -54,7 +54,7 @@
         "id": "plxr_sample_1",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may use “Write note” in Files for example.com without asking",
+        "scope_label": "Cedar may use “Write note” in Files without asking when the destination is example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -98,7 +98,7 @@
         "id": "plxr_sample_2",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may use “Write note” in Files for example.com and its subdomains without asking",
+        "scope_label": "Cedar may use “Write note” in Files without asking when the destination is example.com or one of its subdomains",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -142,7 +142,7 @@
         "id": "plxr_sample_3",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may use “Write note” in Files for anyone at example.com without asking",
+        "scope_label": "Cedar may use “Write note” in Files without asking when the destination is anyone at example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -187,7 +187,7 @@
         "module": "plexus",
         "scope": "action_rule",
         "scope_label": "Cedar may use all tools in Files without asking",
-        "subject_label": "Files: All actions",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all",
@@ -226,8 +226,8 @@
         "id": "plxr_sample_5",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may use all tools in Files for example.com without asking",
-        "subject_label": "Files: All actions",
+        "scope_label": "Cedar may use all tools in Files without asking when the destination is example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_for",
@@ -268,8 +268,8 @@
         "id": "plxr_sample_6",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may use all tools in Files for example.com and its subdomains without asking",
-        "subject_label": "Files: All actions",
+        "scope_label": "Cedar may use all tools in Files without asking when the destination is example.com or one of its subdomains",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_for",
@@ -310,8 +310,8 @@
         "id": "plxr_sample_7",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may use all tools in Files for anyone at example.com without asking",
-        "subject_label": "Files: All actions",
+        "scope_label": "Cedar may use all tools in Files without asking when the destination is anyone at example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_for",
@@ -436,7 +436,7 @@
         "id": "plxr_sample_10",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may not use “Write note” in Files for example.com",
+        "scope_label": "Cedar may not use “Write note” in Files when the destination is example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -481,7 +481,7 @@
         "id": "plxr_sample_11",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may not use “Write note” in Files for example.com and its subdomains",
+        "scope_label": "Cedar may not use “Write note” in Files when the destination is example.com or one of its subdomains",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -526,7 +526,7 @@
         "id": "plxr_sample_12",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may not use “Write note” in Files for anyone at example.com",
+        "scope_label": "Cedar may not use “Write note” in Files when the destination is anyone at example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -572,7 +572,7 @@
         "module": "plexus",
         "scope": "action_rule",
         "scope_label": "Cedar may not use any tool in Files",
-        "subject_label": "Files: All actions",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all",
@@ -612,8 +612,8 @@
         "id": "plxr_sample_14",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may not use any tool in Files for example.com",
-        "subject_label": "Files: All actions",
+        "scope_label": "Cedar may not use any tool in Files when the destination is example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_for",
@@ -655,8 +655,8 @@
         "id": "plxr_sample_15",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may not use any tool in Files for example.com and its subdomains",
-        "subject_label": "Files: All actions",
+        "scope_label": "Cedar may not use any tool in Files when the destination is example.com or one of its subdomains",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_for",
@@ -698,8 +698,8 @@
         "id": "plxr_sample_16",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Cedar may not use any tool in Files for anyone at example.com",
-        "subject_label": "Files: All actions",
+        "scope_label": "Cedar may not use any tool in Files when the destination is anyone at example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_for",
@@ -815,7 +815,7 @@
         "id": "plxr_sample_19",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Any Fonso may use “Write note” in Files for example.com without asking",
+        "scope_label": "Any Fonso may use “Write note” in Files without asking when the destination is example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -853,7 +853,7 @@
         "id": "plxr_sample_20",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Any Fonso may use “Write note” in Files for example.com and its subdomains without asking",
+        "scope_label": "Any Fonso may use “Write note” in Files without asking when the destination is example.com or one of its subdomains",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -891,7 +891,7 @@
         "id": "plxr_sample_21",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Any Fonso may use “Write note” in Files for anyone at example.com without asking",
+        "scope_label": "Any Fonso may use “Write note” in Files without asking when the destination is anyone at example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -930,7 +930,7 @@
         "module": "plexus",
         "scope": "action_rule",
         "scope_label": "Any Fonso may use all tools in Files without asking",
-        "subject_label": "Files: All actions",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_any",
@@ -963,8 +963,8 @@
         "id": "plxr_sample_23",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Any Fonso may use all tools in Files for example.com without asking",
-        "subject_label": "Files: All actions",
+        "scope_label": "Any Fonso may use all tools in Files without asking when the destination is example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_for_any",
@@ -999,8 +999,8 @@
         "id": "plxr_sample_24",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Any Fonso may use all tools in Files for example.com and its subdomains without asking",
-        "subject_label": "Files: All actions",
+        "scope_label": "Any Fonso may use all tools in Files without asking when the destination is example.com or one of its subdomains",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_for_any",
@@ -1035,8 +1035,8 @@
         "id": "plxr_sample_25",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Any Fonso may use all tools in Files for anyone at example.com without asking",
-        "subject_label": "Files: All actions",
+        "scope_label": "Any Fonso may use all tools in Files without asking when the destination is anyone at example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_for_any",
@@ -1143,7 +1143,7 @@
         "id": "plxr_sample_28",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "No Fonso may use “Write note” in Files for example.com",
+        "scope_label": "No Fonso may use “Write note” in Files when the destination is example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1182,7 +1182,7 @@
         "id": "plxr_sample_29",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "No Fonso may use “Write note” in Files for example.com and its subdomains",
+        "scope_label": "No Fonso may use “Write note” in Files when the destination is example.com or one of its subdomains",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1221,7 +1221,7 @@
         "id": "plxr_sample_30",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "No Fonso may use “Write note” in Files for anyone at example.com",
+        "scope_label": "No Fonso may use “Write note” in Files when the destination is anyone at example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1261,7 +1261,7 @@
         "module": "plexus",
         "scope": "action_rule",
         "scope_label": "No Fonso may use any tool in Files",
-        "subject_label": "Files: All actions",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_any",
@@ -1295,8 +1295,8 @@
         "id": "plxr_sample_32",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "No Fonso may use any tool in Files for example.com",
-        "subject_label": "Files: All actions",
+        "scope_label": "No Fonso may use any tool in Files when the destination is example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_for_any",
@@ -1332,8 +1332,8 @@
         "id": "plxr_sample_33",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "No Fonso may use any tool in Files for example.com and its subdomains",
-        "subject_label": "Files: All actions",
+        "scope_label": "No Fonso may use any tool in Files when the destination is example.com or one of its subdomains",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_for_any",
@@ -1369,8 +1369,8 @@
         "id": "plxr_sample_34",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "No Fonso may use any tool in Files for anyone at example.com",
-        "subject_label": "Files: All actions",
+        "scope_label": "No Fonso may use any tool in Files when the destination is anyone at example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_for_any",
@@ -1440,7 +1440,7 @@
         "id": "plxr_sample_36",
         "module": "plexus",
         "scope": "action_rule",
-        "scope_label": "Calls without a Fonso may use “Write note” in Files without asking",
+        "scope_label": "Tool calls without a Fonso may use “Write note” in Files without asking",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1476,7 +1476,7 @@
         "id": "plxr_sample_37",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may use “Write note” in Files for example.com without asking",
+        "scope_label": "Tool calls without a Fonso may use “Write note” in Files without asking when the destination is example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1514,7 +1514,7 @@
         "id": "plxr_sample_38",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may use “Write note” in Files for example.com and its subdomains without asking",
+        "scope_label": "Tool calls without a Fonso may use “Write note” in Files without asking when the destination is example.com or one of its subdomains",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1552,7 +1552,7 @@
         "id": "plxr_sample_39",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may use “Write note” in Files for anyone at example.com without asking",
+        "scope_label": "Tool calls without a Fonso may use “Write note” in Files without asking when the destination is anyone at example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1590,8 +1590,8 @@
         "id": "plxr_sample_40",
         "module": "plexus",
         "scope": "action_rule",
-        "scope_label": "Calls without a Fonso may use all tools in Files without asking",
-        "subject_label": "Files: All actions",
+        "scope_label": "Tool calls without a Fonso may use all tools in Files without asking",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_no_fonso",
@@ -1624,8 +1624,8 @@
         "id": "plxr_sample_41",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may use all tools in Files for example.com without asking",
-        "subject_label": "Files: All actions",
+        "scope_label": "Tool calls without a Fonso may use all tools in Files without asking when the destination is example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_for_no_fonso",
@@ -1660,8 +1660,8 @@
         "id": "plxr_sample_42",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may use all tools in Files for example.com and its subdomains without asking",
-        "subject_label": "Files: All actions",
+        "scope_label": "Tool calls without a Fonso may use all tools in Files without asking when the destination is example.com or one of its subdomains",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_for_no_fonso",
@@ -1696,8 +1696,8 @@
         "id": "plxr_sample_43",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may use all tools in Files for anyone at example.com without asking",
-        "subject_label": "Files: All actions",
+        "scope_label": "Tool calls without a Fonso may use all tools in Files without asking when the destination is anyone at example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_use_all_for_no_fonso",
@@ -1732,7 +1732,7 @@
         "id": "plxr_sample_44",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may send mail to anna@example.com without asking",
+        "scope_label": "Tool calls without a Fonso may send mail to anna@example.com without asking",
         "subject_label": "Mail: Send mail",
         "words": {
           "scope_label": {
@@ -1767,7 +1767,7 @@
         "id": "plxr_sample_45",
         "module": "plexus",
         "scope": "action_rule",
-        "scope_label": "Calls without a Fonso may not use “Write note” in Files",
+        "scope_label": "Tool calls without a Fonso may not use “Write note” in Files",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1804,7 +1804,7 @@
         "id": "plxr_sample_46",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may not use “Write note” in Files for example.com",
+        "scope_label": "Tool calls without a Fonso may not use “Write note” in Files when the destination is example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1843,7 +1843,7 @@
         "id": "plxr_sample_47",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may not use “Write note” in Files for example.com and its subdomains",
+        "scope_label": "Tool calls without a Fonso may not use “Write note” in Files when the destination is example.com or one of its subdomains",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1882,7 +1882,7 @@
         "id": "plxr_sample_48",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may not use “Write note” in Files for anyone at example.com",
+        "scope_label": "Tool calls without a Fonso may not use “Write note” in Files when the destination is anyone at example.com",
         "subject_label": "Files: Write note",
         "words": {
           "scope_label": {
@@ -1921,8 +1921,8 @@
         "id": "plxr_sample_49",
         "module": "plexus",
         "scope": "action_rule",
-        "scope_label": "Calls without a Fonso may not use any tool in Files",
-        "subject_label": "Files: All actions",
+        "scope_label": "Tool calls without a Fonso may not use any tool in Files",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_no_fonso",
@@ -1956,8 +1956,8 @@
         "id": "plxr_sample_50",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may not use any tool in Files for example.com",
-        "subject_label": "Files: All actions",
+        "scope_label": "Tool calls without a Fonso may not use any tool in Files when the destination is example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_for_no_fonso",
@@ -1993,8 +1993,8 @@
         "id": "plxr_sample_51",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may not use any tool in Files for example.com and its subdomains",
-        "subject_label": "Files: All actions",
+        "scope_label": "Tool calls without a Fonso may not use any tool in Files when the destination is example.com or one of its subdomains",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_for_no_fonso",
@@ -2030,8 +2030,8 @@
         "id": "plxr_sample_52",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may not use any tool in Files for anyone at example.com",
-        "subject_label": "Files: All actions",
+        "scope_label": "Tool calls without a Fonso may not use any tool in Files when the destination is anyone at example.com",
+        "subject_label": "Files: All tools",
         "words": {
           "scope_label": {
             "code": "row_may_not_use_all_for_no_fonso",
@@ -2067,7 +2067,7 @@
         "id": "plxr_sample_53",
         "module": "plexus",
         "scope": "target_rule",
-        "scope_label": "Calls without a Fonso may not send mail to anna@example.com",
+        "scope_label": "Tool calls without a Fonso may not send mail to anna@example.com",
         "subject_label": "Mail: Send mail",
         "words": {
           "scope_label": {
@@ -2521,7 +2521,7 @@
         "id": "plx_sample_64",
         "module": "plexus",
         "scope": "github_bot_default",
-        "scope_label": "Read issues and comments, and add reactions, as speak-bot[bot]",
+        "scope_label": "Can read issues and comments, and add reactions, as speak-bot[bot]",
         "subject_label": "speak-bot[bot]",
         "words": {
           "scope_label": {
@@ -2649,7 +2649,7 @@
         "id": "plx_sample_68",
         "module": "plexus",
         "scope": "github_bot_speak",
-        "scope_label": "speak-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests. No repository is bound to it now.",
+        "scope_label": "speak-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests. It has no repository at the moment.",
         "subject_label": "Speak as speak-bot[bot]",
         "words": {
           "scope_label": {
@@ -2762,8 +2762,8 @@
         "id": "plx_sample_71",
         "module": "plexus",
         "scope": "github_bot_open_issues",
-        "scope_label": "speak-bot[bot] can open new issues. No repository is bound to it now.",
-        "subject_label": "Open issues as speak-bot[bot]",
+        "scope_label": "speak-bot[bot] can open new issues. It has no repository at the moment.",
+        "subject_label": "Create issues as speak-bot[bot]",
         "words": {
           "scope_label": {
             "code": "row_bot_issues",
@@ -2792,7 +2792,7 @@
         "module": "plexus",
         "scope": "github_bot_open_issues",
         "scope_label": "speak-bot[bot] can open new issues on cedar/files.",
-        "subject_label": "Open issues as speak-bot[bot]",
+        "subject_label": "Create issues as speak-bot[bot]",
         "words": {
           "scope_label": {
             "code": "row_bot_issues_on",
@@ -2827,7 +2827,7 @@
         "module": "plexus",
         "scope": "github_bot_open_issues",
         "scope_label": "speak-bot[bot] can open new issues on cedar/files and birch/mail.",
-        "subject_label": "Open issues as speak-bot[bot]",
+        "subject_label": "Create issues as speak-bot[bot]",
         "words": {
           "scope_label": {
             "code": "row_bot_issues_on",
@@ -2862,8 +2862,8 @@
         "id": "plx_sample_74",
         "module": "plexus",
         "scope": "github_bot_open_pull_requests",
-        "scope_label": "speak-bot[bot] can open new pull requests. No repository is bound to it now.",
-        "subject_label": "Open pull requests as speak-bot[bot]",
+        "scope_label": "speak-bot[bot] can open new pull requests. It has no repository at the moment.",
+        "subject_label": "Create pull requests as speak-bot[bot]",
         "words": {
           "scope_label": {
             "code": "row_bot_pull_requests",
@@ -2892,7 +2892,7 @@
         "module": "plexus",
         "scope": "github_bot_open_pull_requests",
         "scope_label": "speak-bot[bot] can open new pull requests on cedar/files.",
-        "subject_label": "Open pull requests as speak-bot[bot]",
+        "subject_label": "Create pull requests as speak-bot[bot]",
         "words": {
           "scope_label": {
             "code": "row_bot_pull_requests_on",
@@ -2927,7 +2927,7 @@
         "module": "plexus",
         "scope": "github_bot_open_pull_requests",
         "scope_label": "speak-bot[bot] can open new pull requests on cedar/files and birch/mail.",
-        "subject_label": "Open pull requests as speak-bot[bot]",
+        "subject_label": "Create pull requests as speak-bot[bot]",
         "words": {
           "scope_label": {
             "code": "row_bot_pull_requests_on",
@@ -2962,7 +2962,7 @@
         "id": "plx_sample_77",
         "module": "plexus",
         "scope": "github_bot_speak",
-        "scope_label": "an unknown GitHub bot can comment, review, react, edit, close and reopen issues and pull requests. No repository is bound to it now.",
+        "scope_label": "an unknown GitHub bot can comment, review, react, edit, close and reopen issues and pull requests. It has no repository at the moment.",
         "subject_label": "Speak as an unknown GitHub bot"
       },
       {
@@ -3321,7 +3321,7 @@
         "id": "fed_sample_91",
         "module": "plexus",
         "scope": "read",
-        "scope_label": "never read from Files",
+        "scope_label": "May never read from Files",
         "subject_label": "Files",
         "words": {
           "scope_label": {
@@ -3352,7 +3352,7 @@
         "id": "fed_sample_92",
         "module": "plexus",
         "scope": "write",
-        "scope_label": "never make changes in Files",
+        "scope_label": "May never make changes in Files",
         "subject_label": "Files",
         "words": {
           "scope_label": {
@@ -3383,7 +3383,7 @@
         "id": "fed_sample_93",
         "module": "plexus",
         "scope": "read",
-        "scope_label": "never search the web",
+        "scope_label": "May never search the web",
         "subject_label": "Web search",
         "words": {
           "scope_label": {
@@ -3411,7 +3411,7 @@
         "id": "fed_sample_94",
         "module": "plexus",
         "scope": "read",
-        "scope_label": "never search public code",
+        "scope_label": "May never search public code",
         "subject_label": "GitHub code search",
         "words": {
           "scope_label": {

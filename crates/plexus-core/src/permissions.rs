@@ -994,15 +994,15 @@ pub fn action_verb_phrase(
 }
 
 /// A `*` rule covers every action of its connection, including actions that
-/// have their own setting, so for rules the wildcard reads as all actions.
-const RULE_ALL_ACTIONS: &str = "all actions";
+/// have their own setting, so for rules the wildcard reads as all tools.
+const RULE_ALL_TOOLS: &str = "all tools";
 
 /// The short per-action title for a standing rule row. A `*` policy keeps
 /// [`action_short_title`]; a `*` rule covers every action, so it is "All
-/// actions".
+/// tools".
 pub fn rule_short_title(action: &str, title: &str, words_to: Option<&str>) -> String {
     if action == "*" {
-        uppercase_first(RULE_ALL_ACTIONS)
+        uppercase_first(RULE_ALL_TOOLS)
     } else {
         action_short_title(action, title, words_to)
     }
@@ -1017,7 +1017,7 @@ pub fn rule_verb_phrase(
     words_to: Option<&str>,
 ) -> String {
     if action == "*" {
-        format!("use {connection} for {RULE_ALL_ACTIONS}")
+        format!("use {RULE_ALL_TOOLS} in {connection}")
     } else {
         action_verb_phrase(connection, action, title, words_to)
     }
@@ -2015,11 +2015,11 @@ mod tests {
     }
 
     #[test]
-    fn rule_texts_read_a_wildcard_as_all_actions() {
-        assert_eq!(rule_short_title("*", "*", None), "All actions");
+    fn rule_texts_read_a_wildcard_as_all_tools() {
+        assert_eq!(rule_short_title("*", "*", None), "All tools");
         assert_eq!(
             rule_verb_phrase("Browser", "*", "*", None),
-            "use Browser for all actions"
+            "use all tools in Browser"
         );
         assert_eq!(
             rule_short_title("send", "send", Some("send mail to")),
@@ -2324,8 +2324,8 @@ mod plugin_tests {
             {
                 "id": "plx_13415c20d20f005a9ad8106e", "agent_id": "Legacy",
                 "holder": {"kind":"agent", "agent_id":"Legacy"}, "module": "plexus",
-                "subject_label": "Open issues as an unknown GitHub bot", "scope": "github_bot_open_issues",
-                "scope_label": "an unknown GitHub bot can open new issues. No repository is bound to it now.",
+                "subject_label": "Create issues as an unknown GitHub bot", "scope": "github_bot_open_issues",
+                "scope_label": "an unknown GitHub bot can open new issues. It has no repository at the moment.",
                 "granted_at_ms": 5,
             },
             {

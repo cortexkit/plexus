@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 
 use super::{
     joined, uppercase_first, write_row_words, ListedRow, NeedsCheck, RowKind, MODULE,
-    RULE_ALL_ACTIONS,
+    RULE_ALL_TOOLS,
 };
 use crate::card_words::{Phrase, Say};
 use crate::fleet_guard::unasked::What;
@@ -101,7 +101,7 @@ impl SharedDenyRow {
     /// What it forbids, in the words that were signed.
     pub fn action_label(&self) -> String {
         match self.row().actions() {
-            None => uppercase_first(RULE_ALL_ACTIONS),
+            None => uppercase_first(RULE_ALL_TOOLS),
             Some(actions) => {
                 let labels: Vec<_> = actions.iter().map(|action| action.label.clone()).collect();
                 joined(&labels)

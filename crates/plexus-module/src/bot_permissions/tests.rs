@@ -153,7 +153,7 @@ fn health_names_the_view_the_rules_and_what_is_left_to_do() {
                 "unserved":[{"name":"node_repository","reason":"policy_kind_not_catalogued"}]
             },
             "plan":{"agents":[],"unchanged_agents":0},
-            "imports":{"imported":[],"pending":[],"conflicts":[]},
+            "imports":{"listed":0,"imported":[],"pending":[],"conflicts":[]},
             "token_legs":{"broad":0,"narrowed":0,"without_action":{}},
             "notes":[]
         })

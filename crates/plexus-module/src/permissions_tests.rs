@@ -530,14 +530,17 @@ async fn grants_fold_into_three_rows_for_a_full_bot_and_one_for_a_speak_only_bot
         "granted_at_ms is the newest mint among the row's grants"
     );
     let issues = row(&rows, ALL_AGENT, "github_bot_open_issues").unwrap();
-    assert_eq!(issues["subject_label"], "Open issues as all-bot[bot]");
+    assert_eq!(issues["subject_label"], "Create issues as all-bot[bot]");
     assert_eq!(
         issues["scope_label"],
         "all-bot[bot] can open new issues on cortexkit/magic-context."
     );
     assert_eq!(issues["granted_at_ms"], 5_000);
     let pulls = row(&rows, ALL_AGENT, "github_bot_open_pull_requests").unwrap();
-    assert_eq!(pulls["subject_label"], "Open pull requests as all-bot[bot]");
+    assert_eq!(
+        pulls["subject_label"],
+        "Create pull requests as all-bot[bot]"
+    );
     assert_eq!(pulls["granted_at_ms"], 1_000);
     let other = row(&rows, SPEAK_AGENT, "github_bot_speak").unwrap();
     assert_eq!(
@@ -600,7 +603,7 @@ async fn permissions_lists_and_revokes_one_github_default_per_bot() {
         &json!({
             "id": id, "holder": {"kind":"module","module_id":"basal"},
             "module":"plexus", "subject_label":"all-bot[bot]", "scope":"github_bot_default",
-            "scope_label":"Read issues and comments, and add reactions, as all-bot[bot]", "granted_at_ms":5000,
+            "scope_label":"Can read issues and comments, and add reactions, as all-bot[bot]", "granted_at_ms":5000,
             "words": {
                 "subject_label":"as_written",
                 "scope_label":{"module":"plexus", "code":"row_bot_default", "values":{"bot":"all-bot[bot]"}},

@@ -595,14 +595,14 @@ async fn wildcard_action_rule_samples() {
     attach_work_account(rig.state.store());
 
     // A whole-action `*` allow rule covers every action of its connection,
-    // so its confirmation and titles read as all actions. The `*` policy
+    // so its confirmation and titles read as all tools. The `*` policy
     // keeps its own wording.
     let params = json!({"connection_id": SHARED, "action": "*",
         "holder": {"kind": "any_local"}, "effect": "allow"});
     let (id, check, prompt) = begin_check(&mut rig, ADD, params.clone()).await;
     assert_eq!(
         prompt["summary"],
-        "Let any Fonso use Test Mail (work) for all actions without asking"
+        "Let any Fonso use all tools in Test Mail (work) without asking"
     );
     let reply = answer_check(&mut rig, id, &check, None).await;
     let mut added = sample_frame(&reply);
@@ -625,7 +625,7 @@ async fn wildcard_action_rule_samples() {
     assert_eq!(rules.len(), 1);
     let rule = &mut rules[0];
     assert_eq!(rule["action"], "*");
-    assert_eq!(rule["title"], "All actions");
+    assert_eq!(rule["title"], "All tools");
     assert_eq!(rule["id"].as_str().unwrap(), real.as_str());
     rule["id"] = json!("plxr_fixture_wildcard");
     samples.insert(
@@ -641,7 +641,7 @@ async fn wildcard_action_rule_samples() {
     assert_eq!(grants.len(), 1);
     let row = &mut grants[0];
     assert_eq!(row["id"].as_str().unwrap(), real.as_str());
-    assert_eq!(row["subject_label"], "Test Mail (work): All actions");
+    assert_eq!(row["subject_label"], "Test Mail (work): All tools");
     assert!(row["granted_at_ms"].is_number());
     row["id"] = json!("plxr_fixture_wildcard");
     row["granted_at_ms"] = json!(NOW_MS);

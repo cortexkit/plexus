@@ -7,23 +7,23 @@ row_can_use_plugin = Can use { $plugin }.
 
 row_tool = { $plugin }: { $tool }
 
-row_all_tools = { $plugin }: All actions
+row_all_tools = { $plugin }: All tools
 
 row_may_use_tool = { $who } may use “{ $tool }” in { $plugin } without asking
 
-row_may_use_tool_for = { $who } may use “{ $tool }” in { $plugin } for { $place ->
+row_may_use_tool_for = { $who } may use “{ $tool }” in { $plugin } without asking when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
-    } without asking
+    }
 
 row_may_use_all = { $who } may use all tools in { $plugin } without asking
 
-row_may_use_all_for = { $who } may use all tools in { $plugin } for { $place ->
+row_may_use_all_for = { $who } may use all tools in { $plugin } without asking when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
-    } without asking
+    }
 
 row_may_do = { $place ->
      [exact] { $who } may { $what } { $address } without asking
@@ -34,17 +34,17 @@ row_may_do = { $place ->
 
 row_may_not_use_tool = { $who } may not use “{ $tool }” in { $plugin }
 
-row_may_not_use_tool_for = { $who } may not use “{ $tool }” in { $plugin } for { $place ->
+row_may_not_use_tool_for = { $who } may not use “{ $tool }” in { $plugin } when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
     }
 
 row_may_not_use_all = { $who } may not use any tool in { $plugin }
 
-row_may_not_use_all_for = { $who } may not use any tool in { $plugin } for { $place ->
+row_may_not_use_all_for = { $who } may not use any tool in { $plugin } when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
     }
 
@@ -57,19 +57,19 @@ row_may_not_do = { $place ->
 
 row_may_use_tool_any = Any Fonso may use “{ $tool }” in { $plugin } without asking
 
-row_may_use_tool_for_any = Any Fonso may use “{ $tool }” in { $plugin } for { $place ->
+row_may_use_tool_for_any = Any Fonso may use “{ $tool }” in { $plugin } without asking when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
-    } without asking
+    }
 
 row_may_use_all_any = Any Fonso may use all tools in { $plugin } without asking
 
-row_may_use_all_for_any = Any Fonso may use all tools in { $plugin } for { $place ->
+row_may_use_all_for_any = Any Fonso may use all tools in { $plugin } without asking when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
-    } without asking
+    }
 
 row_may_do_any = { $place ->
      [exact] Any Fonso may { $what } { $address } without asking
@@ -80,17 +80,17 @@ row_may_do_any = { $place ->
 
 row_may_not_use_tool_any = No Fonso may use “{ $tool }” in { $plugin }
 
-row_may_not_use_tool_for_any = No Fonso may use “{ $tool }” in { $plugin } for { $place ->
+row_may_not_use_tool_for_any = No Fonso may use “{ $tool }” in { $plugin } when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
     }
 
 row_may_not_use_all_any = No Fonso may use any tool in { $plugin }
 
-row_may_not_use_all_for_any = No Fonso may use any tool in { $plugin } for { $place ->
+row_may_not_use_all_for_any = No Fonso may use any tool in { $plugin } when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
     }
 
@@ -101,50 +101,50 @@ row_may_not_do_any = { $place ->
     *[other] No Fonso may { $what }
     }
 
-row_may_use_tool_no_fonso = Calls without a Fonso may use “{ $tool }” in { $plugin } without asking
+row_may_use_tool_no_fonso = Tool calls without a Fonso may use “{ $tool }” in { $plugin } without asking
 
-row_may_use_tool_for_no_fonso = Calls without a Fonso may use “{ $tool }” in { $plugin } for { $place ->
+row_may_use_tool_for_no_fonso = Tool calls without a Fonso may use “{ $tool }” in { $plugin } without asking when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
-    } without asking
+    }
 
-row_may_use_all_no_fonso = Calls without a Fonso may use all tools in { $plugin } without asking
+row_may_use_all_no_fonso = Tool calls without a Fonso may use all tools in { $plugin } without asking
 
-row_may_use_all_for_no_fonso = Calls without a Fonso may use all tools in { $plugin } for { $place ->
+row_may_use_all_for_no_fonso = Tool calls without a Fonso may use all tools in { $plugin } without asking when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
-    } without asking
+    }
 
 row_may_do_no_fonso = { $place ->
-     [exact] Calls without a Fonso may { $what } { $address } without asking
-     [subdomains] Calls without a Fonso may { $what } { $address } and its subdomains without asking
-     [everyone_at] Calls without a Fonso may { $what } anyone at { $address } without asking
-    *[other] Calls without a Fonso may { $what } without asking
+     [exact] Tool calls without a Fonso may { $what } { $address } without asking
+     [subdomains] Tool calls without a Fonso may { $what } { $address } and its subdomains without asking
+     [everyone_at] Tool calls without a Fonso may { $what } anyone at { $address } without asking
+    *[other] Tool calls without a Fonso may { $what } without asking
     }
 
-row_may_not_use_tool_no_fonso = Calls without a Fonso may not use “{ $tool }” in { $plugin }
+row_may_not_use_tool_no_fonso = Tool calls without a Fonso may not use “{ $tool }” in { $plugin }
 
-row_may_not_use_tool_for_no_fonso = Calls without a Fonso may not use “{ $tool }” in { $plugin } for { $place ->
+row_may_not_use_tool_for_no_fonso = Tool calls without a Fonso may not use “{ $tool }” in { $plugin } when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
     }
 
-row_may_not_use_all_no_fonso = Calls without a Fonso may not use any tool in { $plugin }
+row_may_not_use_all_no_fonso = Tool calls without a Fonso may not use any tool in { $plugin }
 
-row_may_not_use_all_for_no_fonso = Calls without a Fonso may not use any tool in { $plugin } for { $place ->
+row_may_not_use_all_for_no_fonso = Tool calls without a Fonso may not use any tool in { $plugin } when the destination is { $place ->
     *[exact] { $address }
-     [subdomains] { $address } and its subdomains
+     [subdomains] { $address } or one of its subdomains
      [everyone_at] anyone at { $address }
     }
 
 row_may_not_do_no_fonso = { $place ->
-     [exact] Calls without a Fonso may not { $what } { $address }
-     [subdomains] Calls without a Fonso may not { $what } { $address } and its subdomains
-     [everyone_at] Calls without a Fonso may not { $what } anyone at { $address }
-    *[other] Calls without a Fonso may not { $what }
+     [exact] Tool calls without a Fonso may not { $what } { $address }
+     [subdomains] Tool calls without a Fonso may not { $what } { $address } and its subdomains
+     [everyone_at] Tool calls without a Fonso may not { $what } anyone at { $address }
+    *[other] Tool calls without a Fonso may not { $what }
     }
 
 row_may_email = { $who } may send email from { $from } to { $place ->
@@ -195,34 +195,34 @@ row_paired_read = read from { $plugin }
 
 row_paired_change = make changes in { $plugin }
 
-row_paired_never_search_web = never search the web
+row_paired_never_search_web = May never search the web
 
-row_paired_never_search_code = never search public code
+row_paired_never_search_code = May never search public code
 
-row_paired_never_read = never read from { $plugin }
+row_paired_never_read = May never read from { $plugin }
 
-row_paired_never_change = never make changes in { $plugin }
+row_paired_never_change = May never make changes in { $plugin }
 
 row_bot_speak_heading = Speak as { $bot }
 
 row_bot_speak_on_heading = Speak as { $bot } on { $repositories }
 
-row_bot_speak = { $bot } can comment, review, react, edit, close and reopen issues and pull requests. No repository is bound to it now.
+row_bot_speak = { $bot } can comment, review, react, edit, close and reopen issues and pull requests. It has no repository at the moment.
 
 row_bot_speak_on = { $bot } can comment, review, react, edit, close and reopen issues and pull requests on { $repositories }.
 
-row_bot_issues_heading = Open issues as { $bot }
+row_bot_issues_heading = Create issues as { $bot }
 
-row_bot_issues = { $bot } can open new issues. No repository is bound to it now.
+row_bot_issues = { $bot } can open new issues. It has no repository at the moment.
 
 row_bot_issues_on = { $bot } can open new issues on { $repositories }.
 
-row_bot_pull_requests_heading = Open pull requests as { $bot }
+row_bot_pull_requests_heading = Create pull requests as { $bot }
 
-row_bot_pull_requests = { $bot } can open new pull requests. No repository is bound to it now.
+row_bot_pull_requests = { $bot } can open new pull requests. It has no repository at the moment.
 
 row_bot_pull_requests_on = { $bot } can open new pull requests on { $repositories }.
 
-row_bot_default = Read issues and comments, and add reactions, as { $bot }
+row_bot_default = Can read issues and comments, and add reactions, as { $bot }
 
 row_catching_up = Doesn't count yet: this computer is still catching up with your other computers. Until then, you're asked.

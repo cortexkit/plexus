@@ -611,7 +611,7 @@ async fn own_cases_check_denials_and_match_the_recorded_samples() {
     assert_eq!(case["operator_confirm"]["operation"], UNBLOCK);
     assert_eq!(
         case["operator_confirm"]["summary"],
-        "Remove the \"Don't allow\" rule \"never search the web\" for Juniper · any program in Service Connections"
+        "Remove the \"Don't allow\" rule \"May never search the web\" for Juniper · any program in Service Connections"
     );
     assert_eq!(case["row_still_listed"], false);
     cases.insert("direct-revoke-federated-deny".into(), case);

@@ -322,11 +322,11 @@ mod tests {
         let unknown = bot(Capability::OpenIssues, None, vec![]).to_wire();
         assert_eq!(
             unknown["subject_label"],
-            "Open issues as an unknown GitHub bot"
+            "Create issues as an unknown GitHub bot"
         );
         assert_eq!(
             unknown["scope_label"],
-            "an unknown GitHub bot can open new issues. No repository is bound to it now."
+            "an unknown GitHub bot can open new issues. It has no repository at the moment."
         );
         assert!(unknown.get("words").is_none());
 

@@ -54,7 +54,7 @@
         "module": "plexus",
         "scope": "github_bot_open_issues",
         "scope_label": "all-bot[bot] can open new issues on cortexkit/magic-context.",
-        "subject_label": "Open issues as all-bot[bot]",
+        "subject_label": "Create issues as all-bot[bot]",
         "words": {
           "scope_label": {
             "code": "row_bot_issues_on",
@@ -89,7 +89,7 @@
         "module": "plexus",
         "scope": "github_bot_open_pull_requests",
         "scope_label": "all-bot[bot] can open new pull requests on cortexkit/magic-context.",
-        "subject_label": "Open pull requests as all-bot[bot]",
+        "subject_label": "Create pull requests as all-bot[bot]",
         "words": {
           "scope_label": {
             "code": "row_bot_pull_requests_on",
@@ -210,7 +210,7 @@
         "id": "plx_0f6e791dda6048f8ee5aeca1",
         "module": "plexus",
         "scope": "github_bot_default",
-        "scope_label": "Read issues and comments, and add reactions, as all-bot[bot]",
+        "scope_label": "Can read issues and comments, and add reactions, as all-bot[bot]",
         "subject_label": "all-bot[bot]",
         "words": {
           "scope_label": {
@@ -232,7 +232,7 @@
         "id": "plx_e819c50b4c3be862fd4e330a",
         "module": "plexus",
         "scope": "github_bot_default",
-        "scope_label": "Read issues and comments, and add reactions, as speak-bot[bot]",
+        "scope_label": "Can read issues and comments, and add reactions, as speak-bot[bot]",
         "subject_label": "speak-bot[bot]",
         "words": {
           "scope_label": {

@@ -528,20 +528,20 @@ async fn allow_check_summaries_use_the_reviewed_connection_label() {
 }
 
 #[tokio::test]
-async fn whole_action_wildcard_rule_check_reads_all_actions() {
+async fn whole_action_wildcard_rule_check_reads_all_tools() {
     let mut rig = Rig::new();
     rig.bind(Some("alfonso-desktop")).await;
     seed_app(rig.state.store(), "direct", SHARED);
     attach_work_account(rig.state.store());
     // A `*` rule covers every action, including actions with their own
-    // setting, so its confirmation reads as all actions. The `*` policy
+    // setting, so its confirmation reads as all tools. The `*` policy
     // wording stays with `policies.set`.
     let params = json!({"connection_id": SHARED, "action": "*",
         "holder": {"kind": "any_local"}, "effect": "allow"});
     let (id, check, request) = begin_check(&mut rig, ADD, params).await;
     assert_eq!(
         request["summary"],
-        "Let any Fonso use Test Mail (work) for all actions without asking"
+        "Let any Fonso use all tools in Test Mail (work) without asking"
     );
     assert_eq!(
         body(&answer_check(&mut rig, id, &check, None).await)["outcome"],

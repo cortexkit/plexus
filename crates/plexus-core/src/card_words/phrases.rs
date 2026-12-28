@@ -213,19 +213,19 @@ phrases! {
         format!("{plugin}: {tool}");
     RowAllTools { plugin: Thing => "plugin": plugin = files() }
         => "row_all_tools", "label", "The heading of a permission row.";
-        format!("{plugin}: All actions");
+        format!("{plugin}: All tools");
     RowMayUseTool { who: Thing => "who": fonso = birch(), tool: String => "tool": Name = "Write note".into(), plugin: Thing => "plugin": plugin = files() }
         => "row_may_use_tool", "sentence", "The line below a tool on the Permissions page.";
         format!("{who} may use “{tool}” in {plugin} without asking");
     RowMayUseToolFor { who: Thing => "who": fonso = birch(), tool: String => "tool": Name = "Write note".into(), plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_use_tool_for", "sentence", "The line below a tool on the Permissions page.";
-        format!("{who} may use “{tool}” in {plugin} for {destination} without asking");
+        format!("{who} may use “{tool}” in {plugin} without asking when the destination is {}", destination.one_of());
     RowMayUseAll { who: Thing => "who": fonso = birch(), plugin: Thing => "plugin": plugin = files() }
         => "row_may_use_all", "sentence", "The line below a tool on the Permissions page.";
         format!("{who} may use all tools in {plugin} without asking");
     RowMayUseAllFor { who: Thing => "who": fonso = birch(), plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_use_all_for", "sentence", "The line below a tool on the Permissions page.";
-        format!("{who} may use all tools in {plugin} for {destination} without asking");
+        format!("{who} may use all tools in {plugin} without asking when the destination is {}", destination.one_of());
     RowMayDo { who: Thing => "who": fonso = birch(), what: String => "what": Name = "send mail to".into(), destination: Option<RowDestination> => "place": optional_destination = Some(RowDestination::Exact("anna@example.com".into())) }
         => "row_may_do", "sentence", "The line below an action with wording from its reviewed plugin manifest.";
         format!("{who} may {what}{} without asking", row_action_destination(destination.as_ref()));
@@ -234,13 +234,13 @@ phrases! {
         format!("{who} may not use “{tool}” in {plugin}");
     RowMayNotUseToolFor { who: Thing => "who": fonso = birch(), tool: String => "tool": Name = "Write note".into(), plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_not_use_tool_for", "sentence", "The line below a tool on the Permissions page.";
-        format!("{who} may not use “{tool}” in {plugin} for {destination}");
+        format!("{who} may not use “{tool}” in {plugin} when the destination is {}", destination.one_of());
     RowMayNotUseAll { who: Thing => "who": fonso = birch(), plugin: Thing => "plugin": plugin = files() }
         => "row_may_not_use_all", "sentence", "The line below a tool on the Permissions page.";
         format!("{who} may not use any tool in {plugin}");
     RowMayNotUseAllFor { who: Thing => "who": fonso = birch(), plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_not_use_all_for", "sentence", "The line below a tool on the Permissions page.";
-        format!("{who} may not use any tool in {plugin} for {destination}");
+        format!("{who} may not use any tool in {plugin} when the destination is {}", destination.one_of());
     RowMayNotDo { who: Thing => "who": fonso = birch(), what: String => "what": Name = "send mail to".into(), destination: Option<RowDestination> => "place": optional_destination = Some(RowDestination::Exact("anna@example.com".into())) }
         => "row_may_not_do", "sentence", "The line below an action with wording from its reviewed plugin manifest.";
         format!("{who} may not {what}{}", row_action_destination(destination.as_ref()));
@@ -249,13 +249,13 @@ phrases! {
         format!("Any Fonso may use “{tool}” in {plugin} without asking");
     RowMayUseToolForAny { tool: String => "tool": Name = "Write note".into(), plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_use_tool_for_any", "sentence", "The line below a tool on the Permissions page.";
-        format!("Any Fonso may use “{tool}” in {plugin} for {destination} without asking");
+        format!("Any Fonso may use “{tool}” in {plugin} without asking when the destination is {}", destination.one_of());
     RowMayUseAllAny { plugin: Thing => "plugin": plugin = files() }
         => "row_may_use_all_any", "sentence", "The line below a tool on the Permissions page.";
         format!("Any Fonso may use all tools in {plugin} without asking");
     RowMayUseAllForAny { plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_use_all_for_any", "sentence", "The line below a tool on the Permissions page.";
-        format!("Any Fonso may use all tools in {plugin} for {destination} without asking");
+        format!("Any Fonso may use all tools in {plugin} without asking when the destination is {}", destination.one_of());
     RowMayDoAny { what: String => "what": Name = "send mail to".into(), destination: Option<RowDestination> => "place": optional_destination = Some(RowDestination::Exact("anna@example.com".into())) }
         => "row_may_do_any", "sentence", "The line below an action with wording from its reviewed plugin manifest.";
         format!("Any Fonso may {what}{} without asking", row_action_destination(destination.as_ref()));
@@ -264,46 +264,46 @@ phrases! {
         format!("No Fonso may use “{tool}” in {plugin}");
     RowMayNotUseToolForAny { tool: String => "tool": Name = "Write note".into(), plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_not_use_tool_for_any", "sentence", "The line below a tool on the Permissions page.";
-        format!("No Fonso may use “{tool}” in {plugin} for {destination}");
+        format!("No Fonso may use “{tool}” in {plugin} when the destination is {}", destination.one_of());
     RowMayNotUseAllAny { plugin: Thing => "plugin": plugin = files() }
         => "row_may_not_use_all_any", "sentence", "The line below a tool on the Permissions page.";
         format!("No Fonso may use any tool in {plugin}");
     RowMayNotUseAllForAny { plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_not_use_all_for_any", "sentence", "The line below a tool on the Permissions page.";
-        format!("No Fonso may use any tool in {plugin} for {destination}");
+        format!("No Fonso may use any tool in {plugin} when the destination is {}", destination.one_of());
     RowMayNotDoAny { what: String => "what": Name = "send mail to".into(), destination: Option<RowDestination> => "place": optional_destination = Some(RowDestination::Exact("anna@example.com".into())) }
         => "row_may_not_do_any", "sentence", "The line below an action with wording from its reviewed plugin manifest.";
         format!("No Fonso may {what}{}", row_action_destination(destination.as_ref()));
     RowMayUseToolNoFonso { tool: String => "tool": Name = "Write note".into(), plugin: Thing => "plugin": plugin = files() }
         => "row_may_use_tool_no_fonso", "sentence", "The line below a tool on the Permissions page.";
-        format!("Calls without a Fonso may use “{tool}” in {plugin} without asking");
+        format!("Tool calls without a Fonso may use “{tool}” in {plugin} without asking");
     RowMayUseToolForNoFonso { tool: String => "tool": Name = "Write note".into(), plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_use_tool_for_no_fonso", "sentence", "The line below a tool on the Permissions page.";
-        format!("Calls without a Fonso may use “{tool}” in {plugin} for {destination} without asking");
+        format!("Tool calls without a Fonso may use “{tool}” in {plugin} without asking when the destination is {}", destination.one_of());
     RowMayUseAllNoFonso { plugin: Thing => "plugin": plugin = files() }
         => "row_may_use_all_no_fonso", "sentence", "The line below a tool on the Permissions page.";
-        format!("Calls without a Fonso may use all tools in {plugin} without asking");
+        format!("Tool calls without a Fonso may use all tools in {plugin} without asking");
     RowMayUseAllForNoFonso { plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_use_all_for_no_fonso", "sentence", "The line below a tool on the Permissions page.";
-        format!("Calls without a Fonso may use all tools in {plugin} for {destination} without asking");
+        format!("Tool calls without a Fonso may use all tools in {plugin} without asking when the destination is {}", destination.one_of());
     RowMayDoNoFonso { what: String => "what": Name = "send mail to".into(), destination: Option<RowDestination> => "place": optional_destination = Some(RowDestination::Exact("anna@example.com".into())) }
         => "row_may_do_no_fonso", "sentence", "The line below an action with wording from its reviewed plugin manifest.";
-        format!("Calls without a Fonso may {what}{} without asking", row_action_destination(destination.as_ref()));
+        format!("Tool calls without a Fonso may {what}{} without asking", row_action_destination(destination.as_ref()));
     RowMayNotUseToolNoFonso { tool: String => "tool": Name = "Write note".into(), plugin: Thing => "plugin": plugin = files() }
         => "row_may_not_use_tool_no_fonso", "sentence", "The line below a tool on the Permissions page.";
-        format!("Calls without a Fonso may not use “{tool}” in {plugin}");
+        format!("Tool calls without a Fonso may not use “{tool}” in {plugin}");
     RowMayNotUseToolForNoFonso { tool: String => "tool": Name = "Write note".into(), plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_not_use_tool_for_no_fonso", "sentence", "The line below a tool on the Permissions page.";
-        format!("Calls without a Fonso may not use “{tool}” in {plugin} for {destination}");
+        format!("Tool calls without a Fonso may not use “{tool}” in {plugin} when the destination is {}", destination.one_of());
     RowMayNotUseAllNoFonso { plugin: Thing => "plugin": plugin = files() }
         => "row_may_not_use_all_no_fonso", "sentence", "The line below a tool on the Permissions page.";
-        format!("Calls without a Fonso may not use any tool in {plugin}");
+        format!("Tool calls without a Fonso may not use any tool in {plugin}");
     RowMayNotUseAllForNoFonso { plugin: Thing => "plugin": plugin = files(), destination: RowDestination => "place": destination = RowDestination::Subdomains("example.com".into()) }
         => "row_may_not_use_all_for_no_fonso", "sentence", "The line below a tool on the Permissions page.";
-        format!("Calls without a Fonso may not use any tool in {plugin} for {destination}");
+        format!("Tool calls without a Fonso may not use any tool in {plugin} when the destination is {}", destination.one_of());
     RowMayNotDoNoFonso { what: String => "what": Name = "send mail to".into(), destination: Option<RowDestination> => "place": optional_destination = Some(RowDestination::Exact("anna@example.com".into())) }
         => "row_may_not_do_no_fonso", "sentence", "The line below an action with wording from its reviewed plugin manifest.";
-        format!("Calls without a Fonso may not {what}{}", row_action_destination(destination.as_ref()));
+        format!("Tool calls without a Fonso may not {what}{}", row_action_destination(destination.as_ref()));
     RowMayEmail { who: Thing => "who": fonso = birch(), from: String => "from": Name = "me@example.com".into(), recipients: crate::email::Recipients => "place": recipient = crate::email::Recipients::Domain("example.com".into()) }
         => "row_may_email", "sentence", "The line below a mail permission. The address, domain, or any recipient is the destination.";
         format!("{who} may send email from {from} to {} without asking", recipients.label());
@@ -348,22 +348,22 @@ phrases! {
         format!("make changes in {plugin}");
     RowPairedNeverSearchWeb
         => "row_paired_never_search_web", "sentence", "The line under the search name, saying what a Fonso on another of the person's computers may never do.";
-        "never search the web".into();
+        "May never search the web".into();
     RowPairedNeverSearchCode
         => "row_paired_never_search_code", "sentence", "The line under the search name, saying what a Fonso on another of the person's computers may never do.";
-        "never search public code".into();
+        "May never search public code".into();
     RowPairedNeverRead { plugin: Thing => "plugin": plugin = files() }
         => "row_paired_never_read", "sentence", "The line under the plugin name, saying what a Fonso on another of the person's computers may never do.";
-        format!("never read from {plugin}");
+        format!("May never read from {plugin}");
     RowPairedNeverChange { plugin: Thing => "plugin": plugin = files() }
         => "row_paired_never_change", "sentence", "The line under the plugin name, saying what a Fonso on another of the person's computers may never do.";
-        format!("never make changes in {plugin}");
+        format!("May never make changes in {plugin}");
     RowBotSpeakHeading { bot: String => "bot": Name = "speak-bot[bot]".into() }
         => "row_bot_speak_heading", "label", "The heading of a GitHub bot permission.";
         format!("Speak as {bot}");
     RowBotSpeak { bot: String => "bot": Name = "speak-bot[bot]".into() }
         => "row_bot_speak", "sentence", "The line below a GitHub bot permission.";
-        format!("{bot} can comment, review, react, edit, close and reopen issues and pull requests. No repository is bound to it now.");
+        format!("{bot} can comment, review, react, edit, close and reopen issues and pull requests. It has no repository at the moment.");
     RowBotSpeakOnHeading { bot: String => "bot": Name = "speak-bot[bot]".into(), repositories: Names => "repositories": Names = Names::all(vec!["cedar/files".into(), "birch/mail".into()]) }
         => "row_bot_speak_on_heading", "label", "The heading of a GitHub bot permission.";
         format!("Speak as {bot} on {}", repositories.listed());
@@ -372,25 +372,25 @@ phrases! {
         format!("{bot} can comment, review, react, edit, close and reopen issues and pull requests on {}.", repositories.listed());
     RowBotIssuesHeading { bot: String => "bot": Name = "speak-bot[bot]".into() }
         => "row_bot_issues_heading", "label", "The heading of a GitHub bot permission.";
-        format!("Open issues as {bot}");
+        format!("Create issues as {bot}");
     RowBotIssues { bot: String => "bot": Name = "speak-bot[bot]".into() }
         => "row_bot_issues", "sentence", "The line below a GitHub bot permission.";
-        format!("{bot} can open new issues. No repository is bound to it now.");
+        format!("{bot} can open new issues. It has no repository at the moment.");
     RowBotIssuesOn { bot: String => "bot": Name = "speak-bot[bot]".into(), repositories: Names => "repositories": Names = Names::all(vec!["cedar/files".into(), "birch/mail".into()]) }
         => "row_bot_issues_on", "sentence", "The line below a GitHub bot permission.";
         format!("{bot} can open new issues on {}.", repositories.listed());
     RowBotPullRequestsHeading { bot: String => "bot": Name = "speak-bot[bot]".into() }
         => "row_bot_pull_requests_heading", "label", "The heading of a GitHub bot permission.";
-        format!("Open pull requests as {bot}");
+        format!("Create pull requests as {bot}");
     RowBotPullRequests { bot: String => "bot": Name = "speak-bot[bot]".into() }
         => "row_bot_pull_requests", "sentence", "The line below a GitHub bot permission.";
-        format!("{bot} can open new pull requests. No repository is bound to it now.");
+        format!("{bot} can open new pull requests. It has no repository at the moment.");
     RowBotPullRequestsOn { bot: String => "bot": Name = "speak-bot[bot]".into(), repositories: Names => "repositories": Names = Names::all(vec!["cedar/files".into(), "birch/mail".into()]) }
         => "row_bot_pull_requests_on", "sentence", "The line below a GitHub bot permission.";
         format!("{bot} can open new pull requests on {}.", repositories.listed());
     RowBotDefault { bot: String => "bot": Name = "speak-bot[bot]".into() }
         => "row_bot_default", "sentence", "The line for the bot that reads and reacts for Automations.";
-        format!("Read issues and comments, and add reactions, as {bot}");
+        format!("Can read issues and comments, and add reactions, as {bot}");
     RowCatchingUp
         => "row_catching_up", "sentence", "Why a shared permission does not count yet.";
         "Doesn't count yet: this computer is still catching up with your other computers. Until then, you're asked.".into();

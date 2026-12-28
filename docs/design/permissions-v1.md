@@ -35,8 +35,8 @@ the same for every bot and never depend on when grants were minted. Plexus's
 | `scope` | Grants in the row | `subject_label` |
 |---|---|---|
 | `github_bot_speak` | every selector except `create_issue` and `create_pull_request`: comment, edit comment, review, react, edit, close, reopen, assignees, labels, and the reads they depend on | `Speak as <bot login> on <bound repos>` |
-| `github_bot_open_issues` | `create_issue` | `Open issues as <bot login>` |
-| `github_bot_open_pull_requests` | `create_pull_request` | `Open pull requests as <bot login>` |
+| `github_bot_open_issues` | `create_issue` | `Create issues as <bot login>` |
+| `github_bot_open_pull_requests` | `create_pull_request` | `Create pull requests as <bot login>` |
 
 Federated permissions add `read` and `write` to the vocabulary. Their subject
 is a connection in the operator's `direct` namespace, or `web_search` or

@@ -83,6 +83,9 @@ pub(crate) struct Snapshot {
 
 #[derive(Default, Serialize)]
 pub(crate) struct ImportStatus {
+    /// How many Apps the vault's last list had. The lists below have ten names
+    /// at most, so only this tells whether one is missing.
+    pub(crate) listed: usize,
     pub(crate) imported: Vec<String>,
     pub(crate) pending: Vec<ImportIssue>,
     pub(crate) conflicts: Vec<ImportIssue>,
