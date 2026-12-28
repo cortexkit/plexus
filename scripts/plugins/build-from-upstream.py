@@ -31,6 +31,7 @@ MAX_GUIDE = 16 * 1024
 MAX_SKILLS = 64
 MAX_FRONT_MATTER = 8192
 ICON_PATH = "assets/icon.png"
+NOTES = "CHANGELOG.md"
 ICON_PX = 512
 MAX_ICON_BYTES = 256 * 1024
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -575,9 +576,20 @@ def package_manifest(ck, files):
     return output
 
 
-def expected_package(directory, scratch, discover=False):
+def check_notes(present, version):
+    """The first section of the notes for people has to be about the package's version. The
+    Catalog checks the rest of the file's form when it's published."""
+    if NOTES in present:
+        heading = present[NOTES][0].split(b"\n", 1)[0]
+        require(heading == f"## {version}".encode(),
+                f"{NOTES}: write what changed under `## {version}`, above the earlier versions")
+
+
+def expected_package(directory, scratch, discover=False, notes=True):
     present = local_files(directory)
     ck = json_object(present["ck.json"][0], "ck.json")
+    if notes:
+        check_notes(present, ck.get("version"))
     index = json_object((ROOT / "scripts/plugins/icons.json").read_bytes(), "icons.json")
     validate_icon(directory, present, icon_record(index, directory.name))
     if "upstream.json" not in present:
@@ -622,8 +634,8 @@ def expected_package(directory, scratch, discover=False):
     return present, files, vendor_url
 
 
-def build(directory, scratch, check, discover=False):
-    present, expected, vendor_url = expected_package(directory, scratch, discover)
+def build(directory, scratch, check, discover=False, notes=True):
+    present, expected, vendor_url = expected_package(directory, scratch, discover, notes)
     changed = sorted(path for path in present.keys() | expected.keys() if present.get(path) != expected.get(path))
     if check:
         require(not changed, f"package drift at {', '.join(changed)}; rerun the builder without --check")

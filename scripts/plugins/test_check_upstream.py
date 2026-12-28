@@ -162,6 +162,28 @@ class PreviewUpstream(LocalVendor):
         self.assertNotIn("assets/icon.png", output)
         self.assertEqual(CHECKER.BUILDER.local_files(self.package), before)
 
+    def test_an_update_is_proposed_without_its_notes_and_the_builder_waits_for_them(self):
+        put(self.package, "CHANGELOG.md", "## 1.2.9\n- The guide is shorter.\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            CHECKER.BUILDER.build(self.package, self.root, check=False)
+        put(self.vendor, "skills/example/SKILL.md", SKILL + "\nNew prose\n")
+        self.commit()
+        output = self.dry_run()
+        self.assertIn("## sample 1.2.10\n", output)
+        self.assertIn("write in one or two lines under `## 1.2.10` in `plugins/sample/CHANGELOG.md`", output)
+        self.assertNotIn("Would open or update issue: vendor-update blocked", output)
+
+        for name in ("ck.json", "plugin.json"):
+            manifest = json.loads((self.package / name).read_text())
+            put(self.package, name, json.dumps({**manifest, "version": "1.2.10"}))
+        with self.assertRaisesRegex(CHECKER.BUILDER.BuildError, "under `## 1.2.10`"):
+            CHECKER.BUILDER.build(self.package, self.root, check=False)
+        put(self.package, "CHANGELOG.md", "## 1.2.10\n- New prose.\n\n## 1.2.9\n- The guide is shorter.\n")
+        with contextlib.redirect_stdout(io.StringIO()):
+            CHECKER.BUILDER.build(self.package, self.root, check=False)
+        files = json.loads((self.package / "ck.json").read_text())["files"]
+        self.assertIn("CHANGELOG.md", [entry["path"] for entry in files])
+
     def assert_blocked(self, reason):
         before = CHECKER.BUILDER.local_files(self.package)
         new = self.commit()

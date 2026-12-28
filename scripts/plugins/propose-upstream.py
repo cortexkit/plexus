@@ -101,8 +101,13 @@ def review_licenses(before, after, default):
         BUILDER.require(old == new, f"{path}: license changed from {old} to {new}")
 
 
-def update_body(record, before, after):
-    lines = [*upstream_lines(record), ""]
+def notes_line(plugin, version):
+    return (f"Before publishing, write in one or two lines under `## {version}` in "
+            f"`plugins/{plugin}/{BUILDER.NOTES}` what changed for the people who use the plugin.")
+
+
+def update_body(record, before, after, version):
+    lines = [*upstream_lines(record), "", notes_line(record["plugin"], version), ""]
     for title, old, new in (("Skills", skill_files(before), skill_files(after)), ("Files", before, after)):
         lines += [f"## {title}", ""]
         for kind, names in changes(old, new).items():
@@ -240,7 +245,8 @@ def prepare(source, candidate, record, scratch):
     cfg["commit"] = record["new_sha"]
     (candidate / "upstream.json").write_bytes(json_bytes(cfg))
     version = bump(candidate)
-    new_url = BUILDER.build(candidate, scratch, check=False)
+    # Nobody has written yet what changed for people; the summary asks for it.
+    new_url = BUILDER.build(candidate, scratch, check=False, notes=False)
     with tempfile.TemporaryDirectory(prefix="vendor-endpoint-", dir=scratch) as temporary:
         tree = BUILDER.VendorTree(Path(temporary), previous)
         manifest, path = tree.manifest(previous["manifest"], source.name)
@@ -251,12 +257,12 @@ def prepare(source, candidate, record, scratch):
     for path in after:
         BUILDER.require(not {".git", ".gitattributes"}.intersection(path.lower().split("/")),
                         f"vendor package path would affect Git staging: {path}")
-    BUILDER.build(candidate, scratch, check=True)
+    BUILDER.build(candidate, scratch, check=True, notes=False)
     if shipped_content(before) == shipped_content(after):
         return None
-    body = update_body(record, before, after)
+    body = update_body(record, before, after, version)
     compact = "\n".join([
-        *upstream_lines(record), "",
+        *upstream_lines(record), "", notes_line(source.name, version), "",
         f"Skills: {counts_text(skill_files(before), skill_files(after))}.",
         f"Files: {counts_text(before, after)}.",
     ])

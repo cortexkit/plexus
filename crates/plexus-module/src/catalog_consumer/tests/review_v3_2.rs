@@ -320,3 +320,26 @@ async fn agent_plugin_connectors_use_fixed_tier_and_defaults() {
         assert!(manifest.defaults.rate_limit.is_none());
     }
 }
+
+/// Publishers tell people in `CHANGELOG.md` what a version changes. The file gives
+/// a plugin nothing, so an update that only adds it asks nobody anything.
+#[tokio::test]
+async fn notes_about_a_version_change_no_permission() {
+    let plugins = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../plugins");
+    let old = SignedFolder::from_dir(&plugins.join("linear"));
+    let mut members = old.members.clone();
+    let mut ck: Value = serde_json::from_slice(&members.remove("ck.json").unwrap()).unwrap();
+    let mut portable: Value = serde_json::from_slice(&members["plugin.json"]).unwrap();
+    ck["version"] = json!("99.0.0");
+    portable["version"] = ck["version"].clone();
+    members.insert("plugin.json".into(), serde_json::to_vec(&portable).unwrap());
+    members.insert(
+        "CHANGELOG.md".into(),
+        b"## 99.0.0\n- The guide is shorter.\n".to_vec(),
+    );
+    let next = SignedFolder::assemble(ck, members);
+    let reply = mail_update(&old, &next).await;
+    let update = &reply["result"]["facts"][0]["update"];
+    assert_eq!(update["rows"], json!([]), "{reply:#}");
+    assert_eq!(update["keeps_access"], true, "{reply:#}");
+}

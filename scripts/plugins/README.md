@@ -60,6 +60,26 @@ size, reader limits for the manifest and guide, and skill count, front matter
 size, and folder/name agreement. It does not replace the catalog's full YAML
 and package validation at publish time.
 
+## What changed, for people
+
+`plugins/<name>/CHANGELOG.md` tells the people who use a plugin what a new version changes. The
+apps show it when somebody looks at an update, as the publisher's words. It starts with the newest version and
+has one to ten lines for each:
+
+```markdown
+## 1.0.4
+- The guide for projects links to the current page of the command line tool.
+
+## 1.0.3
+- The guides know the new price model.
+```
+
+Write what somebody notices, in plain text without links, never a count of changed files. Every version
+after a package's first one needs its section. The Catalog knows which versions were published: it refuses
+a file that leaves one out after its oldest section, but earlier versions may be missing. The builder
+stops when the first heading isn't the package's version. The nightly job can't know what a change means
+for people. So it proposes an update without the new section, and its summary asks for it.
+
 ## Catalog icons
 
 `scripts/plugins/icons.json` records every plugin, in slug order. An icon entry
