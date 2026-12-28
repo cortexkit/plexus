@@ -3,7 +3,6 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 
 use cortexkit_restore::answer::ProgressLine;
-use cortexkit_restore::plan::Plan;
 use cortexkit_restore::run::RestoreRunReply;
 use plexus_core::test_scratch::{open_store, Scratch};
 use serde_json::{json, Value};
@@ -134,10 +133,21 @@ impl Fixture {
     }
 
     fn run_stub(&self, phase: &str, digest: &str) -> Stub {
+        self.run_stub_for(phase, digest, false, Some("old-computer"))
+    }
+
+    fn run_stub_for(
+        &self,
+        phase: &str,
+        digest: &str,
+        this_computer: bool,
+        source: Option<&str>,
+    ) -> Stub {
         let files = catalog(&portable_entries()).unwrap();
+        let lost = source.map(|id| json!({"name":"Study", "machine_id":id}));
         let plan: Plan = serde_json::from_value(json!({
-            "schema":"cortexkit.restore-plan/v1", "this_computer":false,
-            "lost":{"name":"Study", "machine_id":"old-computer"}, "here":{"machine_id":"new-computer"},
+            "schema":"cortexkit.restore-plan/v1", "this_computer":this_computer,
+            "lost":lost, "here":{"machine_id":"new-computer"},
             "joined":false, "backup":{"account_id":"trial", "device":"old-computer", "manifest_id":"backup",
                 "commit_hash":"a".repeat(64), "made_at_ms":1798286400000_u64},
             "modules":[{"module":"plexus", "version":"0.1.6", "how":"command"}],
@@ -237,6 +247,42 @@ fn restore_run_rejects_mismatched_phase_folder_and_document() {
     .unwrap();
     assert_eq!(call(&command, service).code, "would_place");
     assert!(f.data.is_dir());
+}
+
+/// An old backup doesn't say which computer it's from. It comes back all the same, but
+/// a folder never stands in for another one than the person chose.
+#[test]
+fn restore_takes_only_the_folder_of_the_planned_source() {
+    let here = Some("new-computer");
+    let study = Some("old-computer");
+    for (this_computer, planned, found, code) in [
+        (false, study, study, "would_place"),
+        (false, None, None, "would_place"),
+        (false, study, None, "folder_unreadable"),
+        (false, None, study, "folder_unreadable"),
+        (false, study, Some("third-computer"), "folder_unreadable"),
+        (true, None, here, "would_place"),
+        (true, here, here, "would_place"),
+    ] {
+        let f = Fixture::new();
+        let mut doc = document();
+        doc["this_computer"] = json!(this_computer);
+        doc["computer"] = match found {
+            Some(id) => json!({"name":"Study", "machine_id":id}),
+            None => json!({"name":"Study"}),
+        };
+        let digest = format!("{:x}", Sha256::digest(write_document(&f.backup, &doc)));
+        let command = Call::parse([
+            f.backup.as_os_str(),
+            "--check".as_ref(),
+            "--run".as_ref(),
+            "rr_test".as_ref(),
+        ])
+        .unwrap();
+        let service = f.run_stub_for("check", &digest, this_computer, planned);
+        let answer = execute(&f.data, &command, &service, Work::new(|| {}), Instant::now);
+        assert_eq!(answer.unwrap().code, code, "{planned:?} {found:?}");
+    }
 }
 
 #[test]

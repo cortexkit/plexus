@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use cortexkit_restore::answer::{codes, Answer, AnswerResult, Clock, CountRow, HereNow, Progress};
 use cortexkit_restore::call::{Call, CallKind};
 use cortexkit_restore::folder::{FolderError, Handoff};
+use cortexkit_restore::plan::Plan;
 use cortexkit_restore::run::{Phase, Step};
 use cortexkit_store::StorageDescriptor;
 use plexus_core::causes::{Names, Why};
@@ -209,6 +210,16 @@ fn read_backup(
     })
 }
 
+/// Whether the folder comes from the computer whose backup the person chose. An old
+/// backup doesn't say which one that was, and then the plan can't name it either.
+fn same_source(plan: &Plan, backup: &Backup) -> bool {
+    let planned = plan.lost.as_ref().map(|lost| lost.machine_id.as_str());
+    plan.this_computer == backup.this_computer
+        // The plan names `lost` for this computer's own backup only if the account has
+        // a second entry for it.
+        && (plan.this_computer || planned.unwrap_or_default() == backup.machine_id)
+}
+
 fn restore_at(
     data: &Path,
     command: &Call,
@@ -228,14 +239,14 @@ fn restore_at(
     let reply = run
         .map(|id| runs.lookup(id).ok_or(Error::RunUnknown))
         .transpose()?;
-    let step = if let (Some(id), Some(reply)) = (run, reply.as_ref()) {
-        let (_, step) = reply
+    let (plan, step) = if let (Some(id), Some(reply)) = (run, reply.as_ref()) {
+        let (plan, step) = reply
             .verify_step_for(id, DEFAULT_MODULE_ID)
             .map_err(|_| Error::RunUnknown)?;
         step_for_call(step, phase, folder)?;
-        Some(step)
+        (Some(plan), Some(step))
     } else {
-        None
+        (None, None)
     };
     let storage: StorageDescriptor = match step.and_then(|step| step.storage.clone()) {
         Some(storage) => serde_json::from_value(storage).map_err(|_| Error::RunUnknown)?,
@@ -260,6 +271,9 @@ fn restore_at(
         .ok_or(Error::WrongFolder)?;
     let started = now();
     let backup = read_backup(folder, command, step, &entries, &work)?;
+    if plan.is_some_and(|plan| !same_source(plan, &backup)) {
+        return Err(Error::WrongFolder.into());
+    }
     Ok(restore::apply(
         &storage,
         &files,
