@@ -1,0 +1,10 @@
+{
+  "causes": [
+    {
+      "code": "shared_permissions_wait",
+      "group": "connection"
+    }
+  ],
+  "op": "health.check",
+  "status": "ok"
+}

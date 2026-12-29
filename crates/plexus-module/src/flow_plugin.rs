@@ -217,6 +217,7 @@ pub(super) fn dispatch(
     }
     let worker_left = Arc::clone(&left);
     let worker_state = Arc::clone(state);
+    let worker_budget = Arc::clone(budget);
     // A tool that the service hides brings a card of its own.
     let listed_at = tool.hidden().is_none().then(|| tool.connection.clone());
     let spawned = std::thread::Builder::new()
@@ -224,6 +225,18 @@ pub(super) fn dispatch(
         .spawn(move || {
             if let Err(error) = plexus_core::thread_protection::protect_current_thread() {
                 let _ = send.send(Finish::NotStarted(error));
+                return;
+            }
+            if !fleet_guard::first_book::call(
+                &worker_state,
+                request.acting_agent(),
+                &request.connection_id,
+                &worker_budget,
+                deadline,
+            ) {
+                let _ = send.send(Finish::Refused(
+                    plexus_core::Denial::RequestDeadlineExceeded,
+                ));
                 return;
             }
             let lacking = listed_at

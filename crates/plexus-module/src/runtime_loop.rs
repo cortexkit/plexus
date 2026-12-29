@@ -129,6 +129,7 @@ pub async fn run_entry() -> Result<(), ModuleError> {
 }
 
 pub(super) async fn run(mut config: ModuleConfig) -> Result<(), ModuleError> {
+    let started = std::time::Instant::now();
     let channel = subc_client_rs::registration::adopt_channel()
         .map_err(|error| ModuleError::Message(format!("adopt registration channel: {error}")))?;
     config.registration_channel = channel.is_some();
@@ -147,7 +148,11 @@ pub(super) async fn run(mut config: ModuleConfig) -> Result<(), ModuleError> {
     let (mut reader, writer_half) = tokio::io::split(stream);
     let (writer, receiver) = mpsc::channel::<Frame>(EGRESS_BUFFER);
     let egress = Egress::start(writer_half, receiver);
-    let health = Arc::new(health::HealthState::new().with_poller_credential_repair());
+    let health = Arc::new(
+        health::HealthState::new()
+            .with_permission_wait_origin(started)
+            .with_poller_credential_repair(),
+    );
     let route_bindings = Arc::new(RouteBindings::new());
     let loop_result =
         module_loop(&mut reader, writer.clone(), &config, health, route_bindings).await;

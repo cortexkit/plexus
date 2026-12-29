@@ -9,7 +9,7 @@ const MINUTE: u64 = 60_000;
 const SILENCE: u64 = SILENCE_MS as u64;
 
 /// The daemon's catalog, as far as it says whether the question may have a name.
-struct Catalog {
+pub(super) struct Catalog {
     named: AtomicBool,
     /// Runs once, while a step waits to hear about the person's setting.
     while_asked: Mutex<Option<Box<dyn Fn() + Send>>>,
@@ -52,7 +52,7 @@ struct Paused {
 }
 
 /// Started, and no key book has come yet.
-fn started(scratch: &Scratch, named: bool) -> (Arc<ModuleState>, Arc<Catalog>) {
+pub(super) fn started(scratch: &Scratch, named: bool) -> (Arc<ModuleState>, Arc<Catalog>) {
     let mut state = module_on(scratch);
     let catalog = Arc::new(Catalog {
         named: AtomicBool::new(named),

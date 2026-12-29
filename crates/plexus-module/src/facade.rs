@@ -1331,6 +1331,17 @@ fn facade_tool_reply_inner(
                 if let (true, Some(tool)) = (flow_plugin_call, plugin_tool) {
                     return flow_plugin::dispatch(state, tool, engine, request, &budget);
                 }
+                if plugin_tool.is_some()
+                    && !fleet_guard::first_book::call(
+                        state,
+                        request.acting_agent(),
+                        connection_id,
+                        &budget,
+                        held_deadline,
+                    )
+                {
+                    return denial_response(&plexus_core::Denial::RequestDeadlineExceeded);
+                }
                 if let Some((tool, lacking)) = plugin_tool
                     .and_then(|tool| Some((tool, more_access::no_permission(state, tool)?)))
                 {

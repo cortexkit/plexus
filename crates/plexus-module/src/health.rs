@@ -307,6 +307,7 @@ pub struct HealthState {
     /// the same elapsed clock, anchored numerically at `started_at_ms` so tests
     /// can move a reference into the past without waiting through a threshold.
     monotonic_origin: Instant,
+    permission_wait_origin: Instant,
     /// The highest combined transport panic-recovery count a report has seen.
     /// Transports are built at boot with a count of zero, so this starts there.
     transport_panic_recoveries_seen: AtomicU64,
@@ -342,6 +343,16 @@ struct GithubHubConsumerHealth {
 }
 
 impl HealthState {
+    /// Start of the wait for Connected Devices to report this computer's fleet.
+    /// Opening the store and routes uses up part of that wait.
+    pub(crate) fn permission_wait_origin(&self) -> Instant {
+        self.permission_wait_origin
+    }
+
+    pub(crate) fn with_permission_wait_origin(mut self, started: Instant) -> Self {
+        self.permission_wait_origin = started;
+        self
+    }
     pub fn record_publish_error(&self, error: impl Into<String>) {
         *self.publish_error.lock().unwrap_or_else(|p| p.into_inner()) = Some(error.into());
     }
@@ -454,6 +465,7 @@ impl HealthState {
             outbox_drain_stopped: AtomicBool::new(false),
             outbox_unpublishable: AtomicU64::new(0),
             monotonic_origin,
+            permission_wait_origin: monotonic_origin,
             transport_panic_recoveries_seen: AtomicU64::new(0),
             last_panic_recovery_awake_ms: AtomicU64::new(0),
             panic_recovery_observed: AtomicBool::new(false),

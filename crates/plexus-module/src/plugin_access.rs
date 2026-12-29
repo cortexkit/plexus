@@ -219,7 +219,7 @@ pub(super) async fn run(
     request: &serde_json::Map<String, Value>,
     confirm: &operator_confirmation::ConfirmRoute<'_>,
 ) -> Result<Value, ModuleError> {
-    let (agent_id, package) = match blocking_section(|| prepare(state, binding, method, request)) {
+    let (agent_id, package) = match prepare(state, binding, method, request).await {
         Ok(target) => target,
         Err(reply) => return Ok(reply),
     };
@@ -248,7 +248,7 @@ pub(super) async fn run(
     }))
 }
 
-fn prepare<'a>(
+async fn prepare<'a>(
     state: &ModuleState,
     binding: &RouteBinding,
     method: &str,
@@ -277,18 +277,23 @@ fn prepare<'a>(
     validate_request(request)?;
     if method == LIST {
         let agent_id = parse_list(request.get("params").unwrap_or(&Value::Null))?;
-        return Err(match state.store().catalog_plugin_access_list(agent_id) {
-            Ok(entries) => list_reply(&entries),
-            Err(error) => store_failure(&error),
-        });
+        crate::fleet_guard::first_book::page(state, Some(agent_id), None).await;
+        return Err(
+            match blocking_section(|| state.store().catalog_plugin_access_list(agent_id)) {
+                Ok(entries) => list_reply(&entries),
+                Err(error) => store_failure(&error),
+            },
+        );
     }
     let (agent_id, package) = parse(request.get("params").unwrap_or(&Value::Null))?;
     if method == GET {
+        crate::fleet_guard::first_book::page(state, Some(agent_id), Some(package)).await;
         return Err(
-            match state
-                .store()
-                .catalog_plugin_grant_instance(agent_id, package)
-            {
+            match blocking_section(|| {
+                state
+                    .store()
+                    .catalog_plugin_grant_instance(agent_id, package)
+            }) {
                 Ok(Some(instance)) => {
                     json!({"result":{"state":"granted", "grant_instance":instance}})
                 }

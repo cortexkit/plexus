@@ -175,6 +175,15 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
         response["error"]["retryable"] = json!(true);
         response["error"]["transmission"] = json!("not_sent");
     }
+    if let plexus_core::Denial::PluginAccessNotCheckedYet { plugin } = denial {
+        let plugin = plexus_core::text::refusal_echo(plugin);
+        response["error"]["message"] = json!(format!(
+            "Your access to {plugin} can't be checked at the moment, because Connected Devices \
+             hasn't answered since Service Connections started. Try again in a minute."
+        ));
+        response["error"]["retryable"] = json!(true);
+        response["error"]["transmission"] = json!("not_sent");
+    }
     if matches!(denial, plexus_core::Denial::NeedsDecisionPlane(_)) {
         response["error"]["message"] =
             json!("S3/S4 execution is not active: no production decision plane is configured.");

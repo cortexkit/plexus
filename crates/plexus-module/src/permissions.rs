@@ -440,6 +440,7 @@ pub(super) async fn list_reply(
     fleet: &impl catalog_consumer::Fleet,
     reader: DaemonScopeReader,
 ) -> Value {
+    crate::fleet_guard::first_book::page(state, agent_id, None).await;
     let rows = blocking_section(|| {
         // An older Approvals would show such a row as a permission in force.
         let needs_check = if state.runtime.fleet_guard.needs_check() && approvals_can_sign(state) {
