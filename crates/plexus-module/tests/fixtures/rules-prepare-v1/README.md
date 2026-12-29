@@ -41,7 +41,7 @@ Each file holds `{request, reply}`.
 5. **Without a record,** call `rules.add` as before, without a container. Service Connections then
    asks for "Verify it's you", and the rule counts on this computer. With `reason: "stays_here"`, say
    beside the button that it counts on this computer only. With `this_computer_only`, say nothing.
-   If `from_ms` is present, say “Counts on this computer only. On all your computers from <time>.” Format the Unix milliseconds in the reader's time zone, rounding up to the next full minute and including the day when it isn't today.
+   If `from_ms` is present, say “Counts on this computer only. From <time> you can allow it on all your computers.” Nothing changes by itself at that time: what was given before stays on this computer. Format the Unix milliseconds in the reader's time zone, rounding up to the next full minute and including the day when it isn't today.
 
 **The reply of `rules.add`** has the form that it always had: `outcome`, `rule_id` and
 `shared: true`. The outcome is `added`, or `unchanged` if this permission already counted.

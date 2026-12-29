@@ -31,7 +31,7 @@ them, which are rare: `resync_pending`, while this computer hasn't heard of all 
 `state_full`. A permission that isn't exactly for this Fonso, this plugin, this computer and its
 group gets `invalid_request` with the field `container_b64url`.
 
-If `from_ms` is present, say “Counts on this computer only. On all your computers from <time>.” Format the Unix milliseconds in the reader's time zone, rounding up to the next full minute and including the day when it isn't today.
+If `from_ms` is present, say “Counts on this computer only. From <time> you can allow it on all your computers.” Nothing changes by itself at that time: what was given before stays on this computer. Format the Unix milliseconds in the reader's time zone, rounding up to the next full minute and including the day when it isn't today.
 
 `computers` names a computer with `name_source: "paired"`. For one whose name Connected Devices
 doesn't know, `name` is missing and `name_source` is `"unknown"`; an app then says "another
