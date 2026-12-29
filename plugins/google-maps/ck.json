@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-google-maps",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Google Maps",
+  "summary": "Find places and get directions with Google Maps.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0d778a92abaa1b8315b4c30de0c72b5bbfca584a9fa5938a724f3bb5c8816b57",
+      "bytes": 450
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bbaf5166d27006e0627c3cdae1d933ca4b8f138072e21b4124edb5e0be761471",
+      "bytes": 246
+    },
+    {
+      "path": "skills/google-maps-guide/SKILL.md",
+      "sha256": "9df1ce16b785d9917d816095a8fbc13dc10e395ea55788deeb16cebd7edb9b1b",
+      "bytes": 303
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.google_maps/v1",
+      "guide": "skills/google-maps-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-magicpath",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "MagicPath",
+  "summary": "Work with projects and designs in MagicPath.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "dff810b46bededd5657cdd14e3d183dc31fd8d711be9a0c9b5e473f281dbb1f1",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "865b646542180a169fd9e35f0152925003559f1bae9fe06e70b6fa506a3896c3",
+      "bytes": 238
+    },
+    {
+      "path": "skills/magicpath-guide/SKILL.md",
+      "sha256": "fb73026e9308fc4b3661215815d5d4544ad3432e7e150139076315386616ba56",
+      "bytes": 230
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.magicpath/v1",
+      "guide": "skills/magicpath-guide/SKILL.md"
+    }
+  }
+}

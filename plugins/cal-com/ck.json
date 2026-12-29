@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-cal-com",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Cal.com",
+  "summary": "Check availability and manage Cal.com bookings.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "1e71dbf2ec9f75821beb10a6c7649b7c164c600a40c819d4c585e2af584e9094",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7b29fd42df1004ac2ccd0817e38202ac3e5cdc7a1eb4f1a1290d92e7284cf1e8",
+      "bytes": 237
+    },
+    {
+      "path": "skills/cal-com-guide/SKILL.md",
+      "sha256": "4cf843dbc1cfcb0132f3c17e1b7bc1a7be958059ab2bdad52769b84613f19049",
+      "bytes": 282
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.cal_com/v1",
+      "guide": "skills/cal-com-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "invideo",
+  "displayName": "Invideo",
+  "description": "Create, edit, and export Invideo projects.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

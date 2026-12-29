@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-parallel",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Parallel",
+  "summary": "Search the web and research questions with Parallel.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "70c41ba224e80e3f74a8673490056d8aaeccf145fff3ffff9fcbd8e444817b88",
+      "bytes": 369
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1000cc30dbb04b6891174aead6a8cb38eb90246ce34181bcb9c6cdf15648482a",
+      "bytes": 244
+    },
+    {
+      "path": "skills/parallel-guide/SKILL.md",
+      "sha256": "8811cde099b6a0f091de0016c7cbe3e74d3100355b6a903c62e07947468e0ab8",
+      "bytes": 326
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.parallel/v1",
+      "guide": "skills/parallel-guide/SKILL.md"
+    }
+  }
+}

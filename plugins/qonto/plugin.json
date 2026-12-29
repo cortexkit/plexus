@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "qonto",
+  "displayName": "Qonto",
+  "description": "Review transactions, invoices and payment requests in Qonto.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

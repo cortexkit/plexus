@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "incident-io",
+  "displayName": "incident.io",
+  "description": "Follow and update incidents in incident.io.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

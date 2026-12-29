@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-hevy",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Hevy",
+  "summary": "Review workouts and build training routines in Hevy.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a65b8a73c6c5f829667d5573f3f47ca28e92928bc52c75fb89dbf7911f6728f0",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bb16a18d9c5c39ab52105f27b11043566a745e2a186b6e37ec7fd991f5bac1e4",
+      "bytes": 236
+    },
+    {
+      "path": "skills/hevy-guide/SKILL.md",
+      "sha256": "5b216e045bf4a900f57e8ad836aa95ea228e90990bd93335de752a3e22c72ed2",
+      "bytes": 262
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.hevy/v1",
+      "guide": "skills/hevy-guide/SKILL.md"
+    }
+  }
+}

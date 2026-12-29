@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-aws-knowledge",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "AWS Knowledge",
+  "summary": "Search AWS documentation and examples.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "44bc39dd81b3337805263af36210e5cf0ec266dde707ca8f64907bbb94acd4f8",
+      "bytes": 341
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d57e91623d0cd495381782841f5da4fbc40fadbb7424e596372952790bc59501",
+      "bytes": 240
+    },
+    {
+      "path": "skills/aws-knowledge-guide/SKILL.md",
+      "sha256": "9c2f7c84e425f620d9fe9c81b1a96ca262b2d6e5e77d5dbbd438dfa3a8cfa329",
+      "bytes": 336
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.aws_knowledge/v1",
+      "guide": "skills/aws-knowledge-guide/SKILL.md"
+    }
+  }
+}

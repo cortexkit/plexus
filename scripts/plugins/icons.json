@@ -1,8 +1,50 @@
 {
+  "1inch": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://business.1inch.com/portal/documentation/ai-integration/supported-clients"
+    }
+  },
+  "21st": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://21st.dev/mcp.md"
+    }
+  },
+  "2chat": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.2chat.io/en/articles/14850208-create-an-mcp-connection-in-n8n"
+    }
+  },
+  "aave": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://aave.com/docs/mcp/getting-started"
+    }
+  },
   "adaptlypost": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://adaptlypost.com"
+    }
+  },
+  "adobe-analytics": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.adobe.com/analytics-mcp/docs/guides/"
+    }
+  },
+  "adobe-brand-intelligence": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.adobe.com/adobe-brand-intelligence/guides/mcp-integration/"
+    }
+  },
+  "adspirer": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://adspirer.com/docs/ai-clients/chatgpt"
     }
   },
   "adwave": {
@@ -11,22 +53,142 @@
       "link": "https://adwave.com/help/mcp"
     }
   },
+  "affinity": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.affinity.co/pages/mcp/authentication"
+    }
+  },
+  "agentmail": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.agentmail.to/integrations/mcp"
+    }
+  },
+  "airbyte": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.airbyte.com/platform/airbyte-mcp/install"
+    }
+  },
   "airtable": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "d2509a0d798cbde422f1c89ebf61c80f462b240a1a9f96b871f0d6637422fdc8",
     "source": "https://raw.githubusercontent.com/Airtable/skills/812ee67f1fd3d76fb45ff8df40afaa0448602ba8/plugins/airtable/assets/icon.svg",
     "source_sha256": "1875d18bf33291f53d2c78e9e9485551ab45d998a5cef8ad25c966f518e57d45"
   },
+  "airwallex": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.airwallex.com/docs/developer-tools/ai/agentos"
+    }
+  },
+  "akiflow": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://product.akiflow.com/help/articles/4302815-akiflow-mcp"
+    }
+  },
+  "aleph": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.getaleph.com/mcp"
+    }
+  },
+  "algolia": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.algolia.com/doc/guides/model-context-protocol/productivity-mcp"
+    }
+  },
+  "allo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://withallo.com/mcp"
+    }
+  },
+  "alltrails": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://support.alltrails.com/hc/en-us/articles/47343827423764-AllTrails-integrations-with-AI-assistants"
+    }
+  },
+  "alphavantage": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://github.com/alphavantage/alpha_vantage_mcp/tree/main"
+    }
+  },
+  "amplemarket": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://knowledge.amplemarket.com/articles/8022685319-connecting-to-the-amplemarket-mcp-server"
+    }
+  },
   "amplitude": {
     "sha256": "cf66eaba6c9d11aaa0307a148acb2bdd73bfc523ab47fc31519c96f8cce609fe",
     "source": "https://raw.githubusercontent.com/amplitude/mcp-marketplace/58e9d33c2867dff69ff834c566a0e320e8a06677/plugins/amplitude/assets/logo.svg",
     "source_sha256": "66539980eb1c77ab911987e3f017608eaab1e7124140677529b41c75d5cc6bed"
+  },
+  "ando": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.ando.so/docs/ando-mcp"
+    }
+  },
+  "apify": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.apify.com/platform/integrations/mcp"
+    }
+  },
+  "apollo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.apollo.io/docs/apollo-mcp"
+    }
+  },
+  "appsignal": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.appsignal.com/mcp/setup"
+    }
+  },
+  "artie": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.artie.com/docs/api/mcp"
+    }
+  },
+  "ashby": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.ashbyhq.com/ashby-mcp-server-beta"
+    }
+  },
+  "astro-docs": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.astro.build/en/guides/build-with-ai/"
+    }
+  },
+  "atlan": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://atlan.com/mcp"
+    }
   },
   "atlassian": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "637d6dfa5282beb54f21d0a195fa7e46f3e02e4002dfeafa6424284e075498d4",
     "source": "https://raw.githubusercontent.com/atlassian/atlassian-mcp-server/e7b96a35085bcfcf1f7e62368b2069caee492fa4/assets/logo.svg",
     "source_sha256": "0ab515fcad8b2a4104871a672211ac7bc9bcec0236808918fb29b0f322fcf4f5"
+  },
+  "atlassian-forge": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://developer.atlassian.com/platform/forge/ai-development-toolkit/forge-mcp/"
+    }
   },
   "attio": {
     "note": "Archive member: attio-logo-pack/png/attio-app-icon-dark.png. Tiled app icon from Attio's brand kit; the untiled logomark is weak on dark backgrounds.",
@@ -38,6 +200,126 @@
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://www.audionotes.app/mcp"
+    }
+  },
+  "aws-account": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.aws.amazon.com/agent-toolkit/latest/userguide/oauth-authentication.html"
+    }
+  },
+  "aws-knowledge": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server"
+    }
+  },
+  "axiom": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://axiom.co/docs/console/intelligence/mcp-server"
+    }
+  },
+  "base44": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.base44.com/developers/backend/overview/mcp-server"
+    }
+  },
+  "basecamp": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://basecamp.com/ai"
+    }
+  },
+  "beehiiv": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.beehiiv.com/support/article/39255979546263-getting-started-with-the-beehiiv-mcp"
+    }
+  },
+  "better-stack": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://betterstack.com/docs/mcp/"
+    }
+  },
+  "bird": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://bird.com/docs/ai/mcp-server"
+    }
+  },
+  "bitrise": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.bitrise.io/en/bitrise-platform/ai/bitrise-mcp"
+    }
+  },
+  "blotato": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.blotato.com/api/llm"
+    }
+  },
+  "braintrust": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.braintrust.dev/integrations/developer-tools/mcp"
+    }
+  },
+  "brevo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.brevo.com/docs/integration-guide"
+    }
+  },
+  "brex": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.brex.com/docs/mcp"
+    }
+  },
+  "brightdata": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.brightdata.com/products/mcp-server/remote/oauth"
+    }
+  },
+  "browserless": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.browserless.io/mcp/browserless-mcp-server/setup"
+    }
+  },
+  "buffer": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.buffer.com/guides/integrations/mcp.html"
+    }
+  },
+  "buildkite": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://buildkite.com/docs/apis/mcp-server"
+    }
+  },
+  "bulkpublish": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.bulkpublish.com/integrations/mcp-server/"
+    }
+  },
+  "cal-com": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://cal.com/docs/mcp-server"
+    }
+  },
+  "calendly": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.calendly.com/docs/mcp/calendly-mcp-server"
     }
   },
   "call4me": {
@@ -52,10 +334,76 @@
     "source": "https://raw.githubusercontent.com/canva-sdks/canva-skills/ffc3ebd735436f53bd6c5bf2e4cb2dc188b613cf/plugins/canva/assets/logo-canva.svg",
     "source_sha256": "49512b474d4df654125019c73231f171215ff6e4a3ae86e6fa47ce73d0e2b4b1"
   },
+  "cartesia": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.cartesia.ai/tools/ai/mcp"
+    }
+  },
   "chatway": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://developers.chatway.app/mcp/guides.mcp_overview"
+    }
+  },
+  "checkly": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.checklyhq.com/docs/ai/mcp-server/setup/"
+    }
+  },
+  "circle": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://developers.circle.com/ai/mcp"
+    }
+  },
+  "circleback": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://circleback.ai/integrations/mcp"
+    }
+  },
+  "circleci": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://circleci.com/docs/guides/toolkit/connecting-to-the-circleci-mcp-server/"
+    }
+  },
+  "clarify": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.clarify.ai/install.md"
+    }
+  },
+  "claude-platform-docs": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://platform.claude.com/docs/mcp/server-card"
+    }
+  },
+  "clay": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://university.clay.com/docs/connect-to-clay-mcp"
+    }
+  },
+  "clerk": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://clerk.com/docs/guides/ai/mcp/clerk-mcp-server"
+    }
+  },
+  "clickhouse": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://clickhouse.com/docs/products/cloud/features/ai-ml/remote-mcp"
+    }
+  },
+  "clickstack": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://clickhouse.com/docs/clickstack/observability/mcp"
     }
   },
   "clickup": {
@@ -63,11 +411,119 @@
     "source": "https://raw.githubusercontent.com/clickup/clickup-plugin/e5d5d9bb8d9e3c2e2d6aa95ca0174fdba8184e95/assets/logo.svg",
     "source_sha256": "a8b08e70df4a7d7c949a423b4f3caa04671e209617c8b73bc24cff846ae2e017"
   },
+  "close": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.close.com/integrations/close-mcp-server"
+    }
+  },
+  "cloud66": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.cloud66.com/rails/mcp/connecting-your-ai-agent/"
+    }
+  },
   "cloudflare": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290",
     "source": "https://raw.githubusercontent.com/cloudflare/skills/632f781b4a1f889050af7dbf70e83375135ba1ad/icon.png",
     "source_sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290"
+  },
+  "cloudinary": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://cloudinary.com/documentation/cloudinary_llm_mcp"
+    }
+  },
+  "cobrain": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://cobrain.space/guides/tools"
+    }
+  },
+  "cockroachdb": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.cockroachlabs.com/docs/cockroachcloud/connect-to-the-cockroachdb-cloud-mcp-server"
+    }
+  },
+  "coda": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.coda.io/hc/en-us/articles/44722661982989-Connect-to-the-Coda-MCP"
+    }
+  },
+  "coderabbit": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.coderabbit.ai/api/mcp"
+    }
+  },
+  "coingecko": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.coingecko.com/ai-integration/mcp-server"
+    }
+  },
+  "coinmarketcap": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://coinmarketcap.com/api/mcp/"
+    }
+  },
+  "composio": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.composio.dev/docs/composio-connect"
+    }
+  },
+  "confidence": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://confidence.spotify.com/docs/guides/build-with-an-ai-assistant"
+    }
+  },
+  "confluent": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.confluent.io/cloud/current/ai/ai-tools/managed-mcp-server.html"
+    }
+  },
+  "consensus": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.consensus.app/mcp-clients/other-mcp-clients"
+    }
+  },
+  "constant-contact": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.constantcontact.com/mcp_server"
+    }
+  },
+  "contentful": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://www.contentful.com/marketplace/contentful-remote-mcp/"
+    }
+  },
+  "context7": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://context7.com/docs/installation"
+    }
+  },
+  "copilot-money": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.copilot.money/connector"
+    }
+  },
+  "coralogix": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://coralogix.com/docs/user-guides/mcp-server/setup/"
+    }
   },
   "costory": {
     "none": {
@@ -81,10 +537,34 @@
       "link": "https://docs.goautolane.com/courier/courier-mcp"
     }
   },
+  "craft": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://support.craft.do/en/integrate/mcp/setup-guides"
+    }
+  },
   "creem": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.creem.io/ai/for-agents/hosted-mcp"
+    }
+  },
+  "crustdata": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://mcp.crustdata.com/mcp"
+    }
+  },
+  "customerio": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://customer.io/docs/mcp/"
+    }
+  },
+  "dart": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.dartai.com/en/articles/10733406-dart-mcp"
     }
   },
   "datadog": {
@@ -92,10 +572,70 @@
     "source": "https://play-lh.googleusercontent.com/Q5ICznddz5-D3K2Cp_QgoSAbdAnqqWGQw2GYajAF4BrBE3ev_7qW3eb7y5LwpQak1dyYg_ovn5YSkGKeg5aX=w512-h512",
     "source_sha256": "fb4a81e22f45af8deb6150401f2668364c063d33b2795a5e219660f03de7586b"
   },
+  "dataforseo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://dataforseo.com/model-context-protocol"
+    }
+  },
+  "dealroom": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://mcp.dealroom.co/mcp"
+    }
+  },
+  "deepledger": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://deepledger.ai/connect-quickbooks-to-ai"
+    }
+  },
+  "deepwiki": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.devin.ai/work-with-devin/deepwiki-mcp"
+    }
+  },
+  "devcycle": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.devcycle.com/cli-mcp/mcp-getting-started/"
+    }
+  },
+  "devin": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.devin.ai/work-with-devin/devin-mcp"
+    }
+  },
+  "dida365": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.dida365.com/articles/7438132116019216384"
+    }
+  },
+  "digitalocean": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.digitalocean.com/reference/mcp/configure-mcp/"
+    }
+  },
   "edamam": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://developer.edamam.com/mcp-edamam-food"
+    }
+  },
+  "eden": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://eden.so/help/eden-mcp/connecting-ai-assistants/"
+    }
+  },
+  "elastic": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.elastic.co/docs/explore-analyze/ai-features/elastic-mcp-service"
     }
   },
   "elevenlabs": {
@@ -116,6 +656,72 @@
       "link": "https://equibles.com/docs/mcp"
     }
   },
+  "era": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://era.app/help/mcp-server-era-context/"
+    }
+  },
+  "etoro": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://mcp.public-api.etoro.com/skill"
+    }
+  },
+  "evernote": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.evernote.com/hc/en-us/articles/51596325640339-Evernote-MCP-Model-Context-Protocol"
+    }
+  },
+  "exa": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://exa.ai/docs/get-started/exa-mcp"
+    }
+  },
+  "expo": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.expo.dev/mcp/"
+    }
+  },
+  "fal": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://fal.ai/docs/documentation/serverless/mcp"
+    }
+  },
+  "fastmail": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.fastmail.com/dev/mcp/"
+    }
+  },
+  "fathom": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.fathom.ai/mcp-docs"
+    }
+  },
+  "fathom-finance": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.fathomhq.com/features/mcp-server"
+    }
+  },
+  "feishu": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://open.feishu.cn/document/mcp_open_tools/end-user-use-remote-mcp-server"
+    }
+  },
+  "fellow": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.fellow.ai/reference/mcp-server"
+    }
+  },
   "figma": {
     "note": "Archive member: Figma Brand Assets/Figma Icon (Full-color)/Figma Icon (Full-color).svg.",
     "sha256": "63a05aa562ac70965f24c2c973cfafad14255b87836b47c3564f0369792de248",
@@ -128,16 +734,52 @@
       "link": "https://docs.firecrawl.dev/mcp-server"
     }
   },
+  "fireflies": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.fireflies.ai/getting-started/mcp-configuration"
+    }
+  },
   "fish-audio": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.fish.audio/overview/mcp"
     }
   },
+  "fivetran": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://fivetran.com/docs/mcp-server"
+    }
+  },
+  "floot": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://floot.com/docs/integrations/other-mcp-clients"
+    }
+  },
+  "fly-io": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.fly.io/model-context-protocol/flyctl-server"
+    }
+  },
+  "folk": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.folk.app/mcp/connect"
+    }
+  },
   "fotor": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://www.fotor.com/mcp/"
+    }
+  },
+  "freee": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.freee.co.jp/ai/mcp/"
     }
   },
   "frihet": {
@@ -152,10 +794,28 @@
       "link": "https://docs.fulcradynamics.com/mcp/"
     }
   },
+  "futu": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://open.futunn.com/mcp-docs/overview"
+    }
+  },
+  "gitbook": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://gitbook.com/docs/docs-as-code/gitbook-mcp"
+    }
+  },
   "gitlab": {
     "sha256": "40993c812004f7c1d4fdc5f3b6cf8b038aa3955ad1a5e0d4a03aad8f81c71959",
     "source": "https://raw.githubusercontent.com/gitlabhq/gitlabhq/d7b9a6176ab4e279465ba3ee09922cde2b74de47/app/assets/images/logo.svg",
     "source_sha256": "911de323fa0def29aaf817fca33916653fc92f3ff31647ac41d2c39bbe243edb"
+  },
+  "gojiberry": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://dev.gojiberry.ai/mcp-server.md"
+    }
   },
   "google-calendar": {
     "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
@@ -193,6 +853,12 @@
     "source": "https://ssl.gstatic.com/images/branding/productlogos/gmail_2026/v1/web-512dp/logo_gmail_2026_color_2x_web_512dp.png",
     "source_sha256": "da5ae5d407f9401a96dbdce773bb9a46192d16e8753321e9c36a5f251b159791"
   },
+  "google-maps": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.google.com/maps/ai/maps-experience-agent-tools"
+    }
+  },
   "google-sheets": {
     "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
     "sha256": "7c2ace2e31dd971f9550094d93f121941bce7b3cafbb1fa4919bee4add75b22d",
@@ -211,20 +877,236 @@
     "source": "https://ssl.gstatic.com/images/branding/productlogos/tasks_2026/v1/web-512dp/logo_tasks_2026_color_2x_web_512dp.png",
     "source_sha256": "96ffc5fadaceabe17a3ee3c879bc5937b9a3743071e9d2dd11f4b3db3df0c7cc"
   },
+  "gorgias": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.gorgias.com/en-US/connect-your-ai-assistant-to-the-gorgias-mcp-6310546"
+    }
+  },
+  "grafana": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://grafana.com/docs/grafana-cloud/ai-tools/mcp-servers/cloud-mcp/"
+    }
+  },
   "granola": {
     "sha256": "ef50c7f9ff3e3bfec672094999a51b4eb63600aa23414483618ff5675061fbf3",
     "source": "https://www.granola.ai/favicon/favicon.svg",
     "source_sha256": "c42653671d2257bd9605d1794456734012bcfc1632a344fed638116839c8e7a9"
+  },
+  "guru": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.getguru.com/docs/authentication-connection-setup"
+    }
+  },
+  "harmonic": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://support.harmonic.ai/en/articles/12785899-harmonic-mcp-server-getting-started-guide"
+    }
+  },
+  "help-scout": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.helpscout.com/article/1779-connect-your-ai-agent-with-help-scout-to-search-conversations-and-pull-reports"
+    }
+  },
+  "heroku": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://devcenter.heroku.com/articles/heroku-remote-mcp-server"
+    }
+  },
+  "hevy": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://mcp.hevy.com/docs"
+    }
+  },
+  "hex": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://learn.hex.tech/docs/api-integrations/mcp-server"
+    }
+  },
+  "higgsfield": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://higgsfield.ai/creator-hub/help-center/integrations/what-is-higgsfield-mcp"
+    }
+  },
+  "highlevel": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.gohighlevel.com/support/solutions/articles/155000008391-highlevel-mcp-for-anthropic-increased-scopes"
+    }
+  },
+  "hindsight": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.hindsight.ai/cloud/mcp/"
+    }
+  },
+  "honcho": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://honcho.dev/docs/v3/guides/integrations/mcp.md"
+    }
+  },
+  "honeycomb": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.honeycomb.io/integrations/mcp/configuration-guide"
+    }
+  },
+  "hospitable": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.hospitable.com/en/articles/14424057-connect-an-ai-agent-to-hospitable-using-mcp"
+    }
+  },
+  "hostinger": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.hostinger.com/connect/skill.md"
+    }
   },
   "hugging-face": {
     "sha256": "ef371483345601110709b9a1189ecb824567c8dc2364a4a3061e7f752b301c9e",
     "source": "https://huggingface.co/datasets/huggingface/brand-assets/resolve/233827f481bf0f0f413795f1f3cd1b131f77e55a/hf-logo.svg",
     "source_sha256": "942cad1ccda905ac5a659dfd2d78b344fccfb84a8a3ac3721e08f488205638a0"
   },
+  "ibkr": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.interactivebrokers.com/en/trading/ai-integrations.php"
+    }
+  },
+  "ifttt": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://ifttt.com/mcp"
+    }
+  },
+  "incident-io": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.incident.io/ai/remote-mcp"
+    }
+  },
+  "instantly": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.instantly.ai/mcp/quickstart"
+    }
+  },
+  "intercom": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.intercom.com/docs/guides/mcp"
+    }
+  },
+  "invideo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.invideo.io/start/no-terminal"
+    }
+  },
+  "jam": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://jam.dev/docs/jam-mcp"
+    }
+  },
+  "jina-ai": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://github.com/jina-ai/MCP/"
+    }
+  },
+  "jobtread": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.jobtread.com/blog/the-jobtread-ai-connector-what-it-is-and-how-it-works"
+    }
+  },
+  "jotform": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://www.jotform.com/developers/mcp/platforms/other-clients/"
+    }
+  },
+  "kajabi": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.kajabi.com/en/articles/17175695-connect-kajabi-to-claude-or-chatgpt"
+    }
+  },
+  "keiki": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://onkeiki.com/docs/mcp"
+    }
+  },
+  "kit": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.kit.com/mcp/kit-mcp"
+    }
+  },
+  "kiwi-com": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.kiwi.com/en/pages/mcp/"
+    }
+  },
+  "klaviyo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.klaviyo.com/en/docs/connect_to_the_klaviyo_mcp_server"
+    }
+  },
+  "knowify": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://knowify.zendesk.com/hc/en-us/articles/49623682048660-Getting-started-with-the-Knowify-AI-Connector"
+    }
+  },
+  "krisp": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.krisp.ai/hc/en-us/articles/25396920405148-Krisp-MCP"
+    }
+  },
+  "langchain-docs": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.langchain.com/use-these-docs"
+    }
+  },
   "langfuse": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://langfuse.com/docs/api-and-data-platform/features/mcp-server"
+    }
+  },
+  "lark": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://open.larksuite.com/document/mcp_open_tools/end-user-use-remote-mcp-server"
+    }
+  },
+  "launchdarkly": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://launchdarkly.com/docs/home/getting-started/mcp-hosted"
+    }
+  },
+  "lemlist": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developer.lemlist.com/mcp/setup"
     }
   },
   "linear": {
@@ -239,6 +1121,90 @@
       "link": "https://www.listennotes.com/en/api/mcp/"
     }
   },
+  "littlebird": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.littlebird.ai/docs/mcp/"
+    }
+  },
+  "logfire": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://pydantic.dev/docs/logfire/guides/mcp-server/"
+    }
+  },
+  "logrocket": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.logrocket.com/docs/mcp"
+    }
+  },
+  "longbridge": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://open.longbridge.com/docs/mcp"
+    }
+  },
+  "lovable": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.lovable.dev/integrations/lovable-mcp-server"
+    }
+  },
+  "lusha": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.lusha.com/mcp/setup"
+    }
+  },
+  "magicpath": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://www.magicpath.ai/documentation/features/external-agents"
+    }
+  },
+  "magicpatterns": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.magicpatterns.com/docs/documentation/features/mcp-server/overview"
+    }
+  },
+  "magnific": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.magnific.com/modelcontextprotocol"
+    }
+  },
+  "mailchimp": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://mailchimp.com/developer/mcp/guides/connect"
+    }
+  },
+  "mailerlite": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developers.mailerlite.com/mcp"
+    }
+  },
+  "make": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developers.make.com/mcp-server/connect-using-oauth"
+    }
+  },
+  "mapbox": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.mapbox.com/api/guides/mcp-server/"
+    }
+  },
+  "massive": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://massive.com/docs/ai-tools/quickstart"
+    }
+  },
   "maven-bio": {
     "none": {
       "reason": "This release does not include an icon.",
@@ -251,10 +1217,52 @@
       "link": "https://mcp.mayar.id"
     }
   },
+  "mem": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.mem.ai/mcp/setup"
+    }
+  },
+  "mem0": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.mem0.ai/platform/mem0-mcp"
+    }
+  },
+  "mercury": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.mercury.com/docs/connecting-mercury-mcp"
+    }
+  },
+  "mermaid-chart": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://mermaid.ai/docs/ai/mcp-server"
+    }
+  },
   "meshy": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.meshy.ai/en/api/remote-mcp"
+    }
+  },
+  "metricool": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.metricool.com/how-to-connect-metricools-mcp-eqp9h"
+    }
+  },
+  "microsoft-learn": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://learn.microsoft.com/en-us/training/support/mcp"
+    }
+  },
+  "mintlify": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.mintlify.com/docs/ai/mintlify-mcp"
     }
   },
   "miro": {
@@ -263,11 +1271,59 @@
     "source": "https://play-lh.googleusercontent.com/iiWQLoknGzEwrau3skf-X5P8mEfjLvABFGT9Jz6YuZ9FLWCvTqrgfUpIa53sXWYh2cfOWtvRQj8GzPFL5FUl=w512-h512",
     "source_sha256": "82bff259eb346bc1f2aee558d0d6cc08b83ef2b3246a93a8c281ba97f7935270"
   },
+  "mixpanel": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://github.com/mixpanel/docs/blob/main/docs/mcp.mdx"
+    }
+  },
+  "mobbin": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.mobbin.com/mcp/clients/other"
+    }
+  },
+  "monarch": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.monarch.com/hc/en-us/articles/50207234679956-Monarch-MCP-Connector"
+    }
+  },
   "monday": {
     "note": "The mark from monday.com's own plugin repository, on a transparent background. Its app-store icon has a white square behind it.",
     "sha256": "198d4ecc6fcb33bf18e1da84b215d69f902b32ff907ad813b65a1bfa55b7f635",
     "source": "https://raw.githubusercontent.com/mondaycom/mcp/c3034ec0ad1cd5c90f5863535543ad955bacbb2b/assets/logo.svg",
     "source_sha256": "b9f6c653091c78d3ea7f09446f0983799ebd2fdefd6f60780091e1ffc6f2b87a"
+  },
+  "monid": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://monid.ai/docs/guide/quickstart-mcp"
+    }
+  },
+  "moomoo": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://open.moomoo.com/mcp-docs/overview"
+    }
+  },
+  "motherduck": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://motherduck.com/docs/key-tasks/ai-and-motherduck/mcp-workflows/mcp-setup/"
+    }
+  },
+  "mural": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.mural.co/blog/get-started-with-mural-mcp-server"
+    }
+  },
+  "navan": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developer.navan.com/mcp/"
+    }
   },
   "neon": {
     "sha256": "aec2925272fac1a7498e9d159422b504332decb4e4d12a7cd0f92ca0b5055b4a",
@@ -280,10 +1336,52 @@
     "source": "https://raw.githubusercontent.com/netlify/context-and-tools/ad0f24fd0e373f67a7db9d28b9dea81c6ca67aa6/assets/logo.svg",
     "source_sha256": "648078f838c6b1cd3e1db940120f32834bb02ce0fc777973ad963e84c5edb5d2"
   },
+  "new-relic": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.newrelic.com/docs/agentic-ai/mcp/setup/"
+    }
+  },
+  "ngrok": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://ngrok.com/docs/mcp-server"
+    }
+  },
+  "northbeam": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.northbeam.io/docs/northbeam-mcp"
+    }
+  },
   "notion": {
     "sha256": "9d807d2a34fcbe7ef991c6a9d2a96ea0b017a4ac0331ca7a9e3ae0af81813eab",
     "source": "https://www.notion.com/front-static/logo-ios-v2.png",
     "source_sha256": "c5f36638af616579948b2255d14762cbf5d529f160db0710a791943da09d65a6"
+  },
+  "nuxt": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://nuxt.com/docs/4.x/guide/ai/mcp"
+    }
+  },
+  "omneky": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.omneky.com/mcp"
+    }
+  },
+  "omni-analytics": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.omni.co/ai/mcp/claude-code"
+    }
+  },
+  "omnisend": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://api-docs.omnisend.com/reference/mcp-server"
+    }
   },
   "onehaus": {
     "none": {
@@ -291,10 +1389,76 @@
       "link": "https://onehaus.app/docs/connect"
     }
   },
+  "openai-docs": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developers.openai.com/learn/docs-mcp"
+    }
+  },
+  "openalex": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.openalex.org/access/connector/"
+    }
+  },
+  "openart": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://openart.ai/mcp/"
+    }
+  },
+  "opsera": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.agents.opsera.ai/terminal-setup/claude-desktop"
+    }
+  },
+  "opusclip": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.opus.pro/api-reference/agent-setup"
+    }
+  },
+  "oreilly": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.oreilly.com/online-learning/support/mcp-guide.html"
+    }
+  },
+  "otter": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.otter.ai/hc/en-us/articles/35287607569687-Otter-MCP-Server"
+    }
+  },
+  "outer": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://outer.now/get-started/connect"
+    }
+  },
   "pagerduty": {
     "sha256": "53a2f7c704c8dea25ecef50a7505ca7adebb23196b18b336fe2d8f97df3706af",
     "source": "https://www.pagerduty.com/favicon/prod/icon.svg",
     "source_sha256": "cd5e1aab481e30ae9b874aa652011560aae097e411b38c76426743caf0518291"
+  },
+  "pandadoc": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developers.pandadoc.com/docs/how-to-use-the-pandadoc-mcp-server"
+    }
+  },
+  "paper-cloud": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://paper.design/docs/mcp"
+    }
+  },
+  "parallel": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.parallel.ai/integrations/mcp/quickstart"
+    }
   },
   "paypal": {
     "note": "The logo the vendor ships in its own plugin, flattened on white: its last pixel column is transparent.",
@@ -308,10 +1472,76 @@
       "link": "https://spaces.peakflo.ai/docs/mcp/"
     }
   },
+  "pennylane": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://pennylane-mcp.readme.io/docs/getting-started"
+    }
+  },
+  "perplexity": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.perplexity.ai/docs/getting-started/integrations/mcp-server"
+    }
+  },
+  "phantom-connect": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.phantom.com/resources/mcp-server"
+    }
+  },
+  "photon": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://photon.codes/docs/beta/ai-tools/mcp"
+    }
+  },
+  "picsart": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://picsart.com/tutorials/how-to-connect-picsart-mcp-to-claude-for-ai-powered-content-creation/"
+    }
+  },
+  "pinecone-docs": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.pinecone.io/mcp"
+    }
+  },
+  "pipedrive": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.pipedrive.com/en/article/mcp"
+    }
+  },
+  "planetscale": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://planetscale.com/docs/mcp-server"
+    }
+  },
+  "planningcenter": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.planningcenter.com/en/151880-connect-ai-tools-to-planning-center.html"
+    }
+  },
+  "plaud": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.plaud.ai/hc/en-us/articles/57751078986265-Plaud-MCP"
+    }
+  },
   "plunko": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://plunko.no/integrasjoner/claude"
+    }
+  },
+  "port": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.port.io/agent-management/port-mcp-server/installation/"
     }
   },
   "posthog": {
@@ -319,6 +1549,18 @@
     "sha256": "161c1504caba1f8f6176bc9a3164ddf4d79e69c6e85f78a84d911e0ec2b58f24",
     "source": "https://raw.githubusercontent.com/PostHog/ai-plugin/6e7d8999b73719043ec56d9c066e7093b9a55861/assets/posthog-logomark-antigravity.svg",
     "source_sha256": "c001e52a8f1a66b8526d1824fbce9fe511dc1684d7ec52c73f8b892874700c69"
+  },
+  "postiz": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.postiz.com/mcp/introduction"
+    }
+  },
+  "postman": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://learning.postman.com/docs/reference/postman-api/postman-mcp-server/postman-mcp-remote-server"
+    }
   },
   "postonce": {
     "none": {
@@ -332,16 +1574,148 @@
       "link": "https://postsider.com"
     }
   },
+  "prisma": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.prisma.io/docs/ai/tools/mcp-server"
+    }
+  },
+  "profound": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.tryprofound.com/mcp/overview"
+    }
+  },
+  "public": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://public.com/api/docs/templates/hosted-mcp"
+    }
+  },
+  "pulumi": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.pulumi.com/docs/ai/guides/set-up-mcp-server/"
+    }
+  },
+  "pylon": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.usepylon.com/pylon-docs/integrations/pylon-mcp"
+    }
+  },
+  "qdrant-cloud": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://qdrant.tech/documentation/qdrant-mcp/cloud/"
+    }
+  },
+  "qdrant-docs": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://qdrant.tech/documentation/qdrant-mcp/docs/"
+    }
+  },
+  "qonto": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.qonto.com/mcp/overview"
+    }
+  },
+  "quo": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.quo.com/docs/mcp/connect"
+    }
+  },
   "railway": {
     "sha256": "d88163df31aa8c9fee0566b754b6ccab768f8e93a0696699be975d6fb43fdeb9",
     "source": "https://raw.githubusercontent.com/railwayapp/railway-skills/a4064f24f16d856f74d4183abacb876533776c82/plugins/railway/assets/logo.svg",
     "source_sha256": "b02d5fa9e12d74e6bebbdb771f100c47f64600da89835a742602c530d5ffd6a6",
     "note": "Cropped to the tile, without the source's empty margin."
   },
+  "raindrop": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.raindrop.io/integrations/mcp"
+    }
+  },
+  "raygun": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://raygun.com/documentation/product-guides/raygun-mcp-server/"
+    }
+  },
+  "readai": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.read.ai/hc/en-us/articles/49381158409491-MCP-Server"
+    }
+  },
+  "readme": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.readme.com/main/docs/readme-mcp"
+    }
+  },
+  "readwise": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.readwise.io/tools/mcp"
+    }
+  },
+  "ref": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.ref.tools/context/install"
+    }
+  },
+  "refero": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://doc.refero.design/mcp/getting-started"
+    }
+  },
+  "render": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://render.com/docs/mcp-server"
+    }
+  },
   "repliqo": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.repliqo.app/mcp/"
+    }
+  },
+  "resend": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://resend.com/docs/mcp-server"
+    }
+  },
+  "restream": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://restream.io/mcp/docs"
+    }
+  },
+  "retool": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.retool.com/org-users/guides/mcp"
+    }
+  },
+  "revenuecat": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.revenuecat.com/docs/tools/mcp/setup"
+    }
+  },
+  "robinhood": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://robinhood.com/us/en/support/articles/onboarding-an-external-agent/"
     }
   },
   "rollstack": {
@@ -350,10 +1724,40 @@
       "link": "https://docs.rollstack.com/api/mcp-server"
     }
   },
+  "rootly": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.rootly.com/integrations/mcp-server"
+    }
+  },
   "runa": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://www.joinruna.com/blog/runa-chatgpt-claude-meeting-context"
+    }
+  },
+  "runpod": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.runpod.io/get-started/mcp-servers"
+    }
+  },
+  "runway": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.runwayml.com/hc/en-us/articles/51931843164691-Connecting-to-Runway-MCP"
+    }
+  },
+  "ryze": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.get-ryze.ai/claude/connect"
+    }
+  },
+  "salesloft": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.salesloft.com/s/article/Connect-Salesloft-MCP-Server-in-ChatGPT"
     }
   },
   "sanity": {
@@ -362,10 +1766,34 @@
     "source": "https://raw.githubusercontent.com/sanity-io/agent-toolkit/28fe93318e5017f51b8e867afd8236745be93db5/assets/logo.svg",
     "source_sha256": "6c906e695bfcf004f7fee0b1d7388967da4a7c6a2c2f7935dac2576d04887c4c"
   },
+  "scrapecreators": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.scrapecreators.com/integrations/mcp/"
+    }
+  },
+  "searchatlas": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.searchatlas.com/hc/searchatlas-help/articles/1786754954-how-to-connect-mcp-overview.md"
+    }
+  },
   "seltz": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.seltz.ai/mcp-server"
+    }
+  },
+  "semgrep": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.semgrep.dev/mcp/authentication"
+    }
+  },
+  "semrush": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developer.semrush.com/api/v4/semrush-mcp/server-setup/"
     }
   },
   "sendhour": {
@@ -380,10 +1808,28 @@
     "source": "https://raw.githubusercontent.com/getsentry/plugin-claude/d2388177a1d6b2726d55befcb829908bda149ed8/assets/logo.svg",
     "source_sha256": "e5935afc31e5084860e5ddafae804b0620d38345bd09250c9ef081edae0ef733"
   },
+  "seranking": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://seranking.com/api/integrations/mcp/"
+    }
+  },
+  "servicem8": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.servicem8.com/help-center/tips-trick-more/more/how-to-connect-servicem8-to-chatgpt-with-mcp"
+    }
+  },
   "shipstatic": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.shipstatic.com/mcp"
+    }
+  },
+  "shop": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://shopify.dev/docs/agents/shop-mcp"
     }
   },
   "slack": {
@@ -391,10 +1837,58 @@
     "source": "https://play-lh.googleusercontent.com/C9w-zv2PzpS-Rr9L8PUveRfv36lfYiB2kPKiEy45ucveIYMCoUW1nKQls5VxXSJyUsNxC_s7nFqpIAbqlLbSKA=w512-h512",
     "source_sha256": "1f4326c20819c5856f1e5146ac91a7ffc17717e3eb01b0729d9b142bf4fdde4e"
   },
+  "smartlead": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://api.smartlead.ai/mcp/setup"
+    }
+  },
+  "snaptrade": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.snaptrade.com/docs/mcp-server"
+    }
+  },
+  "snyk-docs": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.snyk.io/developer-tools/ai-and-agent-access"
+    }
+  },
   "snyk-evo": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.snyk.io/agent-security/evo-by-snyk/platform-surfaces/evo-mcp-server"
+    }
+  },
+  "sonarqube-cloud": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.sonarsource.com/sonarqube-mcp-server/setup/sonarqube-cloud-hosted"
+    }
+  },
+  "sp-global": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.kensho.com/llmreadyapi/mcp/custom/oauth-authorization-code"
+    }
+  },
+  "spacefast": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://api.spacefast.com/setup.md"
+    }
+  },
+  "speko": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.speko.ai/quickstart/mcp"
+    }
+  },
+  "spottercode": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://developers.thoughtspot.com/docs/integrate-SpotterCode"
     }
   },
   "sprites": {
@@ -403,21 +1897,93 @@
       "link": "https://sprites.ai/mcp"
     }
   },
+  "squarespace-domains": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.squarespace.com/mcp/tools/domains"
+    }
+  },
+  "statsig": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.statsig.com/integrations/mcp/manual-setup"
+    }
+  },
   "stripe": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "9d51666392aa912c9d250e627c16cf762fa0b2b7bf4b76e1d54e5c3aafb73a8f",
     "source": "https://images.stripeassets.com/fzn2n1nzq965/2phuvRabuaCNWJGPHi7EFY/c74b44260751b74905cf417e5886d757/parallelogram.svg?q=80&w=1082",
     "source_sha256": "7253e3eb4657773723a696a1f4ad9c8f62794191b9f09c1359db74a51d2d3ae5"
   },
+  "sunra": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.sunra.ai/multimodal/mcp-server-setup"
+    }
+  },
+  "sunsama": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.sunsama.com/docs/ai/mcp/"
+    }
+  },
   "supabase": {
     "sha256": "d645aa9f649d13cd12b19c1d9c864f0163ad5331da202a68b90d9272a4430278",
     "source": "https://supabase.com/brand-assets/supabase-icon-green-transparent.svg",
     "source_sha256": "eb9ffcd100ad26228a578100ba7cbfc5b383e4995338d122abdc6a3b4d210ed3"
   },
+  "superhuman": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.superhuman.com/hc/en-us/articles/46005696690317-Superhuman-Mail-MCP-Server"
+    }
+  },
   "superlist": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://help.superlist.com/en/articles/658028-superlist-mcp-server"
+    }
+  },
+  "superme": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.superme.ai/support?section=api-and-mcp"
+    }
+  },
+  "supermemory": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://supermemory.ai/docs/supermemory-mcp/setup"
+    }
+  },
+  "surveymonkey": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.surveymonkey.com/en/surveymonkey/integrations/llm-connectors/"
+    }
+  },
+  "svelte": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://svelte.dev/docs/ai/remote-setup"
+    }
+  },
+  "syncro": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.syncrosecure.com/model-context-protocol/connect-syncro-mcp"
+    }
+  },
+  "tableau": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://tableau.github.io/tableau-mcp/docs/hosted-tableau-mcp"
+    }
+  },
+  "tally": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.tally.so/api-reference/mcp"
     }
   },
   "taplio": {
@@ -438,16 +2004,76 @@
       "link": "https://taskaid.ai/docs/mcp"
     }
   },
+  "taskrabbit": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://claude.com/marketplace/plugins/taskrabbit"
+    }
+  },
+  "tavily": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.tavily.com/documentation/integrations/claude-code"
+    }
+  },
+  "temporal": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.temporal.io/with-ai"
+    }
+  },
+  "terraform": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developer.hashicorp.com/terraform/mcp-server/deploy/remote-mcp"
+    }
+  },
+  "tessie": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developer.tessie.com/reference/mcp"
+    }
+  },
   "testmu-ai": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://www.testmuai.com/support/docs/testmu-mcp-server/"
     }
   },
+  "thousandeyes": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.thousandeyes.com/product-documentation/integration-guides/thousandeyes-mcp-server"
+    }
+  },
+  "ticktick": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.ticktick.com/articles/7438129581631995904"
+    }
+  },
+  "tidycal": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://tidycal.com/mcp-docs"
+    }
+  },
+  "tiger-data-pg-aiguide": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://github.com/timescale/pg-aiguide"
+    }
+  },
   "timelinesai-whatsapp": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://timelines.ai/whatsapp-mcp/docs"
+    }
+  },
+  "tinybird": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.tinybird.co/docs/forward/analytics-agents/mcp"
     }
   },
   "tinyfish": {
@@ -467,10 +2093,40 @@
       "link": "https://developers.gotolstoy.com/agents/connect"
     }
   },
+  "tomorrow-weather": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.tomorrow.io/reference/mcp-app"
+    }
+  },
+  "tomtom": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.tomtom.com/tomtom-maps-mcp/documentation/quick-setup"
+    }
+  },
+  "tradingview": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.tradingview.com/mcp/docs/"
+    }
+  },
   "transcribe-so": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://transcribe.so/developers/docs"
+    }
+  },
+  "transcriptapi": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://transcriptapi.com/docs/mcp/"
+    }
+  },
+  "trello": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.atlassian.com/trello/docs/connect-trello-to-ai-assistants-with-trello-mcp/"
     }
   },
   "tripo": {
@@ -479,10 +2135,76 @@
       "link": "https://www.tripo3d.ai/help/mcp/getting-started-with-tripo-studio-mcp"
     }
   },
+  "truthifi": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://truthifi.com/mcp-tools"
+    }
+  },
+  "trypost": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.trypost.it/ai/introduction"
+    }
+  },
+  "turso": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.turso.tech/integrations/mcp"
+    }
+  },
+  "twilio-docs": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.twilio.com/docs/ai/mcp"
+    }
+  },
+  "typeform": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.typeform.com/developers/mcp/"
+    }
+  },
+  "typefully": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.typefully.com/en/articles/13128440-typefully-mcp-server"
+    }
+  },
+  "ubersuggest": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://ubersuggest-mcp.neilpatelapi.com/docs"
+    }
+  },
+  "udemy-business": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://business.udemy.com/spotlight/ai-enabled-learning/"
+    }
+  },
   "upload-post": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.upload-post.com/guides/mcp-server-integration"
+    }
+  },
+  "upstash": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://upstash.com/docs/agent-resources/mcp"
+    }
+  },
+  "upwork": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.upwork.com/hc/en-us/articles/55446516654611-How-to-use-Upwork-with-AI-agents-through-MCP"
+    }
+  },
+  "val-town": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.val.town/guides/prompting/mcp"
     }
   },
   "vercel": {
@@ -491,10 +2213,58 @@
     "source": "https://avatars.githubusercontent.com/u/14985020?s=460&v=4",
     "source_sha256": "b6b2a5a1d17838a1b706ce3022176ff89bf4306b7c6e1fed9808edee6b78d501"
   },
+  "viator": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.viator.com/partner-api/mcp/"
+    }
+  },
+  "videogen": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.videogen.io/libraries/mcp"
+    }
+  },
+  "vidiq": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.vidiq.com/en/articles/15082430-vidiq-mcp"
+    }
+  },
   "webflow": {
     "sha256": "f502e7852c6902a0897c73a73fefde071ff559ad279929866c8328de235c69e7",
     "source": "https://dhygzobemt712.cloudfront.net/Logo/Social_Square_Blue.svg",
     "source_sha256": "1d0a4b22e94c0c82503a44e2a94e4b993e12ced6c39f482ec04047acbdbd6091"
+  },
+  "webull": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/"
+    }
+  },
+  "wellnessproject": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://wellnessproject.ai/integrations/gemini"
+    }
+  },
+  "whop": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.whop.com/developer/guides/ai_and_mcp"
+    }
+  },
+  "windsor": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://windsor.ai/documentation/mcp/any-ai-client/"
+    }
+  },
+  "withings": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://static.withings.com/content/v2/app/mcp/en/index.html"
+    }
   },
   "wix": {
     "note": "Wix's own tiled Website Builder app icon. Wix publishes its stylized name as its mark; no separate product glyph was found.",
@@ -502,10 +2272,52 @@
     "source": "https://play-lh.googleusercontent.com/5QoCalg4ySzDncF8lhWUVCYy6UzWnUCBjYB0ouRt8k5QARhiYT78IDcecoa6oGFT_S4UmZBWCaVvJS_Pp-HJqXg=w512-h512",
     "source_sha256": "5a39c1c35a0813ab8925248990100c7d6578d39f3f5de228f9a6e046c9db8251"
   },
+  "wordpress": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developer.wordpress.com/docs/mcp/"
+    }
+  },
+  "workable": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.workable.com/hc/en-us/articles/39415735712407-Using-the-Workable-MCP-server-to-connect-to-AI-assistant"
+    }
+  },
+  "workos": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://workos.com/docs/mcp"
+    }
+  },
+  "wpvibe": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://wpvibe.ai/docs/ai-client-setup/"
+    }
+  },
   "xpost": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://xpost.to/mcp"
+    }
+  },
+  "you": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://you.com/docs/agents/mcp-server"
+    }
+  },
+  "zapier": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.zapier.com/mcp/get-started/connect/other"
+    }
+  },
+  "zoominfo": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.zoominfo.com/docs/connect-to-zoominfo-mcp"
     }
   }
 }

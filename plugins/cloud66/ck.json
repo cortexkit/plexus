@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-cloud66",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Cloud 66",
+  "summary": "Inspect apps, deployments, and infrastructure in Cloud 66.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "689bb941a0432791b2172c03e76e713fba5b8ad76dfa5dbbad82df672ea2f413",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ac58d2ce36b9a40fea20ff47dfe7682b5b3077646e26f725df1ddf81b1b5fddc",
+      "bytes": 249
+    },
+    {
+      "path": "skills/cloud66-guide/SKILL.md",
+      "sha256": "43c84754825521e793c43567c1ae116c9564ab73e93a8668dde6c32a5897bac9",
+      "bytes": 276
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.cloud66/v1",
+      "guide": "skills/cloud66-guide/SKILL.md"
+    }
+  }
+}

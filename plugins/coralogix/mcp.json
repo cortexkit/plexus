@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "coralogix": {
+      "type": "streamable-http",
+      "url": "https://api.us1.coralogix.com/mgmt/api/v1/mcp",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "mcp"
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "alltrails",
+  "displayName": "AllTrails",
+  "description": "Find hiking trails and check trail conditions.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

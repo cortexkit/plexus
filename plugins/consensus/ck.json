@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-consensus",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Consensus",
+  "summary": "Find research papers in Consensus.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c67555858912356b36ab5e5b09df1422dac7df2a16a71c7f8014bb585ad4fa3d",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "77a8fa72645043f93dc9c1d28d8d37663e519cb98741284e998c71698f90e3bb",
+      "bytes": 228
+    },
+    {
+      "path": "skills/consensus-guide/SKILL.md",
+      "sha256": "d41ff5c992a316e73a6e09f09002dc89919b4339cdae9103caf90f26f22a4062",
+      "bytes": 269
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.consensus/v1",
+      "guide": "skills/consensus-guide/SKILL.md"
+    }
+  }
+}

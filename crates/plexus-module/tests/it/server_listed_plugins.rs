@@ -130,129 +130,43 @@ async fn next_vendor_packages_pass_catalog_consumer_check() {
     }
 }
 
+/// Every other package without exceptions of its own: Service Connections accepts it, and asks for
+/// exactly the sign-in that its `mcp.json` declares.
 #[tokio::test]
-async fn hermes_vendor_packages_pass_catalog_consumer_check() {
-    for (plugin, title, url) in [
-        (
-            "adaptlypost",
-            "AdaptlyPost",
-            "https://mcp.adaptlypost.com/mcp",
-        ),
-        ("adwave", "Adwave", "https://waverunner.adwave.com/api/mcp"),
-        ("audionotes", "Audionotes", "https://api.audionotes.app/mcp"),
-        ("call4me", "call4me", "https://call4.me/mcp"),
-        ("chatway", "Chatway", "https://mcp.chatway.app/mcp"),
-        ("costory", "Costory", "https://app-api.costory.io/mcp"),
-        (
-            "courier-by-autolane",
-            "Courier by Autolane",
-            "https://mcp.goautolane.com/courier-mcp",
-        ),
-        ("creem", "Creem", "https://mcp.creem.io/mcp"),
-        (
-            "elevenlabs",
-            "ElevenLabs",
-            "https://api.elevenlabs.io/v1/mcp",
-        ),
-        ("endless", "Endless", "https://mcp.endless.app"),
-        ("equibles", "Equibles", "https://mcp.equibles.com/mcp"),
-        (
-            "firecrawl",
-            "Firecrawl",
-            "https://mcp.firecrawl.dev/v2/mcp-oauth",
-        ),
-        ("fish-audio", "Fish Audio", "https://api.fish.audio/mcp"),
-        ("fotor", "Fotor", "https://mcp.fotor.com/mcp"),
-        ("frihet", "Frihet", "https://mcp.frihet.io/mcp"),
-        ("fulcra", "Fulcra", "https://mcp.fulcradynamics.com/mcp"),
-        (
-            "listen-notes",
-            "Listen Notes",
-            "https://mcp.listennotes.com/mcp/",
-        ),
-        ("maven-bio", "Maven Bio", "https://mcp.mavenbio.com"),
-        ("meshy", "Meshy", "https://mcp.meshy.ai/mcp"),
-        ("onehaus", "OneHaus", "https://mcp.onehaus.app"),
-        (
-            "peakflo-spaces",
-            "Spaces by Peakflo",
-            "https://api.peakflo.ai/mcp",
-        ),
-        ("plunko", "Plunko", "https://plunko.no/api/mcp"),
-        ("postonce", "PostOnce", "https://postonce.to/mcp"),
-        ("postsider", "PostSider", "https://mcp.postsider.com/mcp"),
-        ("repliqo", "Repliqo", "https://api.repliqo.app/mcp"),
-        (
-            "rollstack",
-            "Rollstack",
-            "https://api.rollstack.com/public/v1/mcp",
-        ),
-        ("runa", "Runa", "https://mcp.joinruna.com/mcp"),
-        ("seltz", "Seltz", "https://mcp.seltz.ai/mcp"),
-        ("sendhour", "Sendhour", "https://sendhour.com/mcp"),
-        ("shipstatic", "ShipStatic", "https://mcp.shipstatic.com"),
-        ("snyk-evo", "Snyk Evo (US1)", "https://evo.snyk.io/mcp"),
-        ("sprites", "Sprites", "https://mcp.sprites.ai/mcp"),
-        ("superlist", "Superlist", "https://app.superlist.com/mcp"),
-        ("taplio", "Taplio", "https://mcp.taplio.com/"),
-        ("taskaid", "Taskaid", "https://taskaid.ai/mcp"),
-        ("testmu-ai", "TestMu AI", "https://mcp.lambdatest.com/mcp"),
-        (
-            "timelinesai-whatsapp",
-            "TimelinesAI for WhatsApp",
-            "https://mcp.services.timelines.ai/mcp",
-        ),
-        ("tinyfish", "TinyFish", "https://agent.tinyfish.ai/mcp"),
-        (
-            "tolstoy",
-            "Tolstoy",
-            "https://apilb.gotolstoy.com/mcp/v1/mcp",
-        ),
-        (
-            "transcribe-so",
-            "Transcribe.so",
-            "https://transcribe.so/mcp",
-        ),
-        ("tripo", "Tripo Studio", "https://msapi.tripo3d.ai/mcp"),
-        (
-            "upload-post",
-            "Upload-Post",
-            "https://mcp.upload-post.com/mcp",
-        ),
-        ("xpost", "xpost", "https://xpost.to/api/mcp"),
-    ] {
-        check_package(plugin, title, url).await;
-    }
-    for (plugin, title, url, prefix) in [
-        (
-            "edamam",
-            "Edamam Food",
-            "https://mcp.edamam.com/mcp/food",
-            "Bearer ",
-        ),
-        (
-            "langfuse",
-            "Langfuse (EU)",
-            "https://cloud.langfuse.com/api/public/mcp",
-            "Bearer ",
-        ),
-        ("mayar", "Mayar", "https://mcp.mayar.id/mcp", ""),
-        (
-            "taskade",
-            "Taskade",
-            "https://www.taskade.com/mcp",
-            "Bearer ",
-        ),
-    ] {
-        check_package_with_needs(plugin, title, url, json!([{"provider": plugin}])).await;
-        let path = plugin_dir(plugin).join("mcp.json");
-        let mcp: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert_eq!(
-            mcp["mcpServers"][plugin]["extensions"]["io.cortexkit"]["auth"],
-            json!({"method": "api_key", "key_provider": plugin, "header": "Authorization", "prefix": prefix}),
-            "{plugin}",
+async fn plain_packages_pass_catalog_consumer_check() {
+    let mut count = 0;
+    for package in fs::read_dir(plugin_dir("")).unwrap() {
+        let dir = package.unwrap().path();
+        let read = |file: &str| -> Value {
+            serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap()
+        };
+        if !dir.is_dir() || dir.join("upstream.json").exists() {
+            continue;
+        }
+        let plugin = dir.file_name().unwrap().to_str().unwrap();
+        let (ck, mcp) = (read("ck.json"), read("mcp.json"));
+        let server = &mcp["mcpServers"][plugin];
+        let extension = &server["extensions"]["io.cortexkit"];
+        let auth = &extension["auth"];
+        if !extension["tools"].is_null() || auth["scopes"].is_array() {
+            continue;
+        }
+        let (title, url) = (
+            ck["title"].as_str().unwrap(),
+            server["url"].as_str().unwrap(),
         );
+        match auth["method"].as_str().unwrap() {
+            "oauth" => check_package(plugin, title, url).await,
+            "api_key" => {
+                let needs = json!([{"provider": auth["key_provider"]}]);
+                check_package_with_needs(plugin, title, url, needs).await;
+            }
+            "none" => check_package_with_needs(plugin, title, url, Value::Null).await,
+            other => panic!("{plugin}: {other}"),
+        }
+        count += 1;
     }
+    assert!(count > 300, "{count}");
 }
 
 #[tokio::test]
@@ -380,7 +294,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 87);
+    assert_eq!(count, 389);
 }
 
 #[test]
@@ -525,7 +439,7 @@ async fn check_package_review(
             .any(|line| line == tools_line),
         "{plugin}: {reply}"
     );
-    assert_eq!(result["needs"], needs);
+    assert_eq!(result["needs"], needs, "{plugin}");
 
     let member = |path| members.iter().find(|(name, _)| *name == path).unwrap().1;
     let portable: Value = serde_json::from_slice(member("plugin.json")).unwrap();

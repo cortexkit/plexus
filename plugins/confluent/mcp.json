@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "confluent": {
+      "type": "streamable-http",
+      "url": "https://api.confluent.cloud/mcp/v1",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "api_key",
+            "key_provider": "confluent",
+            "header": "Authorization",
+            "prefix": "Basic "
+          }
+        }
+      }
+    }
+  }
+}

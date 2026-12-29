@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-qdrant-docs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Qdrant Docs",
+  "summary": "Search Qdrant documentation, articles and code examples.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "26d31fbde10ac3073abb1f06929c1f1da2c3a21ff58eb182b704ea176e512263",
+      "bytes": 332
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cc30c196c1dccedb1999e880a4028e65e9b6374ca3a1a7cb53de60a258e556c4",
+      "bytes": 254
+    },
+    {
+      "path": "skills/qdrant-docs-guide/SKILL.md",
+      "sha256": "3ba8f41d8cbd84a601be49382ea1e406415af5c1db50c1f66e4bc66d90b8ba51",
+      "bytes": 294
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.qdrant_docs/v1",
+      "guide": "skills/qdrant-docs-guide/SKILL.md"
+    }
+  }
+}

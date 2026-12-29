@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-jam",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Jam",
+  "summary": "Read Jam recordings and bug reports.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "56150df1e8fb26a896340dc889570d0322165d5f5c05de116fea5e0de7d4754e",
+      "bytes": 354
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "aeda98a89f09db24dc5912bd94c2eec4cd503d5829c43aea71126210f8af9b62",
+      "bytes": 218
+    },
+    {
+      "path": "skills/jam-guide/SKILL.md",
+      "sha256": "c1d76301424210ceceef87740a17d597d22a16cf3a60dc3f7c555ed55865861b",
+      "bytes": 250
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.jam/v1",
+      "guide": "skills/jam-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-viator",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Viator",
+  "summary": "Find tours, attractions, and activities on Viator.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "35bf66c18931d535c111d22d2c493e2344ad72aa63170f9b4e915431b9212d7f",
+      "bytes": 339
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "54dacd60f6b5daa1c04be5c4a241b4a59d7bf162ba0a95d543a504c3919680e2",
+      "bytes": 238
+    },
+    {
+      "path": "skills/viator-guide/SKILL.md",
+      "sha256": "2cd54132186716afb9d1d105b260ce2aa8ab1522e625caf3e5c91e9ea18b9844",
+      "bytes": 290
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.viator/v1",
+      "guide": "skills/viator-guide/SKILL.md"
+    }
+  }
+}

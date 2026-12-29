@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-clerk",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Clerk",
+  "summary": "Work with Clerk applications, organizations and users.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "986883f3015f0961938320d533e464cc2c1bebfee408f0487dffbefdf4d65e11",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bb6790731713aae10f7b1a215d097f3095dfed96ca8e6d50c055fdfaf6dc0a50",
+      "bytes": 240
+    },
+    {
+      "path": "skills/clerk-guide/SKILL.md",
+      "sha256": "84642e2739d304d66349d78607210e020ee5e978d974b2d7486c9bd6094d30f8",
+      "bytes": 311
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.clerk/v1",
+      "guide": "skills/clerk-guide/SKILL.md"
+    }
+  }
+}

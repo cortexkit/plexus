@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-monarch",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Monarch Money",
+  "summary": "Explore transactions and budgets in Monarch Money.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "625d48323a66756290c76f4a279c39146cf137bd68ee1886800f29e7519ccf27",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "527ae482114ea18c7a3c2c8dd8cc3d82e08c93d1566653f861671ff7d2fe9474",
+      "bytes": 246
+    },
+    {
+      "path": "skills/monarch-guide/SKILL.md",
+      "sha256": "7703baa80427d86de441a33f6bb17bd15e3a2d2dc7c9a126ceddbd5ec6aa26c5",
+      "bytes": 327
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.monarch/v1",
+      "guide": "skills/monarch-guide/SKILL.md"
+    }
+  }
+}

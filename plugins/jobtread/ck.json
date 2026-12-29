@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-jobtread",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "JobTread",
+  "summary": "Review construction jobs, estimates, and budgets.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "6324c77834209ddd573a0d1eaafedb0d77d2d203daa3cdb96f9736db73f999cd",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e964d99c33fcbac53a7d97c4c0bec3634835e7848639426ec47fc545197a2191",
+      "bytes": 241
+    },
+    {
+      "path": "skills/jobtread-guide/SKILL.md",
+      "sha256": "0a7407c5f061abd671ae0ddc8f5287deece57ec42313c19202acc7795b932243",
+      "bytes": 268
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.jobtread/v1",
+      "guide": "skills/jobtread-guide/SKILL.md"
+    }
+  }
+}

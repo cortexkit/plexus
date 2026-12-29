@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "sonarqube-cloud": {
+      "type": "streamable-http",
+      "url": "https://api.sonarcloud.io/mcp",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "api_key",
+            "key_provider": "sonarqube-cloud",
+            "header": "Authorization",
+            "prefix": "Bearer "
+          }
+        }
+      }
+    }
+  }
+}

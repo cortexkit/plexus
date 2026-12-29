@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "coinmarketcap",
+  "displayName": "CoinMarketCap",
+  "description": "Look up crypto prices, market activity, and news.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

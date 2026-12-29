@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-runway",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Runway",
+  "summary": "Generate images and videos with Runway.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "675e2612053b8dee159d523d7cf10795bbda580951ed37584f25d6bec4d4a058",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e53b0a34215136087274b6138158d63144d814ae8fb7a96525f2cea914e38f78",
+      "bytes": 227
+    },
+    {
+      "path": "skills/runway-guide/SKILL.md",
+      "sha256": "ce53a94002f3da70b09411c713fad41b8c73d472d078505e3297a271a508e8a8",
+      "bytes": 318
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.runway/v1",
+      "guide": "skills/runway-guide/SKILL.md"
+    }
+  }
+}

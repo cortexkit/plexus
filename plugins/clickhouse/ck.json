@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-clickhouse",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ClickHouse Cloud",
+  "summary": "Explore schemas and query data in ClickHouse Cloud.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "1e2d77feda01122f5fbd2ea09343647a8ac0b79f49d284aee9ff21c44cedfa03",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2adf390de9b27d87d2a174a2e8c3b01cffbcd81984d7f961f1c1adc46fba95a0",
+      "bytes": 253
+    },
+    {
+      "path": "skills/clickhouse-guide/SKILL.md",
+      "sha256": "612a0f52aaa054668899c6617fec7f9a9cdf7389e49354146a65792761ff4115",
+      "bytes": 331
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.clickhouse/v1",
+      "guide": "skills/clickhouse-guide/SKILL.md"
+    }
+  }
+}

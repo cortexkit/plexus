@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-bird",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Bird",
+  "summary": "Manage Bird contacts, campaigns, and conversations.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "393c8a40f9494751b757926184fdcd546ff111de1d4a13836a1fd7f460463b36",
+      "bytes": 353
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bf7defe83bbd9058048fea3dd57980cbf8c30092c8e39e7a801327d0306ce844",
+      "bytes": 235
+    },
+    {
+      "path": "skills/bird-guide/SKILL.md",
+      "sha256": "13012aae9999b2c78a647e591a1e9a1841dd391aa84d4098e0ae07243c82899a",
+      "bytes": 234
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.bird/v1",
+      "guide": "skills/bird-guide/SKILL.md"
+    }
+  }
+}

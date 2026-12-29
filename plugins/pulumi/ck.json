@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-pulumi",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Pulumi",
+  "summary": "Inspect your Pulumi Cloud stacks and resources.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a7e4ce0f3dd31de6d0d11621939b98e5b3eed7d43c5e2da0d77f3637e2350a4a",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4abaabe87f893abdf96d45019a09cc594c72966c2624c4a7913f9670bc1b4106",
+      "bytes": 235
+    },
+    {
+      "path": "skills/pulumi-guide/SKILL.md",
+      "sha256": "30e037d502a1210d4e874c31e253d5aba62a14652ce67d17a6327b9ac1d0f602",
+      "bytes": 349
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.pulumi/v1",
+      "guide": "skills/pulumi-guide/SKILL.md"
+    }
+  }
+}

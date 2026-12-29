@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-gojiberry",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Gojiberry",
+  "summary": "Find sales prospects and manage outreach in Gojiberry.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0bda1b01db6e8eddee220f2ea1692b8ced69427dd5a0eb5c023aeaa1a0e05c7f",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7a6e1f0bbf00865cf3eb1634765d0720f8802f57cd0673354b963a2d8883a7d2",
+      "bytes": 248
+    },
+    {
+      "path": "skills/gojiberry-guide/SKILL.md",
+      "sha256": "0212daf9a598a63a49efd046a8490d39299fb82ebd80c6321c6930cefed7c267",
+      "bytes": 239
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.gojiberry/v1",
+      "guide": "skills/gojiberry-guide/SKILL.md"
+    }
+  }
+}

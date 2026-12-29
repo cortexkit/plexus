@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "base44",
+  "displayName": "Base44",
+  "description": "Create and edit apps in a Base44 workspace.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

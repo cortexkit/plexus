@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-workos",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "WorkOS",
+  "summary": "Work with your WorkOS organizations and user directory.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "310f7cfe6c51eb6f14e631dfb7fb4b5c97a9a367dd3ce156f5987e165f02a158",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "8af7aecd804f7d892dba6223e210b97fc3200b95c4ee857a1ace742b8964f4f9",
+      "bytes": 243
+    },
+    {
+      "path": "skills/workos-guide/SKILL.md",
+      "sha256": "3c04cfb068af22a65002f47ab278a65a4d0fb2a75b1068982663aef8447abf63",
+      "bytes": 244
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.workos/v1",
+      "guide": "skills/workos-guide/SKILL.md"
+    }
+  }
+}

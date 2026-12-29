@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-deepwiki",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "DeepWiki",
+  "summary": "Explore and ask questions about public code repositories.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "e69e0e703c53a8daeccbf8e5d8c261ffabb2a2f1f5cc802d9c7d65b936bee11a",
+      "bytes": 327
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "344d275d2b2530de7ad77adb68aabcd4fad90f04e1054744a5605fee12af86e8",
+      "bytes": 249
+    },
+    {
+      "path": "skills/deepwiki-guide/SKILL.md",
+      "sha256": "71d1053832ab1a8a49e0502e6c4b1e8b31b9f51fffba5a5b89b81e84383d34ca",
+      "bytes": 326
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.deepwiki/v1",
+      "guide": "skills/deepwiki-guide/SKILL.md"
+    }
+  }
+}

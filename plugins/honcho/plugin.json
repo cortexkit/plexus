@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "honcho",
+  "displayName": "Honcho",
+  "description": "Find and save context in Honcho memory.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

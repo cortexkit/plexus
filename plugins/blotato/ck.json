@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-blotato",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Blotato",
+  "summary": "Plan, schedule, and publish social posts.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c412a5342d0f494cbdae29e200e5fd7e64fb6b47e9dc39a39fab2d1f53ba610d",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "12aa45607498899bcaa5fe8d779ba46bb78b6b700be1811762452f44835e4f5e",
+      "bytes": 231
+    },
+    {
+      "path": "skills/blotato-guide/SKILL.md",
+      "sha256": "b5c8d86ad91f7cb955f292a013cf26fd764967d51cb2336b26f2e0d39541d3a4",
+      "bytes": 221
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.blotato/v1",
+      "guide": "skills/blotato-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-coingecko",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "CoinGecko",
+  "summary": "Look up crypto prices and market data on CoinGecko.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "df0bdb927538c77c3090d98675d79383240ed8bccb534b29493caef20568bc3b",
+      "bytes": 333
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7318177759f48a79cdba83c0a04e8b4b664afec7dbc96d0016d0d7e5c5a9dade",
+      "bytes": 245
+    },
+    {
+      "path": "skills/coingecko-guide/SKILL.md",
+      "sha256": "13cbf4d3bf3854b5f7d73b75aa4d1fa88c85743a8972ef66e2721da5f8b2a637",
+      "bytes": 262
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.coingecko/v1",
+      "guide": "skills/coingecko-guide/SKILL.md"
+    }
+  }
+}

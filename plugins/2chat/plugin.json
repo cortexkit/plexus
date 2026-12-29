@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "2chat",
+  "displayName": "2Chat",
+  "description": "Work with WhatsApp, SMS, and calls through 2Chat.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

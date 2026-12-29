@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-servicem8",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ServiceM8",
+  "summary": "Check jobs and account information in ServiceM8.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "2cd6cd3463094df9da84b69616d2a4712b6ac9913e7f3043f6deddaca00b43c8",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7dfe569dd90b4c8c4da5b6e132a549ef48a601962c399473e25f2fc468db3da3",
+      "bytes": 242
+    },
+    {
+      "path": "skills/servicem8-guide/SKILL.md",
+      "sha256": "9c882f1059f381f2206765874064ec0571cc00039c2ef67c4b760ffaff1adf7a",
+      "bytes": 379
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.servicem8/v1",
+      "guide": "skills/servicem8-guide/SKILL.md"
+    }
+  }
+}

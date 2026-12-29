@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-incident-io",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "incident.io",
+  "summary": "Follow and update incidents in incident.io.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "df252a52d57b9830195f93bf6ea6c87a5e5200b0caa3de3b468aede36c89fd6d",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5a48b377b91cc4106282c201f20214212bbbfa72212c2b136055c5ef62cae301",
+      "bytes": 241
+    },
+    {
+      "path": "skills/incident-io-guide/SKILL.md",
+      "sha256": "ea1f8c01c53ca0e34cd149069758d52913e4a0ddbc199f7513789ab6443c2434",
+      "bytes": 292
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.incident_io/v1",
+      "guide": "skills/incident-io-guide/SKILL.md"
+    }
+  }
+}

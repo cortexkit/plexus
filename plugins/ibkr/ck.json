@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-ibkr",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Interactive Brokers",
+  "summary": "Research markets and review trades with Interactive Brokers.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "282dc1558b33493134a80048e07323843899b163e9e348fcd520decb98b5a829",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0b55c51f1f7cdb4a6c83a2d5dead2a0785543259ca589402f26d015368aabc9f",
+      "bytes": 259
+    },
+    {
+      "path": "skills/ibkr-guide/SKILL.md",
+      "sha256": "1d89bbbfe256edbefe9b4fe6e7803315c82a6c9aa6e65ef8301e95f95278ecc8",
+      "bytes": 364
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.ibkr/v1",
+      "guide": "skills/ibkr-guide/SKILL.md"
+    }
+  }
+}

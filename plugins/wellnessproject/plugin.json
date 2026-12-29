@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "wellnessproject",
+  "displayName": "Wellness Project",
+  "description": "Review your health and wellness data in Wellness Project.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

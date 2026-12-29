@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-ashby",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Ashby",
+  "summary": "Find candidates, jobs, and applications in Ashby.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "6d1143c6b70711ef275b40ac54029a0aacbff99e8f4d0eafcd538ddce31f0ba7",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "18aa025e5ec1dd1887eef76c0ef3ebfeae31e5081a4a885a0a8b04dbabac2a05",
+      "bytes": 235
+    },
+    {
+      "path": "skills/ashby-guide/SKILL.md",
+      "sha256": "bff7470a31345bf3ba0ffb1269a6d144923324ed3557ac687c77d2a014e6d836",
+      "bytes": 344
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.ashby/v1",
+      "guide": "skills/ashby-guide/SKILL.md"
+    }
+  }
+}

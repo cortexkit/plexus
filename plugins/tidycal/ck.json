@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tidycal",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "TidyCal",
+  "summary": "Check availability and manage TidyCal bookings.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "e8e582fdd06040f8d77cd361979c1d4c0b84d61182208d3b8d06b28d0a89c538",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0bac1f13cfb19582d7243b71cbce5829dfdab76f7c100f3dbe6a48cb5fd717d8",
+      "bytes": 237
+    },
+    {
+      "path": "skills/tidycal-guide/SKILL.md",
+      "sha256": "97243e78c93726faf929a85c2959bfa11b08d569bf0c9509f467c63a2860939c",
+      "bytes": 277
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tidycal/v1",
+      "guide": "skills/tidycal-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-2chat",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "2Chat",
+  "summary": "Work with WhatsApp, SMS, and calls through 2Chat.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "daa1b18a66e3672b7ced708636edb7b30c6a7493d0a2cbc0a662e640d40cc626",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "99bd191a3d9abd385193376e03d6fe40ce785b83e1a9706cba3ed294bf30da30",
+      "bytes": 235
+    },
+    {
+      "path": "skills/2chat-guide/SKILL.md",
+      "sha256": "ed824712b63ee1965d5615e37152709325e2e5544539981520af0f3446024a76",
+      "bytes": 230
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.2chat/v1",
+      "guide": "skills/2chat-guide/SKILL.md"
+    }
+  }
+}

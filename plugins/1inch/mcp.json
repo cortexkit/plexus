@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "1inch": {
+      "type": "streamable-http",
+      "url": "https://api.1inch.com/mcp/protocol",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "mcp"
+          }
+        }
+      }
+    }
+  }
+}

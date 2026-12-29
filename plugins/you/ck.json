@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-you",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "You.com",
+  "summary": "Search and retrieve web pages with You.com.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "cc711bc6984f5182525fc205ba74e8a6e5a0c73403b311127193514b0977d118",
+      "bytes": 354
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b24414dfb520d575cd7d9be5519f02759f803e15651587c189bbbb6d74f261d9",
+      "bytes": 229
+    },
+    {
+      "path": "skills/you-guide/SKILL.md",
+      "sha256": "8e8e000a1625ac391232dd71386ab02ab6cbebc79485b63d3cb376fff1b4afe7",
+      "bytes": 269
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.you/v1",
+      "guide": "skills/you-guide/SKILL.md"
+    }
+  }
+}

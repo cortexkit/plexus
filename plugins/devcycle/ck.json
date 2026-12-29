@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-devcycle",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "DevCycle",
+  "summary": "Inspect and manage DevCycle feature flags.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a68dd4bcf7d27445ad6d4b3cdfd18ff24cc90ff66b2f27225a7a619ec7c400cd",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c86b9a2b256f05309b025aa67ee2054f8a2de22e26920cb20d1bc775bec0a6f3",
+      "bytes": 234
+    },
+    {
+      "path": "skills/devcycle-guide/SKILL.md",
+      "sha256": "711699dd2b8eda4771dc2eee506dffdad687f052c0144b72a50ce15e249e6f1c",
+      "bytes": 238
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.devcycle/v1",
+      "guide": "skills/devcycle-guide/SKILL.md"
+    }
+  }
+}

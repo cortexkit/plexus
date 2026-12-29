@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-logfire",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Logfire (US)",
+  "summary": "Explore traces and logs in Pydantic Logfire.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c143bb9c9cdf6c626e9899be51911a7f094d0ad1f8e6731c729bf799a57afe81",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "9cfb00465e84675b0f13ee5138063341b41af0e5d53518a3ac396a5469b5ac1b",
+      "bytes": 239
+    },
+    {
+      "path": "skills/logfire-guide/SKILL.md",
+      "sha256": "e627b3e4ccc64ab40cb05aef0d955c1ed28890ff203cda509dd396638fb2359e",
+      "bytes": 277
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.logfire/v1",
+      "guide": "skills/logfire-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "clarify",
+  "displayName": "Clarify",
+  "description": "Find customer records and manage sales tasks in Clarify.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-jotform",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Jotform",
+  "summary": "Find and create forms in Jotform.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "75f6a3295ce75ad0e816501631305efa23efd9725419e8449a3b09d3a3adaf97",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "113669415a37e8bf47ec2d72f9918f5efcabd9ad01c5dfa031272224ccc378d2",
+      "bytes": 223
+    },
+    {
+      "path": "skills/jotform-guide/SKILL.md",
+      "sha256": "0a09e1a45574d9cc1b633271eb7fa2a83fb156c42465981af08cd858671277ea",
+      "bytes": 243
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.jotform/v1",
+      "guide": "skills/jotform-guide/SKILL.md"
+    }
+  }
+}

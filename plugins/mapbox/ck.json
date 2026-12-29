@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mapbox",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mapbox",
+  "summary": "Look up places, routes, and travel times with Mapbox.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "533b215ba762baed043ef380fca05180b4dcf9894ad7527efc0698b5d1ce58e5",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7f39da8a18bf81ef086e6a9714303e7e92273c1050f48084eb3edd32be9dbc45",
+      "bytes": 241
+    },
+    {
+      "path": "skills/mapbox-guide/SKILL.md",
+      "sha256": "41b2c80ca4c5349e96e23653aacce482e95502d582abf4bc003dbcf49170d5cc",
+      "bytes": 292
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mapbox/v1",
+      "guide": "skills/mapbox-guide/SKILL.md"
+    }
+  }
+}

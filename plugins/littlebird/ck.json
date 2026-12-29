@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-littlebird",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Littlebird",
+  "summary": "Find meeting transcripts and other context in Littlebird.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "600aada0942b97265f7735e7a05335c0e17ca2317766f034751794e78e143326",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7b5022fa6a8f9da6d90447fa0b7c0f2869a9a83294d7cf8648977253ab8c21d6",
+      "bytes": 253
+    },
+    {
+      "path": "skills/littlebird-guide/SKILL.md",
+      "sha256": "89bb7611e58fda8e4951223285c8e7b677023d51737493a4927540ed5386532c",
+      "bytes": 303
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.littlebird/v1",
+      "guide": "skills/littlebird-guide/SKILL.md"
+    }
+  }
+}

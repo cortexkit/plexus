@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-clarify",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Clarify",
+  "summary": "Find customer records and manage sales tasks in Clarify.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "868426482b8670713ab178dd1411c5a398548f7d86334a37813df0daa0770c70",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "92d927f5b12c45b29cbb40d381ef758642dc68e16cc694a055dc752f9ec89a22",
+      "bytes": 246
+    },
+    {
+      "path": "skills/clarify-guide/SKILL.md",
+      "sha256": "eb939b7876b1eaa87f1108630590261bc8d12e8315adc9950206c18d953cc2a9",
+      "bytes": 251
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.clarify/v1",
+      "guide": "skills/clarify-guide/SKILL.md"
+    }
+  }
+}

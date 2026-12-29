@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mural",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mural",
+  "summary": "Find and work with Mural boards.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c84889aa21d677f2596f4bfaa83d09b499f2a9de179a6f6faf0ccce58c1f1aa3",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2862cefd8174b32ec29630fc2722415ab74ec6d49ebb39aafd3f67bd601f0812",
+      "bytes": 218
+    },
+    {
+      "path": "skills/mural-guide/SKILL.md",
+      "sha256": "98ce3225b6256b0de27ca1bc2f09603f45e4d66e0941bf1368ea43a114ea1fd6",
+      "bytes": 286
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mural/v1",
+      "guide": "skills/mural-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-port",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Port (EU)",
+  "summary": "Look up Port catalog entries, scorecards, and actions.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "8b9102e553d6bb6a2d98c3acea8cc92f425484a9b8d9f95932471b11e6cc169e",
+      "bytes": 354
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "34d92216f1b2e669c6f5c3516df0b7fc3517e3601b5726d16fcbb750160e40d8",
+      "bytes": 243
+    },
+    {
+      "path": "skills/port-guide/SKILL.md",
+      "sha256": "ee24af21dbb4a4229591074221bef82ee9d139a9d72f51118761975a2ba4c67a",
+      "bytes": 361
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.port/v1",
+      "guide": "skills/port-guide/SKILL.md"
+    }
+  }
+}

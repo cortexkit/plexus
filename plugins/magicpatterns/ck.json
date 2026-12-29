@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-magicpatterns",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Magic Patterns",
+  "summary": "Bring Magic Patterns designs into your development workflow.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0a5e05b9694e30e52b22bd8384b54d57e2ea339f9d7e8f9c3d46b05b3108be6e",
+      "bytes": 374
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "abac3b9a245b66a9b82d8f447fd5714ce6398fb33e99b054cf59415eba6dfc1e",
+      "bytes": 263
+    },
+    {
+      "path": "skills/magicpatterns-guide/SKILL.md",
+      "sha256": "5fc11f1c58055463cf5f37484dc236416e3fd2f9d5326852e41c8b9bc66b9718",
+      "bytes": 363
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.magicpatterns/v1",
+      "guide": "skills/magicpatterns-guide/SKILL.md"
+    }
+  }
+}

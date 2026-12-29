@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-logrocket",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "LogRocket",
+  "summary": "Find LogRocket sessions and diagnose errors.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "ee18d7d3f82a54cfab7aa9f9a54dac8037491e752d8a30a5c326dfa55bf3031e",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b708c74180cce6101b6e8a1115886de9c97c81aefc957c20fde129a49921f37e",
+      "bytes": 238
+    },
+    {
+      "path": "skills/logrocket-guide/SKILL.md",
+      "sha256": "4a0a444adbbf3c68f77ebbaf0daeb3e9bc640d53af944a1a97b1975232d6f56f",
+      "bytes": 256
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.logrocket/v1",
+      "guide": "skills/logrocket-guide/SKILL.md"
+    }
+  }
+}

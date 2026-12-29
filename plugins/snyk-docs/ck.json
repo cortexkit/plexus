@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-snyk-docs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Snyk Docs",
+  "summary": "Search and read Snyk documentation.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "26e143fbc83bc47b1cc980ef0d403a1f5973550231fc2d9d8efad5251331ea4d",
+      "bytes": 324
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c6d212a757bf2b0719b2e92786e9d5483863b7b0bb8b5c3f8eed074c6899c2ad",
+      "bytes": 229
+    },
+    {
+      "path": "skills/snyk-docs-guide/SKILL.md",
+      "sha256": "9728273379e70b19b4a5e872ba49e7e15ea80d7e3e39b7c6344a2627d4e03742",
+      "bytes": 289
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.snyk_docs/v1",
+      "guide": "skills/snyk-docs-guide/SKILL.md"
+    }
+  }
+}

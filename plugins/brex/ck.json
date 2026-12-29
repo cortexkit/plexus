@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-brex",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Brex",
+  "summary": "Review expenses, reimbursements, and cards in Brex.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "201043a1484bae7ebf3aab0f07631ab8c659f43fc3ba49791ecf3a64411659fc",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3a867e5ab50313dc8ba9c58f01bb9620e0b16bfc4ee9a867cf767d3316d5bb75",
+      "bytes": 235
+    },
+    {
+      "path": "skills/brex-guide/SKILL.md",
+      "sha256": "31fb9d3bbbe94fc0f963f162b33b6220ec087a783a7b2ca820c4d4bb3373cd73",
+      "bytes": 290
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.brex/v1",
+      "guide": "skills/brex-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-robinhood",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Robinhood Trading",
+  "summary": "Work with a Robinhood Agentic brokerage account.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "ac3f0fb6c93c73bcf8ba28d08a8db4a6d39aa20cd7f9f6b54217f45a952ba131",
+      "bytes": 376
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7b2c85e18e5b9bd8970361fcd75c1b4f30495f0f35e2a299e07bc9db2fc79e25",
+      "bytes": 250
+    },
+    {
+      "path": "skills/robinhood-guide/SKILL.md",
+      "sha256": "8c223675f7b41b29ec307da6e8b454e2e897a84ec1145f91847cd0755f8cc8f5",
+      "bytes": 342
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.robinhood/v1",
+      "guide": "skills/robinhood-guide/SKILL.md"
+    }
+  }
+}

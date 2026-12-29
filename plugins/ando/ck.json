@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-ando",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Ando",
+  "summary": "Find and send messages in an Ando workspace.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "7ba7e99ff52f0dc2c9787638df5f6a8b707595149c7d70f54e86b8e99fee6c8c",
+      "bytes": 355
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cd280492f552f68ef0e22fd7606af6ca7b12140f72276ded0ae9f870b5526104",
+      "bytes": 228
+    },
+    {
+      "path": "skills/ando-guide/SKILL.md",
+      "sha256": "3bcdac32e87865f5955b59477ba157afd5856e4d259c17dd4f9c07382981ef96",
+      "bytes": 242
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.ando/v1",
+      "guide": "skills/ando-guide/SKILL.md"
+    }
+  }
+}

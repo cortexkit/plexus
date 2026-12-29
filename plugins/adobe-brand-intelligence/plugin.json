@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "adobe-brand-intelligence",
+  "displayName": "Adobe Brand Intelligence",
+  "description": "Check designs against brand rules and test audience reactions.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

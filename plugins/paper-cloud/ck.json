@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-paper-cloud",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Paper",
+  "summary": "Work with your designs on the Paper canvas.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "9c6b2914f566605430191da1aa865d67f6757f3f916ef6012ef1ce9eea0f06b8",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "dda901f13083914bdaca40a1229a166239f13d4b2b704557eb620ba6a694ee89",
+      "bytes": 235
+    },
+    {
+      "path": "skills/paper-cloud-guide/SKILL.md",
+      "sha256": "86b91b74877b706f6637c07f42f42018e076cdc6ace7015be6c7500d24405e6c",
+      "bytes": 259
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.paper_cloud/v1",
+      "guide": "skills/paper-cloud-guide/SKILL.md"
+    }
+  }
+}

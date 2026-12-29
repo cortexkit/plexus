@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-constant-contact",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Constant Contact",
+  "summary": "Work with email campaigns and contact lists.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "73ebc81a69779cf7237e45c153b6123d26e03e1e69bd7b0a9dfaf92bfe29fbc7",
+      "bytes": 398
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0d112338d9d44adaf92b784466f9c28c957a2e80beb4dcf2d2d12dc442dbe4f9",
+      "bytes": 252
+    },
+    {
+      "path": "skills/constant-contact-guide/SKILL.md",
+      "sha256": "91278cbe66b33400f4a297ee5e4c5f5788c3516b92a4632aad986cd002b58811",
+      "bytes": 280
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.constant_contact/v1",
+      "guide": "skills/constant-contact-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-lemlist",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "lemlist",
+  "summary": "Manage lemlist outreach campaigns and leads.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "091cd57ee97ed4d37150ca23de0b3d025a0fa6d1750636a0e05b11e69ea45e2b",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c4d7f7d1c5c61342a0b6f2f68738ec7290ece974ac78bd543646143fd374213e",
+      "bytes": 234
+    },
+    {
+      "path": "skills/lemlist-guide/SKILL.md",
+      "sha256": "464b07bd5d8eaee44e50548f2dd90da5d0b4dee2b7b143a0f5f44f6f7f21a617",
+      "bytes": 280
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.lemlist/v1",
+      "guide": "skills/lemlist-guide/SKILL.md"
+    }
+  }
+}

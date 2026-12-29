@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-kajabi",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Kajabi",
+  "summary": "Work with courses, offers, and content in Kajabi.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "671157764c7a9723835cc49ce9a0f4d4ba5de0ff94e3cc3253ebd88c9b6a72f1",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d61b871611e9d3a6dc8db9379489d6b91f57380d6d0edd148d4b815fec7eeb7a",
+      "bytes": 237
+    },
+    {
+      "path": "skills/kajabi-guide/SKILL.md",
+      "sha256": "6551243316f76ca4d9101832a20a43ee9a6a730f7fecab49b1fc95c9bbff2479",
+      "bytes": 249
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.kajabi/v1",
+      "guide": "skills/kajabi-guide/SKILL.md"
+    }
+  }
+}

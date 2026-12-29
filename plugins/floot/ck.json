@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-floot",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Floot",
+  "summary": "Build, edit, and publish apps from a Floot project.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "7db48ca25ab4f127bdfa70ae89715a342130f9456a3729389d0f9e669b4f260a",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "11d9f080be7c3f35111e9b7f4cb3553b6308974e6ba81314d62a97150420e64a",
+      "bytes": 237
+    },
+    {
+      "path": "skills/floot-guide/SKILL.md",
+      "sha256": "58408008355133970bfc47c85023541ab68550af218dd3875aa0d4d3d47d0afd",
+      "bytes": 278
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.floot/v1",
+      "guide": "skills/floot-guide/SKILL.md"
+    }
+  }
+}

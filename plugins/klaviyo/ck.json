@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-klaviyo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Klaviyo",
+  "summary": "Work with Klaviyo campaigns, customer lists, and reports.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "af6144c066361fcec2c98ad79533ab592287773fcd21781cd76e950179193519",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2c1f91784cb828f3f037994fa372b99a7c6f8ac3147a3cfe006dcc92ac781fdb",
+      "bytes": 247
+    },
+    {
+      "path": "skills/klaviyo-guide/SKILL.md",
+      "sha256": "dab2b799144150e196fd51589c3786c110a92aa0bb343c5497a00fca31bab9d5",
+      "bytes": 339
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.klaviyo/v1",
+      "guide": "skills/klaviyo-guide/SKILL.md"
+    }
+  }
+}

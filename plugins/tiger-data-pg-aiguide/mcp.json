@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "tiger-data-pg-aiguide": {
+      "type": "streamable-http",
+      "url": "https://mcp.tigerdata.com/docs",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "none"
+          }
+        }
+      }
+    }
+  }
+}

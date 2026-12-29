@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-freee",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "freee",
+  "summary": "Work with freee accounting, invoices, and business records.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "f7ab81d75087f96145d4d656a7e537a9fec7f9c1cb3d854003c2c473b7d99820",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ad2a684eab93fe18416e9e47d61ad3ca38d93a686d268190a5eda9504f269140",
+      "bytes": 245
+    },
+    {
+      "path": "skills/freee-guide/SKILL.md",
+      "sha256": "a21170350749632e49dec6deaac5c41cf1b52f68af1e0d23edf65f98fe9b82c1",
+      "bytes": 263
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.freee/v1",
+      "guide": "skills/freee-guide/SKILL.md"
+    }
+  }
+}

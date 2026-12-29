@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-confidence",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Confidence",
+  "summary": "Inspect and manage Spotify Confidence feature flags.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "66ea36f47502bab59a63996ced229c2f15df6ec5d2f9374c21444674c0f0849d",
+      "bytes": 374
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "a123e408d6e674f8d14d7ba042fe8a28b168fdcf9825f083f196ee34396834d0",
+      "bytes": 248
+    },
+    {
+      "path": "skills/confidence-guide/SKILL.md",
+      "sha256": "bb937a66aa0e60ec6e9c357956b1d1a483d6d0a6ba0cbec40f76eb2db8a01639",
+      "bytes": 257
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.confidence/v1",
+      "guide": "skills/confidence-guide/SKILL.md"
+    }
+  }
+}

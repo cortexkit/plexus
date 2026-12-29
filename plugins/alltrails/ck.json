@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-alltrails",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "AllTrails",
+  "summary": "Find hiking trails and check trail conditions.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "8a056de4a0ff80f66bae6e95566184da0214fdfdecf7c1692292d9b50d2c3ea8",
+      "bytes": 329
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "225757714140db7d5d21750d15ef4fbe82c7f76c29f631a58ae69f15b433cd40",
+      "bytes": 240
+    },
+    {
+      "path": "skills/alltrails-guide/SKILL.md",
+      "sha256": "b5637b90674bdfd49caee9df23196628fb42f6e5830e0fd728e581b7ea39ce4a",
+      "bytes": 294
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.alltrails/v1",
+      "guide": "skills/alltrails-guide/SKILL.md"
+    }
+  }
+}

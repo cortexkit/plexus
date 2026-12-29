@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "moomoo",
+  "displayName": "moomoo",
+  "description": "Check moomoo quotes, watchlists and portfolios.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

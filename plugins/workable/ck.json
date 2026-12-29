@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-workable",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Workable",
+  "summary": "Find recruiting and employee information in Workable.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "8ee0d06676c92150a10801c6cc69c260f2a91ddb7b0c1070de959ad08887989e",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f9c776e23fa6608d66f8f5a8acc841d8eaf2b70b5eccc5121138b43436be5c8b",
+      "bytes": 245
+    },
+    {
+      "path": "skills/workable-guide/SKILL.md",
+      "sha256": "c112f380ce0c13c592175b86361299987ddf568296c0f3bd09371a463ee0d615",
+      "bytes": 377
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.workable/v1",
+      "guide": "skills/workable-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-udemy-business",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Udemy Business",
+  "summary": "Find courses and lessons in Udemy Business.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "1ad2c2c6071a71efeff269aede374d147fe53c23829305d5fee6c66facd0ad92",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6e2e51680e34d6a7ff6c18e67af79a0c4010f980cb55ff5c7f5159b7faca6496",
+      "bytes": 247
+    },
+    {
+      "path": "skills/udemy-business-guide/SKILL.md",
+      "sha256": "e2fb08ad82b653aedd03c31c75580a1ae5124ca8e5d0ed2436a624de33257da7",
+      "bytes": 316
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.udemy_business/v1",
+      "guide": "skills/udemy-business-guide/SKILL.md"
+    }
+  }
+}

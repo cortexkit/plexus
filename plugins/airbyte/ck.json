@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-airbyte",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Airbyte",
+  "summary": "Check and manage your Airbyte data connections and syncs.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "195e593cede251ae3c15b32516a800c46d86bbf2d2e3b87ac70cf9b0ecc164b7",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f6b02dd31512c8e4a0236d556c3f1c6563fe0a2784c87a64dc72ec22f313d789",
+      "bytes": 247
+    },
+    {
+      "path": "skills/airbyte-guide/SKILL.md",
+      "sha256": "28ba78914cb93d8f14936a14fc5f4d10a13b54b22ad058a9b87097e3bcadc959",
+      "bytes": 291
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.airbyte/v1",
+      "guide": "skills/airbyte-guide/SKILL.md"
+    }
+  }
+}

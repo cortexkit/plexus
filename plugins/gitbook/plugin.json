@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "gitbook",
+  "displayName": "GitBook",
+  "description": "Find and edit documentation in a GitBook workspace.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

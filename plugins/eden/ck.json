@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-eden",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Eden",
+  "summary": "Manage Eden content, research boards, and stores.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "83834bd79dc1df36dfe8521079c5f4cb6c7aa77d462ef9a3a2a3450da137825b",
+      "bytes": 355
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "febeba23a9b86604dee4404f6c890c06ab7a3a3e435748550f0958fdd2182528",
+      "bytes": 233
+    },
+    {
+      "path": "skills/eden-guide/SKILL.md",
+      "sha256": "e348c6903153de3ee41dc0853e0a2f7fb0d25120f5d7cc2e3f5c3e38d1f74809",
+      "bytes": 278
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.eden/v1",
+      "guide": "skills/eden-guide/SKILL.md"
+    }
+  }
+}
