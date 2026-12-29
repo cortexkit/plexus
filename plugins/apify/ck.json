@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-apify",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Apify",
+  "summary": "Find and run Apify tools for collecting web data.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "09c18336b667c16221e67ea022731d26ea0923bc8f6ddfe1814020d1eed6d003",
+      "bytes": 355
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b7d485335949f39e4fd38c0b56eebcadb1591c8f489a00ec75acec3d88cf1df2",
+      "bytes": 235
+    },
+    {
+      "path": "skills/apify-guide/SKILL.md",
+      "sha256": "bac84ff5692ced06c284ddb335698e7ea37a36f073057096bf9c50624c99d48c",
+      "bytes": 285
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.apify/v1",
+      "guide": "skills/apify-guide/SKILL.md"
+    }
+  }
+}

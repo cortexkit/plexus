@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-amplemarket",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Amplemarket",
+  "summary": "Find and organize sales prospects in Amplemarket.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "2aa7f531fc42f84d6e0ec16417d5312d3b37b211f7960a650cfc85dc9d3f036b",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c8160564ed7c1c5436e2c50d2de37182d0b038b7f57eb13be26aad83db720678",
+      "bytes": 247
+    },
+    {
+      "path": "skills/amplemarket-guide/SKILL.md",
+      "sha256": "697960e7272029ecb8396d6d82e1c0098585bf74d15139d11a3ecbdc04e87610",
+      "bytes": 273
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.amplemarket/v1",
+      "guide": "skills/amplemarket-guide/SKILL.md"
+    }
+  }
+}

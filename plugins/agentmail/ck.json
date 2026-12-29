@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-agentmail",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "AgentMail",
+  "summary": "Read and send email from AgentMail inboxes.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "4d2b3b4a19aa6a0a87ae9b7b1bd348b89a27aae0333c9843616d7b62ac0b033d",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f334572a299bd161154d7cf372c9eb234d87354ce9ccffab81040f952ddb3e01",
+      "bytes": 237
+    },
+    {
+      "path": "skills/agentmail-guide/SKILL.md",
+      "sha256": "9aff1e8799f8ffbecdf657f64cf7c411dc70c3136167df4a07341b82b184998c",
+      "bytes": 218
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.agentmail/v1",
+      "guide": "skills/agentmail-guide/SKILL.md"
+    }
+  }
+}

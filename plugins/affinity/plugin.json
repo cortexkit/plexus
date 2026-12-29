@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "affinity",
+  "displayName": "Affinity",
+  "description": "Find and update relationships and deal records in Affinity.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

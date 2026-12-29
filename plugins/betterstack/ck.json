@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-betterstack",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Better Stack",
+  "summary": "Check monitors, incidents, logs, and metrics.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "6b36120a1ae82468c15ffd72b019ae630928ef3483b2fa0036064c16f0851eb3",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "46f0be4033228b546b6f22e0e4e9e75c674cd83b6bd66ee6b91c34d952e0d084",
+      "bytes": 244
+    },
+    {
+      "path": "skills/betterstack-guide/SKILL.md",
+      "sha256": "c0717c7c0c1a53096c87e2bc9bc31c5920666158aa3cbb793c1976612676cf3d",
+      "bytes": 268
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.betterstack/v1",
+      "guide": "skills/betterstack-guide/SKILL.md"
+    }
+  }
+}

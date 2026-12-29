@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-airwallex",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Airwallex",
+  "summary": "Review and manage Airwallex business account activity.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "af0e7356dbf6fbff3cb54f1cc3711c7f5275ed31d6fe0568176190649374a251",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "96e8f1bbfd3c3419bcc9d24d034f48cd0c16677f2200f76e746e2b710b7b9781",
+      "bytes": 248
+    },
+    {
+      "path": "skills/airwallex-guide/SKILL.md",
+      "sha256": "1f5afceabf21028fd0acf5f05f6b3e7380ce4b792c989b9933cb7491be05afb0",
+      "bytes": 303
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.airwallex/v1",
+      "guide": "skills/airwallex-guide/SKILL.md"
+    }
+  }
+}

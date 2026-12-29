@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-allo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Allo",
+  "summary": "Find business calls and manage messages in Allo.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "630eaad98c546a628781bbf099366ae671dcb0df9516dc6dba895858397ea585",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b7fd26749f9334e74a68f5d854e6f90ca38e8a9b4827ce8c5839497c6fabc671",
+      "bytes": 232
+    },
+    {
+      "path": "skills/allo-guide/SKILL.md",
+      "sha256": "5bdb87fcab37d5b0475097db820ef7fbd384b548e149b2acc2c78a628f264e7b",
+      "bytes": 264
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.allo/v1",
+      "guide": "skills/allo-guide/SKILL.md"
+    }
+  }
+}

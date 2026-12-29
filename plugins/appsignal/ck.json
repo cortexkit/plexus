@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-appsignal",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "AppSignal",
+  "summary": "Look up errors, traces, logs, and application metrics.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "87023ec5130f079cf25ccb5c19f32f4ca97af2b952745c339bfe7a3f8032758c",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c95505f628b7963d83c6aaf008a5dcd208d3aab1d659f315c8f161a5986a1464",
+      "bytes": 248
+    },
+    {
+      "path": "skills/appsignal-guide/SKILL.md",
+      "sha256": "ee18cbe0c4a01601ba6547a388160ffb743650cef05a4c5b701d581fb4aeeee9",
+      "bytes": 265
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.appsignal/v1",
+      "guide": "skills/appsignal-guide/SKILL.md"
+    }
+  }
+}

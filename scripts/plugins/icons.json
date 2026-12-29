@@ -1,8 +1,56 @@
 {
+  "1inch": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://business.1inch.com/portal/documentation/ai-integration/supported-clients"
+    }
+  },
+  "21st": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://21st.dev/mcp.md"
+    }
+  },
+  "2chat": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.2chat.io/en/articles/14850208-create-an-mcp-connection-in-n8n"
+    }
+  },
+  "aave": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://aave.com/docs/mcp/getting-started"
+    }
+  },
+  "adobe-analytics": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.adobe.com/analytics-mcp/docs/guides/"
+    }
+  },
   "adobe-brand-intelligence": {
     "none": {
       "reason": "This package does not include an icon.",
       "link": "https://developer.adobe.com/adobe-brand-intelligence/guides/mcp-integration/"
+    }
+  },
+  "adspirer": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://adspirer.com/docs/ai-clients/chatgpt"
+    }
+  },
+  "affinity": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.affinity.co/pages/mcp/authentication"
+    }
+  },
+  "agentmail": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.agentmail.to/integrations/mcp"
     }
   },
   "airtable": {
@@ -11,16 +59,94 @@
     "source": "https://raw.githubusercontent.com/Airtable/skills/812ee67f1fd3d76fb45ff8df40afaa0448602ba8/plugins/airtable/assets/icon.svg",
     "source_sha256": "1875d18bf33291f53d2c78e9e9485551ab45d998a5cef8ad25c966f518e57d45"
   },
+  "airwallex": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.airwallex.com/docs/developer-tools/ai/agentos"
+    }
+  },
+  "akiflow": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://product.akiflow.com/help/articles/4302815-akiflow-mcp"
+    }
+  },
+  "aleph": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.getaleph.com/mcp"
+    }
+  },
+  "algolia": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.algolia.com/doc/guides/model-context-protocol/productivity-mcp"
+    }
+  },
+  "allo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://withallo.com/mcp"
+    }
+  },
   "alltrails": {
     "none": {
       "reason": "This package does not include an icon.",
       "link": "https://support.alltrails.com/hc/en-us/articles/47343827423764-AllTrails-integrations-with-AI-assistants"
     }
   },
+  "alphavantage": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://github.com/alphavantage/alpha_vantage_mcp/tree/main"
+    }
+  },
+  "amplemarket": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://knowledge.amplemarket.com/articles/8022685319-connecting-to-the-amplemarket-mcp-server"
+    }
+  },
   "amplitude": {
     "sha256": "cf66eaba6c9d11aaa0307a148acb2bdd73bfc523ab47fc31519c96f8cce609fe",
     "source": "https://raw.githubusercontent.com/amplitude/mcp-marketplace/58e9d33c2867dff69ff834c566a0e320e8a06677/plugins/amplitude/assets/logo.svg",
     "source_sha256": "66539980eb1c77ab911987e3f017608eaab1e7124140677529b41c75d5cc6bed"
+  },
+  "ando": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.ando.so/docs/ando-mcp"
+    }
+  },
+  "apify": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.apify.com/platform/integrations/mcp"
+    }
+  },
+  "apollo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.apollo.io/docs/apollo-mcp"
+    }
+  },
+  "appsignal": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.appsignal.com/mcp/setup"
+    }
+  },
+  "artie": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.artie.com/docs/api/mcp"
+    }
+  },
+  "atlan": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://atlan.com/mcp"
+    }
   },
   "atlassian": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -34,10 +160,34 @@
     "source": "https://a.storyblok.com/f/234930/cc1430be9f/attio-logo-pack.zip",
     "source_sha256": "f2a55cbfd8705514b266aea70580452465f1977962a1f34501443b0d23e8db6d"
   },
+  "aws-knowledge": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server"
+    }
+  },
+  "base44": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.base44.com/developers/backend/overview/mcp-server"
+    }
+  },
   "basecamp": {
     "none": {
       "reason": "This package does not include an icon.",
       "link": "https://basecamp.com/ai"
+    }
+  },
+  "beehiiv": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.beehiiv.com/support/article/39255979546263-getting-started-with-the-beehiiv-mcp"
+    }
+  },
+  "betterstack": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://betterstack.com/docs/uptime/mcp-server/"
     }
   },
   "brevo": {

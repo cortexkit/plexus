@@ -257,6 +257,63 @@ async fn everyday_api_key_packages_pass_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn supplied_vendor_batch_1_passes_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        ("1inch", "1inch", "https://api.1inch.com/mcp/protocol"),
+        ("21st", "21st", "https://21st.dev/api/mcp"),
+        ("2chat", "2Chat", "https://mcp.2chat.io/mcp"),
+        (
+            "adobe-analytics",
+            "Adobe Analytics",
+            "https://aa-mcp.adobe.io/mcp",
+        ),
+        ("adspirer", "Adspirer", "https://mcp.adspirer.com/mcp"),
+        ("affinity", "Affinity", "https://mcp.affinity.co/mcp"),
+        ("agentmail", "AgentMail", "https://mcp.agentmail.to/mcp"),
+        ("airwallex", "Airwallex", "https://mcp.airwallex.com/mcp"),
+        ("akiflow", "Akiflow", "https://mcp.akiflow.com/mcp"),
+        ("aleph", "Aleph", "https://mcp.getaleph.com/mcp"),
+        ("algolia", "Algolia", "https://mcp.algolia.com/mcp"),
+        ("allo", "Allo", "https://mcp.withallo.com/mcp"),
+        (
+            "alphavantage",
+            "Alpha Vantage",
+            "https://mcp.alphavantage.co/mcp",
+        ),
+        (
+            "amplemarket",
+            "Amplemarket",
+            "https://mcp.amplemarket.com/mcp",
+        ),
+        ("ando", "Ando", "https://mcp.ando.so/mcp"),
+        ("apify", "Apify", "https://mcp.apify.com/"),
+        ("apollo", "Apollo", "https://mcp.apollo.io/mcp"),
+        ("appsignal", "AppSignal", "https://appsignal.com/api/mcp"),
+        ("artie", "Artie", "https://mcp.artie.com/mcp"),
+        ("atlan", "Atlan", "https://mcp.atlan.com/mcp"),
+        ("base44", "Base44", "https://app.base44.com/mcp"),
+        ("beehiiv", "beehiiv", "https://mcp.beehiiv.com/mcp"),
+        (
+            "betterstack",
+            "Better Stack",
+            "https://mcp.betterstack.com/",
+        ),
+    ] {
+        check_package(plugin, title, url).await;
+    }
+    for (plugin, title, url) in [
+        ("aave", "Aave", "https://mcp.aave.com/"),
+        (
+            "aws-knowledge",
+            "AWS Knowledge",
+            "https://knowledge-mcp.global.api.aws/",
+        ),
+    ] {
+        check_package_with_needs(plugin, title, url, Value::Null).await;
+    }
+}
+
+#[tokio::test]
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
         (
@@ -381,7 +438,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 82);
+    assert_eq!(count, 107);
 }
 
 #[test]

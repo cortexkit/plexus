@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-aleph",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Aleph",
+  "summary": "Explore financial plans and reports in Aleph.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0e79d5fe78589afbe591ed2865714f59234a81502e613e5e057ab16d4d121ce2",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1d4791b110723d7e79e5c25bcad204e3be6be5f6de73dc6ad5be4bd06a343202",
+      "bytes": 231
+    },
+    {
+      "path": "skills/aleph-guide/SKILL.md",
+      "sha256": "565c7f18cd5ae94515351313d45de0fe843b6674cffa64c4d3d92d5c1705d448",
+      "bytes": 269
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.aleph/v1",
+      "guide": "skills/aleph-guide/SKILL.md"
+    }
+  }
+}

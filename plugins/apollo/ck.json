@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-apollo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Apollo",
+  "summary": "Find prospects and manage sales outreach in Apollo.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "79e79dcd8a0634c8a9e951b01088895085af88d89a0693243730e49575f96b53",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6a440bf0e5280dd4bbc1eeefe1c61d5417b555f0ee0e9ee19e649bd413ead530",
+      "bytes": 239
+    },
+    {
+      "path": "skills/apollo-guide/SKILL.md",
+      "sha256": "adc182419ce158145625d399870707fd7a2ec792e94ef5a19def28de69119d89",
+      "bytes": 257
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.apollo/v1",
+      "guide": "skills/apollo-guide/SKILL.md"
+    }
+  }
+}
