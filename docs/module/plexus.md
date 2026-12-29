@@ -126,7 +126,9 @@ Whether adding a web search provider whose key is stored asks you to verify it's
 
 ### `/approvals/ask_first_writes`
 
-Whether Fonsos on this computer ask you before an action that changes something at a connected service. Default: `ask`. With `allow` such actions run without a card. Blocked actions stay blocked, sending an email still asks, and your paired computers keep their own rules.
+Whether Fonsos on this computer ask you before an action that changes something at a service. Default: `ask`. With `allow`, which is also what the safety level Open sets, such actions run without a card, for a plugin's tools, too: creating an issue in Linear, for example, or a calendar entry.
+
+These still ask with `allow`: deleting, sending an email, a plugin's tool for which you chose "ask first", and a tool whose service doesn't say whether it can delete something. Blocked actions stay blocked, and your paired computers keep their own rules.
 
 ### `/approvals/remote_reads`
 

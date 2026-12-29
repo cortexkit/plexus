@@ -1,7 +1,7 @@
 use super::tool_changes::{record_tool_list_change, ToolNames};
 use super::*;
 use crate::storage::service_tool_lists::{access_on_conn, list_read_on_conn, ListAccess, ListRead};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const NEW_TOOL: &str = "new_tool_requires_approval";
 const CHANGED_TOOL: &str = "tool_changed_requires_approval";
@@ -1062,6 +1062,27 @@ impl PlexusStore {
         })
     }
 
+    /// The changing tools of a server's own list that may run without a card if the person's
+    /// setting says so for changes. The server has to say that the tool deletes nothing, or the
+    /// person has labelled it themselves, and the package doesn't want a question for it.
+    pub fn tools_that_may_skip_asking(
+        &self,
+        principal: &str,
+        connection_id: &str,
+    ) -> Result<BTreeSet<String>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare_cached(
+                "SELECT name FROM catalog_actions
+                 WHERE principal=?1 AND connection_id=?2 AND tool_label='write'
+                   AND NOT tool_read_ask_first
+                   AND (tool_label_source='you' OR (tool_label_source='server'
+                     AND json_extract(tool_annotations_json,'$.destructiveHint')=0))",
+            )?
+            .query_map((principal, connection_id), |row| row.get(0))?
+            .collect()
+        })
+    }
+
     pub fn approve_server_tools(
         &self,
         principal: &str,
@@ -1210,7 +1231,7 @@ impl PlexusStore {
         conn: &rusqlite::Connection,
         principal: &str,
         connection: &str,
-    ) -> rusqlite::Result<std::collections::BTreeSet<String>> {
+    ) -> rusqlite::Result<BTreeSet<String>> {
         conn.prepare(
             "SELECT name FROM catalog_actions WHERE principal=?1 AND connection_id=?2
                    AND tool_annotations_hash IS NOT NULL ORDER BY name",

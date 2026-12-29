@@ -1082,9 +1082,8 @@ where
         }
         // A skipped card gives no consent to answer the service with, so the
         // setting that skips cards does not apply once the service has asked.
-        let ask_skipped = policy_effect == "ask_first"
+        let mut ask_skipped = policy_effect == "ask_first"
             && !request.service_asked
-            && action.tool_label.is_none()
             && !approved
             && !covered
             && !uncovered_target
@@ -1093,6 +1092,16 @@ where
             && request.origin == RequestOrigin::Ordinary
             && request.authority_kind == AUTHORITY_INVOKE
             && self.safety_settings.choices().allow_ask_first_writes;
+        if ask_skipped && action.tool_label.is_some() {
+            // The list is a server's own, so the setting covers only what surely deletes
+            // nothing, and never a tool for which the person has chosen the question.
+            ask_skipped = !policy.as_ref().is_some_and(|row| row.effect == "ask_first")
+                && self
+                    .store
+                    .tools_that_may_skip_asking(&connection.principal, &request.connection_id)
+                    .map_err(|_| Denial::StoreFailure)?
+                    .contains(&action.name);
+        }
         if !approved
             && !ask_skipped
             && (uncovered_target || (policy_effect == "ask_first" && !covered))

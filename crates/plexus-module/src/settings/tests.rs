@@ -17,19 +17,19 @@ fn declaration_matches_schema_rules_and_wire_fixture() {
     assert_eq!(schema.normalized()["unevaluatedProperties"], false);
     // The desktop Settings page heads the page with the root title and labels
     // each setting with its title, falling back to the raw key without one.
-    assert_eq!(declaration.schema["title"], "Plexus");
+    assert_eq!(declaration.schema["title"], "Service Connections");
     for (field, kind, apply, title) in [
         (
             "audit_retention_days",
             "integer",
             "live",
-            "Audit record retention (days)",
+            "Keep the history (days)",
         ),
         (
             "catalog_dir",
             "string",
             "module_restart",
-            "Vendor catalog folder",
+            "Folder with the service descriptions",
         ),
     ] {
         let property = &declaration.schema["properties"][field];
@@ -98,11 +98,11 @@ fn only_ask_first_writes_declares_all_four_safety_levels() {
     let mark = schema
         .pointer("/properties/approvals/properties/ask_first_writes/x-ck-safety")
         .expect("ask_first_writes must declare the safety presets");
-    let ask = json!({"value": "ask", "line": "Ask-first writes to outside services ask you first"});
+    let ask = json!({"value": "ask", "line": "Fonsos ask you before they change something at a service"});
     assert_eq!(
         mark,
         &json!({
-            "open": {"value": "allow", "line": "Ask-first writes to outside services run without asking"},
+            "open": {"value": "allow", "line": "Fonsos change things at services without asking; deleting and emails still ask"},
             "balanced": ask,
             "careful": ask,
             "locked": ask,

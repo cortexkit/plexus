@@ -680,7 +680,13 @@ impl Request {
     ) -> Result<Value, ErrorBody> {
         crate::fleet_guard::first_book::page(state, None, Some(&params.connection_id)).await;
         let now = state.runtime.web_search.now_ms();
-        let (manifest, actions, stored, mut rules, shared) = self
+        let asks_no_more = state
+            .runtime
+            .engine
+            .safety_settings()
+            .choices()
+            .allow_ask_first_writes;
+        let (manifest, actions, stored, mut rules, shared, unasked) = self
             .store_work(state.store(), move |store| {
                 let connection = operator_connection(store, &params.connection_id, false)?;
                 let manifest = reviewed_manifest(store, &connection)?;
@@ -700,7 +706,11 @@ impl Request {
                 let shared =
                     core_permissions::list_shared_denies(store, None, Some(connection), now)
                         .map_err(|error| store_failure(&error))?;
-                Ok((manifest, actions, stored, rules, shared))
+                let unasked = asks_no_more
+                    .then(|| store.tools_that_may_skip_asking(owner, connection))
+                    .transpose()
+                    .map_err(|error| store_failure(&error))?;
+                Ok((manifest, actions, stored, rules, shared, unasked))
             })
             .await?;
         let any = stored.get("*");
@@ -720,7 +730,7 @@ impl Request {
                 (available
                     || exact.is_some_and(|row| row.effect == "allow")
                     || allowed_by_rule.contains(action.name.as_str()))
-                .then(|| policy_row(&manifest, action, exact, any, available))
+                .then(|| policy_row(&manifest, action, exact, any, available, unasked.as_ref()))
             })
             .collect();
         if let Some(any) = any {
@@ -1382,6 +1392,8 @@ fn policy_row<'a>(
     exact: Option<&'a PolicySummary>,
     wildcard: Option<&PolicySummary>,
     available: bool,
+    // With the setting that lets changes run without a question: a server's tools it covers.
+    unasked: Option<&BTreeSet<String>>,
 ) -> PolicyRow<'a> {
     let effective = exact
         .filter(|row| row.state != "expired")
@@ -1394,8 +1406,18 @@ fn policy_row<'a>(
     let email_send = baseline.is_some_and(|row| row.email_send == Some(true));
     let setting = effective.map(|row| PolicySetting::new(&row.action_selector, &row.effect));
     let effect = catalog_policy_effect(action, setting, None);
+    let ask_skipped = effect == "ask_first"
+        && action.risk == "write"
+        && baseline.is_none_or(|row| row.targets.is_none())
+        && unasked.is_some_and(|tools| {
+            action.tool_label.is_none()
+                || (tools.contains(&action.name)
+                    && effective.is_none_or(|row| row.effect != "ask_first"))
+        });
     let in_force = if email_send && effect != "block" {
         "ask_first"
+    } else if ask_skipped {
+        "allow"
     } else {
         effect
     };
@@ -1415,6 +1437,7 @@ fn policy_row<'a>(
         }
         "ask_first" => format!("Ask first before letting a Fonso {phrase}"),
         "block" => format!("The connection setting blocks calls to {phrase}"),
+        _ if ask_skipped => format!("Your settings let a Fonso {phrase} without asking"),
         _ => format!("The connection setting allows calls to {phrase}"),
     };
     let title = action_short_title(

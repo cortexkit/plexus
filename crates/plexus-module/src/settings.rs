@@ -25,14 +25,14 @@ const FIELDS: [(&str, ApplyKind); 5] = [
 fn settings_schema() -> Value {
     let mut schema = json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "title": "Plexus",
+        "title": "Service Connections",
         "type": "object",
         "unevaluatedProperties": false,
         "properties": {
             "audit_retention_days": {
                 "type": "integer",
-                "title": "Audit record retention (days)",
-                "description": "How many days to keep the audit history; at least 8.",
+                "title": "Keep the history (days)",
+                "description": "How long Service Connections remembers what your Fonsos did with your services. At least 8 days.",
                 "default": DEFAULT_AUDIT_RETENTION_DAYS,
                 "minimum": MIN_RETENTION_DAYS,
                 "maximum": MAX_RETENTION_DAYS,
@@ -41,12 +41,13 @@ fn settings_schema() -> Value {
             },
             "catalog_dir": {
                 "type": "string",
-                "title": "Vendor catalog folder",
-                "description": "Folder of service catalog files, relative to Plexus's data folder.",
+                "title": "Folder with the service descriptions",
+                "description": "Only for people who develop Service Connections.",
                 "default": "catalog",
                 "minLength": 1,
                 "x-ck-apply": "module_restart",
-                "x-ck-layers": ["user"]
+                "x-ck-layers": ["user"],
+                "x-ck-hidden": true
             },
             "confirm": {
                 "type": "object",
@@ -54,8 +55,8 @@ fn settings_schema() -> Value {
                 "properties": {
                     "repeat_choices": {
                         "type": "boolean",
-                        "title": "Verify it's you for repeated choices",
-                        "description": "Ask you to verify it's you again when adding a web search provider with a stored key.",
+                        "title": "Verify it's you for a search key that is already saved",
+                        "description": "Asks you to verify it's you when you connect a search service again and its key is already saved.",
                         "default": true,
                         "x-ck-apply": "live",
                         "x-ck-layers": ["user"],
@@ -70,8 +71,8 @@ fn settings_schema() -> Value {
                 "properties": {
                     "ask_first_writes": {
                         "type": "string",
-                        "title": "Local write approvals",
-                        "description": "Choose whether to ask before local writes governed by an ask-first policy.",
+                        "title": "Ask before a change at a service",
+                        "description": "Fonsos on this computer ask you before they change something at a service, such as an issue or a calendar entry. Deleting and sending an email ask in any case.",
                         "enum": ["allow", "ask"],
                         "default": "ask",
                         "x-ck-apply": "live",
@@ -79,16 +80,16 @@ fn settings_schema() -> Value {
                         "x-ck-bound": "raise_only",
                         "x-ck-ordering": ["allow", "ask"],
                         "x-ck-safety": {
-                            "open": { "value": "allow", "line": "Ask-first writes to outside services run without asking" },
-                            "balanced": { "value": "ask", "line": "Ask-first writes to outside services ask you first" },
-                            "careful": { "value": "ask", "line": "Ask-first writes to outside services ask you first" },
-                            "locked": { "value": "ask", "line": "Ask-first writes to outside services ask you first" }
+                            "open": { "value": "allow", "line": "Fonsos change things at services without asking; deleting and emails still ask" },
+                            "balanced": { "value": "ask", "line": "Fonsos ask you before they change something at a service" },
+                            "careful": { "value": "ask", "line": "Fonsos ask you before they change something at a service" },
+                            "locked": { "value": "ask", "line": "Fonsos ask you before they change something at a service" }
                         }
                     },
                     "remote_reads": {
                         "type": "string",
-                        "title": "Paired computer reads",
-                        "description": "Choose whether eligible reads from your paired computers need an approval card.",
+                        "title": "Ask before a paired computer reads here",
+                        "description": "Fonsos on your paired computers ask you before they read or search with the services of this computer.",
                         "enum": ["allow", "ask"],
                         "default": "ask",
                         "x-ck-apply": "live",
