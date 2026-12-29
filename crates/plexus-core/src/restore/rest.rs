@@ -5,10 +5,10 @@
 use super::*;
 use crate::restore::{Backup, Counts, Error, Work};
 use crate::{federated_journal, grant_journal, label_journal, paired_deny_journal};
-use crate::{restriction_journal, rule_journal, shared_deny_journal};
+use crate::{restriction_journal, rule_journal, shared_deny_journal, shared_removal_journal};
 use github_store::agent_move::restored;
 
-pub(crate) const JOURNALS: [&str; 8] = [
+pub(crate) const JOURNALS: [&str; 9] = [
     grant_journal::NAME,
     federated_journal::NAME,
     label_journal::NAME,
@@ -17,6 +17,7 @@ pub(crate) const JOURNALS: [&str; 8] = [
     limits_journal::NAME,
     shared_deny_journal::NAME,
     paired_deny_journal::NAME,
+    shared_removal_journal::NAME,
 ];
 
 pub(crate) fn journal_parser(name: &str) -> fn(&[u8]) -> Result<(), String> {
@@ -29,6 +30,7 @@ pub(crate) fn journal_parser(name: &str) -> fn(&[u8]) -> Result<(), String> {
         limits_journal::NAME => |line| limits_journal::parse(line).map(drop),
         shared_deny_journal::NAME => |line| shared_deny_journal::parse(line).map(drop),
         paired_deny_journal::NAME => |line| paired_deny_journal::parse(line).map(drop),
+        shared_removal_journal::NAME => |line| shared_removal_journal::parse(line).map(drop),
         _ => unreachable!("portable journal names are validated against the replay parsers"),
     }
 }

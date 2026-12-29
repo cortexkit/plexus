@@ -7,6 +7,9 @@ use cortexkit_causes::{
 
 use crate::manifest::TargetKind;
 
+/// The sentence for the shared restore refusal `undelivered` when a removal is still here.
+pub const SHARED_REMOVALS_UNDELIVERED: &str = "A permission that you removed on all your computers hasn't reached them yet. Start CortexKit with Connected Devices, wait a minute, and try again.";
+
 /// A proper name from a request, another module, or an external service.
 pub fn outside_name(text: &str) -> Option<String> {
     let clean: String = text

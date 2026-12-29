@@ -111,7 +111,7 @@ fn a_backup_with_the_unsigned_removal_offers_its_original_id() {
     rig.step(FleetCall::Signed { record_id: &old.id });
     restore(&mut rig, &backup);
     rig.start();
-    assert_eq!(rig.removals(), [old.clone()]);
+    assert_eq!(rig.removals().as_slice(), std::slice::from_ref(&old));
     let entries = lines(&rig);
     assert_eq!(entries.len(), 3);
     assert_eq!(entries[2].removal_id, old.id);
