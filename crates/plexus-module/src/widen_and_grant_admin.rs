@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use plexus_core::storage::history_reports::PressBy;
 use plexus_core::{AuditRecord, GrantMintRequest};
 use serde_json::{json, Value};
 use subc_protocol::Frame;
@@ -81,7 +82,7 @@ pub(crate) async fn widen_and_grant(
             method: manifest::ADMIN_WIDEN_AND_GRANT_OP,
         },
         || plan(state, principal, params),
-        |plan, _| apply(state, principal, plan),
+        |plan, verified| apply(state, principal, plan, PressBy::command(verified)),
     )
     .await
 }
@@ -127,7 +128,7 @@ fn plan(state: &Arc<ModuleState>, principal: &str, params: &Value) -> Result<Pla
     plan.present = present(state, principal, &plan)?;
     // The whole change, run and rolled back: every refusal the apply could
     // meet is met here, before anyone is asked.
-    let (widening, _) = commit(state, principal, &plan, true)?;
+    let (widening, _) = commit(state, principal, &plan, None)?;
     plan.widening = widening;
     Ok(plan)
 }
@@ -166,7 +167,7 @@ fn commit(
     state: &Arc<ModuleState>,
     principal: &str,
     plan: &Plan,
-    dry_run: bool,
+    by: Option<PressBy>,
 ) -> Result<(Value, Vec<plexus_core::storage::GrantRecord>), Value> {
     let requests = plan
         .grantees
@@ -198,7 +199,7 @@ fn commit(
                 None,
             )
         },
-        dry_run,
+        by,
     ) {
         Ok(Ok(committed)) => Ok(committed),
         Ok(Err(refused)) => Err(ceremony::refusal_response(&refused)),
@@ -293,7 +294,7 @@ impl Composite for Plan {
     }
 }
 
-fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
+fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan, by: PressBy) -> Value {
     // The plan's grant statuses were read before the confirmation; read them
     // again so a grant minted while the operator decided is not minted twice.
     let mut fresh = Plan {
@@ -310,7 +311,7 @@ fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
         Ok(present) => present,
         Err(response) => return response,
     };
-    let (widening, minted) = match commit(state, principal, &fresh, false) {
+    let (widening, minted) = match commit(state, principal, &fresh, Some(by)) {
         Ok(committed) => committed,
         Err(response) => return response,
     };

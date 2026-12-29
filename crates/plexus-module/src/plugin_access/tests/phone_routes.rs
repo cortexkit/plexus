@@ -106,7 +106,7 @@ async fn sampled_phone_routes_keep_the_plugin_switch_limits() {
             assert_eq!(grant.reply().await, json!({"result":{"state":"granted"}}));
             assert_eq!(
                 reported_press(&state, ReportKind::Given),
-                json!({"place": "phone", "device": "5eb94746bbabfdb0835f9ea91fe36f6c"})
+                json!({"place": "phone", "device": "5eb94746bbabfdb0835f9ea91fe36f6c", "verified": true})
             );
             // The phone revokes through Cingulate's permissions.revoke under
             // the shared permission model, so its own revoke is refused and
@@ -187,7 +187,9 @@ async fn paired_app_can_list_grant_and_revoke() {
     let granted = grant.reply().await;
     assert_eq!(granted, json!({"result":{"state":"granted"}}));
     let paired = json!({"place": "paired_computer", "device": "f05fcd1fe8d7be51f79bf91c6b7cf285"});
-    assert_eq!(reported_press(&state, ReportKind::Given), paired);
+    let mut confirmed = paired.clone();
+    confirmed["verified"] = json!(true);
+    assert_eq!(reported_press(&state, ReportKind::Given), confirmed);
     assert_eq!(
         call(list_request.clone()).reply().await["result"]["plugins"][0]["state"],
         "granted"

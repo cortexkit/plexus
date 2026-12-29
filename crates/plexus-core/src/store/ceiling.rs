@@ -1,3 +1,4 @@
+use super::history_reports::{self, PressBy};
 use super::*;
 
 /// Extend a concrete ceiling in the caller's transaction. The generation is the
@@ -62,10 +63,11 @@ impl PlexusStore {
     /// nothing does. Each grant is bounded by the ceiling as widened. A
     /// refusal of the widening or of any grant writes nothing.
     ///
-    /// `dry_run` runs every write and then rolls the transaction back, so a
-    /// preview checks the grants against the widened ceiling exactly as an
-    /// apply would, and still writes nothing. The minted records it returns
-    /// carry ids that were never stored.
+    /// With `by`, the history hears what the command gave. Without it this is
+    /// a preview: it runs every write and then rolls the transaction back, so
+    /// it checks the grants against the widened ceiling exactly as an apply
+    /// would, and still writes nothing. The minted records it returns carry
+    /// ids that were never stored.
     pub fn widen_ceiling_and_mint_grants(
         &self,
         principal: &str,
@@ -73,7 +75,7 @@ impl PlexusStore {
         actions: &[String],
         grants: &[GrantMintRequest],
         audit: &dyn Fn(&GrantRecord) -> AuditRecord,
-        dry_run: bool,
+        by: Option<PressBy>,
     ) -> Result<Result<WidenedAndGranted, CeremonyRefusal>, StoreError> {
         if let Some(refusal) = unnamed_actions_refusal(actions) {
             return Ok(Err(refusal));
@@ -85,6 +87,12 @@ impl PlexusStore {
         // rolls the transaction back.
         let kept = std::sync::Mutex::new(None);
         let result = self.inner.with_conn_fenced(|conn| {
+            let now = now_ms();
+            let before = by.and_then(|_| {
+                history_reports::snapshot(|| {
+                    crate::permissions::ListedBefore::read(self, conn, now)
+                })
+            });
             let outcome = match widen_connection_ceiling_on_conn(
                 conn,
                 principal,
@@ -94,7 +102,7 @@ impl PlexusStore {
             )? {
                 Ok(mut plan) => match mint_grants_bounded_on_conn(conn, grants, Some(audit))? {
                     Ok(minted) => {
-                        if dry_run {
+                        if by.is_none() {
                             plan["dry_run"] = Value::Bool(true);
                             plan["applied"] = Value::Bool(false);
                         }
@@ -104,16 +112,23 @@ impl PlexusStore {
                 },
                 Err(refusal) => Err(refusal),
             };
-            match outcome {
-                Ok(applied) if !dry_run => Ok(applied),
-                kept_outcome => {
+            match (outcome, by) {
+                (Ok(applied), Some(by)) => {
+                    let reported =
+                        history_reports::enqueue_given_by_command(self, conn, before, now, by)?;
+                    Ok((applied, reported))
+                }
+                (kept_outcome, _) => {
                     *kept.lock().unwrap_or_else(|poison| poison.into_inner()) = Some(kept_outcome);
                     Err(rusqlite::Error::QueryReturnedNoRows)
                 }
             }
         });
         match result {
-            Ok(applied) => Ok(Ok(applied)),
+            Ok((applied, reported)) => {
+                self.wake_history_reports(reported);
+                Ok(Ok(applied))
+            }
             Err(error) => match kept
                 .into_inner()
                 .unwrap_or_else(|poison| poison.into_inner())
@@ -399,7 +414,7 @@ mod tests {
                     &["get_job".to_string()],
                     grants,
                     &audit,
-                    dry_run,
+                    (!dry_run).then(|| PressBy::command(true)),
                 )
                 .unwrap()
         };
@@ -432,6 +447,55 @@ mod tests {
         // One widening audit row and one grant audit row, one grant.
         assert_eq!((after.3, after.4), (before.3 + 2, before.4 + 1));
         assert_eq!(minted[0].action_selectors, vec!["get_job"]);
+    }
+
+    /// Of what a module may do, the Permissions page lists only searches, and so does the history.
+    #[test]
+    fn the_history_hears_of_a_search_that_the_command_gave() {
+        for (app, listed) in [("exa_rest", true), ("github_actions", false)] {
+            let store = fixture();
+            store.sql_for_test(|conn| conn.execute("UPDATE connections SET app_key=?1", [app]));
+            let action = ["get_job".to_owned()];
+            let grant = GrantMintRequest {
+                principal: "direct",
+                connection_id: "ci",
+                grantee_principal: "reserved:basal",
+                authority_kind: "invoke",
+                requested_risk: "read",
+                requested_selectors: &action,
+                expires_at: None,
+            };
+            let run = |by| {
+                store
+                    .widen_ceiling_and_mint_grants(
+                        "direct",
+                        "ci",
+                        &action,
+                        std::slice::from_ref(&grant),
+                        &|_| {
+                            AuditRecord::ceremony("direct", None, Some("ci"), "grant", "read", None)
+                        },
+                        by,
+                    )
+                    .unwrap()
+                    .unwrap();
+                store
+                    .first_history_report(history_reports::ReportKind::Given, now_ms())
+                    .unwrap()
+                    .map(|report| serde_json::from_str::<Value>(&report.body).unwrap())
+            };
+            assert_eq!(run(None), None, "a preview gives nothing");
+            let report = run(Some(PressBy::command(true)));
+            assert_eq!(report.is_some(), listed, "{app}");
+            if let Some(report) = report {
+                assert_eq!(report["pressed"], "command_line");
+                assert_eq!(
+                    report["by"],
+                    json!({"place": "this_computer", "verified": true})
+                );
+                assert_eq!(report["rows"][0]["scope"], "web_search");
+            }
+        }
     }
 
     #[test]
