@@ -55,8 +55,8 @@ irm https://cortexkit.io/install/win | iex
 
 Setup installs the module, the `ck-plexus-admin` operator client and the reviewed
 vendor manifests, which go into `catalog/` under the module's data directory.
-There are packages for macOS 15 or newer on Apple silicon, and for Linux and
-Windows on x64 and Arm.
+There are packages for macOS 15 or newer, Linux and Windows, each for Arm and
+x64 (Intel and AMD).
 
 ## Prerequisites
 
@@ -163,7 +163,7 @@ does all that a tag does, but deletes the draft instead of publishing it. GitHub
 for a limited time; after that, start again at step 2.
 
 Each target gets two program ZIPs carrying a generated `THIRD-PARTY-NOTICES.md`.
-On macOS, `ck-plexus-darwin-arm64.zip` holds `Service Connections.app` (with the
+On macOS, `ck-plexus-darwin-arm64.zip` and `ck-plexus-darwin-x64.zip` hold `Service Connections.app` (with the
 notices in `Contents/Resources/`), signed, notarized, stapled and checked by the
 `macos-module-app` action; `ck-plexus-admin` stays a plain executable signed
 with Developer ID and notarized as before. Every other program ZIP holds the

@@ -32,7 +32,11 @@ case "${1:-}" in
     build=(zigbuild --locked --release --target "$1.2.28")
     release_dir="target/$1/release"
     ;;
-  *) echo "unsupported Linux release target: $1" >&2; exit 1 ;;
+  x86_64-apple-darwin)
+    build=(build --locked --release --target "$1")
+    release_dir="target/$1/release"
+    ;;
+  *) echo "unsupported release target: $1" >&2; exit 1 ;;
 esac
 
 # File names compiled into the programs keep the crate and its path, but not

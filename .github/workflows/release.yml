@@ -123,9 +123,15 @@ jobs:
           - target: darwin-arm64
             runner: macos-latest
             rust_target: aarch64-apple-darwin
+          # Built on Apple silicon; intel-mac and oldest-macos try it on an Intel Mac.
+          - target: darwin-x64
+            runner: macos-latest
+            rust_target: x86_64-apple-darwin
+            build_target: x86_64-apple-darwin
           - target: linux-x64
             runner: ubuntu-latest
             rust_target: x86_64-unknown-linux-gnu
+            build_target: x86_64-unknown-linux-gnu
             notices_target: x86_64-unknown-linux-gnu.2.28
             notices_linker: zig
             zig_sha256: 02aa270f183da276e5b5920b1dac44a63f1a49e55050ebde3aecc9eb82f93239
@@ -133,6 +139,7 @@ jobs:
           - target: linux-arm64
             runner: ubuntu-24.04-arm
             rust_target: aarch64-unknown-linux-gnu
+            build_target: aarch64-unknown-linux-gnu
             notices_target: aarch64-unknown-linux-gnu.2.28
             notices_linker: zig
             zig_sha256: 958ed7d1e00d0ea76590d27666efbf7a932281b3d7ba0c6b01b0ff26498f667f
@@ -147,8 +154,9 @@ jobs:
       RELEASE_TARGET: ${{ matrix.target }}
       RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
       RELEASE_VERSION: ${{ needs.verify.outputs.version }}
-      LINUX_RUST_TARGET: ${{ startsWith(matrix.target, 'linux-') && matrix.rust_target || '' }}
-      RELEASE_DIR: ${{ startsWith(matrix.target, 'linux-') && format('target/{0}/release', matrix.rust_target) || 'target/release' }}
+      # What release-build.sh gets as its target, and where Cargo then puts the programs.
+      BUILD_TARGET: ${{ matrix.build_target }}
+      RELEASE_DIR: ${{ matrix.build_target && format('target/{0}/release', matrix.build_target) || 'target/release' }}
     defaults:
       run:
         shell: bash
@@ -162,6 +170,8 @@ jobs:
           persist-credentials: false
 
       - uses: dtolnay/rust-toolchain@1.100.1
+        with:
+          targets: ${{ matrix.rust_target }}
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
@@ -175,8 +185,8 @@ jobs:
           CARGO_ZIGBUILD_SHA256: ${{ matrix.zigbuild_sha256 }}
         run: |
           cd "$RUNNER_TEMP"
-          zig="zig-${LINUX_RUST_TARGET%%-*}-linux-$ZIG_VERSION"
-          zigbuild="cargo-zigbuild-$LINUX_RUST_TARGET"
+          zig="zig-${BUILD_TARGET%%-*}-linux-$ZIG_VERSION"
+          zigbuild="cargo-zigbuild-$BUILD_TARGET"
           curl --fail --silent --show-error --location --retry 3 -o "$zig.tar.xz" \
             "https://ziglang.org/download/$ZIG_VERSION/$zig.tar.xz"
           curl --fail --silent --show-error --location --retry 3 -o "$zigbuild.tar.xz" \
@@ -191,8 +201,8 @@ jobs:
 
       - name: Build both binaries from the release commit
         run: |
-          case "${RELEASE_TARGET##*-}:$RUNNER_ARCH" in
-            arm64:ARM64|x64:X64) ;;
+          case "$RELEASE_TARGET:$RUNNER_ARCH" in
+            *-arm64:ARM64|*-x64:X64|darwin-x64:ARM64) ;;
             *) echo "::error::$RELEASE_TARGET cannot be built natively on $RUNNER_ARCH"; exit 1 ;;
           esac
           if [[ "$RUNNER_OS" == Windows ]]; then
@@ -215,12 +225,16 @@ jobs:
             fi
             bash scripts/release-build.sh --build-only
           else
-            bash scripts/release-build.sh "$LINUX_RUST_TARGET"
+            bash scripts/release-build.sh "$BUILD_TARGET"
           fi
 
       - name: Check Linux glibc requirements
         if: runner.os == 'Linux'
         run: python scripts/release/assets.py check-glibc "$RELEASE_DIR/ck-plexus" "$RELEASE_DIR/ck-plexus-admin"
+
+      - name: Check that macOS has every library
+        if: runner.os == 'macOS'
+        run: python scripts/release/assets.py check-macos-libraries "$RELEASE_DIR/ck-plexus" "$RELEASE_DIR/ck-plexus-admin"
 
       - name: Generate third-party notices for both programs
         uses: cortexkit/commons/.github/actions/third-party-notices@eab5798f49b5b69b9a16d1ea7dd845980ca7ccf0
@@ -268,10 +282,10 @@ jobs:
       - name: Build, sign and notarize the ck-plexus macOS app
         if: runner.os == 'macOS'
         id: macos-app
-        uses: cortexkit/commons/.github/actions/macos-module-app@5a820206fed9f3e3822a08bcc8823418b3e9558b
+        uses: cortexkit/commons/.github/actions/macos-module-app@7496e7d39c2d47b0b9532eefeb94333fb994ec15
         with:
           module-id: plexus
-          program: target/release/ck-plexus
+          program: ${{ env.RELEASE_DIR }}/ck-plexus
           version: ${{ env.RELEASE_VERSION }}
           notices: target/release-notices/THIRD-PARTY-NOTICES.md
           asset-name: ck-plexus
@@ -336,11 +350,11 @@ jobs:
 
       - name: Check the ck-plexus macOS app ZIP
         if: runner.os == 'macOS'
-        uses: cortexkit/commons/.github/actions/macos-module-app@5a820206fed9f3e3822a08bcc8823418b3e9558b
+        uses: cortexkit/commons/.github/actions/macos-module-app@7496e7d39c2d47b0b9532eefeb94333fb994ec15
         with:
           mode: check
           module-id: plexus
-          archive: target/release-assets/ck-plexus-darwin-arm64.zip
+          archive: target/release-assets/ck-plexus-${{ matrix.target }}.zip
           version: ${{ env.RELEASE_VERSION }}
           notices: target/release-notices/THIRD-PARTY-NOTICES.md
           team-id: ${{ env.APPLE_TEAM_ID }}
@@ -351,13 +365,51 @@ jobs:
           path: target/release-assets/
           if-no-files-found: error
 
+  intel-mac:
+    name: Test on an Intel Mac (${{ matrix.shard }})
+    # These Macs are slow. So CI tests every change on Apple silicon only, and the tests here
+    # run once for the packages of a release.
+    needs: verify
+    if: needs.verify.outputs.packages == ''
+    # The oldest macOS that CortexKit supports.
+    runs-on: macos-15-intel
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [core-lib, module-lib, workspace-rest]
+    env:
+      # As in ci.yml: without debug info the build fits on the runner's disk.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+      # The version of ci.yml, with the digest that its SHA256SUMS names for this system.
+      NATS_SERVER_VERSION: '2.15.0'
+      NATS_SERVER_DARWIN_AMD64_SHA256: 5bd8b59ca5bf93fab3da2c5843cf564cd6e2e291e22ae3b861746e7ebe259b95
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ needs.verify.outputs.revision }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.100.1
+      - name: Check native Rust architecture
+        run: |
+          rustc -vV | grep -x 'host: x86_64-apple-darwin'
+      - name: Install pinned nats-server
+        run: bash scripts/install-nats-server.sh
+      - name: Run the selected workspace tests
+        env:
+          TEST_SHARD: ${{ matrix.shard }}
+        run: bash scripts/ci-test-shard.sh "$TEST_SHARD"
+
   assemble:
     name: Verify all assets and generate the release manifest
-    needs: [verify, build]
+    needs: [verify, build, intel-mac]
     # GitHub skips a job after a skipped one unless its condition speaks about the results.
     if: >-
       !cancelled() && needs.verify.result == 'success' &&
-      needs.build.result == (needs.verify.outputs.packages == '' && 'success' || 'skipped')
+      needs.build.result == (needs.verify.outputs.packages == '' && 'success' || 'skipped') &&
+      needs.intel-mac.result == needs.build.result
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -430,12 +482,20 @@ jobs:
           if-no-files-found: error
 
   oldest-macos:
-    name: Start the signed programs on macOS 15
+    name: Start the signed programs on macOS 15 (${{ matrix.target }})
     # The programs are built on a newer macOS. This is the oldest one that CortexKit supports.
     needs: [verify, assemble]
     if: "!cancelled() && needs.assemble.result == 'success'"
-    runs-on: macos-15
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: darwin-arm64
+            runner: macos-15
+          - target: darwin-x64
+            runner: macos-15-intel
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -446,12 +506,14 @@ jobs:
         shell: bash
         env:
           RELEASE_REVISION: ${{ needs.verify.outputs.revision }}
+          TARGET: ${{ matrix.target }}
         run: |
           set -euxo pipefail
           sw_vers
+          uname -m
           mkdir programs
           for part in ck-plexus ck-plexus-admin ck-plexus-catalog; do
-            ditto -x -k "release-assets/$part-darwin-arm64.zip" programs
+            ditto -x -k "release-assets/$part-$TARGET.zip" programs
           done
           app="programs/Service Connections.app"
           # A browser leaves this mark, and macOS then asks Apple before the first start.

@@ -8,7 +8,7 @@ mode="${1:?usage: $0 <sign|notarize> <directory> <darwin-target>}"
 directory="${2:?source or archive directory is required}"
 target="${3:?darwin target is required}"
 case "$target" in
-    darwin-arm64) ;;
+    darwin-arm64|darwin-x64) ;;
     *) echo "not a darwin target: $target" >&2; exit 1 ;;
 esac
 
