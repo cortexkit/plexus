@@ -308,3 +308,66 @@ fn catalog_labels_seed_once_and_new_grants_stale_the_ticket() {
         .unwrap()
         .is_some());
 }
+
+#[test]
+fn the_history_hears_what_a_command_gave_and_that_it_lasts_longer() {
+    use crate::storage::history_reports::ReportKind;
+    let store = test_store();
+    connection(&store, OWNER, "lane");
+    let reported = || {
+        let kind = ReportKind::Given;
+        let pending = store.first_history_report(kind, now_ms()).unwrap()?;
+        store.finish_history_report(kind, &pending.id).unwrap();
+        let report: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
+        assert_eq!(report["pressed"], "command_line");
+        Some(report["rows"].as_array().unwrap().clone())
+    };
+    let label_only = LabelChange {
+        grant: None,
+        ..change("lane", "invoke", None)
+    };
+    apply(&store, OWNER, &label_only);
+    assert_eq!(reported(), None);
+    apply(&store, OWNER, &change("lane", "invoke", None)).unwrap();
+    let rows = reported().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["scope"], "label_invoke");
+
+    store
+        .insert_connection(OWNER, "exa", "exa_rest", "active", &serde_json::json!({}))
+        .unwrap();
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE connections SET ceiling_risk='read', ceiling_selectors='[\"*\"]'
+             WHERE connection_id='exa'",
+            [],
+        )
+    });
+    let grant = |expires_at| {
+        store
+            .mint_grant_bounded_audited(
+                &GrantMintRequest {
+                    principal: OWNER,
+                    connection_id: "exa",
+                    grantee_principal: "reserved:broca",
+                    authority_kind: "invoke",
+                    requested_risk: "read",
+                    requested_selectors: &["*".into()],
+                    expires_at,
+                },
+                &|_| AuditRecord::ceremony(OWNER, None, Some("exa"), "grant", "read", None),
+            )
+            .unwrap()
+            .unwrap();
+        reported()
+    };
+    let soon = now_ms() + 60_000;
+    let first = grant(Some(soon)).unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["expires_at_ms"], soon);
+    assert_eq!(grant(Some(soon - 1)), None, "it lasted longer already");
+    let longer = grant(None).unwrap();
+    assert_eq!(longer[0]["id"], first[0]["id"]);
+    assert!(longer[0].get("expires_at_ms").is_none());
+    assert_eq!(grant(None), None);
+}

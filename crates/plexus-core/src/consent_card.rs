@@ -14,6 +14,7 @@ use serde_json::{json, Value};
 use crate::card_words::{Phrase, Say, Thing};
 use crate::scope::CallScope;
 use crate::secret_input::contains_secret_input;
+use crate::storage::history_reports::ReportKind;
 use crate::storage::PlexusStore;
 
 pub const CONTROL_RPC_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
@@ -745,19 +746,28 @@ impl ConsentCards {
     }
 
     /// Unknown while Approvals has no verified running entry.
-    pub fn can_record_removal_history(&self) -> Option<bool> {
+    pub fn can_record_history(&self, kind: ReportKind) -> Option<bool> {
+        let needed = match kind {
+            ReportKind::Removed => "history-removals/v1",
+            ReportKind::Given => "history-given/v1",
+        };
         match self.route.declared_by("cingulate") {
-            Declared::Read(caps) => Some(caps.iter().any(|cap| cap == "history-removals/v1")),
+            Declared::Read(caps) => Some(caps.iter().any(|cap| cap == needed)),
             Declared::Unread | Declared::Separately => None,
         }
     }
 
-    pub fn report_removed(&self, params: Value) -> Result<Value, ElicitationCallError> {
-        self.route.call_unscoped(
-            "permissions.report_removed",
-            params,
-            std::time::Duration::from_secs(5),
-        )
+    pub fn report_history(
+        &self,
+        kind: ReportKind,
+        params: Value,
+    ) -> Result<Value, ElicitationCallError> {
+        let method = match kind {
+            ReportKind::Removed => "permissions.report_removed",
+            ReportKind::Given => "permissions.report_given",
+        };
+        self.route
+            .call_unscoped(method, params, std::time::Duration::from_secs(5))
     }
 
     #[allow(clippy::too_many_arguments)]

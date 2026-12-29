@@ -17,7 +17,7 @@ pub(super) struct SqliteStore {
     target_rules_changed: Arc<AtomicBool>,
     fleet_work_queued: Arc<AtomicBool>,
     pub(super) fleet_work: tokio::sync::Notify,
-    pub(super) removal_reports_ready: tokio::sync::Notify,
+    pub(super) history_reports_ready: tokio::sync::Notify,
     pub(super) local_only_watches: AtomicUsize,
     /// See [`super::granted_scopes`].
     pub(super) granted_scopes: Mutex<BTreeMap<String, super::granted_scopes::Scopes>>,
@@ -39,7 +39,7 @@ impl SqliteStore {
             target_rules_changed: Default::default(),
             fleet_work_queued: Default::default(),
             fleet_work: Default::default(),
-            removal_reports_ready: Default::default(),
+            history_reports_ready: Default::default(),
             local_only_watches: Default::default(),
             granted_scopes: Default::default(),
             github_app_sign_in: Default::default(),

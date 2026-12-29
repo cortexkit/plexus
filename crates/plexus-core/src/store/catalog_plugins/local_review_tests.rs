@@ -10,6 +10,7 @@ use crate::mcp_route::{
     McpRouteTransport,
 };
 use crate::scope::{CallScope, ScopeDescription, ScopeReadError, ScopeReader, ScopeStatus};
+use crate::storage::history_reports::ReportKind;
 use crate::storage::target_rules::{NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget};
 use crate::storage::{ServerToolRow, ToolChoice, ToolRevision};
 use crate::test_scratch::Scratch;
@@ -583,7 +584,7 @@ fn tools_that_an_older_version_held_wait_for_an_approval() {
 /// new one withdraw it, whether the tools changed or not.
 #[test]
 fn removal_history_change_reports_only_the_rules_withdrawn_for_that_program() {
-    use crate::storage::removal_reports::{PressPlace, RuleNames};
+    use crate::storage::history_reports::{PressPlace, RuleNames};
     let server = Server::listed(&[tool("edit")]);
     let mut ids = Vec::new();
     for (action, effect) in [
@@ -638,7 +639,7 @@ fn removal_history_change_reports_only_the_rules_withdrawn_for_that_program() {
     );
     let pending = server
         .store
-        .first_removal_report(now_ms())
+        .first_history_report(ReportKind::Removed, now_ms())
         .unwrap()
         .unwrap();
     let body: Value = serde_json::from_str(&pending.body).unwrap();

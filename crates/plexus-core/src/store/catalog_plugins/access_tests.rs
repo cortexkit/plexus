@@ -1,6 +1,7 @@
 use super::*;
 use crate::grant_journal;
 use crate::manifest::ingest_value;
+use crate::storage::history_reports::ReportKind;
 use crate::test_scratch::Scratch;
 use serde_json::json;
 
@@ -9,7 +10,7 @@ const CONNECTION: &str = "plugin-ck__alpha";
 
 #[test]
 fn removal_history_switch_reports_only_the_selected_fonso() {
-    use crate::storage::removal_reports::{as_reported, PressPlace};
+    use crate::storage::history_reports::{as_reported, PressPlace};
     let f = Fixture::new();
     f.apply_reviewed(
         "install",
@@ -20,18 +21,76 @@ fn removal_history_switch_reports_only_the_selected_fonso() {
     f.store
         .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::PairedComputer)
         .unwrap();
-    let pending = f.store.first_removal_report(now_ms()).unwrap().unwrap();
+    let pending = f
+        .store
+        .first_history_report(ReportKind::Removed, now_ms())
+        .unwrap()
+        .unwrap();
     let report: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
     assert_eq!(report["rows"], json!([as_reported(expected)]));
     assert_eq!(report["scope"], "this_computer");
     assert_eq!(report["pressed"], "plugin_off");
     assert_eq!(report["by"], json!({"place":"paired_computer"}));
     assert_eq!(f.state("B"), PluginAccessState::Granted);
-    f.store.finish_removal_report(&pending.id).unwrap();
+    f.store
+        .finish_history_report(ReportKind::Removed, &pending.id)
+        .unwrap();
     f.store
         .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::PairedComputer)
         .unwrap();
-    assert!(f.store.first_removal_report(now_ms()).unwrap().is_none());
+    assert!(f
+        .store
+        .first_history_report(ReportKind::Removed, now_ms())
+        .unwrap()
+        .is_none());
+}
+
+#[test]
+fn history_hears_each_time_a_person_gives_a_fonso_more_of_a_plugin() {
+    use crate::storage::history_reports::{as_reported, PressPlace};
+    let f = Fixture::new();
+    f.apply_reviewed(
+        "install",
+        server_listed("v1", json!([])),
+        server_access("install", &["B"]),
+    );
+    let digest = &f.store.catalog_plugin_installs().unwrap()[0].manifest_sha256;
+    let press = |request: &str, place| {
+        f.store
+            .switch_on_catalog_plugin_access("A", PACKAGE, digest, None, request, place)
+            .unwrap();
+        let kind = ReportKind::Given;
+        let pending = f.store.first_history_report(kind, now_ms()).unwrap()?;
+        f.store.finish_history_report(kind, &pending.id).unwrap();
+        Some(serde_json::from_str::<serde_json::Value>(&pending.body).unwrap())
+    };
+    let row = || {
+        let rows = crate::permissions::list(&f.store, Some("A"), now_ms()).unwrap();
+        json!([as_reported(rows[0].to_wire())])
+    };
+    let report = press("first", Some(PressPlace::Phone)).unwrap();
+    assert_eq!(report["rows"], row());
+    assert_eq!(report["scope"], "this_computer");
+    assert_eq!(report["pressed"], "plugin_on");
+    assert_eq!(report["by"], json!({"place":"phone"}));
+    assert!(report["given_at_ms"].is_i64());
+    assert_eq!(press("again", Some(PressPlace::Phone)), None);
+
+    // The older grant covers less, so it is replaced in the press.
+    f.store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE grants SET action_selectors='[\"one\"]' WHERE agent_id='A'",
+            [],
+        )
+    });
+    let report = press("more", Some(PressPlace::ThisComputer)).unwrap();
+    assert_eq!(report["rows"], row());
+
+    f.store
+        .revoke_catalog_plugin_access("A", PACKAGE, OWNER)
+        .unwrap();
+    assert_eq!(press("by a service", None), None);
+    assert_eq!(f.state("A"), PluginAccessState::Granted);
 }
 
 #[test]
@@ -50,16 +109,24 @@ fn removal_history_never_reports_approvals_revokes() {
     };
     crate::permissions::revoke(&f.store, "reserved:cingulate", &id("A"), now).unwrap();
     assert_eq!(f.state("A"), PluginAccessState::None);
-    assert!(f.store.first_removal_report(now).unwrap().is_none());
+    assert!(f
+        .store
+        .first_history_report(ReportKind::Removed, now)
+        .unwrap()
+        .is_none());
     crate::permissions::apply_durable_revoke(&f.store, &id("B"), now, now, false, |_, _| {})
         .unwrap();
     assert_eq!(f.state("B"), PluginAccessState::None);
-    assert!(f.store.first_removal_report(now).unwrap().is_none());
+    assert!(f
+        .store
+        .first_history_report(ReportKind::Removed, now)
+        .unwrap()
+        .is_none());
 }
 
 #[test]
 fn removal_history_report_rolls_back_with_a_failed_switch() {
-    use crate::storage::removal_reports::PressPlace;
+    use crate::storage::history_reports::PressPlace;
     let f = Fixture::new();
     f.apply_reviewed(
         "install",
@@ -76,7 +143,11 @@ fn removal_history_report_rolls_back_with_a_failed_switch() {
         .store
         .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::ThisComputer)
         .is_err());
-    assert!(f.store.first_removal_report(now_ms()).unwrap().is_none());
+    assert!(f
+        .store
+        .first_history_report(ReportKind::Removed, now_ms())
+        .unwrap()
+        .is_none());
     assert!(f
         .invokes()
         .iter()
@@ -85,7 +156,7 @@ fn removal_history_report_rolls_back_with_a_failed_switch() {
 
 #[test]
 fn removal_history_command_reports_only_when_a_grant_row_ends() {
-    use crate::storage::removal_reports::as_reported;
+    use crate::storage::history_reports::as_reported;
     let f = Fixture::new();
     f.apply_reviewed(
         "install",
@@ -122,7 +193,11 @@ fn removal_history_command_reports_only_when_a_grant_row_ends() {
             .unwrap()
     };
     revoke(&first);
-    assert!(f.store.first_removal_report(now_ms()).unwrap().is_none());
+    assert!(f
+        .store
+        .first_history_report(ReportKind::Removed, now_ms())
+        .unwrap()
+        .is_none());
     assert_eq!(
         f.state("A"),
         PluginAccessState::None,
@@ -130,7 +205,11 @@ fn removal_history_command_reports_only_when_a_grant_row_ends() {
     );
     let expected = crate::permissions::list(&f.store, Some("A"), now_ms()).unwrap()[0].to_wire();
     revoke("second");
-    let pending = f.store.first_removal_report(now_ms()).unwrap().unwrap();
+    let pending = f
+        .store
+        .first_history_report(ReportKind::Removed, now_ms())
+        .unwrap()
+        .unwrap();
     let body: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
     assert_eq!(body["pressed"], "command_line");
     assert_eq!(body["rows"], json!([as_reported(expected)]));

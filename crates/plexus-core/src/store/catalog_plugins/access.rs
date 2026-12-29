@@ -2,6 +2,7 @@ use super::*;
 use crate::grant_journal::{self, Revocation};
 use crate::manifest::Risk;
 use crate::storage::fleet_guard::FleetRow;
+use crate::storage::history_reports::{self, Press, PressPlace};
 use cortexkit_fleet_guard::Scope;
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
@@ -925,6 +926,32 @@ fn grant_instance_for_manifest(
     }))
 }
 
+/// Queue one press that gave these Fonsos the plugin or the added server.
+pub(super) fn report_access_on_conn<'a>(
+    conn: &Connection,
+    install: &Install,
+    agents: impl IntoIterator<Item = &'a str>,
+    press: Press,
+    place: PressPlace,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let rows = history_reports::snapshot(|| {
+        agents
+            .into_iter()
+            .map(|agent| {
+                let granted_at_ms = conn.query_row(
+                    "SELECT max(created_at_ms) FROM grants
+                     WHERE principal=?1 AND connection_id=?2 AND agent_id=?3",
+                    (OWNER, &install.connection_id, agent),
+                    |row| row.get(0),
+                )?;
+                crate::permissions::plugin_access_row_on_conn(conn, agent, install, granted_at_ms)
+            })
+            .collect()
+    });
+    history_reports::enqueue(conn, now, press, place, false, rows.unwrap_or_default())
+}
+
 impl PlexusStore {
     pub(in crate::storage) fn plugin_write<T>(
         &self,
@@ -1240,22 +1267,32 @@ impl PlexusStore {
         manifest_sha256: &str,
         request_id: &str,
     ) -> Result<PluginGrantOutcome, StoreError> {
-        self.grant_catalog_plugin_access_at(agent_id, package, manifest_sha256, None, request_id)
+        self.switch_on_catalog_plugin_access(
+            agent_id,
+            package,
+            manifest_sha256,
+            None,
+            request_id,
+            None,
+        )
     }
 
     /// Grant like [`Self::grant_catalog_plugin_access`]. For a local server,
     /// `server_digest` is the settings digest the person saw; the grant is
     /// refused with [`PluginGrantOutcome::ServerChanged`] unless it is still
-    /// the recorded one, checked in the same write as the grant.
-    pub fn grant_catalog_plugin_access_at(
+    /// the recorded one, checked in the same write as the grant. With a place,
+    /// the history hears about the press if it gave the Fonso something.
+    pub fn switch_on_catalog_plugin_access(
         &self,
         agent_id: &str,
         package: &str,
         manifest_sha256: &str,
         server_digest: Option<&str>,
         request_id: &str,
+        place: Option<PressPlace>,
     ) -> Result<PluginGrantOutcome, StoreError> {
-        self.plugin_write(false, |conn| {
+        let mut reported = false;
+        let outcome = self.plugin_write(false, |conn| {
             let now = now_ms();
             let Some(install) = install_for_package(conn, package)?.filter(|install| {
                 install.capability_tag.is_some() && install.capability_title.is_some()
@@ -1303,16 +1340,25 @@ impl PlexusStore {
             plan.journal_and_revoke(self, conn, "operator", now)?;
             plan.mint(conn, &install.key)?;
             let after = current_pairs(conn, [&install.package], now)?;
-            let state = if after.contains_key(&(package.into(), agent_id.into())) {
+            let pair = (package.into(), agent_id.into());
+            let state = if after.contains_key(&pair) {
                 PluginAccessState::Granted
             } else {
                 PluginAccessState::None
             };
+            if let Some(place) =
+                place.filter(|_| state == PluginAccessState::Granted && !before.contains_key(&pair))
+            {
+                reported =
+                    report_access_on_conn(conn, &install, [agent_id], Press::PluginOn, place, now)?;
+            }
             Ok(PluginGrantOutcome::Applied {
                 state,
                 pair_changes: pair_changes(&before, &after, &labels([&install])),
             })
-        })
+        })?;
+        self.wake_history_reports(reported);
+        Ok(outcome)
     }
 
     /// Read the title for a revoke prompt only when the agent has a permission
@@ -1369,22 +1415,21 @@ impl PlexusStore {
         agent_id: &str,
         package: &str,
         actor: &str,
-        place: crate::storage::removal_reports::PressPlace,
+        place: PressPlace,
     ) -> Result<Vec<PluginPairChange>, StoreError> {
-        use crate::storage::removal_reports::{self, Press};
         let (changes, reported) = self.fleet_write(|conn| {
             let Some(install) = install_for_package(conn, package)? else {
                 return Ok((Vec::new(), false));
             };
             let now = now_ms();
             // Read while the plugin is still visible; starting recovery hides every Fonso's row.
-            let removed = removal_reports::snapshot(|| {
+            let removed = history_reports::snapshot(|| {
                 crate::permissions::plugin_off_row_on_conn(self, conn, agent_id, &install, now)
             })
             .flatten();
             let mut reported = false;
             if let Some((row, shared)) = removed {
-                reported = removal_reports::enqueue(
+                reported = history_reports::enqueue(
                     conn,
                     now,
                     Press::PluginOff,
@@ -1405,7 +1450,7 @@ impl PlexusStore {
                 .map_or_else(Vec::new, |result| result.pair_changes);
             Ok((changes, reported))
         })?;
-        self.wake_removal_reports(reported);
+        self.wake_history_reports(reported);
         Ok(changes)
     }
 
@@ -1507,7 +1552,6 @@ impl PlexusStore {
         actor: &str,
         audit: &dyn Fn(&GrantSummary) -> AuditRecord,
     ) -> Result<Option<Vec<PluginPairChange>>, StoreError> {
-        use crate::storage::removal_reports::{self, Press, PressPlace};
         if principal != OWNER {
             return Ok(None);
         }
@@ -1531,7 +1575,7 @@ impl PlexusStore {
             else {
                 return Ok((None, false));
             };
-            let rows = removal_reports::snapshot(|| {
+            let rows = history_reports::snapshot(|| {
                 crate::permissions::plugin_grant_removal_rows(self, conn, &install.connection_id, agent_id.as_deref(), now)
             });
             self.plugin_recovery
@@ -1560,7 +1604,7 @@ impl PlexusStore {
             // the plugin. Check the remaining grants directly, since the page hides this plugin
             // until the write commits.
             let rows = rows.filter(|rows| !rows.is_empty()).and_then(|rows| {
-                removal_reports::snapshot(|| {
+                history_reports::snapshot(|| {
                     let grants = Grants::read(conn, &install.connection_id, false)?;
                     let live: Vec<_> = grants.0.iter().filter(|grant| grant.live(now)).collect();
                     let carrier = live.iter().any(|grant| grant.agent_id.is_none());
@@ -1569,10 +1613,10 @@ impl PlexusStore {
                     }).collect())
                 })
             }).unwrap_or_default();
-            let reported = removal_reports::enqueue(conn, now, Press::CommandLine, PressPlace::ThisComputer, false, rows)?;
+            let reported = history_reports::enqueue(conn, now, Press::CommandTook, PressPlace::ThisComputer, false, rows)?;
             Ok((Some(pair_changes(&before, &after, &labels([&install]))), reported))
         })?;
-        self.wake_removal_reports(reported);
+        self.wake_history_reports(reported);
         Ok(changes)
     }
 

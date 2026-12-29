@@ -342,6 +342,7 @@ fn rest(
              DELETE FROM federated_card_records WHERE state='pending';
              DELETE FROM target_rules WHERE holder_kind='paired' AND effect='allow';",
         )?;
+        history_reports::forget_places_on_conn(conn)?;
         if !same_group(conn, here.group.as_deref()) {
             // A rule for email needs the vault to say which sign-in has the address,
             // and there is no vault here. So these end, and the Fonso asks again.

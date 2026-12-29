@@ -7,9 +7,9 @@ use cortexkit_role_tool_provider::{plugin_capability_tag, plugin_package_for_tag
 use plexus_core::credentials::valid_credential_id;
 use plexus_core::storage::catalog_plugins::{
     mcp_remote_key_label, AcceptLocalChange, AddLocalMcpOutcome, AddMcpOutcome,
-    AddedLocalMcpManifest, AddedMcpManifest, InstallPicks, LocalServer, McpAuth,
+    AddedLocalMcpManifest, AddedMcpManifest, InstallPicks, LocalServer, McpAuth, PagePicks,
 };
-use plexus_core::storage::removal_reports::PressPlace;
+use plexus_core::storage::history_reports::PressPlace;
 use plexus_core::{LocalServerEntry, LocalServerSettings};
 
 #[derive(Deserialize)]
@@ -225,7 +225,7 @@ fn add_summary(manifest: &AddedMcpManifest, labels: &[String]) -> String {
 }
 
 impl Request {
-    fn removal_place(&self) -> Option<PressPlace> {
+    fn press_place(&self) -> Option<PressPlace> {
         match &self.principal {
             Principal::Direct => Some(PressPlace::ThisComputer),
             principal if crate::federated::is_callosum(Some(principal)) => {
@@ -240,8 +240,8 @@ impl Request {
         state: &ModuleState,
         connection: &str,
         known_agents: BTreeMap<String, String>,
-    ) -> crate::removal_reports::RuleNameLookup {
-        crate::removal_reports::RuleNameLookup::start(
+    ) -> crate::history_reports::RuleNameLookup {
+        crate::history_reports::RuleNameLookup::start(
             state,
             connection,
             DaemonScopeReader::new(
@@ -353,9 +353,12 @@ impl Request {
                 .read_reviewed_entry(state, &params.server, &params.server_digest)
                 .await?;
         }
-        let picks = InstallPicks {
-            review_id,
-            agent_ids: params.picks,
+        let picks = PagePicks {
+            picks: InstallPicks {
+                review_id,
+                agent_ids: params.picks,
+            },
+            place: self.press_place(),
         };
         let reviewed_digest = params.server_digest;
         let applied = self
@@ -477,7 +480,7 @@ impl Request {
         {
             return Ok(json!({"outcome":"declined"}));
         }
-        let place = self.removal_place();
+        let place = self.press_place();
         let mut names = names.after_confirmation().await;
         names.agents.extend(known_agents);
         // The settings can change while the person answers.
@@ -575,9 +578,12 @@ impl Request {
         }
         self.check_mcp_key(state, key.clone()).await?;
         let waiting_for_auth = matches!(params.auth, Auth::Oauth);
-        let picks = InstallPicks {
-            review_id,
-            agent_ids: params.picks,
+        let picks = PagePicks {
+            picks: InstallPicks {
+                review_id,
+                agent_ids: params.picks,
+            },
+            place: self.press_place(),
         };
         let applied = self
             .write(state.store(), Method::AddMcp, move |store, _| {
@@ -665,7 +671,7 @@ impl Request {
         {
             return Ok(json!({"outcome":"declined"}));
         }
-        let place = self.removal_place();
+        let place = self.press_place();
         let names = names.after_confirmation().await;
         let applied = self
             .write(state.store(), Method::RemoveMcp, move |store, actor| {

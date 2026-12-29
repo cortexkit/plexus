@@ -1183,9 +1183,9 @@ impl PlexusStore {
         principal: &str,
         connection_id: &str,
         confirmed: Option<&ConnectionEnding>,
-        names: &super::removal_reports::RuleNames,
+        names: &super::history_reports::RuleNames,
     ) -> Result<LooseningWrite<DeleteConnectionOutcome, ConnectionEnding>, StoreError> {
-        use super::removal_reports::{self, Press, PressPlace};
+        use super::history_reports::{self, Press, PressPlace};
         let now = now_ms();
         let (outcome, reported) = self.inner.with_overview_write(|conn| {
             let delete =
@@ -1199,7 +1199,7 @@ impl PlexusStore {
             if let Some(refusal) = LooseningWrite::refusal(ending, confirmed, ends) {
                 return Ok((refusal, false));
             }
-            let rows = removal_reports::snapshot(|| {
+            let rows = history_reports::snapshot(|| {
                 crate::permissions::connection_removal_rows(
                     self,
                     conn,
@@ -1210,17 +1210,17 @@ impl PlexusStore {
                     None,
                 )
             });
-            let reported = removal_reports::enqueue(
+            let reported = history_reports::enqueue(
                 conn,
                 now,
-                Press::CommandLine,
+                Press::CommandTook,
                 PressPlace::ThisComputer,
                 false,
                 rows.unwrap_or_default(),
             )?;
             Ok((LooseningWrite::Written(delete(true)?), reported))
         })?;
-        self.wake_removal_reports(reported);
+        self.wake_history_reports(reported);
         Ok(outcome)
     }
 

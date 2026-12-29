@@ -4,6 +4,7 @@ use crate::manifest::ingest_value;
 use crate::storage::catalog_plugins::{
     InstallPicks, PluginAccessState, PluginCapability, PluginPackageAccess, ReviewedPlugin,
 };
+use crate::storage::history_reports::ReportKind;
 use crate::test_scratch::Scratch;
 use cortexkit_fleet_guard::cortexkit_fleet_records::{Computers, Revoke};
 use serde_json::json;
@@ -671,7 +672,7 @@ fn a_removal_of_access_that_only_this_computer_gave_leaves_no_record() {
 
 #[test]
 fn removal_history_switch_includes_a_signed_permission_for_another_version() {
-    use crate::storage::removal_reports::PressPlace;
+    use crate::storage::history_reports::PressPlace;
     let rig = Rig::new();
     rig.install(plugin("2", &["notes.delete"]), &[]);
     rig.deliver(&grant_for(1, A).sign());
@@ -679,7 +680,11 @@ fn removal_history_switch_includes_a_signed_permission_for_another_version() {
     rig.store()
         .switch_off_catalog_plugin_access(A, PACKAGE, "direct", PressPlace::ThisComputer)
         .unwrap();
-    let pending = rig.store().first_removal_report(now_ms()).unwrap().unwrap();
+    let pending = rig
+        .store()
+        .first_history_report(ReportKind::Removed, now_ms())
+        .unwrap()
+        .unwrap();
     let body: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
     assert_eq!(body["scope"], "all_computers");
     assert_eq!(body["rows"].as_array().unwrap().len(), 1);
@@ -704,7 +709,7 @@ fn removal_history_does_not_report_a_plugin_gone_from_the_catalog() {
     assert!(!removed.is_empty());
     assert!(rig
         .store()
-        .first_removal_report(now_ms())
+        .first_history_report(ReportKind::Removed, now_ms())
         .unwrap()
         .is_none());
 }

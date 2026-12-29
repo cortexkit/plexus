@@ -679,6 +679,8 @@ fn restore_rests_requests_and_keeps_paid_searches_and_local_decisions() {
              INSERT INTO access_request_askers VALUES ('more','agent','grant','read','[]','notice');
              INSERT INTO access_notices VALUES ('more','agent','plugin','grant',0,'[]',1);
              INSERT INTO access_asks_off VALUES ('direct','fixture');
+             INSERT INTO removal_reports VALUES ('taken',1,'{\"id\":1,\"by\":{}}',1,0);
+             INSERT INTO given_reports VALUES ('given',1,'{\"id\":1,\"by\":{}}',1,0);
              INSERT INTO access_declines VALUES ('direct','fixture','permission','scope',1);
              INSERT INTO federated_rows VALUES
                ('plxf_allow','peer','pair','fonso','selector-a','agent','identity','direct','fixture','read',NULL,'Peer','allow',1,'card-a','[]'),
@@ -726,6 +728,17 @@ fn restore_rests_requests_and_keeps_paid_searches_and_local_decisions() {
                 .query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
                 .unwrap();
             assert_eq!(count, expected, "{table}, same computer: {this_computer}");
+        }
+        for table in ["removal_reports", "given_reports"] {
+            let body: String = live
+                .query_row(&format!("SELECT body FROM {table}"), [], |r| r.get(0))
+                .unwrap();
+            let kept = if this_computer {
+                r#"{"id":1,"by":{}}"#
+            } else {
+                r#"{"id":1}"#
+            };
+            assert_eq!(body, kept, "{table} says where the person pressed");
         }
         let record: String = live
             .query_row(

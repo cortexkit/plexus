@@ -2,7 +2,7 @@
 
 use super::{blocking_section, catalog_consumer, DaemonScopeReader, ModuleState};
 use cortexkit_store::StoreError;
-use plexus_core::storage::removal_reports::RuleNames;
+use plexus_core::storage::history_reports::{ReportKind, RuleNames};
 use plexus_core::{consent_card::ConsentCards, storage::PlexusStore};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
@@ -68,9 +68,10 @@ impl Drop for RuleNameLookup {
 fn pass(
     store: &PlexusStore,
     approvals: Option<&ConsentCards>,
+    kind: ReportKind,
     now: i64,
 ) -> Result<Option<Duration>, StoreError> {
-    let Some(report) = store.first_removal_report(now)? else {
+    let Some(report) = store.first_history_report(kind, now)? else {
         return Ok(None);
     };
     if report.try_at_ms > now {
@@ -78,21 +79,21 @@ fn pass(
             report.try_at_ms.saturating_sub(now) as u64,
         )));
     }
-    let declaration = approvals.and_then(ConsentCards::can_record_removal_history);
+    let declaration = approvals.and_then(|approvals| approvals.can_record_history(kind));
     if declaration == Some(false) {
-        store.discard_removal_reports()?;
+        store.discard_history_reports(kind)?;
         return Ok(None);
     }
     let Some(approvals) = approvals.filter(|_| declaration == Some(true)) else {
-        return retry(store, &report.id, report.tries, now);
+        return retry(store, kind, &report.id, report.tries, now);
     };
     let Ok(body) = serde_json::from_str(&report.body) else {
-        tracing::warn!(target: "consent", "An unreadable permission removal report was dropped");
-        store.finish_removal_report(&report.id)?;
+        tracing::warn!(target: "consent", "An unreadable permission history report was dropped");
+        store.finish_history_report(kind, &report.id)?;
         return Ok(Some(Duration::ZERO));
     };
-    match approvals.report_removed(body) {
-        Ok(reply) if reply["recorded"] == true => store.finish_removal_report(&report.id)?,
+    match approvals.report_history(kind, body) {
+        Ok(reply) if reply["recorded"] == true => store.finish_history_report(kind, &report.id)?,
         // Only these two mean that the same bytes are refused again.
         Err(error)
             if matches!(
@@ -100,12 +101,13 @@ fn pass(
                 "invalid_params" | "elicitation_requester_refused"
             ) =>
         {
-            tracing::warn!(target: "consent", code = %error.code(), "Approvals refused a permission removal report for good");
-            store.finish_removal_report(&report.id)?;
+            tracing::warn!(target: "consent", code = %error.code(), "Approvals refused a permission history report for good");
+            store.finish_history_report(kind, &report.id)?;
         }
         _ => {
             return retry(
                 store,
+                kind,
                 &report.id,
                 report.tries,
                 plexus_core::storage::now_ms().max(now),
@@ -117,12 +119,13 @@ fn pass(
 
 fn retry(
     store: &PlexusStore,
+    kind: ReportKind,
     id: &str,
     tries: u32,
     now: i64,
 ) -> Result<Option<Duration>, StoreError> {
     let seconds = BACKOFF_SECONDS[(tries as usize).min(BACKOFF_SECONDS.len() - 1)];
-    store.retry_removal_report(id, now.saturating_add(seconds * 1000))?;
+    store.retry_history_report(kind, id, now.saturating_add(seconds * 1000))?;
     Ok(Some(Duration::from_secs(seconds as u64)))
 }
 
@@ -134,18 +137,22 @@ pub(super) fn spawn(
         let store = state.store();
         let approvals = state.runtime.engine.consent_card_client();
         loop {
-            let wait = blocking_section(|| pass(store, approvals, plexus_core::storage::now_ms()));
-            let wait = match wait {
-                Ok(wait) => wait,
-                Err(_) => {
-                    tracing::warn!(target: "consent", "Permission removal history could not be updated");
-                    Some(Duration::from_secs(60))
-                }
-            };
+            let waits = blocking_section(|| {
+                ReportKind::ALL.map(|kind| {
+                    match pass(store, approvals, kind, plexus_core::storage::now_ms()) {
+                        Ok(wait) => wait,
+                        Err(_) => {
+                            tracing::warn!(target: "consent", "Permission history could not be updated");
+                            Some(Duration::from_secs(60))
+                        }
+                    }
+                })
+            });
+            let wait = waits.into_iter().flatten().min();
             tokio::select! {
                 biased;
                 _ = stop.recv() => break,
-                _ = store.removal_report_ready() => {},
+                _ = store.history_report_ready() => {},
                 _ = async {
                     match wait {
                         Some(wait) => tokio::time::sleep(wait).await,
@@ -158,9 +165,9 @@ pub(super) fn spawn(
 }
 
 #[cfg(test)]
-#[path = "removal_reports_tests.rs"]
+#[path = "history_reports_tests.rs"]
 mod tests;
 
 #[cfg(test)]
-#[path = "removal_reports_samples.rs"]
+#[path = "history_reports_samples.rs"]
 mod samples;

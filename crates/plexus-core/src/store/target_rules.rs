@@ -1,15 +1,18 @@
 //! Standing target and action rules owned by a connection principal.
 
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::path::Path;
 
 use super::fleet_allows::CallAllows;
 use super::fleet_denies::{CallDenies, SharedDeny};
-use super::fleet_guard::PlaceForDenies;
+use super::fleet_guard::{PlaceForDenies, SharedRows};
+use super::history_reports::{Press, PressPlace, RuleNames};
 use super::*;
 use crate::federated::card::CallerIdentity;
 use crate::governance::Denial;
 use crate::manifest::TargetKind;
+use crate::permissions::{added_rule_row, added_shared_deny_row};
 use crate::rule_journal;
 use crate::targets::{Target, TargetScope};
 use rusqlite::{params, Row, Transaction};
@@ -350,6 +353,20 @@ impl PlexusStore {
         actor: AuditActor<'_>,
         place: Option<PlaceForDenies>,
     ) -> Result<AddRuleOutcome, StoreError> {
+        self.add_target_rule_with_history(owner, connection, rule, actor, place, None)
+    }
+
+    /// Like [`Self::add_target_rule_audited`]. With a `history`, a person pressed there, and the
+    /// history hears about a rule that is new.
+    pub fn add_target_rule_with_history(
+        &self,
+        owner: &str,
+        connection: &str,
+        rule: &NewTargetRule,
+        actor: AuditActor<'_>,
+        place: Option<PlaceForDenies>,
+        history: Option<(PressPlace, &RuleNames)>,
+    ) -> Result<AddRuleOutcome, StoreError> {
         let journal = self.restriction_journal();
         let add = |conn: &Connection| {
             // A deny may have been added while the person was verifying.
@@ -366,10 +383,37 @@ impl PlexusStore {
             }
             Ok(outcome)
         };
+        let reported = Cell::new(false);
+        let report = |conn: &Connection, outcome: &AddRuleOutcome, shared: &SharedRows| {
+            let (Some((from, names)), AddRuleOutcome::Applied(id)) = (history, outcome) else {
+                return Ok(());
+            };
+            let (shared, now) = (shared.get(id), now_ms());
+            let row = history_reports::snapshot(|| match shared {
+                Some(row) if row.is_new => {
+                    added_shared_deny_row(self, conn, &row.row_id, names, now)
+                }
+                // The same "Don't allow" counted on all computers already.
+                Some(_) => Ok(None),
+                None => added_rule_row(conn, owner, connection, id, names),
+            });
+            let rows = row.flatten().into_iter().collect();
+            let press = Press::RuleAdded;
+            let queued = history_reports::enqueue(conn, now, press, from, shared.is_some(), rows)?;
+            reported.set(queued);
+            Ok(())
+        };
         if rule.effect == RuleEffect::Allow {
-            return self.inner.with_conn_fenced(|tx| add(tx));
+            let outcome = self.inner.with_conn_fenced(|tx| {
+                let outcome = add(tx)?;
+                report(tx, &outcome, &SharedRows::new())?;
+                Ok(outcome)
+            })?;
+            self.wake_history_reports(reported.get());
+            return Ok(outcome);
         }
-        let (outcome, mut shared) = self.write_deny(place, add)?;
+        let (outcome, mut shared) = self.write_deny(place, add, report)?;
+        self.wake_history_reports(reported.get());
         let was_there = matches!(outcome, AddRuleOutcome::Unchanged(_));
         Ok(match &outcome {
             AddRuleOutcome::Applied(id) | AddRuleOutcome::Unchanged(id) => {

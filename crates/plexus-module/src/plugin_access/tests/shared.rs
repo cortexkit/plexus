@@ -5,6 +5,7 @@ use crate::fleet_guard::tests::{
     call_step, cancel_row, install as install_notes, install_version, plugin_at, samples::*,
     set_time, signed, SharingRig, PACKAGE as NOTES, REMOVED_AT,
 };
+use plexus_core::storage::history_reports::ReportKind;
 
 const ADA: &str = A;
 const GRACE: &str = B;
@@ -134,9 +135,14 @@ async fn a_signed_permission_counts_without_a_second_question() {
     assert_eq!(page.rig.records_held(), 1);
     let list = list(&page.rig.state, &page.routes, ADA).await;
     assert_eq!(list["result"]["plugins"][0]["shared"], true);
+    let store = page.rig.state.store();
+    let given = store.first_history_report(ReportKind::Given, plexus_core::storage::now_ms());
+    assert!(
+        given.unwrap().is_none(),
+        "Approvals publishes the record and writes it down"
+    );
 
     // It's taken away by a person, so sending it again can't bring it back.
-    let store = page.rig.state.store();
     store
         .revoke_catalog_plugin_access(ADA, NOTES, "direct")
         .unwrap();
@@ -245,18 +251,26 @@ async fn removal_history_switch_route_checks_signed_access_without_a_local_grant
         assert_eq!(call.reply().await, state_reply(PluginAccessState::None));
         assert_eq!(page.rig.removals(), [json!("fleet")]);
         let now = plexus_core::storage::now_ms();
-        let report = store.first_removal_report(now).unwrap().unwrap();
+        let report = store
+            .first_history_report(ReportKind::Removed, now)
+            .unwrap()
+            .unwrap();
         let body: Value = serde_json::from_str(&report.body).unwrap();
         assert_eq!(body["pressed"], "plugin_off");
         assert_eq!(body["scope"], "all_computers");
         assert_eq!(body["rows"].as_array().unwrap().len(), 1);
         assert_eq!(body["rows"][0]["holder"]["agent_id"], ADA);
-        store.finish_removal_report(&report.id).unwrap();
+        store
+            .finish_history_report(ReportKind::Removed, &report.id)
+            .unwrap();
         assert_eq!(
             page.call(&request).await,
             state_reply(PluginAccessState::None)
         );
-        assert!(store.first_removal_report(now).unwrap().is_none());
+        assert!(store
+            .first_history_report(ReportKind::Removed, now)
+            .unwrap()
+            .is_none());
     }
 }
 

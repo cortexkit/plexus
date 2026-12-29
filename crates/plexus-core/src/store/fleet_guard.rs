@@ -51,6 +51,7 @@ pub(super) use moving::count_new_local_tools;
 #[path = "fleet_guard/sharing.rs"]
 mod sharing;
 pub use sharing::PlaceForDenies;
+pub(super) use sharing::SharedRows;
 
 /// The most grants that one removal record can name.
 const MAX_CANCELS: usize = 64;

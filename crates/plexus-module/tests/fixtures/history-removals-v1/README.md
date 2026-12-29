@@ -11,8 +11,8 @@ wire members are what the store produced.
 To regenerate these calls and their checksum:
 
 ```sh
-PLEXUS_REGENERATE_HISTORY_REMOVALS=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib removal_history_wire_samples
+PLEXUS_REGENERATE_HISTORY=1 cargo test --locked -p plexus-module --features plexus-module/test-support --lib removal_history_wire_samples
 ```
 
-Set `PLEXUS_HISTORY_REMOVALS_OUTPUT_DIR` to write the regenerated files to an
-existing directory without overwriting the checked-in copies.
+Set `PLEXUS_HISTORY_OUTPUT_DIR` to write the regenerated files below another
+directory without overwriting the checked-in copies.

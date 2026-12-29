@@ -1,5 +1,8 @@
 //! History waiting to be acknowledged by Approvals. A press adds its snapshot
-//! in the same transaction that ends the permissions.
+//! in the same transaction that gives or ends the permissions.
+//!
+//! What was given waits in a table of its own. Versions of Plexus before 0.1.15
+//! can open this store, too, and send every row of `removal_reports` as a removal.
 
 use super::PlexusStore;
 use cortexkit_store::StoreError;
@@ -11,10 +14,36 @@ const MAX_ROWS: usize = 64;
 const MAX_PRESS_COUNT: i64 = 200;
 const MAX_AGE_MS: i64 = 30 * 24 * 60 * 60 * 1000;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportKind {
+    Removed,
+    Given,
+}
+
+impl ReportKind {
+    pub const ALL: [Self; 2] = [Self::Removed, Self::Given];
+
+    fn table(self) -> &'static str {
+        match self {
+            Self::Removed => "removal_reports",
+            Self::Given => "given_reports",
+        }
+    }
+
+    /// The member of the report that has the time of the press, also its column.
+    fn time(self) -> &'static str {
+        match self {
+            Self::Removed => "removed_at_ms",
+            Self::Given => "given_at_ms",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum PressPlace {
     ThisComputer,
     PairedComputer,
+    Phone,
 }
 
 #[derive(Clone, Copy)]
@@ -22,7 +51,37 @@ pub(crate) enum Press {
     PluginOff,
     ServerRemoved,
     ServerChangeAccepted,
-    CommandLine,
+    CommandTook,
+    PluginOn,
+    ServerAdded,
+    RuleAdded,
+    CommandGave,
+}
+
+impl Press {
+    fn kind(self) -> ReportKind {
+        match self {
+            Self::PluginOff
+            | Self::ServerRemoved
+            | Self::ServerChangeAccepted
+            | Self::CommandTook => ReportKind::Removed,
+            Self::PluginOn | Self::ServerAdded | Self::RuleAdded | Self::CommandGave => {
+                ReportKind::Given
+            }
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Self::PluginOff => "plugin_off",
+            Self::ServerRemoved => "server_removed",
+            Self::ServerChangeAccepted => "server_change_accepted",
+            Self::PluginOn => "plugin_on",
+            Self::ServerAdded => "server_added",
+            Self::RuleAdded => "rule_added",
+            Self::CommandTook | Self::CommandGave => "command_line",
+        }
+    }
 }
 
 #[derive(Default)]
@@ -50,7 +109,7 @@ pub(crate) fn snapshot<T>(read: impl FnOnce() -> rusqlite::Result<T>) -> Option<
     match read() {
         Ok(rows) => Some(rows),
         Err(_) => {
-            tracing::warn!(target: "consent", "Permission history could not be read before the removal");
+            tracing::warn!(target: "consent", "Permission history could not be read for a report");
             None
         }
     }
@@ -69,23 +128,24 @@ pub(crate) fn as_reported(mut row: Value) -> Value {
 fn report_body(
     id: &str,
     now: i64,
-    press: &str,
+    press: Press,
     place: PressPlace,
     shared: bool,
     rows: Vec<Value>,
 ) -> Value {
     let more = rows.len().saturating_sub(MAX_ROWS);
     let rows: Vec<Value> = rows.into_iter().take(MAX_ROWS).map(as_reported).collect();
-    // This queued message keeps the English and words as they were at removal.
+    // This queued message keeps the English and words as they were at the press.
     // Neither text is written back to the permission store.
     let mut body = json!({
         "id": id,
-        "removed_at_ms": now,
+        press.kind().time(): now,
         "scope": if shared { "all_computers" } else { "this_computer" },
-        "pressed": press,
+        "pressed": press.word(),
         "by": {"place": match place {
             PressPlace::ThisComputer => "this_computer",
             PressPlace::PairedComputer => "paired_computer",
+            PressPlace::Phone => "phone",
         }},
         "rows": rows,
     });
@@ -95,6 +155,7 @@ fn report_body(
     body
 }
 
+/// Queue one press. The caller wakes the task that sends reports after its commit.
 pub(crate) fn enqueue(
     conn: &Connection,
     now: i64,
@@ -108,36 +169,70 @@ pub(crate) fn enqueue(
     }
     let mut nonce = [0; 16];
     if getrandom::fill(&mut nonce).is_err() {
-        tracing::warn!(target: "consent", "Permission history could not get an identifier for the removal");
+        tracing::warn!(target: "consent", "Permission history could not get an identifier for a report");
         return Ok(false);
     }
     let id = hex::encode(nonce);
-    let press = match press {
-        Press::PluginOff => "plugin_off",
-        Press::ServerRemoved => "server_removed",
-        Press::ServerChangeAccepted => "server_change_accepted",
-        Press::CommandLine => "command_line",
-    };
     let body = report_body(&id, now, press, place, shared, rows).to_string();
+    let kind = press.kind();
     conn.execute(
-        "INSERT INTO removal_reports (press_id, removed_at_ms, body, try_at_ms, tries)
-         VALUES (?1, ?2, ?3, ?2, 0)",
+        &format!(
+            "INSERT INTO {} (press_id, {}, body, try_at_ms, tries) VALUES (?1, ?2, ?3, ?2, 0)",
+            kind.table(),
+            kind.time()
+        ),
         (id, now, body),
     )?;
-    prune(conn, now)?;
+    prune(conn, kind, now)?;
     Ok(true)
 }
 
-fn prune(conn: &Connection, now: i64) -> rusqlite::Result<()> {
+fn prune(conn: &Connection, kind: ReportKind, now: i64) -> rusqlite::Result<()> {
+    let (table, time) = (kind.table(), kind.time());
     let count = conn.execute(
-        "DELETE FROM removal_reports WHERE removed_at_ms <= ?1 OR press_id IN (
-            SELECT press_id FROM removal_reports ORDER BY removed_at_ms DESC, rowid DESC
-            LIMIT -1 OFFSET ?2
-        )",
+        &format!(
+            "DELETE FROM {table} WHERE {time} <= ?1 OR press_id IN (
+                SELECT press_id FROM {table} ORDER BY {time} DESC, rowid DESC
+                LIMIT -1 OFFSET ?2
+            )"
+        ),
         (now.saturating_sub(MAX_AGE_MS), MAX_PRESS_COUNT),
     )?;
     if count > 0 {
-        tracing::warn!(target: "consent", count = %count, "Old permission removal reports were dropped");
+        tracing::warn!(target: "consent", count = %count, "Old permission history reports were dropped");
+    }
+    Ok(())
+}
+
+/// Queue what a person's command gave: every row that is new or lasts longer than `before`.
+pub(crate) fn enqueue_given_by_command(
+    store: &PlexusStore,
+    conn: &Connection,
+    before: Option<crate::permissions::ListedBefore>,
+    now: i64,
+) -> rusqlite::Result<bool> {
+    let rows = before.and_then(|before| snapshot(|| before.given(store, conn, now)));
+    enqueue(
+        conn,
+        now,
+        Press::CommandGave,
+        PressPlace::ThisComputer,
+        false,
+        rows.unwrap_or_default(),
+    )
+}
+
+/// Keep the waiting reports of a backup from another computer, but not where
+/// the person pressed: "this computer" would now be the wrong one.
+pub(crate) fn forget_places_on_conn(conn: &Connection) -> rusqlite::Result<()> {
+    for kind in ReportKind::ALL {
+        conn.execute(
+            &format!(
+                "UPDATE {} SET body=json_remove(body, '$.by') WHERE json_valid(body)",
+                kind.table()
+            ),
+            [],
+        )?;
     }
     Ok(())
 }
@@ -174,22 +269,29 @@ impl PlexusStore {
         })
     }
 
-    pub(crate) fn wake_removal_reports(&self, added: bool) {
+    pub(crate) fn wake_history_reports(&self, added: bool) {
         if added {
-            self.inner.removal_reports_ready.notify_one();
+            self.inner.history_reports_ready.notify_one();
         }
     }
 
-    pub async fn removal_report_ready(&self) {
-        self.inner.removal_reports_ready.notified().await;
+    pub async fn history_report_ready(&self) {
+        self.inner.history_reports_ready.notified().await;
     }
 
-    pub fn first_removal_report(&self, now: i64) -> Result<Option<PendingReport>, StoreError> {
+    pub fn first_history_report(
+        &self,
+        kind: ReportKind,
+        now: i64,
+    ) -> Result<Option<PendingReport>, StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            prune(conn, now)?;
+            prune(conn, kind, now)?;
             conn.query_row(
-                "SELECT press_id, body, try_at_ms, tries FROM removal_reports
-                 ORDER BY removed_at_ms, rowid LIMIT 1",
+                &format!(
+                    "SELECT press_id, body, try_at_ms, tries FROM {} ORDER BY {}, rowid LIMIT 1",
+                    kind.table(),
+                    kind.time()
+                ),
                 [],
                 |row| {
                     Ok(PendingReport {
@@ -204,26 +306,37 @@ impl PlexusStore {
         })
     }
 
-    pub fn retry_removal_report(&self, id: &str, try_at_ms: i64) -> Result<(), StoreError> {
+    pub fn retry_history_report(
+        &self,
+        kind: ReportKind,
+        id: &str,
+        try_at_ms: i64,
+    ) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
             conn.execute(
-                "UPDATE removal_reports SET try_at_ms=?2, tries=MIN(tries+1, 4) WHERE press_id=?1",
+                &format!(
+                    "UPDATE {} SET try_at_ms=?2, tries=MIN(tries+1, 4) WHERE press_id=?1",
+                    kind.table()
+                ),
                 (id, try_at_ms),
             )?;
             Ok(())
         })
     }
 
-    pub fn finish_removal_report(&self, id: &str) -> Result<(), StoreError> {
+    pub fn finish_history_report(&self, kind: ReportKind, id: &str) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            conn.execute("DELETE FROM removal_reports WHERE press_id=?1", [id])?;
+            conn.execute(
+                &format!("DELETE FROM {} WHERE press_id=?1", kind.table()),
+                [id],
+            )?;
             Ok(())
         })
     }
 
-    pub fn discard_removal_reports(&self) -> Result<(), StoreError> {
+    pub fn discard_history_reports(&self, kind: ReportKind) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            conn.execute("DELETE FROM removal_reports", [])?;
+            conn.execute(&format!("DELETE FROM {}", kind.table()), [])?;
             Ok(())
         })
     }
@@ -263,10 +376,13 @@ mod tests {
             add(now - MAX_AGE_MS + 1)?;
             let keep = newest()?;
             // Age is tested before the size cap can remove the borderline press.
-            prune(conn, now)?;
+            prune(conn, ReportKind::Removed, now)?;
             Ok((old, keep))
         });
-        let oldest = store.first_removal_report(now).unwrap().unwrap();
+        let oldest = store
+            .first_history_report(ReportKind::Removed, now)
+            .unwrap()
+            .unwrap();
         assert_ne!(oldest.id, old_id);
         assert_eq!(oldest.id, keep_id);
         store.sql_for_test(|conn| {
@@ -285,7 +401,10 @@ mod tests {
             assert_eq!(count, 200);
             Ok(())
         });
-        let first = store.first_removal_report(now + 200).unwrap().unwrap();
+        let first = store
+            .first_history_report(ReportKind::Removed, now + 200)
+            .unwrap()
+            .unwrap();
         let body: Value = serde_json::from_str(&first.body).unwrap();
         assert_eq!(body["rows"][0]["id"], 1);
     }

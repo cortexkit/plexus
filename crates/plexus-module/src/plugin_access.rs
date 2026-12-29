@@ -223,7 +223,7 @@ pub(super) async fn run(
         Ok(target) => target,
         Err(reply) => return Ok(reply),
     };
-    let place = removal_place(binding);
+    let place = press_place(binding, REVOKE);
     if place.is_some() {
         let title =
             match blocking_section(|| state.store().catalog_plugin_revoke_title(agent_id, package))
@@ -311,13 +311,17 @@ pub(super) fn prefrontal_service(binding: &RouteBinding) -> bool {
             .is_some_and(|scope| scope.flow_id.is_some() || scope.acting_agent().is_some())
 }
 
-fn removal_place(
+/// Where a person pressed the switch, for the history.
+fn press_place(
     binding: &RouteBinding,
-) -> Option<plexus_core::storage::removal_reports::PressPlace> {
-    use plexus_core::storage::removal_reports::PressPlace;
-    if matches!(binding.principal, Principal::Direct) && !binding.phone_route {
+    method: &'static str,
+) -> Option<plexus_core::storage::history_reports::PressPlace> {
+    use plexus_core::storage::history_reports::PressPlace;
+    if binding.phone_route {
+        phone_serves(binding, Some(method)).then_some(PressPlace::Phone)
+    } else if matches!(binding.principal, Principal::Direct) {
         Some(PressPlace::ThisComputer)
-    } else if paired_app_serves(binding, Some(REVOKE)) {
+    } else if paired_app_serves(binding, Some(method)) {
         Some(PressPlace::PairedComputer)
     } else {
         // A service may remove access on its own; its call does not show a person's press.
@@ -330,7 +334,7 @@ fn revoke(
     binding: &RouteBinding,
     agent_id: &str,
     package: &str,
-    place: Option<plexus_core::storage::removal_reports::PressPlace>,
+    place: Option<plexus_core::storage::history_reports::PressPlace>,
 ) -> Value {
     let actor = principal::principal_key(&binding.principal);
     match run_write(state, |store| match place {
@@ -660,7 +664,7 @@ pub(super) async fn grant(
             }
         }));
     }
-    if bindings.binding(route.channel, route.epoch)?.is_none() {
+    let Some(binding) = bindings.binding(route.channel, route.epoch)? else {
         let refusal = operator_confirmation::Refusal {
             code: "operator_confirmation_unavailable",
             reason: "the caller route closed while waiting for you to verify it's you".to_string(),
@@ -670,19 +674,21 @@ pub(super) async fn grant(
             let reply = operator_confirmation::audit_refusal(state, GRANT, &refusal);
             operator_confirmation::app_check_cause(&refusal, reply)
         }));
-    }
+    };
+    let place = press_place(&binding, GRANT);
     Ok(blocking_section(|| {
         // The settings can change while the person answers.
         if let Err(refusal) = check_local_grant(state, package, server_digest) {
             return refusal;
         }
         match run_write(state, |store| {
-            store.grant_catalog_plugin_access_at(
+            store.switch_on_catalog_plugin_access(
                 agent_id,
                 package,
                 &install.manifest_sha256,
                 server_digest,
                 &fresh_request_id(),
+                place,
             )
         }) {
             Ok(PluginGrantOutcome::NotInstalled) => {

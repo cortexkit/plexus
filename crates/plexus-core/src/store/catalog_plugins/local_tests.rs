@@ -104,7 +104,7 @@ fn a_local_grant_needs_a_readable_record_and_the_seen_digest() {
     for seen in [None, Some("0".repeat(64))] {
         assert_eq!(
             store
-                .grant_catalog_plugin_access_at("ada", PACKAGE, &sha, seen.as_deref(), "r")
+                .switch_on_catalog_plugin_access("ada", PACKAGE, &sha, seen.as_deref(), "r", None)
                 .unwrap(),
             PluginGrantOutcome::ServerChanged,
             "{seen:?}"
@@ -124,12 +124,13 @@ fn a_local_grant_needs_a_readable_record_and_the_seen_digest() {
         );
         assert_eq!(
             store
-                .grant_catalog_plugin_access_at(
+                .switch_on_catalog_plugin_access(
                     "ada",
                     PACKAGE,
                     &sha,
                     Some(&read.entry().server_digest),
-                    "r"
+                    "r",
+                    None,
                 )
                 .unwrap(),
             PluginGrantOutcome::ServerChanged,

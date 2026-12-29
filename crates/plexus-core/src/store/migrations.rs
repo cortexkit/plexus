@@ -2408,6 +2408,17 @@ WHEN NEW.claim_owner IS NOT NULL BEGIN
     DELETE FROM restored_bots WHERE agent_id=NEW.agent_id;
 END;",
     },
+    Migration {
+        version: 130,
+        statements: "
+CREATE TABLE given_reports (
+    press_id TEXT PRIMARY KEY NOT NULL,
+    given_at_ms INTEGER NOT NULL,
+    body TEXT NOT NULL,
+    try_at_ms INTEGER NOT NULL,
+    tries INTEGER NOT NULL
+);",
+    },
 ];
 
 /// The steps after which the version before can go on with the store, so that
@@ -2445,6 +2456,10 @@ const HARMLESS: &[HarmlessStep] = &[
         because: "Only a restore fills the table. An older program asks which copy of a restored \
                   bot to keep, as it did before. When that bot writes, the triggers drop its \
                   mark under an older program, too.",
+    },
+    HarmlessStep {
+        version: 130,
+        because: "An older program leaves the queued history reports alone.",
     },
 ];
 

@@ -10,6 +10,7 @@ use plexus_core::permissions::{
     self as core_permissions, action_short_title, action_verb_phrase, rule_short_title,
     rule_verb_phrase, RuleRow, SharedDenyRow,
 };
+use plexus_core::storage::history_reports::{PressPlace, RuleNames};
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, CoveringDeny, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
@@ -593,11 +594,13 @@ impl Request {
             phrase,
             manifest,
         } = checked;
+        let fleet = catalog_consumer::EntorhinalFleet(
+            state.runtime.catalog_consumer_connection_file.as_deref(),
+        );
+        // Both the question and the history name the Fonso.
+        let names = holder_names(&rule.holder, &fleet).await;
         if let Some(phrase) = phrase {
-            let fleet = catalog_consumer::EntorhinalFleet(
-                state.runtime.catalog_consumer_connection_file.as_deref(),
-            );
-            let holder = rule_check_holder(&rule.holder, &fleet).await;
+            let holder = rule_check_holder(&rule.holder, &names);
             let summary = format!("Let {holder} {phrase} without asking");
             if !self
                 .confirm(Method::AddRule, &connection, &[&rule.action], &summary)
@@ -610,6 +613,15 @@ impl Request {
             RuleEffect::Deny => crate::fleet_guard::writing::place_for_denies(state),
             RuleEffect::Allow => None,
         };
+        let names = RuleNames {
+            agents: names,
+            ..RuleNames::default()
+        };
+        let from = match self.route_kind {
+            PHONE_ROUTE => PressPlace::Phone,
+            OPERATOR_ROUTE => PressPlace::ThisComputer,
+            _ => PressPlace::PairedComputer,
+        };
         self.write(state.store(), Method::AddRule, move |store, actor| {
             let connection = operator_connection(store, &connection, true)?;
             if reviewed_manifest_for(store, &connection, true)? != manifest {
@@ -620,12 +632,13 @@ impl Request {
                 ));
             }
             let (outcome, id) = match store
-                .add_target_rule_audited(
+                .add_target_rule_with_history(
                     &connection.principal,
                     &connection.connection_id,
                     &rule,
                     actor,
                     place,
+                    Some((from, &names)),
                 )
                 .map_err(|error| {
                     store_failure_at(
@@ -1189,13 +1202,19 @@ fn validate_rule_action(
     Ok(())
 }
 
-pub(super) async fn rule_check_holder(
+pub(super) async fn holder_names(
     holder: &RuleHolder,
     fleet: &impl catalog_consumer::Fleet,
-) -> String {
+) -> BTreeMap<String, String> {
     match holder {
-        RuleHolder::Agent(id) => catalog_consumer::card_fleet_labels(fleet, &[id])
-            .await
+        RuleHolder::Agent(id) => catalog_consumer::card_fleet_labels(fleet, &[id]).await,
+        _ => BTreeMap::new(),
+    }
+}
+
+pub(super) fn rule_check_holder(holder: &RuleHolder, names: &BTreeMap<String, String>) -> String {
+    match holder {
+        RuleHolder::Agent(id) => names
             .get(id)
             .and_then(|label| bounded_label(label, 200))
             .unwrap_or_else(|| format!("the Fonso {id}")),
@@ -1230,11 +1249,14 @@ fn add_rule_phrase(
     }
 }
 
+const PHONE_ROUTE: &str = "fed-phone";
+const OPERATOR_ROUTE: &str = "operator_app";
+
 fn route_kind(principal: &Principal, phone: bool) -> &'static str {
     if phone {
-        "fed-phone"
+        PHONE_ROUTE
     } else if *principal == Principal::Direct {
-        "operator_app"
+        OPERATOR_ROUTE
     } else {
         "fed-app"
     }

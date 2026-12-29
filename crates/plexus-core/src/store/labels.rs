@@ -468,13 +468,19 @@ impl PlexusStore {
         &self,
         plan: &LabelPlan,
     ) -> Result<Result<Option<String>, LabelRefusal>, StoreError> {
-        self.inner.with_conn_fenced(|conn| {
+        let (applied, reported) = self.inner.with_conn_fenced(|conn| {
             let owner = &plan.principal;
             let change = &plan.change;
             let current = plan_on_conn(conn, owner, change)?;
             if !matches!(current, Ok(refreshed) if &refreshed == plan) {
-                return Ok(Err(LabelRefusal::Stale));
+                return Ok((Err(LabelRefusal::Stale), false));
             }
+            let now = now_ms();
+            let before = change.grant.as_ref().and_then(|_| {
+                history_reports::snapshot(|| {
+                    crate::permissions::ListedBefore::read(self, conn, now)
+                })
+            });
             for id in &plan.added_labels {
                 add_label_on_conn(conn, owner, id, &change.label)?;
             }
@@ -502,8 +508,11 @@ impl PlexusStore {
             audit.args_redaction_summary = Some(encode(&serde_json::json!({"change": change,
                 "added_labels": plan.added_labels, "ceilings":plan.ceiling_plans, "grant_id": grant_id}))?);
             append_audit_on_conn(conn, &audit, None, None, None, None)?;
-            Ok(Ok(grant_id))
-        })
+            let reported = history_reports::enqueue_given_by_command(self, conn, before, now)?;
+            Ok((Ok(grant_id), reported))
+        })?;
+        self.wake_history_reports(reported);
+        Ok(applied)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -587,18 +596,18 @@ impl PlexusStore {
         id: &str,
         audit: &AuditRecord,
     ) -> Result<bool, StoreError> {
-        use super::removal_reports::{self, Press, PressPlace};
+        use super::history_reports::{Press, PressPlace};
         let (applied, reported) = self.inner.with_conn_fenced(|conn| {
             let now = now_ms();
-            let rows = removal_reports::snapshot(|| {
+            let rows = history_reports::snapshot(|| {
                 crate::permissions::grant_removal_rows(self, conn, owner, id, now)
             });
             let applied = self.revoke_label_grant_on_conn(conn, owner, id, audit)?;
             let reported = if applied {
-                removal_reports::enqueue(
+                history_reports::enqueue(
                     conn,
                     now,
-                    Press::CommandLine,
+                    Press::CommandTook,
                     PressPlace::ThisComputer,
                     false,
                     rows.unwrap_or_default(),
@@ -608,7 +617,7 @@ impl PlexusStore {
             };
             Ok((applied, reported))
         })?;
-        self.wake_removal_reports(reported);
+        self.wake_history_reports(reported);
         Ok(applied)
     }
 

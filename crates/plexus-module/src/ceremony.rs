@@ -1287,7 +1287,7 @@ pub(crate) async fn delete_connection(
         Ok(LooseningWrite::Changed) => return Ok(crate::loosening::changed_while_asking()),
         Err(error) => return Ok(failed(&error)),
     };
-    let names = crate::removal_reports::RuleNameLookup::start(
+    let names = crate::history_reports::RuleNameLookup::start(
         state,
         connection_id,
         crate::DaemonScopeReader::new(

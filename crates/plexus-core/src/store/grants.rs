@@ -1035,8 +1035,22 @@ impl PlexusStore {
             return Ok(Err(CeremonyRefusal::WildcardGrantee));
         }
         race_point("grant_insert");
-        self.inner
-            .with_conn_fenced(|conn| mint_grants_bounded_on_conn(conn, requests, audit))
+        let (minted, reported) = self.inner.with_conn_fenced(|conn| {
+            let now = now_ms();
+            // Only a person's command asks for an audit row here, and only that belongs in the
+            // history of permissions.
+            let before = audit.and_then(|_| {
+                history_reports::snapshot(|| {
+                    crate::permissions::ListedBefore::read(self, conn, now)
+                })
+            });
+            let minted = mint_grants_bounded_on_conn(conn, requests, audit)?;
+            let reported = minted.is_ok()
+                && history_reports::enqueue_given_by_command(self, conn, before, now)?;
+            Ok((minted, reported))
+        })?;
+        self.wake_history_reports(reported);
+        Ok(minted)
     }
 
     /// Read one live grant by its owner-scoped id for revocation audit attribution.
@@ -1223,22 +1237,22 @@ impl PlexusStore {
         actor: &str,
         audit: &dyn Fn(&GrantSummary) -> AuditRecord,
     ) -> Result<bool, StoreError> {
-        use super::removal_reports::{self, Press, PressPlace};
+        use super::history_reports::{Press, PressPlace};
         let (applied, reported) = self.inner.with_overview_write_if(|conn| {
             let now = now_ms();
             let plugin =
                 super::catalog_plugins::grant_on_plugin_install_on_conn(conn, principal, grant_id)?;
-            let rows = removal_reports::snapshot(|| {
+            let rows = history_reports::snapshot(|| {
                 crate::permissions::grant_removal_rows(self, conn, principal, grant_id, now)
             });
             let applied =
                 self.revoke_grant_on_conn(conn, principal, grant_id, actor, Some(audit))?;
             open_questions::end_unfounded_questions_on_conn(conn)?;
             let reported = if applied {
-                removal_reports::enqueue(
+                history_reports::enqueue(
                     conn,
                     now,
-                    Press::CommandLine,
+                    Press::CommandTook,
                     PressPlace::ThisComputer,
                     false,
                     rows.unwrap_or_default(),
@@ -1248,7 +1262,7 @@ impl PlexusStore {
             };
             Ok(((applied, reported), applied && plugin))
         })?;
-        self.wake_removal_reports(reported);
+        self.wake_history_reports(reported);
         Ok(applied)
     }
 

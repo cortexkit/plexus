@@ -9,6 +9,7 @@ use super::{
     *,
 };
 use plexus_core::catalog::LocalMcpTransport;
+use plexus_core::storage::history_reports::ReportKind;
 use plexus_core::transport::DispatchConsent;
 use plexus_core::{
     McpManagementReply, McpRouteError, McpRouteFrame, McpRoutePeer, McpRouteServedFrom,
@@ -347,10 +348,10 @@ async fn added_and_listed(adapter: &Arc<FakeAdapter>) -> (Scratch, Rig, Frame) {
 
 pub(crate) async fn report_for_changed_program_sample(
     agent: &str,
-    names: &plexus_core::storage::removal_reports::RuleNames,
+    names: &plexus_core::storage::history_reports::RuleNames,
 ) -> String {
     use plexus_core::storage::catalog_plugins::AcceptLocalChange;
-    use plexus_core::storage::removal_reports::PressPlace;
+    use plexus_core::storage::history_reports::PressPlace;
     use plexus_core::storage::target_rules::{
         AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
     };
@@ -393,7 +394,7 @@ pub(crate) async fn report_for_changed_program_sample(
         AcceptLocalChange::Accepted
     );
     store
-        .first_removal_report(plexus_core::storage::now_ms())
+        .first_history_report(ReportKind::Removed, plexus_core::storage::now_ms())
         .unwrap()
         .unwrap()
         .body

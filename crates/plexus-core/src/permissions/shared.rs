@@ -192,46 +192,54 @@ pub fn list_shared_denies(
     connection: Option<&str>,
     now: i64,
 ) -> Result<Vec<SharedDenyRow>, StoreError> {
-    store.read_permission_rows(|conn| {
-        let mut package = None;
-        if let Some(connection) = connection {
-            package = fleet_denies::packages_on_conn(conn, super::RULE_OWNER, Some(connection))?
-                .remove(connection);
-            if package.is_none() {
-                return Ok(Vec::new());
-            }
-        }
-        let denies = fleet_denies::read_on_conn(conn, package.as_deref())?;
-        if denies.is_empty() {
+    store.read_permission_rows(|conn| shared_denies_on_conn(store, conn, agent_id, connection, now))
+}
+
+pub(super) fn shared_denies_on_conn(
+    store: &PlexusStore,
+    conn: &rusqlite::Connection,
+    agent_id: Option<&str>,
+    connection: Option<&str>,
+    now: i64,
+) -> rusqlite::Result<Vec<SharedDenyRow>> {
+    let mut package = None;
+    if let Some(connection) = connection {
+        package = fleet_denies::packages_on_conn(conn, super::RULE_OWNER, Some(connection))?
+            .remove(connection);
+        if package.is_none() {
             return Ok(Vec::new());
         }
-        let titles = plugin_titles_on_conn(conn)?;
-        let times = store.fleet_deny_times_on_conn(conn, &denies, now);
-        let mut rows = Vec::new();
-        for deny in denies {
-            for (index, row) in deny.payload.rows().iter().enumerate() {
-                let about_plugin = package.as_ref().is_none_or(|package| {
-                    row.subject().kind == SubjectKind::Package && row.subject().id == *package
+    }
+    let denies = fleet_denies::read_on_conn(conn, package.as_deref())?;
+    if denies.is_empty() {
+        return Ok(Vec::new());
+    }
+    let titles = plugin_titles_on_conn(conn)?;
+    let times = store.fleet_deny_times_on_conn(conn, &denies, now);
+    let mut rows = Vec::new();
+    for deny in denies {
+        for (index, row) in deny.payload.rows().iter().enumerate() {
+            let about_plugin = package.as_ref().is_none_or(|package| {
+                row.subject().kind == SubjectKind::Package && row.subject().id == *package
+            });
+            let stops_agent = match (row.holder(), agent_id) {
+                (DenyHolder::Agent { agent_id }, Some(wanted)) => agent_id == wanted,
+                // One for a project stops every Fonso here, because Plexus can't tell in
+                // which project a call is made.
+                _ => true,
+            };
+            if about_plugin && stops_agent {
+                let subject = &row.subject().id;
+                rows.push(SharedDenyRow {
+                    index,
+                    subject: titles.get(subject).unwrap_or(subject).clone(),
+                    signed_at_ms: times.get(&deny.deny_id).copied(),
+                    deny: deny.clone(),
                 });
-                let stops_agent = match (row.holder(), agent_id) {
-                    (DenyHolder::Agent { agent_id }, Some(wanted)) => agent_id == wanted,
-                    // One for a project stops every Fonso here, because Plexus can't tell in
-                    // which project a call is made.
-                    _ => true,
-                };
-                if about_plugin && stops_agent {
-                    let subject = &row.subject().id;
-                    rows.push(SharedDenyRow {
-                        index,
-                        subject: titles.get(subject).unwrap_or(subject).clone(),
-                        signed_at_ms: times.get(&deny.deny_id).copied(),
-                        deny: deny.clone(),
-                    });
-                }
             }
         }
-        Ok(rows)
-    })
+    }
+    Ok(rows)
 }
 
 /// Why a shared permission on the page doesn't count yet.

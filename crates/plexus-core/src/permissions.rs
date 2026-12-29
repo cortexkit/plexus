@@ -59,7 +59,10 @@ mod shared;
 #[cfg(any(test, feature = "test-support"))]
 pub mod word_samples;
 mod words;
-pub(crate) use history::{connection_removal_rows, grant_removal_rows, plugin_grant_removal_rows};
+pub(crate) use history::{
+    added_rule_row, added_shared_deny_row, connection_removal_rows, grant_removal_rows,
+    plugin_grant_removal_rows, ListedBefore,
+};
 pub use history::{email_rule_row, email_rule_scope_label};
 pub use row_kind::{LocalRule, RowKind};
 pub(crate) use shared::{account_name, plugin_titles_on_conn, subject_names_on_conn};
@@ -723,25 +726,35 @@ pub(crate) fn plugin_off_row_on_conn(
     let Some(granted_at_ms) = signed_at else {
         return Ok(None);
     };
+    let row = plugin_access_row_on_conn(conn, agent, install, granted_at_ms)?;
+    Ok(Some((row, true)))
+}
+
+/// The row of access that a person gave on this computer, without an end. It is
+/// made here and not read from the list, because the list leaves a plugin out
+/// while its grants are being written.
+pub(crate) fn plugin_access_row_on_conn(
+    conn: &rusqlite::Connection,
+    agent: &str,
+    install: &Install,
+    granted_at_ms: i64,
+) -> rusqlite::Result<Value> {
     let title = match &install.capability_title {
         Some(title) => title.clone(),
         None => crate::storage::catalog_plugins::installed_manifest(conn, install)?.name,
     };
-    Ok(Some((
-        PluginAccessRow {
-            id,
-            agent_id: agent.to_owned(),
-            package: install.package.clone(),
-            connection_id: install.connection_id.clone(),
-            title,
-            granted_at_ms,
-            expires_at_ms: None,
-            fleet: None,
-            held_back: None,
-        }
-        .to_wire(),
-        true,
-    )))
+    Ok(PluginAccessRow {
+        id: agent_row_id(agent, &install.connection_id, PLUGIN_ACCESS_SCOPE),
+        agent_id: agent.to_owned(),
+        package: install.package.clone(),
+        connection_id: install.connection_id.clone(),
+        title,
+        granted_at_ms,
+        expires_at_ms: None,
+        fleet: None,
+        held_back: None,
+    }
+    .to_wire())
 }
 
 /// Add the access that doesn't count until this computer has caught up with the others, or until

@@ -1,4 +1,5 @@
 use super::*;
+use plexus_core::storage::history_reports::ReportKind;
 
 const PERMISSIONS_REVOKE: &str = plexus_core::permissions::REVOKE_METHOD;
 const ADMIN_REVOKE: &str = manifest::ADMIN_REVOKE_GRANT_OP;
@@ -146,7 +147,7 @@ async fn removal_history_service_revoke_is_audited_but_not_reported() {
     assert!(live_grant_rows(&path).is_empty());
     assert!(state
         .store()
-        .first_removal_report(plexus_core::storage::now_ms())
+        .first_history_report(ReportKind::Removed, plexus_core::storage::now_ms())
         .unwrap()
         .is_none());
 }

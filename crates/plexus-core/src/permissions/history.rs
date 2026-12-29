@@ -1,9 +1,11 @@
-//! Select the rows a local press owns without treating temporarily hidden grants as removed.
+//! Select the rows a local press gives or owns, without treating temporarily hidden grants as
+//! removed.
 
 use super::*;
 use crate::storage::email_rules::{live_rules_on_conn, EmailRule};
-use crate::storage::removal_reports::RuleNames;
+use crate::storage::history_reports::RuleNames;
 use crate::storage::target_rules::covering::{stopped_email_rules_on_conn, stopped_rules_on_conn};
+use crate::storage::target_rules::live_rules_on_conn as live_target_rules_on_conn;
 use rusqlite::{Connection, OptionalExtension};
 
 pub(crate) fn grant_removal_rows(
@@ -81,30 +83,9 @@ pub(crate) fn connection_removal_rows(
     if owner != RULE_OWNER {
         return Ok(rows);
     }
-    let local_rules =
-        crate::storage::target_rules::live_rules_on_conn(conn, owner, Some(connection), None)?;
+    let local_rules = live_target_rules_on_conn(conn, owner, Some(connection), None)?;
     let stopped = stopped_rules_on_conn(conn, owner, Some(connection))?;
-    let record = PlexusStore::connection_on_conn(conn, owner, connection)?;
-    let (manifest, display_name) = match record {
-        Some(record) => {
-            let document: Option<String> = conn
-                .query_row(
-                    "SELECT manifest_json FROM app_manifests WHERE principal=?1 AND key=?2",
-                    (CATALOG_PRINCIPAL, &record.app_key),
-                    |row| row.get(0),
-                )
-                .optional()?;
-            let manifest: Option<crate::manifest::AppManifest> =
-                document.and_then(|document| serde_json::from_str(&document).ok());
-            let display_name = PlexusStore::connection_name_with_account_on_conn(
-                conn,
-                &record,
-                manifest.as_ref().map(|manifest| manifest.name.as_str()),
-            )?;
-            (manifest, display_name)
-        }
-        None => (None, "Unknown connection".into()),
-    };
+    let words = ConnectionWords::read(conn, owner, connection)?;
     let matches_tools = |effect, actions: &[String]| {
         withdrawn_tools.is_none_or(|tools| {
             effect == RuleEffect::Allow && actions.iter().any(|a| tools.contains(a))
@@ -114,25 +95,8 @@ pub(crate) fn connection_removal_rows(
         if !matches_tools(rule.rule.effect, std::slice::from_ref(&rule.rule.action)) {
             continue;
         }
-        let action = if rule.rule.action == "*" {
-            None
-        } else {
-            PlexusStore::catalog_action_on_conn(conn, owner, connection, &rule.rule.action)?
-        };
         let stopped_by = stopped.get(&rule.rule_id).cloned();
-        let row = display_rule(
-            rule,
-            manifest.as_ref(),
-            &display_name,
-            action.as_ref(),
-            None,
-            stopped_by,
-        );
-        let agent = row.agent_id().and_then(|id| names.agents.get(id));
-        let peer = row.pairing_key().and_then(|(fingerprint, pairing)| {
-            names.pairings.get(&(fingerprint.into(), pairing.into()))
-        });
-        rows.push(row.to_wire(agent.map(String::as_str), peer.map(String::as_str)));
+        rows.push(words.row(conn, rule, stopped_by, names)?);
     }
     let stopped_email = stopped_email_rules_on_conn(conn, owner)?;
     for rule in live_rules_on_conn(conn, owner, None)? {
@@ -147,6 +111,146 @@ pub(crate) fn connection_removal_rows(
         }
     }
     Ok(rows)
+}
+
+/// What the rows of one connection's rules say about it.
+struct ConnectionWords<'a> {
+    owner: &'a str,
+    connection: &'a str,
+    manifest: Option<crate::manifest::AppManifest>,
+    display_name: String,
+}
+
+impl<'a> ConnectionWords<'a> {
+    fn read(conn: &Connection, owner: &'a str, connection: &'a str) -> rusqlite::Result<Self> {
+        let record = PlexusStore::connection_on_conn(conn, owner, connection)?;
+        let (manifest, display_name) = match record {
+            Some(record) => {
+                let document: Option<String> = conn
+                    .query_row(
+                        "SELECT manifest_json FROM app_manifests WHERE principal=?1 AND key=?2",
+                        (CATALOG_PRINCIPAL, &record.app_key),
+                        |row| row.get(0),
+                    )
+                    .optional()?;
+                let manifest: Option<crate::manifest::AppManifest> =
+                    document.and_then(|document| serde_json::from_str(&document).ok());
+                let display_name = PlexusStore::connection_name_with_account_on_conn(
+                    conn,
+                    &record,
+                    manifest.as_ref().map(|manifest| manifest.name.as_str()),
+                )?;
+                (manifest, display_name)
+            }
+            None => (None, "Unknown connection".into()),
+        };
+        Ok(Self {
+            owner,
+            connection,
+            manifest,
+            display_name,
+        })
+    }
+
+    fn row(
+        &self,
+        conn: &Connection,
+        rule: TargetRule,
+        stopped_by: Option<String>,
+        names: &RuleNames,
+    ) -> rusqlite::Result<Value> {
+        let action = if rule.rule.action == "*" {
+            None
+        } else {
+            let action = &rule.rule.action;
+            PlexusStore::catalog_action_on_conn(conn, self.owner, self.connection, action)?
+        };
+        let row = display_rule(
+            rule,
+            self.manifest.as_ref(),
+            &self.display_name,
+            action.as_ref(),
+            None,
+            stopped_by,
+        );
+        let agent = row.agent_id().and_then(|id| names.agents.get(id));
+        let peer = row.pairing_key().and_then(|(fingerprint, pairing)| {
+            names.pairings.get(&(fingerprint.into(), pairing.into()))
+        });
+        Ok(row.to_wire(agent.map(String::as_str), peer.map(String::as_str)))
+    }
+}
+
+/// The row of a rule of this computer that was just added.
+pub(crate) fn added_rule_row(
+    conn: &Connection,
+    owner: &str,
+    connection: &str,
+    rule_id: &str,
+    names: &RuleNames,
+) -> rusqlite::Result<Option<Value>> {
+    let rules = live_target_rules_on_conn(conn, owner, Some(connection), None)?;
+    let Some(rule) = rules.into_iter().find(|rule| rule.rule_id == rule_id) else {
+        return Ok(None);
+    };
+    let words = ConnectionWords::read(conn, owner, connection)?;
+    words.row(conn, rule, None, names).map(Some)
+}
+
+/// The row of a "Don't allow" that was just added for all of the person's computers.
+pub(crate) fn added_shared_deny_row(
+    store: &PlexusStore,
+    conn: &Connection,
+    row_id: &str,
+    names: &RuleNames,
+    now: i64,
+) -> rusqlite::Result<Option<Value>> {
+    let rows = shared::shared_denies_on_conn(store, conn, None, None, now)?;
+    Ok(rows.iter().find(|row| row.id() == row_id).map(|row| {
+        let agent = row.agent_id().and_then(|id| names.agents.get(id));
+        row.to_wire(agent.map(String::as_str))
+    }))
+}
+
+/// How long each listed permission lasts, by the id of its row, so that a command can say
+/// afterwards what it gave.
+pub(crate) struct ListedBefore(BTreeMap<String, Option<i64>>);
+
+impl ListedBefore {
+    pub(crate) fn read(store: &PlexusStore, conn: &Connection, now: i64) -> rusqlite::Result<Self> {
+        let rows = list_on_conn(store, conn, None, now)?;
+        Ok(Self(
+            rows.iter()
+                .map(|row| (row.id().to_owned(), ends_at(&row.to_wire())))
+                .collect(),
+        ))
+    }
+
+    /// The rows that are new or last longer than before.
+    pub(crate) fn given(
+        &self,
+        store: &PlexusStore,
+        conn: &Connection,
+        now: i64,
+    ) -> rusqlite::Result<Vec<Value>> {
+        let rows = list_on_conn(store, conn, None, now)?;
+        Ok(rows
+            .into_iter()
+            .filter_map(|row| {
+                let wire = row.to_wire();
+                let gave = match self.0.get(row.id()) {
+                    None => true,
+                    Some(None) => false,
+                    Some(Some(before)) => ends_at(&wire).is_none_or(|end| end > *before),
+                };
+                gave.then_some(wire)
+            })
+            .collect())
+    }
+}
+
+fn ends_at(row: &Value) -> Option<i64> {
+    row["expires_at_ms"].as_i64()
 }
 
 /// The Permissions row of an email rule, including the computer that stores it.

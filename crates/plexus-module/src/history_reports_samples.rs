@@ -5,14 +5,16 @@ use crate::fleet_guard::tests::{
 };
 use crate::test_support::open_memory_store;
 use plexus_core::storage::catalog_plugins::{
-    AddMcpOutcome, AddedMcpManifest, InstallPicks, McpAuth,
+    AddMcpOutcome, AddedMcpManifest, InstallPicks, McpAuth, PagePicks,
 };
-use plexus_core::storage::removal_reports::{PressPlace, RuleNames};
+use plexus_core::storage::fleet_guard::PlaceForDenies;
+use plexus_core::storage::history_reports::{PressPlace, ReportKind, RuleNames};
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
 use plexus_core::storage::{
-    now_ms, AuditRecord, DeleteConnectionOutcome, LooseningWrite, PlexusStore,
+    now_ms, AuditActor, AuditRecord, DeleteConnectionOutcome, GrantMintRequest, LooseningWrite,
+    PlexusStore,
 };
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, path::PathBuf};
@@ -33,12 +35,19 @@ fn names() -> RuleNames {
 }
 
 fn recorded(store: &PlexusStore) -> Value {
+    recorded_as(store, ReportKind::Removed)
+}
+
+fn recorded_as(store: &PlexusStore, kind: ReportKind) -> Value {
     let report = store
-        .first_removal_report(now_ms())
+        .first_history_report(kind, now_ms())
         .unwrap()
         .expect("press wrote a history report");
-    store.finish_removal_report(&report.id).unwrap();
-    assert!(store.first_removal_report(now_ms()).unwrap().is_none());
+    store.finish_history_report(kind, &report.id).unwrap();
+    assert!(store
+        .first_history_report(kind, now_ms())
+        .unwrap()
+        .is_none());
     serde_json::from_str(&report.body).unwrap()
 }
 
@@ -93,6 +102,14 @@ fn signed_switch() -> Value {
 }
 
 fn added_server(store: &PlexusStore, name: &str, host: &str, agents: &[&str]) -> String {
+    let picks = InstallPicks {
+        review_id: "history-sample-review".into(),
+        agent_ids: agents.iter().map(|id| (*id).into()).collect(),
+    };
+    add_server(store, name, host, picks.into())
+}
+
+fn add_server(store: &PlexusStore, name: &str, host: &str, picks: PagePicks) -> String {
     let added = store
         .add_mcp(
             AddedMcpManifest::new(
@@ -102,10 +119,7 @@ fn added_server(store: &PlexusStore, name: &str, host: &str, agents: &[&str]) ->
             )
             .unwrap(),
             None,
-            InstallPicks {
-                review_id: "history-sample-review".into(),
-                agent_ids: agents.iter().map(|id| (*id).into()).collect(),
-            },
+            picks,
             |package| cortexkit_role_tool_provider::plugin_capability_tag(package, 1),
         )
         .unwrap();
@@ -237,10 +251,138 @@ fn remove_server_with_many_rules() -> Value {
     recorded(&store)
 }
 
+fn switched_on() -> Value {
+    let store = open_memory_store("history sample: switched on");
+    install_plugin_with_access(&store);
+    let digest = &store.catalog_plugin_installs().unwrap()[0].manifest_sha256;
+    let place = Some(PressPlace::Phone);
+    store
+        .switch_on_catalog_plugin_access(BIRCH, PACKAGE, digest, None, "press", place)
+        .unwrap();
+    recorded_as(&store, ReportKind::Given)
+}
+
+fn server_with_two_fonsos() -> Value {
+    let store = open_memory_store("history sample: server with picks");
+    let picks = PagePicks {
+        picks: InstallPicks {
+            review_id: "history-sample-review".into(),
+            agent_ids: [CEDAR, BIRCH].map(String::from).into(),
+        },
+        place: Some(PressPlace::PairedComputer),
+    };
+    add_server(&store, "Docs", "docs", picks);
+    recorded_as(&store, ReportKind::Given)
+}
+
+fn page_rule(holder: RuleHolder, target: RuleTarget, effect: RuleEffect) -> NewTargetRule {
+    NewTargetRule {
+        holder,
+        action: "*".into(),
+        target,
+        effect,
+        made_by: RuleOrigin::App,
+    }
+}
+
+fn rule_on_the_page(
+    store: &PlexusStore,
+    connection: &str,
+    rule: &NewTargetRule,
+    for_all: Option<PlaceForDenies>,
+) -> Value {
+    let actor = AuditActor {
+        kind: "direct",
+        principal: OWNER,
+    };
+    let history = Some((PressPlace::ThisComputer, &names()));
+    store
+        .add_target_rule_with_history(OWNER, connection, rule, actor, for_all, history)
+        .unwrap();
+    recorded_as(store, ReportKind::Given)
+}
+
+fn always_allow() -> Value {
+    let store = open_memory_store("history sample: rule on the page");
+    let connection = added_server(&store, "Docs", "docs", &[]);
+    let rule = page_rule(
+        RuleHolder::Agent(CEDAR.into()),
+        RuleTarget::Action,
+        RuleEffect::Allow,
+    );
+    rule_on_the_page(&store, &connection, &rule, None)
+}
+
+fn deny_for_one_site() -> Value {
+    let store = open_memory_store("history sample: site on the page");
+    let connection = added_server(&store, "Sites", "sites", &[]);
+    let target = RuleTarget::Target {
+        kind: plexus_core::manifest::TargetKind::WebHost,
+        scope: plexus_core::targets::TargetScope::Exact,
+        value: "news.example.com".into(),
+    };
+    let rule = page_rule(RuleHolder::AnyLocal, target, RuleEffect::Deny);
+    rule_on_the_page(&store, &connection, &rule, None)
+}
+
+fn deny_on_all_computers() -> Value {
+    let rig = SharingRig::writing(
+        "history sample: shared rule on the page",
+        json!({"agents":[{"agentId":BIRCH,"displayName":"Birch"}]}),
+    );
+    rig.for_samples();
+    let store = rig.state.store();
+    install_version(store, plugin_at("1.0.0", "https://notes.example.com/mcp"));
+    let connection = &store.catalog_plugin_installs().unwrap()[0].connection_id;
+    let rule = page_rule(
+        RuleHolder::Agent(BIRCH.into()),
+        RuleTarget::Action,
+        RuleEffect::Deny,
+    );
+    let everywhere = crate::fleet_guard::writing::place_for_denies(&rig.state);
+    assert!(everywhere.is_some());
+    rule_on_the_page(store, connection, &rule, everywhere)
+}
+
+fn grant_for_a_module() -> Value {
+    let store = open_memory_store("history sample: admin grant");
+    let settings = json!({});
+    store
+        .insert_connection(OWNER, "exa", "exa_rest", "active", &settings)
+        .unwrap();
+    store.sql_for_test(|conn| {
+        conn.execute(
+            "UPDATE connections SET ceiling_risk='read', ceiling_selectors='[\"*\"]'",
+            [],
+        )
+    });
+    store
+        .mint_grant_bounded_audited(
+            &GrantMintRequest {
+                principal: OWNER,
+                connection_id: "exa",
+                grantee_principal: "reserved:broca",
+                authority_kind: "invoke",
+                requested_risk: "read",
+                requested_selectors: &["*".into()],
+                expires_at: None,
+            },
+            &|_| AuditRecord::ceremony(OWNER, None, Some("exa"), "grant", "read", None),
+        )
+        .unwrap()
+        .unwrap();
+    recorded_as(&store, ReportKind::Given)
+}
+
 fn normalize(body: &mut Value, press: usize) {
     let fixed_rule_ids = body.get("more").is_some();
     body["id"] = json!(format!("{:032x}", press + 1));
-    body["removed_at_ms"] = json!(1798355417912_i64 + press as i64);
+    let time = if body.get("given_at_ms").is_some() {
+        "given_at_ms"
+    } else {
+        "removed_at_ms"
+    };
+    body[time] = json!(1798355417912_i64 + press as i64);
     for (index, row) in body["rows"].as_array_mut().unwrap().iter_mut().enumerate() {
         if row["granted_at_ms"] != SIGNED_AT {
             row["granted_at_ms"] = json!(1798355400000_i64);
@@ -282,46 +424,90 @@ async fn capture() -> String {
     assert_eq!(reports[6]["pressed"], "server_removed");
     assert_eq!(reports[6]["rows"].as_array().unwrap().len(), 64);
     assert_eq!(reports[6]["more"], 2);
+    lines("permissions.report_removed", &mut reports)
+}
+
+fn capture_given() -> String {
+    let mut reports = [
+        switched_on(),
+        server_with_two_fonsos(),
+        always_allow(),
+        deny_for_one_site(),
+        deny_on_all_computers(),
+        grant_for_a_module(),
+    ];
+    let facts: Vec<_> = reports
+        .iter()
+        .map(|report| {
+            let rows = report["rows"].as_array().unwrap();
+            (
+                report["pressed"].as_str().unwrap(),
+                report["scope"].as_str().unwrap(),
+                rows.len(),
+                rows[0].get("effect").is_some(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        facts,
+        [
+            ("plugin_on", "this_computer", 1, false),
+            ("server_added", "this_computer", 2, false),
+            ("rule_added", "this_computer", 1, false),
+            ("rule_added", "this_computer", 1, true),
+            ("rule_added", "all_computers", 1, true),
+            ("command_line", "this_computer", 1, false),
+        ]
+    );
+    lines("permissions.report_given", &mut reports)
+}
+
+fn lines(method: &str, reports: &mut [Value]) -> String {
     reports
         .iter_mut()
         .enumerate()
         .map(|(index, body)| {
             normalize(body, index);
-            format!(
-                "{}\n",
-                json!({"method":"permissions.report_removed","params":body})
-            )
+            format!("{}\n", json!({"method":method,"params":body}))
         })
         .collect()
+}
+
+/// Compare with the checked-in samples, or write them anew when asked to.
+fn compare_or_write(name: &str, reports: String, again: impl FnOnce() -> String) {
+    let sums = format!(
+        "{}  reports.jsonl\n",
+        plexus_core::jcs::sha256_hex(reports.as_bytes())
+    );
+    let fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures")
+        .join(name);
+    if std::env::var("PLEXUS_REGENERATE_HISTORY").as_deref() == Ok("1") {
+        assert_eq!(
+            again(),
+            reports,
+            "independent presses must give the same normalized samples"
+        );
+        let output = std::env::var_os("PLEXUS_HISTORY_OUTPUT_DIR")
+            .map_or(fixture, |dir| PathBuf::from(dir).join(name));
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(output.join("reports.jsonl"), reports).unwrap();
+        std::fs::write(output.join("SHA256SUMS"), sums).unwrap();
+    } else {
+        let read = |file| std::fs::read_to_string(fixture.join(file)).unwrap();
+        assert_eq!(read("reports.jsonl"), reports);
+        assert_eq!(read("SHA256SUMS"), sums);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn removal_history_wire_samples() {
     let reports = capture().await;
-    let sums = format!(
-        "{}  reports.jsonl\n",
-        plexus_core::jcs::sha256_hex(reports.as_bytes())
-    );
-    let fixture =
-        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/history-removals-v1");
-    if std::env::var("PLEXUS_REGENERATE_HISTORY_REMOVALS").as_deref() == Ok("1") {
-        assert_eq!(
-            capture().await,
-            reports,
-            "independent presses must give the same normalized samples"
-        );
-        let output =
-            std::env::var_os("PLEXUS_HISTORY_REMOVALS_OUTPUT_DIR").map_or(fixture, PathBuf::from);
-        std::fs::write(output.join("reports.jsonl"), reports).unwrap();
-        std::fs::write(output.join("SHA256SUMS"), sums).unwrap();
-    } else {
-        assert_eq!(
-            std::fs::read_to_string(fixture.join("reports.jsonl")).unwrap(),
-            reports
-        );
-        assert_eq!(
-            std::fs::read_to_string(fixture.join("SHA256SUMS")).unwrap(),
-            sums
-        );
-    }
+    let again = capture().await;
+    compare_or_write("history-removals-v1", reports, || again);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn given_history_wire_samples() {
+    compare_or_write("history-given-v1", capture_given(), capture_given);
 }

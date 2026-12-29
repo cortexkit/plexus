@@ -216,10 +216,12 @@ impl Run<'_> {
 impl PlexusStore {
     /// Save what a person forbids, and share it in the same transaction when there is a place
     /// for it. Whatever goes wrong with sharing, the "Don't allow" is saved on this computer.
+    /// `report` comes last in the transaction that holds, with the rules that became shared.
     pub(in crate::storage) fn write_deny<T>(
         &self,
         place: Option<PlaceForDenies>,
         add: impl Fn(&Connection) -> rusqlite::Result<T>,
+        report: impl Fn(&Connection, &T, &SharedRows) -> rusqlite::Result<()>,
     ) -> Result<(T, SharedRows), StoreError> {
         if let Some(mut place) = place {
             let shared = self.fleet_write(|conn| {
@@ -237,6 +239,7 @@ impl PlexusStore {
                         SharedRows::new()
                     }
                 };
+                report(conn, &added, &rows)?;
                 Ok((added, rows))
             });
             match shared {
@@ -254,7 +257,11 @@ impl PlexusStore {
                 ),
             }
         }
-        let added = self.inner.with_conn_fenced(|tx| add(tx))?;
+        let added = self.inner.with_conn_fenced(|tx| {
+            let added = add(tx)?;
+            report(tx, &added, &SharedRows::new())?;
+            Ok(added)
+        })?;
         Ok((added, SharedRows::new()))
     }
 

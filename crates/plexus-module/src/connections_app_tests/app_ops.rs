@@ -556,6 +556,21 @@ async fn whole_action_wildcard_rule_check_reads_all_tools() {
         )
         .await;
     assert_eq!(body(&reply)["outcome"], "added");
+
+    // The history hears about both.
+    use plexus_core::storage::{history_reports::ReportKind::Given, now_ms};
+    let store = rig.state.store();
+    for effect in [Value::Null, json!("deny")] {
+        let pending = store
+            .first_history_report(Given, now_ms())
+            .unwrap()
+            .unwrap();
+        store.finish_history_report(Given, &pending.id).unwrap();
+        let report: Value = serde_json::from_str(&pending.body).unwrap();
+        assert_eq!(report["pressed"], "rule_added");
+        assert_eq!(report["by"]["place"], "this_computer");
+        assert_eq!(report["rows"][0]["effect"], effect);
+    }
 }
 
 #[tokio::test]
@@ -569,10 +584,9 @@ async fn rule_check_uses_a_known_alfonsos_name() {
         }
     }
 
-    assert_eq!(
-        crate::app_ops::rule_check_holder(&RuleHolder::Agent("agent-a".into()), &NamedFleet).await,
-        "ALF"
-    );
+    let holder = RuleHolder::Agent("agent-a".into());
+    let names = crate::app_ops::holder_names(&holder, &NamedFleet).await;
+    assert_eq!(crate::app_ops::rule_check_holder(&holder, &names), "ALF");
 }
 
 #[tokio::test]

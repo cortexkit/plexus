@@ -242,10 +242,10 @@ pub(crate) use audit_store::RuleAudit;
 pub(crate) use requests_store::{AuthorityLoss, ClaimTerms, EnsuredRequest, ReservationClaim};
 #[path = "store/held_calls.rs"]
 pub mod held_calls;
+#[path = "store/history_reports.rs"]
+pub mod history_reports;
 #[path = "store/open_questions.rs"]
 pub mod open_questions;
-#[path = "store/removal_reports.rs"]
-pub mod removal_reports;
 
 #[path = "store/audit.rs"]
 mod audit_store;

@@ -29,8 +29,8 @@ pub(super) use access::records::{
 };
 pub(super) use access::{agent_may_use_on_conn, agents_with_access_on_conn, RecoveryFence};
 use access::{
-    current_pairs, labels, labels_on_conn, pair_changes, GrantPlan, Grants, Guard, JournalIds,
-    PairInstances, Served, Source,
+    current_pairs, labels, labels_on_conn, pair_changes, report_access_on_conn, GrantPlan, Grants,
+    Guard, JournalIds, PairInstances, Served, Source,
 };
 pub use access::{
     PluginAccessEntry, PluginAccessState, PluginGrantOutcome, PluginPairChange,
@@ -39,7 +39,7 @@ pub use access::{
 pub use added::{
     is_local_plugin, mcp_remote_key_label, AddLocalMcpOutcome, AddMcpOutcome,
     AddedLocalMcpManifest, AddedMcpManifest, AddedMcpTarget, LocalEntryObservation, LocalServer,
-    LocalServerRecord, McpAuth,
+    LocalServerRecord, McpAuth, PagePicks,
 };
 pub use local_reviews::AcceptLocalChange;
 pub(super) use local_reviews::{accept_recorded_entry, change_on_conn, LocalServerChange};

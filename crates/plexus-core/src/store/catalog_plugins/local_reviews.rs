@@ -268,11 +268,11 @@ impl PlexusStore {
         confirmed_digest: &str,
         actor: AuditActor<'_>,
         history: Option<(
-            crate::storage::removal_reports::PressPlace,
-            &crate::storage::removal_reports::RuleNames,
+            crate::storage::history_reports::PressPlace,
+            &crate::storage::history_reports::RuleNames,
         )>,
     ) -> Result<AcceptLocalChange, StoreError> {
-        use crate::storage::removal_reports::{self, Press};
+        use crate::storage::history_reports::{self, Press};
         let key = (principal, connection_id);
         let (outcome, reported) = self.inner.with_overview_write(|conn| {
             let LocalServer::Record(record) = local_server_on_conn(conn, principal, connection_id)?
@@ -288,7 +288,7 @@ impl PlexusStore {
             let now = now_ms();
             let mut reported = false;
             if let Some((place, names)) = history {
-                if let Some(rows) = removal_reports::snapshot(|| {
+                if let Some(rows) = history_reports::snapshot(|| {
                     let tools = Self::tools_of_accepted_program(conn, principal, connection_id)?;
                     crate::permissions::connection_removal_rows(
                         self,
@@ -300,7 +300,7 @@ impl PlexusStore {
                         Some(&tools),
                     )
                 }) {
-                    reported = removal_reports::enqueue(
+                    reported = history_reports::enqueue(
                         conn,
                         now,
                         Press::ServerChangeAccepted,
@@ -349,7 +349,7 @@ impl PlexusStore {
             self.withdraw_permissions_for_accepted_program(conn, principal, connection_id)?;
             Ok((AcceptLocalChange::Accepted, reported))
         })?;
-        self.wake_removal_reports(reported);
+        self.wake_history_reports(reported);
         Ok(outcome)
     }
 }

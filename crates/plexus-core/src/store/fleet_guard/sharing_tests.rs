@@ -796,3 +796,61 @@ fn a_lifted_no_does_not_come_back_when_the_group_is_gone() {
     assert!(rig.live_rules().is_empty());
     assert_eq!(rig.stops("search"), None);
 }
+
+/// Catches a history that misses a rule a person made, says it twice, or names the wrong computers.
+#[test]
+fn the_history_hears_about_each_new_rule_with_its_row() {
+    use crate::storage::history_reports::{PressPlace, ReportKind, RuleNames};
+    let rig = Rig::new();
+    let names = RuleNames {
+        agents: BTreeMap::from([("agent_a".into(), "Cedar".into())]),
+        ..RuleNames::default()
+    };
+    let press = |rule: &NewTargetRule, place| {
+        let actor = super::super::super::target_rules::owner_rule_actor(OWNER);
+        let history = Some((PressPlace::ThisComputer, &names));
+        let outcome = rig
+            .store()
+            .add_target_rule_with_history(OWNER, CONNECTION, rule, actor, place, history)
+            .unwrap();
+        let kind = ReportKind::Given;
+        let pending = rig.store().first_history_report(kind, now_ms()).unwrap();
+        let report = pending.map(|pending| {
+            let id = &pending.id;
+            rig.store().finish_history_report(kind, id).unwrap();
+            serde_json::from_str::<Value>(&pending.body).unwrap()
+        });
+        (outcome, report)
+    };
+
+    let shared = may_not_use(RuleHolder::Agent("agent_a".into()), "search");
+    let (AddRuleOutcome::Shared { row_id, .. }, Some(report)) = press(&shared, place()) else {
+        panic!("a shared rule is reported");
+    };
+    assert_eq!(report["scope"], "all_computers");
+    assert_eq!(report["pressed"], "rule_added");
+    assert_eq!(report["rows"].as_array().unwrap().len(), 1);
+    assert_eq!(report["rows"][0]["id"], row_id);
+    assert_eq!(report["rows"][0]["effect"], "deny");
+    assert_eq!(report["rows"][0]["holder"]["label"], "Cedar");
+    assert_eq!(press(&shared, place()).1, None, "it was there already");
+
+    let here = may_not_use(RuleHolder::AnyLocal, "other");
+    let (AddRuleOutcome::Applied(id), Some(report)) = press(&here, None) else {
+        panic!("a rule of this computer is reported");
+    };
+    assert_eq!(report["scope"], "this_computer");
+    assert_eq!(report["rows"][0]["id"], id);
+    assert_eq!(press(&here, None).1, None, "it was there already");
+
+    let allow = NewTargetRule {
+        effect: RuleEffect::Allow,
+        ..may_not_use(RuleHolder::Agent("agent_a".into()), "third")
+    };
+    let (AddRuleOutcome::Applied(id), Some(report)) = press(&allow, place()) else {
+        panic!("a permission is reported");
+    };
+    assert_eq!(report["rows"][0]["id"], id);
+    assert!(report["rows"][0].get("effect").is_none());
+    assert_eq!(report["rows"][0]["holder"]["label"], "Cedar");
+}
