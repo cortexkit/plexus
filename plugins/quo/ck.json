@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-quo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Quo",
+  "summary": "Read conversations and work with messages in Quo.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "8a9b0f3aac21664813a8debabca962c4cafd91d7d4947b99546463ba6b5b4f81",
+      "bytes": 354
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ea2790c8c700767820294a258a9831206f579891d79e5996b81c0088e48d2548",
+      "bytes": 231
+    },
+    {
+      "path": "skills/quo-guide/SKILL.md",
+      "sha256": "4beb870c4117fe8190ddc54e37c3a6dd5b557b7bada2a242a46c4d658e0cd0f7",
+      "bytes": 241
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.quo/v1",
+      "guide": "skills/quo-guide/SKILL.md"
+    }
+  }
+}

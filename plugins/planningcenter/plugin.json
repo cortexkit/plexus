@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "planningcenter",
+  "displayName": "Planning Center",
+  "description": "Find Planning Center records and work with Services plans.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

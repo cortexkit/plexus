@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-navan",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Navan",
+  "summary": "Review and manage Navan expenses and company spend.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c0fd61a09e913a5a99470750312de74cf961fcb8de6595ec41aac545ef390c8c",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "47c7f088d26a16f48de3b68a45c11f3241eab6f28782f520378f86fc87c92b5d",
+      "bytes": 237
+    },
+    {
+      "path": "skills/navan-guide/SKILL.md",
+      "sha256": "29c8b19f6283cf514a8e7776be011c35b8e694cd9a530d2387b62630b311c5f6",
+      "bytes": 325
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.navan/v1",
+      "guide": "skills/navan-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-postiz",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Postiz",
+  "summary": "Draft, schedule and publish social posts with Postiz.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "1e8bac250ca893e507d7cb0fd64163c6adb5d2228eced903f8970a2a30e688c3",
+      "bytes": 374
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bd7cefd55743134e2b7f0368f72690a05a7465d836b8b0036f5f6ffacb79d775",
+      "bytes": 241
+    },
+    {
+      "path": "skills/postiz-guide/SKILL.md",
+      "sha256": "637ffe3c24e4bb5aae7aa8e9c8bcf6578edfa0eaa451aabc729fbafdf2d68b58",
+      "bytes": 257
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.postiz/v1",
+      "guide": "skills/postiz-guide/SKILL.md"
+    }
+  }
+}

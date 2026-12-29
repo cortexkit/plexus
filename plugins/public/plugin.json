@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "public",
+  "displayName": "Public",
+  "description": "Review your Public investments and brokerage account.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

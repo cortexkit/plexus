@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-picsart",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Picsart",
+  "summary": "Generate images and videos with Picsart.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "21d07da2e9a031d51c8c0c67430cbda621a606e23693c2ae86ec8aaed6fa3439",
+      "bytes": 369
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "695391766170df19f73287d3683b5de11fdb67fae9bff74daa38243e14ab0f80",
+      "bytes": 230
+    },
+    {
+      "path": "skills/picsart-guide/SKILL.md",
+      "sha256": "b1f2953af4106b8ab471db9f88d728f3a077811cda0772dd7c11a00cb3cccfb1",
+      "bytes": 350
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.picsart/v1",
+      "guide": "skills/picsart-guide/SKILL.md"
+    }
+  }
+}

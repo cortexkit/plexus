@@ -491,6 +491,12 @@
       "link": "https://www.mural.co/blog/get-started-with-mural-mcp-server"
     }
   },
+  "navan": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developer.navan.com/mcp/"
+    }
+  },
   "neon": {
     "sha256": "aec2925272fac1a7498e9d159422b504332decb4e4d12a7cd0f92ca0b5055b4a",
     "source": "https://raw.githubusercontent.com/neondatabase/agent-skills/49da82f58bd3e9d5dd843129597d34393cb7a0c8/plugins/neon-postgres/assets/logo.svg",
@@ -514,6 +520,12 @@
       "link": "https://ngrok.com/docs/mcp-server"
     }
   },
+  "northbeam": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.northbeam.io/docs/northbeam-mcp"
+    }
+  },
   "notion": {
     "sha256": "9d807d2a34fcbe7ef991c6a9d2a96ea0b017a4ac0331ca7a9e3ae0af81813eab",
     "source": "https://www.notion.com/front-static/logo-ios-v2.png",
@@ -523,6 +535,12 @@
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://www.omneky.com/mcp"
+    }
+  },
+  "omnisend": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://api-docs.omnisend.com/reference/mcp-server"
     }
   },
   "openai-docs": {
@@ -543,10 +561,40 @@
       "link": "https://openart.ai/mcp/"
     }
   },
+  "opusclip": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.opus.pro/api-reference/agent-setup"
+    }
+  },
+  "otter": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.otter.ai/hc/en-us/articles/35287607569687-Otter-MCP-Server"
+    }
+  },
+  "outer": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://outer.now/get-started/connect"
+    }
+  },
   "pagerduty": {
     "sha256": "53a2f7c704c8dea25ecef50a7505ca7adebb23196b18b336fe2d8f97df3706af",
     "source": "https://www.pagerduty.com/favicon/prod/icon.svg",
     "source_sha256": "cd5e1aab481e30ae9b874aa652011560aae097e411b38c76426743caf0518291"
+  },
+  "pandadoc": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developers.pandadoc.com/docs/how-to-use-the-pandadoc-mcp-server"
+    }
+  },
+  "paper-cloud": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://paper.design/docs/mcp"
+    }
   },
   "parallel": {
     "none": {
@@ -566,10 +614,22 @@
       "link": "https://docs.perplexity.ai/docs/getting-started/integrations/mcp-server"
     }
   },
+  "picsart": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://picsart.com/tutorials/how-to-connect-picsart-mcp-to-claude-for-ai-powered-content-creation/"
+    }
+  },
   "pinecone-docs": {
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://docs.pinecone.io/mcp"
+    }
+  },
+  "pipedrive": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.pipedrive.com/en/article/mcp"
     }
   },
   "planetscale": {
@@ -578,11 +638,29 @@
       "link": "https://planetscale.com/docs/mcp-server"
     }
   },
+  "planningcenter": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.planningcenter.com/en/151880-connect-ai-tools-to-planning-center.html"
+    }
+  },
+  "plaud": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.plaud.ai/hc/en-us/articles/57751078986265-Plaud-MCP"
+    }
+  },
   "posthog": {
     "note": "PostHog's rounded tile. The untiled mark has a black part that disappears on dark backgrounds.",
     "sha256": "161c1504caba1f8f6176bc9a3164ddf4d79e69c6e85f78a84d911e0ec2b58f24",
     "source": "https://raw.githubusercontent.com/PostHog/ai-plugin/6e7d8999b73719043ec56d9c066e7093b9a55861/assets/posthog-logomark-antigravity.svg",
     "source_sha256": "c001e52a8f1a66b8526d1824fbce9fe511dc1684d7ec52c73f8b892874700c69"
+  },
+  "postiz": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.postiz.com/mcp/introduction"
+    }
   },
   "postman": {
     "none": {
@@ -590,10 +668,34 @@
       "link": "https://learning.postman.com/docs/reference/postman-api/postman-mcp-server/postman-mcp-remote-server"
     }
   },
+  "prisma": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.prisma.io/docs/ai/tools/mcp-server"
+    }
+  },
+  "profound": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.tryprofound.com/mcp/overview"
+    }
+  },
+  "public": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://public.com/api/docs/templates/hosted-mcp"
+    }
+  },
   "pulumi": {
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://www.pulumi.com/docs/ai/guides/set-up-mcp-server/"
+    }
+  },
+  "pylon": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.usepylon.com/pylon-docs/integrations/pylon-mcp"
     }
   },
   "qdrant-cloud": {
@@ -608,16 +710,46 @@
       "link": "https://qdrant.tech/documentation/qdrant-mcp/docs/"
     }
   },
+  "qonto": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.qonto.com/mcp/overview"
+    }
+  },
+  "quo": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.quo.com/docs/mcp/connect"
+    }
+  },
   "railway": {
     "sha256": "d88163df31aa8c9fee0566b754b6ccab768f8e93a0696699be975d6fb43fdeb9",
     "source": "https://raw.githubusercontent.com/railwayapp/railway-skills/a4064f24f16d856f74d4183abacb876533776c82/plugins/railway/assets/logo.svg",
     "source_sha256": "b02d5fa9e12d74e6bebbdb771f100c47f64600da89835a742602c530d5ffd6a6",
     "note": "Cropped to the tile, without the source's empty margin."
   },
+  "raindrop": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.raindrop.io/integrations/mcp"
+    }
+  },
+  "readai": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.read.ai/hc/en-us/articles/49381158409491-MCP-Server"
+    }
+  },
   "readme": {
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://docs.readme.com/main/docs/readme-mcp"
+    }
+  },
+  "readwise": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.readwise.io/tools/mcp"
     }
   },
   "render": {

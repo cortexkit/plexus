@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-opusclip",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "OpusClip",
+  "summary": "Work with video projects and clips in OpusClip.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "ad3880dba87769ee139922ede2dcdc00e8f86c06ce6070e7f353ee808c73238b",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4e3ebac0f96a20ab33949be0982046a73f0c6a54133fb81765f63b610296353e",
+      "bytes": 239
+    },
+    {
+      "path": "skills/opusclip-guide/SKILL.md",
+      "sha256": "5bc07536108e8244a1381df822d88d53d12f52c4d42c51d723d14963845935ae",
+      "bytes": 325
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.opusclip/v1",
+      "guide": "skills/opusclip-guide/SKILL.md"
+    }
+  }
+}

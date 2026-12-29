@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-outer",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Outer",
+  "summary": "Connect your assistant to your Outer account.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "2cf9829773ee427a5d69e4a1b9b4285db66e30526defac047c3d8e97c8873d80",
+      "bytes": 354
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "295757131eace739ce002383b66484d396041f33ceaef1fb0539458023f2db4f",
+      "bytes": 231
+    },
+    {
+      "path": "skills/outer-guide/SKILL.md",
+      "sha256": "0eb7c62f3b41e19b91a89fe6ba910c3bcd83bce1f64efc10244997e6b22e88cb",
+      "bytes": 285
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.outer/v1",
+      "guide": "skills/outer-guide/SKILL.md"
+    }
+  }
+}

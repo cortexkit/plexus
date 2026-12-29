@@ -612,9 +612,111 @@ async fn developer_packages_pass_catalog_consumer_check() {
             "https://mcp.parallel.ai/mcp?login",
             SignIn::OAuth,
         ),
+        ("navan", "Navan", "https://mcp.navan.com/mcp", SignIn::OAuth),
+        (
+            "northbeam",
+            "Northbeam",
+            "https://mcp.northbeam.io",
+            SignIn::OAuth,
+        ),
+        (
+            "omnisend",
+            "Omnisend",
+            "https://mcp.omnisend.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "opusclip",
+            "OpusClip",
+            "https://mcp.opus.pro/mcp",
+            SignIn::OAuth,
+        ),
+        ("otter", "Otter", "https://mcp.otter.ai/mcp", SignIn::OAuth),
+        ("outer", "Outer", "https://outer.now/mcp", SignIn::OAuth),
+        (
+            "pandadoc",
+            "PandaDoc (US)",
+            "https://mcp.pandadoc.com/v1/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "paper-cloud",
+            "Paper",
+            "https://mcp.paper.design",
+            SignIn::OAuth,
+        ),
+        (
+            "picsart",
+            "Picsart",
+            "https://api.picsart.com/gen-ai/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "pipedrive",
+            "Pipedrive",
+            "https://mcp.pipedrive.ai/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "planningcenter",
+            "Planning Center",
+            "https://mcp.planningcenteronline.com/mcp",
+            SignIn::OAuth,
+        ),
+        ("plaud", "Plaud", "https://mcp.plaud.ai/mcp", SignIn::OAuth),
+        (
+            "postiz",
+            "Postiz",
+            "https://mcp.postiz.com/mcp-oauth-dynamic",
+            SignIn::OAuth,
+        ),
+        (
+            "prisma",
+            "Prisma",
+            "https://mcp.prisma.io/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "profound",
+            "Profound",
+            "https://mcp.tryprofound.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "public",
+            "Public",
+            "https://mcp.public.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "pylon",
+            "Pylon (US)",
+            "https://mcp.usepylon.com",
+            SignIn::OAuth,
+        ),
+        ("qonto", "Qonto", "https://mcp.qonto.com/mcp", SignIn::OAuth),
+        ("quo", "Quo", "https://mcp.quo.com/mcp", SignIn::OAuth),
+        (
+            "raindrop",
+            "Raindrop.io",
+            "https://api.raindrop.io/rest/v2/ai/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "readai",
+            "Read AI",
+            "https://api.read.ai/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "readwise",
+            "Readwise",
+            "https://mcp2.readwise.io/mcp",
+            SignIn::OAuth,
+        ),
     ] {
         match auth {
-            SignIn::Public => check_package_with_needs(plugin, title, url, json!([])).await,
+            SignIn::Public => check_package_with_needs(plugin, title, url, Value::Null).await,
             SignIn::OAuth => check_package(plugin, title, url).await,
             SignIn::Key(provider) => {
                 check_package_with_needs(plugin, title, url, json!([{"provider": provider}])).await
@@ -748,7 +850,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 128);
+    assert_eq!(count, 150);
 }
 
 #[test]
@@ -893,7 +995,7 @@ async fn check_package_review(
             .any(|line| line == tools_line),
         "{plugin}: {reply}"
     );
-    assert_eq!(result["needs"], needs);
+    assert_eq!(result["needs"], needs, "{plugin}: {reply}");
 
     let member = |path| members.iter().find(|(name, _)| *name == path).unwrap().1;
     let portable: Value = serde_json::from_slice(member("plugin.json")).unwrap();

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-qonto",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Qonto",
+  "summary": "Review transactions, invoices and payment requests in Qonto.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "42dfb6d55daae76d519f76f8ae5a97b09f54dc00924eb83687b622adc7040b41",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "a2107427783f18af5e5b7d2f03acdb600bf5cd25195ac647caed7b2a2644e841",
+      "bytes": 246
+    },
+    {
+      "path": "skills/qonto-guide/SKILL.md",
+      "sha256": "23d55998786169cc137b34fdaeb5ae5a415b1fbfef513c231cbf91811180ac49",
+      "bytes": 313
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.qonto/v1",
+      "guide": "skills/qonto-guide/SKILL.md"
+    }
+  }
+}

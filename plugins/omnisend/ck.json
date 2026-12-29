@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-omnisend",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Omnisend",
+  "summary": "Work with campaigns, contacts and reports in Omnisend.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a7b646f818ade32c6c02fff9b5d0978efa9a46c6199a11b34ee17ba993700d17",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "020e30e821eec90d5ce8ef15a9ec08a497ace23088304142d7c8ecaeed15a933",
+      "bytes": 246
+    },
+    {
+      "path": "skills/omnisend-guide/SKILL.md",
+      "sha256": "5b53ee56f37344dc346442d4a05b26df22e1de77af989bdb102b8bc5d4ef49fe",
+      "bytes": 300
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.omnisend/v1",
+      "guide": "skills/omnisend-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-prisma",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Prisma",
+  "summary": "Manage your Prisma projects and databases.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "d49af99e5ce7b2f892ca0fec322b7e936ba9a46f3c3bd1a16f3b74d4e4e28e94",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bcc453ebe36174cb21f15284a32463e72ca86de4e0ba244155e5135f902137ce",
+      "bytes": 230
+    },
+    {
+      "path": "skills/prisma-guide/SKILL.md",
+      "sha256": "a320b2646336caf5603835c928aad8f8033450973051f3cb5765384d9b0e8487",
+      "bytes": 270
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.prisma/v1",
+      "guide": "skills/prisma-guide/SKILL.md"
+    }
+  }
+}
