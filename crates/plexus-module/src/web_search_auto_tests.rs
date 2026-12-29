@@ -264,6 +264,18 @@ fn connections(store: &PlexusStore, app: &str) -> Vec<plexus_core::storage::Conn
         .collect()
 }
 
+/// The search connections in `connections.overview`.
+fn listed_for_apps(state: &ModuleState) -> Vec<String> {
+    let overview = state.store().connections_overview(1, false).unwrap();
+    serde_json::to_value(overview).unwrap()["connections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row["app_key"] == "exa_rest")
+        .map(|row| row["connection_id"].as_str().unwrap().to_owned())
+        .collect()
+}
+
 fn grant_count(store: &PlexusStore, id: &str) -> usize {
     store
         .list_all_grants(OWNER)
@@ -536,6 +548,7 @@ async fn retired_or_missing_revokes_normally_and_keeps_same_consent_revoked() {
             .unwrap()
             .iter()
             .any(|row| row.action.as_deref() == Some("auto_key_removed")));
+        assert!(listed_for_apps(&state).is_empty(), "its key is gone");
         reconciler.reconcile(&state, &active, 2, true).unwrap();
         assert_eq!(
             connections(state.store(), "exa_rest").len(),
@@ -599,6 +612,8 @@ async fn person_revoke_is_sticky_across_restart_but_a_key_stored_anew_connects_n
         .unwrap()
         .iter()
         .any(|row| row.action.as_deref() == Some("auto_person_revoked")));
+    // The person switched this one off, and an app says so.
+    assert_eq!(listed_for_apps(&state), ["conn-exa-rest"]);
     let mut new = only("exa");
     new["result"]["credentials"][0]["incarnation"] = json!("new-incarnation");
     reconciler.reconcile(&state, &new, 2, true).unwrap();
@@ -622,6 +637,8 @@ async fn person_revoke_is_sticky_across_restart_but_a_key_stored_anew_connects_n
         "active"
     );
     assert_eq!(grant_count(state.store(), "conn-web-search-exa-1"), 1);
+    // Both name the same vault record, so only the working one is listed for the apps.
+    assert_eq!(listed_for_apps(&state), ["conn-web-search-exa-1"]);
     assert_eq!(
         state
             .store()

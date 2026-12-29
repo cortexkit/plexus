@@ -573,6 +573,17 @@ fn read_connections(
              WHERE h.connection_principal = c.principal AND h.connection_id = c.connection_id)
            -- What a removed bot leaves behind for the audit trail.
            AND NOT (c.connection_id GLOB 'github-handle-*' AND c.status = 'disabled')
+           -- A search connection that ended with its key, or that the person
+           -- removed before storing the key again. It names the same vault record
+           -- as the working one, and an app would call that key switched off.
+           AND NOT (c.status = 'revoked' AND EXISTS (
+               SELECT 1 FROM web_search_auto_connections a
+               WHERE a.principal = c.principal AND a.connection_id = c.connection_id
+                 AND (a.ended_reason IN ('key_removed', 'legacy_key_removed') OR EXISTS (
+                   SELECT 1 FROM web_search_auto_connections later
+                   WHERE later.principal = a.principal AND later.provider = a.provider
+                     AND later.credential_id = a.credential_id
+                     AND later.revoked_at_ms IS NULL))))
          ORDER BY c.principal, c.connection_id",
     )?;
     let rows = statement.query_map([CATALOG_PRINCIPAL], |row| {
