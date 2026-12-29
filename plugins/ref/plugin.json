@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "ref",
+  "displayName": "Ref",
+  "description": "Search and read technical documentation with Ref.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

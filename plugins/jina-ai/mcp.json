@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "jina-ai": {
+      "type": "streamable-http",
+      "url": "https://mcp.jina.ai/v1",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "api_key",
+            "key_provider": "jina-ai",
+            "header": "Authorization",
+            "prefix": "Bearer "
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-omni-analytics",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Omni Analytics",
+  "summary": "Explore and query Omni Analytics data.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "d8e13f6e5d2444296c5950ad4ca582f091175ad563acb8cd8a77a53cc6798b7e",
+      "bytes": 383
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "340844da27147f44ca3c3a853086e9e54d037c4dc4c7f2c0eab606b8232217d3",
+      "bytes": 242
+    },
+    {
+      "path": "skills/omni-analytics-guide/SKILL.md",
+      "sha256": "57072ed278d44b87292e93fc130c39da2a21b4bf17cde706e507295008de1f6d",
+      "bytes": 297
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.omni_analytics/v1",
+      "guide": "skills/omni-analytics-guide/SKILL.md"
+    }
+  }
+}

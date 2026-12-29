@@ -133,6 +133,7 @@ async fn next_vendor_packages_pass_catalog_consumer_check() {
 #[tokio::test]
 async fn remote_service_packages_pass_catalog_consumer_check() {
     for (plugin, title, url) in [
+        ("ashby", "Ashby", "https://mcp.ashbyhq.com/mcp/v1"),
         ("axiom", "Axiom (US)", "https://mcp.axiom.co/mcp"),
         (
             "braintrust",
@@ -146,9 +147,20 @@ async fn remote_service_packages_pass_catalog_consumer_check() {
             "ClickStack",
             "https://mcp.clickhouse.cloud/clickstack",
         ),
+        (
+            "cockroachdb",
+            "CockroachDB",
+            "https://cockroachlabs.cloud/mcp",
+        ),
+        (
+            "confidence",
+            "Confidence",
+            "https://mcp.confidence.dev/mcp/flags",
+        ),
         ("consensus", "Consensus", "https://mcp.consensus.app/mcp"),
         ("contentful", "Contentful", "https://mcp.contentful.com/mcp"),
         ("devcycle", "DevCycle", "https://mcp.devcycle.com/mcp"),
+        ("expo", "Expo", "https://mcp.expo.dev/mcp"),
         ("heroku", "Heroku", "https://mcp.heroku.com/mcp"),
         (
             "honeycomb",
@@ -156,40 +168,79 @@ async fn remote_service_packages_pass_catalog_consumer_check() {
             "https://mcp.honeycomb.io/mcp",
         ),
         ("jam", "Jam", "https://mcp.jam.dev/mcp"),
+        ("jotform", "Jotform", "https://mcp.jotform.com/"),
+        ("keiki", "Keiki", "https://onkeiki.com/mcp"),
         (
             "logfire",
             "Logfire (US)",
             "https://logfire-us.pydantic.dev/mcp",
         ),
         ("logrocket", "LogRocket", "https://mcp.logrocket.com/mcp"),
+        ("magicpath", "MagicPath", "https://api.magicpath.ai/mcp"),
         (
             "mermaid-chart",
             "Mermaid Chart",
             "https://mcp.mermaid.ai/mcp",
         ),
         ("motherduck", "MotherDuck", "https://api.motherduck.com/mcp"),
+        (
+            "new-relic",
+            "New Relic (US)",
+            "https://mcp.newrelic.com/mcp/",
+        ),
+        (
+            "omni-analytics",
+            "Omni Analytics",
+            "https://callbacks.omniapp.co/callback/mcp",
+        ),
+        ("opsera", "Opsera DevSecOps", "https://agent.opsera.ai/mcp"),
+        ("photon", "Photon", "https://mcp.photon.codes/mcp"),
+        ("port", "Port (EU)", "https://mcp.port.io/v1"),
+        ("pulumi", "Pulumi", "https://mcp.ai.pulumi.com/mcp"),
         ("raygun", "Raygun", "https://api.raygun.com/v3/mcp"),
+        ("ref", "Ref", "https://api.ref.tools/mcp"),
+        ("rootly", "Rootly", "https://mcp.rootly.com/mcp"),
         (
             "sp-global",
             "S&P Global",
             "https://kfinance.kensho.com/integrations/mcp",
         ),
         (
+            "spottercode",
+            "SpotterCode",
+            "https://spottercode.thoughtspot.app/mcp",
+        ),
+        (
             "thousandeyes",
             "ThousandEyes",
             "https://api.thousandeyes.com/mcp",
         ),
+        ("val-town", "Val Town", "https://api.val.town/v3/mcp"),
         ("webull", "Webull", "https://api.webull.com/mcp"),
     ] {
         check_package(plugin, title, url).await;
     }
-    check_package_with_needs(
-        "bitrise",
-        "Bitrise",
-        "https://mcp.bitrise.io/",
-        json!([{"provider": "bitrise"}]),
-    )
-    .await;
+}
+
+#[tokio::test]
+async fn key_authenticated_packages_pass_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        ("bitrise", "Bitrise", "https://mcp.bitrise.io/"),
+        (
+            "confluent",
+            "Confluent Cloud",
+            "https://api.confluent.cloud/mcp/v1",
+        ),
+        ("jina-ai", "Jina AI", "https://mcp.jina.ai/v1"),
+        (
+            "langfuse",
+            "Langfuse (EU)",
+            "https://cloud.langfuse.com/api/public/mcp",
+        ),
+        ("qdrant", "Qdrant Cloud", "https://api.cloud.qdrant.io/mcp"),
+    ] {
+        check_package_with_needs(plugin, title, url, json!([{"provider": plugin}])).await;
+    }
 }
 
 #[tokio::test]
@@ -199,6 +250,16 @@ async fn public_docs_packages_pass_catalog_consumer_check() {
             "astro-docs",
             "Astro Docs",
             "https://mcp.docs.astro.build/mcp",
+        ),
+        (
+            "atlassian-forge",
+            "Atlassian Forge",
+            "https://mcp.atlassian.com/v1/forge/mcp",
+        ),
+        (
+            "circle",
+            "Circle Docs",
+            "https://api.circle.com/v1/codegen/mcp",
         ),
         (
             "elastic",
@@ -216,8 +277,28 @@ async fn public_docs_packages_pass_catalog_consumer_check() {
             "https://learn.microsoft.com/api/mcp",
         ),
         ("nuxt", "Nuxt", "https://nuxt.com/mcp"),
+        (
+            "openai-developers",
+            "OpenAI Developer Docs",
+            "https://developers.openai.com/mcp",
+        ),
+        (
+            "phantom-connect",
+            "Phantom Developer Docs",
+            "https://docs.phantom.com/mcp",
+        ),
+        (
+            "temporal",
+            "Temporal Docs",
+            "https://docs.temporal.io/api/mcp",
+        ),
+        (
+            "tiger-data-pg-aiguide",
+            "Tiger Data PostgreSQL Docs",
+            "https://mcp.tigerdata.com/docs",
+        ),
     ] {
-        check_package_with_needs(plugin, title, url, json!([])).await;
+        check_package_with_needs(plugin, title, url, Value::Null).await;
     }
 }
 
@@ -346,7 +427,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 40);
+    assert_eq!(count, 92);
 }
 
 #[test]

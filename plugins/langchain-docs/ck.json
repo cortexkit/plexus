@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.langchain-docs/v1",
+      "tag": "plugin:cortexkit.langchain_docs/v1",
       "guide": "skills/langchain-docs-guide/SKILL.md"
     }
   }

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-circle",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Circle Docs",
+  "summary": "Look up Circle SDKs and payment integration guides.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "8dc4d6126888971b01df92a7e7ccc356ef16a2b61947b6a3aab3b83d30122271",
+      "bytes": 334
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "37f8fdeae0155631ad6b82e6739d3d5753eb1c3e6eb600dc40206f22e1051eaa",
+      "bytes": 244
+    },
+    {
+      "path": "skills/circle-guide/SKILL.md",
+      "sha256": "76fae298f9d4b91459adfb2311babc853d823d0f6c2abc576320bef7442f0b39",
+      "bytes": 323
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.circle/v1",
+      "guide": "skills/circle-guide/SKILL.md"
+    }
+  }
+}

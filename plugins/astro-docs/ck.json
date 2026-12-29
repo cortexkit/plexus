@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.astro-docs/v1",
+      "tag": "plugin:cortexkit.astro_docs/v1",
       "guide": "skills/astro-docs-guide/SKILL.md"
     }
   }

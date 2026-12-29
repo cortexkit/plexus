@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-new-relic",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "New Relic (US)",
+  "summary": "Query New Relic telemetry, alerts, and dashboards.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "3ba66ebd8b70dd9981afe3891593c03df2598ef79ce8a15c33a8adfee6445f6f",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3647e5307891303c402c19af3863b3a189697d515677e92281ff49b9aed36a38",
+      "bytes": 249
+    },
+    {
+      "path": "skills/new-relic-guide/SKILL.md",
+      "sha256": "b286d349355c3ce32ec5ba0a0ee356f3597869c7f08b0ebc5270b9d18f224a0d",
+      "bytes": 285
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.new_relic/v1",
+      "guide": "skills/new-relic-guide/SKILL.md"
+    }
+  }
+}

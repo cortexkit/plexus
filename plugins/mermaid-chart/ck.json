@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.mermaid-chart/v1",
+      "tag": "plugin:cortexkit.mermaid_chart/v1",
       "guide": "skills/mermaid-chart-guide/SKILL.md"
     }
   }

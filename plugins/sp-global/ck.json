@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.sp-global/v1",
+      "tag": "plugin:cortexkit.sp_global/v1",
       "guide": "skills/sp-global-guide/SKILL.md"
     }
   }

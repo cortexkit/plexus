@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-atlassian-forge",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Atlassian Forge",
+  "summary": "Look up Atlassian Forge modules and development guides.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "1f96f29b1b2f618b22d0258e1ab7dc1a05a68e755e10f974d7a064956b76b9a2",
+      "bytes": 344
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "658f7505d77d096fe82ca7de8a80c10d8c1d2f4b3c0990313a3cb282c1704889",
+      "bytes": 261
+    },
+    {
+      "path": "skills/atlassian-forge-guide/SKILL.md",
+      "sha256": "b601ce5b2071fdadf9323b65e28c8d7de152439db79e3bff50162a2571c176b1",
+      "bytes": 313
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.atlassian_forge/v1",
+      "guide": "skills/atlassian-forge-guide/SKILL.md"
+    }
+  }
+}

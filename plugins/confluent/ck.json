@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-confluent",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Confluent Cloud",
+  "summary": "Inspect Confluent Cloud environments, connectors, and metrics.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "717aaca66c890f526764c7118df262ac5602ee601c0e4cb728d31d2598a811e7",
+      "bytes": 449
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "85ed75e356180ba5863a04f0a2e464d4de043864579e43e427aa8c2a14363822",
+      "bytes": 262
+    },
+    {
+      "path": "skills/confluent-guide/SKILL.md",
+      "sha256": "b32aca2f0e7e7657ac842188020fb3260777cce020ee3381aced5b06a3f97d48",
+      "bytes": 372
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.confluent/v1",
+      "guide": "skills/confluent-guide/SKILL.md"
+    }
+  }
+}

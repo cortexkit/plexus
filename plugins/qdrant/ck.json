@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-qdrant",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Qdrant Cloud",
+  "summary": "Inspect and manage Qdrant Cloud clusters and backups.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "b518ec73673473d661ea82495af774352210091c9825cdc39d25893ff0f80543",
+      "bytes": 441
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b474fe9b94e030d80e8b4462e382cd94e4ac79308e2c87e47d87a75e03ae2aa6",
+      "bytes": 247
+    },
+    {
+      "path": "skills/qdrant-guide/SKILL.md",
+      "sha256": "0f464cc6987c3f269d6b9abb477304d2504d83017c2e2cc2771ff3bc56d5d3cd",
+      "bytes": 286
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.qdrant/v1",
+      "guide": "skills/qdrant-guide/SKILL.md"
+    }
+  }
+}

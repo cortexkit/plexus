@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-jina-ai",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Jina AI",
+  "summary": "Search the web, read pages, and rerank results with Jina AI.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "70c1e94038854fd671d8befe8180feaab1b6211589eafd13b2ca75eac1285e27",
+      "bytes": 434
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "35a88eeddf079eb1724c78f816171b3535bd0172ee8330faab154a8cff26f75d",
+      "bytes": 250
+    },
+    {
+      "path": "skills/jina-ai-guide/SKILL.md",
+      "sha256": "f38f0cee9dacae786402fde2df6e2bd0814f88327fd6bac4bc4d2ea16b96c65b",
+      "bytes": 333
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.jina_ai/v1",
+      "guide": "skills/jina-ai-guide/SKILL.md"
+    }
+  }
+}

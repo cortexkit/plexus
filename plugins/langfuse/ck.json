@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-langfuse",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Langfuse (EU)",
+  "summary": "Inspect Langfuse traces, prompts, and evaluations.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "7ff89c67721b960c094316a61e1d5d638d20ccc1609f4e1cbeccd81f36f72baf",
+      "bytes": 455
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7bfaf1759242333eb41c121d576e64ff84dc02fe1b0d08303d8f051618630897",
+      "bytes": 247
+    },
+    {
+      "path": "skills/langfuse-guide/SKILL.md",
+      "sha256": "208167e71f4f8ade91b0d044873a9215aa1cb3c7bd7ee73386a946a5735c417f",
+      "bytes": 298
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.langfuse/v1",
+      "guide": "skills/langfuse-guide/SKILL.md"
+    }
+  }
+}

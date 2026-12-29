@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "new-relic",
+  "displayName": "New Relic (US)",
+  "description": "Query New Relic telemetry, alerts, and dashboards.",
+  "version": "1.0.0",
+  "license": "MIT"
+}
