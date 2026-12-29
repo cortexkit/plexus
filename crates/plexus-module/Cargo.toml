@@ -66,7 +66,7 @@ cortexkit-causes = { workspace = true }
 cortexkit-cli-output = "=0.1.1"
 cortexkit-doctor = "=0.7.7"
 cortexkit-log = { workspace = true }
-cortexkit-restore = "=0.1.10"
+cortexkit-restore = "=0.1.16"
 # `tokio` opens the relay's connection, through the computer's proxy where one is set.
 cortexkit-tls = { workspace = true, features = ["tokio"] }
 cortexkit-role-agent-data = "0.5.1"
@@ -120,10 +120,10 @@ rusqlite = { workspace = true }
 futures-util = { version = "0.3", features = ["sink"] }
 
 [build-dependencies]
-cortexkit-windows-program-info = "=0.1.1"
+cortexkit-windows-program-info = "=0.1.2"
 
 [target.'cfg(windows)'.dev-dependencies]
-cortexkit-windows-program-info = "=0.1.1"
+cortexkit-windows-program-info = "=0.1.2"
 
 [dev-dependencies]
 cortexkit-doctor-conformance = "=0.7.7"

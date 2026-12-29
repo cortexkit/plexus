@@ -759,9 +759,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-restore"
-version = "0.1.10"
+version = "0.1.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ae4c7e1d12fd1e2fea446f4e53c05f4adaf5a43bf8bbf39925e9c5eabfac7e48"
+checksum = "51c11ec5146a9e1b9b88f63f3363f5794c8b3b2a3d6ee41c830fa76877c9c206"
 dependencies = [
  "cortexkit-causes",
  "serde",
@@ -915,9 +915,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-windows-program-info"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7d351be12b12a42d7e71d01f909ba0e2344b4e50d3dfe260d282610664fbab7b"
+checksum = "3bec8a3528ce09d58f93c6de26eaf13ffe54beed88e5b8604e3eadb2eddbdfbd"
 
 [[package]]
 name = "cpufeatures"
