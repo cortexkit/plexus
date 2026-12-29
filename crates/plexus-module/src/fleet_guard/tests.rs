@@ -587,6 +587,44 @@ fn a_computer_removed_from_the_account_has_no_group() {
     );
 }
 
+/// The key books of a computer whose group is being restored: the hold comes with the group, and
+/// it ends with it.
+#[test]
+fn a_recorded_hold_stands_as_long_as_its_group() {
+    let folder = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/fixtures/callosum-permission-recovery-hold-book-v1/cases.json"
+    );
+    let recorded: Value = serde_json::from_slice(&std::fs::read(folder).unwrap()).unwrap();
+    let (scratch, state) = ready("fleet-recorded-hold");
+    let stored = || -> Option<String> {
+        rusqlite::Connection::open(&*scratch)
+            .unwrap()
+            .query_row("SELECT hold FROM fleet_guard", [], |row| row.get(0))
+            .unwrap()
+    };
+    let group = "b".repeat(32);
+    let hold = "3".repeat(32);
+    let held = (Some(group.as_str()), Some(hold.as_str()));
+    let cases = recorded["cases"].as_array().unwrap();
+    for (case, (fleet, hold)) in cases.iter().zip([
+        // Without `fleet_id` nobody knows the group yet, so the last known one stays.
+        (Some(FLEET), None),
+        held,
+        held,
+        held,
+        held,
+        (None, None),
+    ]) {
+        let name = &case["name"];
+        follow(&state, &case["reply"]);
+        let book = state.runtime.fleet_guard.book().unwrap();
+        assert_eq!((book.fleet_id(), book.hold()), (fleet, hold), "{name}");
+        assert_eq!(stored().as_deref(), hold, "{name}");
+    }
+    assert_eq!(cases.len(), 6);
+}
+
 /// The group is the same as when Plexus was stopped. Only the membership says that the computer
 /// was away meanwhile, and that a removal can have passed it by.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
