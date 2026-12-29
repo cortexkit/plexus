@@ -1073,9 +1073,9 @@ fn a_call_is_decided_as_if_every_fonsos_grants_were_read() {
             };
             assert_eq!(
                 f.store
-                    .catalog_plugin_call_access(CONNECTION, Some(agent))
+                    .catalog_plugin_call_access(CONNECTION, Some(agent), true)
                     .unwrap(),
-                Some(expected),
+                (Some(expected), None),
                 "{agent} with mix {mix:010b}"
             );
         }
@@ -1097,8 +1097,10 @@ fn a_call_is_decided_as_if_every_fonsos_grants_were_read() {
         ("bo", PluginAccessState::Granted),
     ] {
         assert_eq!(over_all_rows(agent), expected == PluginAccessState::Granted);
-        let state = f.store.catalog_plugin_call_access(CONNECTION, Some(agent));
-        assert_eq!(state.unwrap(), Some(expected), "{agent}");
+        let state = f
+            .store
+            .catalog_plugin_call_access(CONNECTION, Some(agent), true);
+        assert_eq!(state.unwrap(), (Some(expected), None), "{agent}");
     }
 }
 

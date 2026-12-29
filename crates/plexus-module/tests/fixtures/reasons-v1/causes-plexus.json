@@ -657,6 +657,11 @@
       "about": "There is no room for another shared permission."
     },
     {
+      "code": "shared_permissions_wait",
+      "group": "connection",
+      "about": "Connected Devices hasn't answered since the last start, so shared permissions don't count here yet."
+    },
+    {
       "code": "sign_in_broken",
       "group": "sign_in",
       "about": "These services need a new sign-in.",

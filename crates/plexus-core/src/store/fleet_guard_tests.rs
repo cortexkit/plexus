@@ -71,6 +71,48 @@ fn now() -> u64 {
     now_ms() as u64
 }
 
+#[test]
+fn fleet_record_access_is_listed_but_not_usable_before_the_first_book() {
+    let mut rig = Rig::with_plugin();
+    rig.deliver(&grant_for(1, A).sign());
+    rig.store()
+        .grant_catalog_plugin_access(B, PACKAGE, "manifest-1", "person")
+        .unwrap();
+    let before = rig.agent_grants(A);
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0].1, "fleet_record");
+
+    let opened = rig.restart();
+    assert!(opened.awaits_book && opened.pair_changes.is_empty());
+    assert!(rig.has_access(A));
+    assert_eq!(rig.agent_grants(A), before);
+
+    let access = |rig: &Rig, agent: &str| {
+        rig.store()
+            .catalog_plugin_call_access(CONNECTION, Some(agent), true)
+            .unwrap()
+    };
+    assert_eq!(
+        access(&rig, A),
+        (Some(PluginAccessState::None), Some("Notes".into()))
+    );
+    assert_eq!(access(&rig, B), (Some(PluginAccessState::Granted), None));
+    let connection = rig
+        .store()
+        .connection("direct", CONNECTION)
+        .unwrap()
+        .unwrap();
+    let grants = rig
+        .store()
+        .scoped_invoke_grant_rows(&connection, "reserved:basal", Some(A))
+        .unwrap();
+    assert!(grants.iter().all(|row| row.agent_id.is_none()));
+
+    assert!(!rig.take_book(&Book::new()).awaits_book);
+    assert_eq!(access(&rig, A), (Some(PluginAccessState::Granted), None));
+    assert_eq!(rig.agent_grants(A), before);
+}
+
 fn open(path: &Path) -> PlexusStore {
     crate::test_scratch::open_store(&plexus_store_descriptor(path.to_string_lossy())).unwrap()
 }

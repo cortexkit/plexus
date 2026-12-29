@@ -14,8 +14,8 @@ use std::sync::Mutex;
 use cortexkit_fleet_guard::cingulate_grant::{valid_row_key, Holder};
 use cortexkit_fleet_guard::cortexkit_fleet_records::{fingerprint, Record};
 use cortexkit_fleet_guard::{
-    Answer, AnswerState, Cancel, CarrierBook, Env, Guard, InEffect, Mark, Page, PageLimit,
-    RecordToSign, Refusal, Rules, Scope, State, Step, Tap, MARK_FILE,
+    Answer, AnswerState, Cancel, CarrierBook, Env, Guard, InEffect, InventoryPage, Mark, Page,
+    PageLimit, RecordToSign, Refusal, Rules, Scope, State, Step, Tap, MARK_FILE,
 };
 
 use super::catalog_plugins::{
@@ -72,6 +72,22 @@ pub(super) struct MarkFile {
     path: Option<PathBuf>,
     /// One step at a time, from reading the document to writing the file.
     steps: Mutex<Steps>,
+}
+
+/// A Fonso's grant (aliased `g`) can authorize a call before the first book only if it is local.
+/// The carrier grant gives no Fonso access by itself; a local Fonso grant can still use it.
+/// Lists and revocations read the real rows without this predicate.
+pub(super) const GRANT_COUNTS_FOR_CALL: &str = "(g.agent_id IS NULL OR NOT EXISTS (
+    SELECT 1 FROM plugin_grant_sources s, fleet_guard b
+    WHERE s.grant_id=g.grant_id AND s.source_kind='fleet_record' AND b.awaits_book=1
+))";
+
+pub(crate) fn awaits_book_on_conn(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS (SELECT 1 FROM fleet_guard WHERE awaits_book=1)",
+        [],
+        |row| row.get(0),
+    )
 }
 
 #[derive(Default)]
@@ -213,6 +229,9 @@ pub struct FleetStep {
     pub all_records_wanted: bool,
     pub fleet_changed: bool,
     pub in_fleet: bool,
+    /// Calls cannot use the materialized rows until the first key book is saved.
+    pub awaits_book: bool,
+    pub hold: Option<String>,
     /// Some permission was given with a tap and waits only because of the person's setting: it
     /// asks for more, or nobody could read it.
     pub waits_for_setting: bool,
@@ -238,6 +257,8 @@ struct Document {
     state: State,
     fleet_id: Option<String>,
     machine_id: Option<String>,
+    awaits_book: bool,
+    hold: Option<String>,
     /// Whether the step that uses this document changed `fleet_id`.
     group_changed: bool,
 }
@@ -259,18 +280,28 @@ fn random(bytes: &mut [u8]) {
 
 impl Document {
     fn read(conn: &Connection) -> rusqlite::Result<Self> {
-        let row: Option<(String, Option<String>, Option<String>)> = conn
+        let row = conn
             .query_row(
-                "SELECT state_json, fleet_id, machine_id FROM fleet_guard",
+                "SELECT state_json, fleet_id, machine_id, awaits_book, hold FROM fleet_guard",
                 [],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
             )
             .optional()?;
-        let Some((state, fleet_id, machine_id)) = row else {
+        let Some((state, fleet_id, machine_id, awaits_book, hold)) = row else {
             return Ok(Self {
                 state: State::default(),
                 fleet_id: None,
                 machine_id: None,
+                awaits_book: false,
+                hold: None,
                 group_changed: false,
             });
         };
@@ -278,20 +309,25 @@ impl Document {
             state: serde_json::from_str(&state).map_err(backend)?,
             fleet_id,
             machine_id,
+            awaits_book,
+            hold,
             group_changed: false,
         })
     }
 
     fn save(&self, conn: &Connection) -> rusqlite::Result<()> {
         conn.execute(
-            "INSERT INTO fleet_guard (only_row, state_json, fleet_id, machine_id)
-             VALUES (1, ?1, ?2, ?3)
+            "INSERT INTO fleet_guard (only_row, state_json, fleet_id, machine_id, awaits_book, hold)
+             VALUES (1, ?1, ?2, ?3, ?4, ?5)
              ON CONFLICT(only_row) DO UPDATE SET state_json=excluded.state_json,
-                 fleet_id=excluded.fleet_id, machine_id=excluded.machine_id",
+                 fleet_id=excluded.fleet_id, machine_id=excluded.machine_id,
+                 awaits_book=excluded.awaits_book, hold=excluded.hold",
             (
                 serde_json::to_string(&self.state).map_err(backend)?,
                 &self.fleet_id,
                 &self.machine_id,
+                self.awaits_book,
+                &self.hold,
             ),
         )?;
         Ok(())
@@ -305,6 +341,12 @@ impl Document {
             Some(book) => book.env(machine_id, now_ms),
             None => Env::new(self.fleet_id.as_deref(), machine_id, None, now_ms),
         };
+        // Keep the materialized grants and rules until the carrier answers. Call reads check
+        // the saved flag without revoking access, withdrawing cards, or changing grant ids.
+        env.awaits_first_book = false;
+        if moment.book.is_none_or(CarrierBook::awaits_first_book) && env.hold.is_none() {
+            env.hold = self.hold.as_deref();
+        }
         env.tap = moment.tap;
         env
     }
@@ -509,8 +551,10 @@ impl Document {
                 .next_expiry(&self.state, &env)
                 .and_then(|at| i64::try_from(at).ok()),
             paused,
-            needs_records: paused || list_waits,
+            needs_records: paused || list_waits || self.hold.is_some(),
             in_fleet: self.fleet_id.is_some(),
+            awaits_book: self.awaits_book,
+            hold: self.hold.clone(),
             waits_for_setting: !self.waiting_for_setting(guard, moment).is_empty(),
             answers,
             pair_changes: followed.pair_changes,
@@ -740,8 +784,20 @@ impl PlexusStore {
             // the key book: that one can fail to be saved. The other two change no permission,
             // so they must not hide from the next step that the group is another one.
             let works_out = !matches!(call, FleetCall::Answered { .. } | FleetCall::Signed { .. });
+            let awaited = document.awaits_book;
+            let held = document.hold.clone();
+            if matches!(call, FleetCall::Opened { .. }) {
+                document.awaits_book = document.fleet_id.is_some();
+            }
             if let Some(book) = moment.book.filter(|_| works_out) {
                 document.fleet_id = book.fleet_id().map(str::to_owned);
+                if !book.awaits_first_book() {
+                    document.awaits_book = false;
+                }
+                // A partial book can announce a hold, but its silence cannot end one.
+                if !book.awaits_first_book() || book.hold().is_some() {
+                    document.hold = book.hold().map(str::to_owned);
+                }
             }
             let fleet_changed = known.0 != document.fleet_id;
             let delivered = match &call {
@@ -792,12 +848,14 @@ impl PlexusStore {
             if fleet_changed && known.0.is_some() && document.fleet_id.is_some() {
                 self.keep_after_move_on_conn(conn, guard.rules(), moment)?;
             }
+            let metadata_changed =
+                identity_changed || awaited != document.awaits_book || held != document.hold;
             let applied = self.apply_step_on_conn(
                 conn,
                 &mut document,
                 guard.rules(),
                 step,
-                identity_changed,
+                metadata_changed,
                 moment,
             )?;
             if let (Some(mut place), FleetCall::KeyBook { .. } | FleetCall::CaughtUp { .. }) =
@@ -812,7 +870,7 @@ impl PlexusStore {
                 },
             ) = (&document.fleet_id, &call)
             {
-                if !fleet_changed && *named == Some(fleet_id) {
+                if !fleet_changed && document.hold.is_none() && *named == Some(fleet_id) {
                     keeping::has_all_records_on_conn(conn, fleet_id)?;
                 }
             }
@@ -1167,6 +1225,29 @@ impl PlexusStore {
         })
     }
 
+    /// Whether there is a saved permission that the first key book could let count.
+    /// With no agent or plugin, check all records for the operator's permissions page.
+    pub fn awaits_book_for_permissions(
+        &self,
+        agent: Option<&str>,
+        plugin: Option<&str>,
+    ) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS (SELECT 1 FROM fleet_guard WHERE awaits_book=1) AND (
+                   EXISTS (SELECT 1 FROM grants g JOIN plugin_grant_sources s USING (grant_id)
+                           JOIN catalog_plugin_installs i ON i.connection_id=g.connection_id
+                           WHERE s.source_kind='fleet_record' AND g.agent_id IS NOT NULL
+                             AND (?1 IS NULL OR g.agent_id=?1)
+                             AND (?2 IS NULL OR ?2 IN (i.connection_id,i.package)))
+                   OR EXISTS (SELECT 1 FROM fleet_allows a JOIN catalog_plugin_installs i USING (package)
+                              WHERE (?1 IS NULL OR a.agent_id=?1) AND (?2 IS NULL OR ?2 IN (i.connection_id,i.package))))",
+                (agent, plugin),
+                |row| row.get(0),
+            )
+        })
+    }
+
     /// One page of the records that this computer can hand back.
     pub fn fleet_records_held(
         &self,
@@ -1178,6 +1259,34 @@ impl PlexusStore {
             let document = Document::read(conn)?;
             let env = document.env(FleetMoment::at(now));
             Ok(Guard::new(AnyRow).records_held(&document.state, cursor, limit, &env))
+        })
+    }
+
+    /// Only the carrier recovering the stored group and hold can read its inventory.
+    pub fn fleet_recovery_inventory(
+        &self,
+        hold: &str,
+        fleet_id: &str,
+        snapshot: Option<&str>,
+        cursor: Option<&str>,
+        limit: PageLimit,
+        now: i64,
+    ) -> Result<Option<Result<InventoryPage, Refusal>>, StoreError> {
+        self.inner.with_read(|conn| {
+            let document = Document::read(conn)?;
+            if document.hold.as_deref() != Some(hold)
+                || document.fleet_id.as_deref() != Some(fleet_id)
+            {
+                return Ok(None);
+            }
+            let env = document.env(FleetMoment::at(now));
+            Ok(Some(Guard::new(AnyRow).inventory(
+                &document.state,
+                snapshot,
+                cursor,
+                limit,
+                &env,
+            )))
         })
     }
 

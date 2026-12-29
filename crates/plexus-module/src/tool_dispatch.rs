@@ -223,6 +223,18 @@ pub(super) async fn handle_frame(
                 });
                 return Ok(true);
             }
+            if method == Some(fleet_guard::RECOVERY_INVENTORY) {
+                send_tool_response(
+                    writer,
+                    frame.header.ver,
+                    frame.header.channel,
+                    frame.header.epoch,
+                    frame.header.corr,
+                    federated::caller_not_allowed(),
+                )
+                .await?;
+                return Ok(true);
+            }
             if let Some(method) = operator_op {
                 let writer = writer.clone();
                 let state = Arc::clone(state);
@@ -598,6 +610,17 @@ pub(super) async fn handle_tool_request_with_reply_guard(
             .await;
         }
     };
+    if object.get("method").and_then(Value::as_str) == Some(fleet_guard::RECOVERY_INVENTORY) {
+        return send_tool_response(
+            writer,
+            frame.header.ver,
+            channel,
+            epoch,
+            correlation,
+            federated::caller_not_allowed(),
+        )
+        .await;
+    }
     // The display reader's bind admits only authority-free view metadata.
     // Guard the whole dispatch surface here so a management method cannot
     // bypass the restriction by avoiding the facade's tool-call path.

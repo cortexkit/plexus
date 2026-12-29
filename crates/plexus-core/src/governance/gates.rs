@@ -24,6 +24,7 @@ impl AuthorizationRequest {
 
 /// How a connection's plugin grant stands for one Fonso.
 enum PluginPair {
+    AwaitingBook(String),
     /// The connection is not an installed catalog plugin.
     NotPlugin,
     Granted,
@@ -58,11 +59,11 @@ where
         }
         let access = || {
             self.store
-                .catalog_plugin_call_access(connection_id, agent_id)
+                .catalog_plugin_call_access(connection_id, agent_id, wait)
                 .map_err(|_| Denial::StoreFailure)
         };
         let mut current = access()?;
-        if current == Some(PluginAccessState::Granted) && !self.standing_allows_ready() {
+        if current.0 == Some(PluginAccessState::Granted) && !self.standing_allows_ready() {
             if !wait || !self.wait_for_standing_allows() {
                 // Plugin installation selections have no per-call card. Treat a
                 // still-gated selection as missing, but let the caller retry.
@@ -73,7 +74,10 @@ where
         if awaiting_recovery() {
             return Err(Denial::PluginToolUnavailable);
         }
-        Ok(match current {
+        if let Some(plugin) = current.1 {
+            return Ok(PluginPair::AwaitingBook(plugin));
+        }
+        Ok(match current.0 {
             None => PluginPair::NotPlugin,
             Some(_) if agent_id.is_none() => PluginPair::AgentRequired,
             Some(PluginAccessState::None) => PluginPair::Missing { still_gated: false },
@@ -88,6 +92,7 @@ where
             PluginPair::NotPlugin => Ok(false),
             PluginPair::Granted => Ok(true),
             PluginPair::AgentRequired => Err(Denial::AgentScopeRequired),
+            PluginPair::AwaitingBook(plugin) => Err(Denial::PluginAccessNotCheckedYet { plugin }),
             PluginPair::Missing { still_gated } => {
                 let refusal = layered_grant_refusal(request, Layer::Agent, Cause::Missing);
                 Err(Denial::PluginAgentGrantAbsent(if still_gated {

@@ -1,6 +1,6 @@
 use std::sync::atomic::Ordering;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use super::*;
 use crate::test_scratch::{open_store, Scratch};
@@ -831,11 +831,13 @@ fn restore_rests_requests_and_keeps_paid_searches_and_local_decisions() {
 
 #[test]
 fn restore_drops_shared_email_without_a_verified_sign_in_only_when_changing_group() {
-    for same_group in [true, false] {
-        let f = Fixture::new();
+    for (this_computer, same_group) in [(true, true), (false, true), (false, false)] {
+        let mut f = Fixture::new();
+        f.backup.this_computer = this_computer;
         let source = open_store(&plexus_store_descriptor(f.original().to_str().unwrap())).unwrap();
         source.sql_for_test(|conn| conn.execute_batch(
-            "INSERT INTO fleet_guard(state_json,fleet_id,machine_id) VALUES ('{}','old-group','old-machine');
+            "INSERT INTO fleet_guard(state_json,fleet_id,machine_id,awaits_book,hold)
+                 VALUES ('{}','old-group','old-machine',1,'old-hold');
              INSERT INTO fleet_allows VALUES ('package','agent','send','account','exact','someone','digest','record','digest','row');"
         ));
         drop(source);
@@ -853,7 +855,18 @@ fn restore_drops_shared_email_without_a_verified_sign_in_only_when_changing_grou
             panic!("expected a restore")
         };
         assert_eq!(placed.comes_back.permissions, check.comes_back.permissions);
-        let email_dropped: i64 = read_only(&f.live())
+        let live = read_only(&f.live());
+        let fleet: Option<(Option<String>, bool, Option<String>)> = live
+            .query_row(
+                "SELECT machine_id, awaits_book, hold FROM fleet_guard",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()
+            .unwrap();
+        let machine = this_computer.then(|| "old-machine".to_owned());
+        assert_eq!(fleet, same_group.then_some((machine, false, None)));
+        let email_dropped: i64 = live
             .query_row(
                 "SELECT json_extract(args_redaction_summary,'$.shared_email_allows_dropped')
               FROM audit_journal WHERE action='store_restore'",

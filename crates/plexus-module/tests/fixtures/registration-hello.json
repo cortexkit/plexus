@@ -3344,6 +3344,11 @@
             "name": "fleet.records_held"
           },
           {
+            "description": "Read the held records and unsigned count for the current recovery hold; reserved:callosum only",
+            "kind": "query",
+            "name": "fleet.recovery_inventory"
+          },
+          {
             "description": "Say that all signed permission records for this computer were delivered; reserved:callosum only",
             "kind": "mutate",
             "name": "fleet.records_caught_up"

@@ -559,7 +559,7 @@ impl AuthorizationRequest {
     }
 
     /// The agent an ordinary invoke must also hold a grant for, if any.
-    fn acting_agent(&self) -> Option<&str> {
+    pub fn acting_agent(&self) -> Option<&str> {
         if self.federated_caller.is_some()
             || self.origin != RequestOrigin::Ordinary
             || self.authority_kind != AUTHORITY_INVOKE
@@ -872,6 +872,9 @@ pub enum Denial {
     Grant(GrantDenial),
     GrantRefusal(crate::grant_refusal::GrantRefusal),
     PluginAgentGrantAbsent(crate::grant_refusal::GrantRefusal),
+    PluginAccessNotCheckedYet {
+        plugin: String,
+    },
     Policy(PolicyDenial),
     Severity(Box<SeverityDenial>),
     NeedsDecisionPlane(Box<DecisionPlaneEnvelope>),
@@ -1024,6 +1027,7 @@ impl Denial {
                 CatalogDenial::SchemaMismatch => "catalog_schema_mismatch",
             },
             Self::GrantRefusal(refusal) | Self::PluginAgentGrantAbsent(refusal) => refusal.code(),
+            Self::PluginAccessNotCheckedYet { .. } => "access_not_checked_yet",
             Self::Grant(reason) => match reason {
                 GrantDenial::Missing => "grant_missing",
                 GrantDenial::Expired => "grant_expired",
@@ -1100,6 +1104,7 @@ impl Denial {
             | Self::GithubWatchNotHeld { .. }
             | Self::RequestDeadlineExceeded
             | Self::PluginToolUnavailable
+            | Self::PluginAccessNotCheckedYet { .. }
             | Self::AgentMove(crate::storage::github_store::agent_move::BotMoveGate::Moving)
             | Self::AgentResidenceUnavailable
             | Self::Credential(CredentialDenial::Transient(_))
@@ -1623,6 +1628,7 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         Denial::GithubWatchNotHeld { .. } => GITHUB_WATCH_NOT_HELD,
         Denial::RequestDeadlineExceeded => "request_deadline_exceeded",
         Denial::PluginToolUnavailable => "plugin_tool_unavailable",
+        Denial::PluginAccessNotCheckedYet { .. } => "access_not_checked_yet",
         Denial::AgentMove(gate) => return gate.code().into(),
         Denial::AgentResidenceUnavailable => return "stale_authority".into(),
         Denial::AgentScopeRequired => "agent_scope_required",
@@ -4129,6 +4135,7 @@ fn gate_for_denial(denial: &Denial) -> &'static str {
         Denial::Grant(_)
         | Denial::GrantRefusal(_)
         | Denial::PluginAgentGrantAbsent(_)
+        | Denial::PluginAccessNotCheckedYet { .. }
         | Denial::AgentScopeRequired => "grant",
         Denial::Policy(_)
         | Denial::ActionRequestCreated { .. }

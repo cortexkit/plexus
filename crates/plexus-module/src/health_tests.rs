@@ -1102,6 +1102,7 @@ fn health_and_doctor_findings_reach_their_published_causes() {
         ("removals_overdue", json!(true), "removal_not_passed_on"),
         ("denies_overdue", json!(true), "denial_not_passed_on"),
         ("answers_overdue", json!(true), "answer_not_passed_on"),
+        ("waiting_for_book", json!(true), "shared_permissions_wait"),
     ] {
         let mut findings =
             crate::fleet_guard::health_findings(&json!({"sharedPermissions":{(metric):value}}));
@@ -1366,8 +1367,27 @@ fn health_remains_ok_with_only_information() {
     );
 }
 
-pub(crate) fn recorded_health_samples() -> [(&'static str, Value); 2] {
-    health_samples().map(|(name, mut answer)| {
+pub(crate) fn recorded_health_samples() -> [(&'static str, Value); 3] {
+    let [degraded, healthy] = health_samples();
+    let findings = crate::fleet_guard::health_findings(
+        &json!({"sharedPermissions":{"waiting_for_book":true}}),
+    );
+    let waiting = answer(
+        HealthReport {
+            status: HealthStatus::Ok,
+            detail: None,
+            summary: None,
+            metrics: None,
+        },
+        &findings,
+    );
+    assert_eq!(waiting.report().status, HealthStatus::Ok);
+    [
+        degraded,
+        healthy,
+        ("health-shared-permissions-wait.json", waiting),
+    ]
+    .map(|(name, mut answer)| {
         // Live gauges (including process times and build ids) vary between recordings.
         answer.report_mut().metrics = None;
         (name, serde_json::to_value(answer).unwrap())

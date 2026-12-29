@@ -169,11 +169,15 @@ impl Pause {
         self.0 = 0;
     }
 
-    async fn wait(&mut self, state: &ModuleState) {
+    fn next(&mut self) -> Duration {
         let pause = plexus_core::backoff::doubling_ms(FIRST_PAUSE_MS, self.0, 10, LONGEST_PAUSE_MS);
         self.0 = self.0.saturating_add(1);
+        Duration::from_millis(pause)
+    }
+
+    async fn wait(&mut self, state: &ModuleState) {
         tokio::select! {
-            () = tokio::time::sleep(Duration::from_millis(pause)) => {}
+            () = tokio::time::sleep(self.next()) => {}
             () = state.runtime.fleet_guard.carrier_seen.notified() => {
                 self.reset();
                 // It may call many times in a row.
@@ -222,25 +226,71 @@ async fn follow_keys(state: &ModuleState, carrier: &impl Carrier) {
 /// Ask Connected Devices to deliver every record again.
 async fn ask_for_all_records(state: &ModuleState, carrier: &impl Carrier) -> Result<(), Failure> {
     let shared = &state.runtime.fleet_guard;
-    let ended = shared.questions.lock().unwrap().ended;
     let named = names_resync(state);
-    let mut params = json!({});
-    if named {
-        match blocking_section(|| name_question(state)) {
-            Ok(Some(request)) => params["request"] = json!(request),
-            Ok(None) => return Ok(()),
-            Err(error) => {
-                tracing::warn!(
-                    target: "governance",
-                    %error,
-                    "all shared permissions could not be asked for again"
-                );
-                return Err(Failure::Unanswered);
-            }
+    let question = blocking_section(|| {
+        let _step = shared.steps.lock().unwrap();
+        if shared.on_hold() || shared.book().is_some_and(|book| book.hold().is_some()) {
+            return Ok(None);
         }
-    }
+        let ended = shared.questions.lock().unwrap().ended;
+        let params = if named {
+            let Some(request) = name_question(state)? else {
+                return Ok(None);
+            };
+            json!({"request": request})
+        } else {
+            json!({})
+        };
+        Ok(Some((ended, params)))
+    });
+    let Some((ended, params)) = question.map_err(log_resync_error)? else {
+        return Ok(());
+    };
     carrier.call(RESYNC, params).await?;
     shared.question_taken(ended, named);
+    Ok(())
+}
+
+fn log_resync_error(error: cortexkit_store::StoreError) -> Failure {
+    tracing::warn!(
+        target: "governance",
+        %error,
+        "all shared permissions could not be asked for again"
+    );
+    Failure::Unanswered
+}
+
+async fn acknowledge_hold(state: &ModuleState, carrier: &impl Carrier) -> Result<(), Failure> {
+    let shared = &state.runtime.fleet_guard;
+    let pending = blocking_section(|| {
+        let _step = shared.steps.lock().unwrap();
+        let hold = {
+            let recovery = shared.recovery.lock().unwrap();
+            recovery
+                .book_has_hold
+                .as_ref()
+                .filter(|hold| recovery.acknowledged.as_ref() != Some(*hold))
+                .cloned()
+        };
+        let Some(hold) = hold else { return Ok(None) };
+        // A newer book can be waiting for its own step. Only acknowledge the hold
+        // that is in both the current book and the committed document.
+        if shared.book().is_none_or(|book| book.hold() != Some(&hold)) {
+            return Ok(None);
+        }
+        let ended = shared.questions.lock().unwrap().ended;
+        Ok(name_question(state)?.map(|request| (ended, hold, request)))
+    });
+    let Some((ended, hold, request)) = pending.map_err(log_resync_error)? else {
+        return Ok(());
+    };
+    carrier
+        .call(RESYNC, json!({"request": request, "hold": hold}))
+        .await?;
+    let _step = shared.steps.lock().unwrap();
+    if shared.questions.lock().unwrap().ended == ended {
+        shared.recovery.lock().unwrap().acknowledged = Some(hold);
+    }
     Ok(())
 }
 
@@ -248,8 +298,14 @@ async fn ask_for_all_records(state: &ModuleState, carrier: &impl Carrier) -> Res
 pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> bool {
     let shared = &state.runtime.fleet_guard;
     let mut done = true;
+    if let Err(failure) = acknowledge_hold(state, carrier).await {
+        if let Failure::Refused { code, .. } = failure {
+            log_refusal(RESYNC, &code);
+        }
+        return false;
+    }
     // Without a group there are no records to deliver.
-    if shared.all_records_wanted() && shared.in_fleet.load(Ordering::Acquire) {
+    if !shared.on_hold() && shared.all_records_wanted() && shared.in_fleet.load(Ordering::Acquire) {
         match ask_for_all_records(state, carrier).await {
             Ok(()) => {}
             Err(Failure::Unanswered) => return false,
@@ -292,6 +348,9 @@ pub(super) async fn send_all(state: &ModuleState, carrier: &impl Carrier) -> boo
             Ok(reply) if reply["queued"] == true && reply["record_id"] == own.id.as_str() => {
                 let call = FleetCall::Signed { record_id: &own.id };
                 done &= saved(blocking_section(|| step(state, call)));
+                // Recovery may have lost the signing queue. A queue receipt isn't the signed
+                // container, so offer it again on the sender's backoff while it is still held.
+                done &= !shared.on_hold();
             }
             Ok(_) => {
                 log_refusal(method, "reply_malformed");
@@ -373,11 +432,27 @@ fn saved<T, E>(step: Result<Result<T, E>, cortexkit_store::StoreError>) -> bool 
 async fn send(state: &ModuleState, carrier: &impl Carrier) {
     let mut pause = Pause(0);
     loop {
+        let shared = &state.runtime.fleet_guard;
+        let changed = shared.recovery_changed.notified();
+        tokio::pin!(changed);
+        // Consume a change that is already visible to this pass; later changes cut the delay.
+        if futures_util::poll!(&mut changed).is_ready() {
+            pause.reset();
+            changed.set(shared.recovery_changed.notified());
+        }
         if send_all(state, carrier).await {
             pause.reset();
-            state.runtime.fleet_guard.to_send.notified().await;
+            shared.to_send.notified().await;
+        } else if shared.on_hold() {
+            tokio::select! {
+                () = tokio::time::sleep(pause.next()) => {}
+                () = &mut changed => pause.reset(),
+            }
         } else {
-            pause.wait(state).await;
+            tokio::select! {
+                () = pause.wait(state) => {}
+                () = &mut changed => pause.reset(),
+            }
         }
     }
 }

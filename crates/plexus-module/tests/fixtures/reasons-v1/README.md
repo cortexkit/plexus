@@ -11,6 +11,8 @@ Since the version after 0.1.4, health and `ck doctor` give causes, too:
   `metrics`. What degrades comes first, then notes, and what is only information last, at most
   eight entries. If one finding can't be put into a cause yet, there is no `causes` at all, and
   `summary` and `detail` say everything as before.
+- `health-shared-permissions-wait.json`: healthy with a note because Connected Devices has not
+  yet sent the first key book saying which group this computer belongs to, if any.
 - `doctor-damaged-list.json`: what `ck-plexus doctor check --json` prints for a damaged list of
   removed permissions.
 - `rules-add-disk-full.json`: a refusal because the disk is full. The entry belongs to

@@ -655,6 +655,11 @@
       "group": "limit"
     },
     {
+      "about": "Connected Devices hasn't answered since the last start, so shared permissions don't count here yet.",
+      "code": "shared_permissions_wait",
+      "group": "connection"
+    },
+    {
       "about": "These services need a new sign-in.",
       "code": "sign_in_broken",
       "group": "sign_in",
