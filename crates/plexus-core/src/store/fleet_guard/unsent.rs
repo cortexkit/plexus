@@ -134,9 +134,11 @@ fn append(path: &Path, entries: &mut [Entry]) -> rusqlite::Result<()> {
 }
 
 fn signing_env(document: &Document) -> Env<'_> {
-    // Keep holds out of this comparison. A hold can make a guard offer records that Connected
-    // Devices already took, while the journal only tracks the ones it hasn't taken.
-    document.env(FleetMoment::at(0))
+    let mut env = document.env(FleetMoment::at(0));
+    // During a hold the guard also offers removals that Connected Devices already took, while
+    // the journal only tracks the ones it hasn't taken.
+    env.hold = None;
+    env
 }
 
 fn unsigned_removals(document: &Document) -> impl Iterator<Item = RecordToSign> {

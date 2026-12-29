@@ -197,17 +197,7 @@ impl CardRig {
         });
         let sent = Arc::new(MockTransport::default());
         let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
-        runtime.engine = GovernanceEngine::new(
-            Arc::clone(&runtime.store),
-            Arc::new(Mailbox) as Arc<dyn CredentialSource>,
-            sent.clone() as Arc<dyn Transport>,
-        )
-        .with_machine_id(Some(HERE.into()))
-        .with_scope_reader(crate::consent_test_support::live_reader(cedar()))
-        .with_persons_computers(Arc::new(writing::OnCards(Arc::clone(&runtime.fleet_guard))))
-        .with_consent_cards(Arc::new(ConsentCards::new(desk.clone()).with_fleet_labels(
-            |_| BTreeMap::from([(CEDAR.to_owned(), "Cedar".to_owned())]),
-        )));
+        Self::connect_desk(runtime, &desk, &sent);
         let rig = Self { rig, desk, sent };
         rig.sql("UPDATE connections SET status='active'");
         let store = rig.rig.state.store();
@@ -220,6 +210,55 @@ impl CardRig {
         rig.rig.deliver(&access.sign());
         assert!(rig.rig.may_use(CEDAR, MAIL));
         rig
+    }
+
+    fn connect_desk(
+        runtime: &mut crate::composition::ModuleRuntime,
+        desk: &Arc<Desk>,
+        sent: &Arc<MockTransport>,
+    ) {
+        runtime.engine = GovernanceEngine::new(
+            Arc::clone(&runtime.store),
+            Arc::new(Mailbox) as Arc<dyn CredentialSource>,
+            sent.clone() as Arc<dyn Transport>,
+        )
+        .with_machine_id(Some(HERE.into()))
+        .with_scope_reader(crate::consent_test_support::live_reader(cedar()))
+        .with_persons_computers(Arc::new(writing::OnCards(Arc::clone(&runtime.fleet_guard))))
+        .with_consent_cards(Arc::new(ConsentCards::new(desk.clone()).with_fleet_labels(
+            |_| BTreeMap::from([(CEDAR.to_owned(), "Cedar".to_owned())]),
+        )));
+    }
+
+    fn restart(self) -> (Self, FleetStep) {
+        let Self {
+            rig:
+                SharingRig {
+                    state,
+                    approvals,
+                    database,
+                },
+            desk,
+            sent,
+        } = self;
+        drop(state);
+        let mut state = module_on(&database);
+        let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
+        Self::connect_desk(runtime, &desk, &sent);
+        let opening = step(
+            &state,
+            FleetCall::Opened {
+                machine_id: Some(HERE),
+            },
+        )
+        .unwrap()
+        .unwrap();
+        let rig = SharingRig {
+            state,
+            approvals,
+            database,
+        };
+        (Self { rig, desk, sent }, opening)
     }
 
     fn sql(&self, sql: &str) {
@@ -302,6 +341,181 @@ impl CardRig {
 
 fn now() -> u64 {
     now_ms() as u64
+}
+
+fn shared_save(rig: &CardRig, number: u64) {
+    let rule = always_tool(CEDAR, MAIL, "save_note", &tool_digest("save_note"));
+    rig.rig
+        .deliver(&GrantSpec::new(number, vec![rule], now() - 3_000).sign());
+}
+
+fn give_access_here(rig: &CardRig) {
+    let store = rig.rig.state.store();
+    let install = store.catalog_plugin_installs().unwrap().remove(0);
+    store
+        .revoke_catalog_plugin_access(CEDAR, MAIL, "person")
+        .unwrap();
+    store
+        .grant_catalog_plugin_access(CEDAR, MAIL, &install.manifest_sha256, "person")
+        .unwrap();
+    assert!(rig.rig.may_use(CEDAR, MAIL));
+}
+
+fn wait_and_save(state: &ModuleState, note: &str) -> Result<DispatchOutcome, Denial> {
+    let budget =
+        crate::request_execution::RequestBudget::until(Instant::now() + Duration::from_secs(8));
+    assert!(first_book::call(
+        state,
+        Some(CEDAR),
+        CONNECTION,
+        &budget,
+        budget.deadline
+    ));
+    state.runtime.engine.invoke_held(
+        AuthorizationRequest::new(
+            "reserved:basal",
+            CONNECTION,
+            "save_note",
+            json!({"note": note}),
+        )
+        .with_scope(cedar())
+        .with_attributed_agent(CEDAR),
+        Instant::now() + CONTROL_RPC_TIMEOUT + Duration::from_millis(250),
+    )
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn restart_keeps_grant_and_open_card_and_wakes_the_waiting_call() {
+    let rig = CardRig::new("fleet-start-keeps-card");
+    rig.card_of(rig.mail(ANNA, "keep this card"));
+    shared_save(&rig, 11);
+    let instance = || {
+        rig.rig
+            .state
+            .store()
+            .catalog_plugin_grant_instance(CEDAR, MAIL)
+            .unwrap()
+    };
+    let before = instance().unwrap();
+    assert_eq!(rig.count("action_requests WHERE status='pending'"), 1);
+    let (rig, step) = rig.restart();
+    assert!(step.awaits_book && step.pair_changes.is_empty());
+    assert_eq!(
+        rig.rig
+            .state
+            .store()
+            .catalog_plugin_grant_instance(CEDAR, MAIL)
+            .unwrap(),
+        Some(before.clone())
+    );
+    assert_eq!(rig.allows(), (1, 0, 0));
+    assert_eq!(rig.count("action_requests WHERE status='pending'"), 1);
+
+    let state = Arc::clone(&rig.rig.state);
+    let (started, waiting) = tokio::sync::oneshot::channel();
+    let mut call = tokio::task::spawn_blocking(move || {
+        started.send(()).unwrap();
+        wait_and_save(&state, "after the book")
+    });
+    recv_within(
+        async { waiting.await.ok() },
+        crate::bounded::HANG_GUARD,
+        "call begins",
+    )
+    .await;
+    assert!(tokio::time::timeout(Duration::from_millis(100), &mut call)
+        .await
+        .is_err());
+    assert_eq!(rig.sent(), 0);
+    follow(&rig.rig.state, &key_book());
+    assert!(recv_within(
+        async { call.await.ok() },
+        crate::bounded::HANG_GUARD,
+        "call wakes"
+    )
+    .await
+    .is_ok());
+    assert_eq!(rig.sent(), 1);
+    assert_eq!(rig.desk.filed.lock().unwrap().len(), 1);
+    assert_eq!(rig.count("action_requests WHERE status='pending'"), 1);
+    assert_eq!(
+        rig.rig
+            .state
+            .store()
+            .catalog_plugin_grant_instance(CEDAR, MAIL)
+            .unwrap(),
+        Some(before)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_first_book_means_retry_access_but_ask_for_a_shared_always_allow() {
+    let rig = CardRig::new("fleet-start-no-book");
+    shared_save(&rig, 11);
+    let (rig, _) = rig.restart();
+    let state = Arc::clone(&rig.rig.state);
+    let call = tokio::task::spawn_blocking(move || wait_and_save(&state, "can't check access"));
+    let denied = recv_within(
+        async { call.await.ok() },
+        crate::bounded::HANG_GUARD,
+        "first-book grace expires",
+    )
+    .await;
+    let reply = crate::facade::plugin_call_reply(&rig.rig.state, None, Some(CEDAR), denied);
+    assert_eq!(reply["error"]["code"], "access_not_checked_yet");
+    assert_eq!(reply["error"]["retryable"], true);
+    assert_eq!(reply["error"]["transmission"], "not_sent");
+    assert!(rig.desk.filed.lock().unwrap().is_empty());
+    assert_eq!(rig.sent(), 0);
+
+    // Replace just the access with a local permission. The saved "Always allow"
+    // remains visible but cannot satisfy this call, so it gets the ordinary card.
+    give_access_here(&rig);
+    assert_eq!(rig.allows(), (1, 0, 0));
+    rig.card_of(rig.save("ordinary card"));
+    assert_eq!(rig.sent(), 0);
+}
+
+#[test]
+fn local_access_and_dont_allow_count_before_the_first_fleet_answer() {
+    let rig = CardRig::new("fleet-start-deny-local");
+    give_access_here(&rig);
+    let forbidden = may_not(Some(CEDAR), MAIL, ("tool:save_note", "Use save_note"), None);
+    rig.rig.deliver(&deny(12, vec![forbidden], now() - 1_000));
+    let (rig, _) = rig.restart();
+    let mut partial = key_book();
+    partial.as_object_mut().unwrap().remove("fleet_id");
+    follow(&rig.rig.state, &partial);
+    assert_eq!(
+        rig.save("still denied").unwrap_err().reason_code(),
+        "target_denied"
+    );
+    rig.desk.answers(|_| Answer::Choice("approve"));
+    assert!(rig.mail(ANNA, "local access").is_ok());
+    assert_eq!(rig.sent(), 1);
+}
+
+#[test]
+fn a_changed_first_membership_removes_access_before_any_call_can_use_it() {
+    let rig = CardRig::new("fleet-start-changed-membership");
+    shared_save(&rig, 11);
+    let mut book = key_book();
+    book["membership"] = json!("before-removal");
+    follow(&rig.rig.state, &book);
+    assert!(rig.rig.may_use(CEDAR, MAIL));
+    let (rig, _) = rig.restart();
+    assert!(matches!(
+        rig.save("before the book"),
+        Err(Denial::PluginAccessNotCheckedYet { .. })
+    ));
+    book["membership"] = json!("after-removal");
+    follow(&rig.rig.state, &book);
+    assert!(!rig.rig.may_use(CEDAR, MAIL));
+    assert!(matches!(
+        rig.save("after the book"),
+        Err(Denial::PluginAgentGrantAbsent(_))
+    ));
+    assert_eq!(rig.sent(), 0);
 }
 
 pub(super) fn option<'a>(card: &'a Value, id: &str) -> &'a Value {

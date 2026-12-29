@@ -697,12 +697,16 @@ pub(crate) fn list_with_on_conn(
         return Ok(rows);
     }
     let mut shared = store.fleet_rows_on_conn(conn, now)?;
+    let awaits_book = !shared.is_empty() && crate::storage::fleet_guard::awaits_book_on_conn(conn)?;
     for row in &mut rows {
         if let ListedRow::PluginAccess(row) = row {
             if row.held_back.is_some() {
                 continue;
             }
             row.fleet = shared.remove(&(row.agent_id.clone(), row.package.clone()));
+            if awaits_book && row.fleet.is_some() {
+                row.held_back = Some(HeldBack::CatchingUp);
+            }
         }
     }
     Ok(rows)

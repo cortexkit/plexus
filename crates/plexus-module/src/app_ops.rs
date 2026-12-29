@@ -678,6 +678,7 @@ impl Request {
         state: &ModuleState,
         params: ListPolicies,
     ) -> Result<Value, ErrorBody> {
+        crate::fleet_guard::first_book::page(state, None, Some(&params.connection_id)).await;
         let now = state.runtime.web_search.now_ms();
         let (manifest, actions, stored, mut rules, shared) = self
             .store_work(state.store(), move |store| {

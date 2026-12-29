@@ -29,6 +29,7 @@ mod from_page;
 mod keep;
 mod on_cards;
 mod said_here;
+mod startup_recovery;
 
 pub(crate) const PACKAGE: &str = "@example/plugin-notes";
 const A: &str = "agent_example";

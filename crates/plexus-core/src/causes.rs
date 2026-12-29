@@ -390,6 +390,7 @@ causes! {
     NewerVersionForDevice => "newer_version_for_device", UPDATE, "Update Service Connections so it can check a paired device or computer.";
     RemovalNotPassedOn => "removal_not_passed_on", CONNECTION, "Connected Devices hasn't passed on a permission removal for over an hour.";
     DenialNotPassedOn => "denial_not_passed_on", CONNECTION, "Connected Devices hasn't passed on a Don't allow yet.";
+    SharedPermissionsWait => "shared_permissions_wait", CONNECTION, "Connected Devices hasn't answered since the last start, so shared permissions don't count here yet.";
     AnswerNotPassedOn => "answer_not_passed_on", CONNECTION, "Connected Devices hasn't passed on which shared permissions count here yet.";
     WatchedElsewhere { watcher: Option<Thing> => "watcher": computer[?] = Some(Thing { id: "computer-example".into(), name: None }) }
         => "watched_elsewhere", OTHER, "Another computer is watching GitHub.";

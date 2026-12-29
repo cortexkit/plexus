@@ -2427,6 +2427,12 @@ CREATE TABLE github_app_held (
     account TEXT NOT NULL
 );",
     },
+    Migration {
+        version: 132,
+        statements: "
+ALTER TABLE fleet_guard ADD COLUMN awaits_book INTEGER NOT NULL DEFAULT 0 CHECK(awaits_book IN (0,1));
+ALTER TABLE fleet_guard ADD COLUMN hold TEXT;",
+    },
 ];
 
 /// The steps after which the version before can go on with the store, so that
@@ -2473,6 +2479,12 @@ const HARMLESS: &[HarmlessStep] = &[
         version: 131,
         because: "An older program can ignore which GitHub accounts another CortexKit account \
                   holds. The next repository list says it again.",
+    },
+    HarmlessStep {
+        version: 132,
+        because: "An older program ignores the new columns and still reads the same saved \
+                  document and grant tables. The hold saves a pause in the document's existing \
+                  format, and the first-book wait does not write or remove grant rows.",
     },
 ];
 

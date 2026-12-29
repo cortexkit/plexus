@@ -24,10 +24,12 @@ use tokio::sync::Notify;
 use crate::{blocking_section, plugin_access, tool_error, ModuleState};
 
 pub(crate) mod carrier;
+pub(crate) mod first_book;
 pub(crate) mod writing;
 
 pub(crate) const RECORD_DELIVER: &str = "fleet.record_deliver";
 pub(crate) const RECORDS_HELD: &str = "fleet.records_held";
+pub(crate) const RECOVERY_INVENTORY: &str = "fleet.recovery_inventory";
 pub(crate) const RECORDS_CAUGHT_UP: &str = "fleet.records_caught_up";
 
 /// The role that Connected Devices looks for, and the records this module enforces.
@@ -48,6 +50,16 @@ pub(crate) const SIGNATURE_LIST_CAPABILITY: &str = "signature-list/v1";
 /// Has Connected Devices send the keys that sign after a tap. Without it no such key is known
 /// here, and what one signed waits for good.
 pub(crate) const TAP_CAPABILITY: &str = "fleet-guard-tap/v1";
+// Connected Devices must not start recovery with this module until the guard can
+// account for own records the carrier cannot sign. That requires fleet-guard 0.3.11.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "not advertised until recovery signing is supported"
+    )
+)]
+const RECORD_HOLD_CAPABILITY: &str = "record-hold/v1";
 
 /// Health says this for a "Don't allow" that can't be obeyed, because nobody here can tell what
 /// it forbids.
@@ -131,6 +143,18 @@ struct Questions {
     ended: u64,
 }
 
+#[derive(Default)]
+struct Recovery {
+    /// What the store has saved, including before this process can read a book.
+    hold: Option<String>,
+    /// What the current watch said, which may not have been saved yet.
+    heard_hold: Option<String>,
+    /// Whether a readable message of the current watch named a hold.
+    book_has_hold: Option<String>,
+    /// The acknowledgment Connected Devices has taken on this watch.
+    acknowledged: Option<String>,
+}
+
 impl Questions {
     fn end(&mut self) -> Option<Question> {
         self.ended += 1;
@@ -160,6 +184,7 @@ enum Unheeded {
 /// every answer again that Connected Devices hasn't taken.
 #[derive(Default)]
 pub(crate) struct Shared {
+    pub(crate) first_book: first_book::FirstBook,
     /// Held from a step to the queueing of its answers, so that an older answer can't take
     /// the place of a newer one.
     steps: Mutex<()>,
@@ -181,6 +206,9 @@ pub(crate) struct Shared {
     /// Devices hasn't taken the question for that yet.
     all_records_wanted: AtomicBool,
     questions: Mutex<Questions>,
+    recovery: Mutex<Recovery>,
+    named_after_hold: AtomicBool,
+    recovery_changed: Notify,
     in_fleet: AtomicBool,
     next_change_ms: Mutex<Option<i64>>,
     /// Records are dated, so samples made of them need a clock that stands still.
@@ -237,9 +265,15 @@ impl Shared {
     /// it sends the next key book. The group stays. An answer to the question for all records
     /// could lack a removal now, so that question has to be asked again.
     fn lose_keys(&self) {
+        let _step = self.steps.lock().unwrap();
         if let Some(book) = self.book.lock().unwrap().as_mut() {
             Arc::make_mut(book).lost();
         }
+        let mut recovery = self.recovery.lock().unwrap();
+        recovery.heard_hold = None;
+        recovery.book_has_hold = None;
+        recovery.acknowledged = None;
+        drop(recovery);
         let mut questions = self.questions.lock().unwrap();
         if questions.end().is_some() {
             self.all_records_wanted.store(true, Ordering::Release);
@@ -269,11 +303,18 @@ impl Shared {
 
     /// Whether a "caught up" with this `request` may go to the guard.
     fn heeds(&self, request: Option<&str>) -> Result<(), Unheeded> {
+        if self.recovery.lock().unwrap().hold.is_some()
+            || self.book().is_some_and(|book| book.hold().is_some())
+        {
+            return Err(Unheeded::NotTheAnswer);
+        }
         if self.book().is_some_and(|book| book.answered(request)) {
             return Ok(());
         }
         let questions = self.questions.lock().unwrap();
-        if questions.open.as_ref().is_some_and(|open| open.named) {
+        if self.named_after_hold.load(Ordering::Acquire)
+            || questions.open.as_ref().is_some_and(|open| open.named)
+        {
             return Err(Unheeded::NotTheAnswer);
         }
         // A store that was restored lacks removals that Connected Devices believes to be here.
@@ -285,20 +326,46 @@ impl Shared {
     }
 
     /// See whether the records have to be asked for after this step.
-    fn follow_need(&self, step: &FleetStep, now: i64) {
+    fn follow_need(&self, step: &FleetStep, now: i64, hold_changed: bool) {
         let mut questions = self.questions.lock().unwrap();
-        if !step.needs_records || step.fleet_changed {
+        if !step.needs_records || step.fleet_changed || hold_changed {
             questions.end();
         } else if questions.due_ms(now).is_some_and(|due| due <= now) {
             questions.open = None;
         }
         let unasked = step.needs_records && step.in_fleet && questions.open.is_none();
-        if step.all_records_wanted || unasked {
+        if step.all_records_wanted || unasked || step.hold.is_some() {
             self.all_records_wanted.store(true, Ordering::Release);
         } else if step.in_fleet && !step.needs_records {
             // A late answer can come while the question waits to be asked again.
             self.all_records_wanted.store(false, Ordering::Release);
         }
+    }
+
+    fn follow_hold(&self, hold: Option<&str>) -> bool {
+        let mut recovery = self.recovery.lock().unwrap();
+        let changed = recovery.hold.as_deref() != hold;
+        if changed {
+            recovery.hold = hold.map(str::to_owned);
+            recovery.acknowledged = None;
+            if hold.is_some() {
+                self.never_signed.lock().unwrap().clear();
+            }
+        }
+        let book_has_hold = recovery
+            .heard_hold
+            .as_deref()
+            .filter(|heard| Some(*heard) == hold);
+        let new_book_hold = recovery.book_has_hold.as_deref() != book_has_hold;
+        recovery.book_has_hold = book_has_hold.map(str::to_owned);
+        if changed || (new_book_hold && recovery.book_has_hold.is_some()) {
+            self.recovery_changed.notify_one();
+        }
+        changed
+    }
+
+    fn on_hold(&self) -> bool {
+        self.recovery.lock().unwrap().hold.is_some()
     }
 
     /// When the next step is due because of time alone.
@@ -350,7 +417,9 @@ impl Shared {
             );
         }
         drop(answers);
-        self.follow_need(step, now);
+        let hold_changed = self.follow_hold(step.hold.as_deref());
+        self.follow_need(step, now, hold_changed);
+        self.first_book.saved(step.awaits_book);
         self.in_fleet.store(step.in_fleet, Ordering::Release);
         self.waits_for_setting
             .store(step.waits_for_setting, Ordering::Release);
@@ -506,6 +575,14 @@ fn name_question(state: &ModuleState) -> Result<Option<String>, StoreError> {
 /// Whether Connected Devices takes a name with the question for all records. It's read from the
 /// daemon's catalog, which can take a moment.
 fn names_resync(state: &ModuleState) -> bool {
+    if state
+        .runtime
+        .fleet_guard
+        .named_after_hold
+        .load(Ordering::Acquire)
+    {
+        return true;
+    }
     let modules = state.runtime.engine.consent_card_client();
     modules.is_some_and(|modules| blocking_section(|| modules.names_resync()))
 }
@@ -514,6 +591,10 @@ fn names_resync(state: &ModuleState) -> bool {
 pub(crate) fn follow_key_book(state: &ModuleState, message: &[u8]) -> Result<bool, StoreError> {
     let shared = &state.runtime.fleet_guard;
     let computers = Computers::read(message);
+    let message_hold = serde_json::from_slice::<Value>(message)
+        .ok()
+        .and_then(|book| book["hold"].as_str().map(str::to_owned));
+    let book_step = shared.steps.lock().unwrap();
     let (taken, group) = with_book(state, |book| {
         let taken = book.take(message);
         (taken, writing::Group::of(book.fleet_id(), &computers))
@@ -539,12 +620,23 @@ pub(crate) fn follow_key_book(state: &ModuleState, message: &[u8]) -> Result<boo
     let unread = !taken.unread.is_empty();
     shared.unread_keys.store(unread, Ordering::Release);
     *shared.group.lock().unwrap() = group;
+    let mut recovery = shared.recovery.lock().unwrap();
+    if message_hold.is_some() {
+        // A carrier that sends holds can also echo the `request` id in its catch-up answer,
+        // even if its catalog entry can't be read right now.
+        shared.named_after_hold.store(true, Ordering::Release);
+    }
+    if message_hold.is_some() || shared.book().is_none_or(|book| book.hold().is_none()) {
+        recovery.heard_hold = message_hold;
+    }
+    drop(recovery);
+    drop(book_step);
     let machine_id = computers.here.or_else(|| state.runtime.machine_id.clone());
     let machine_id = machine_id.as_deref();
     step(state, FleetCall::KeyBook { machine_id }).map(|_| true)
 }
 
-/// Serve one call of Connected Devices on the route that is only for these three operations.
+/// Serve one call of Connected Devices on its record carrier route.
 pub(crate) fn serve(state: &ModuleState, body: Option<&Value>) -> Value {
     let method = body.and_then(|body| body["method"].as_str());
     let empty = json!({});
@@ -556,6 +648,7 @@ pub(crate) fn serve(state: &ModuleState, body: Option<&Value>) -> Value {
     let reply = match method {
         Some(RECORD_DELIVER) => deliver(state, params),
         Some(RECORDS_HELD) => held(state, params, HELD_PAGE),
+        Some(RECOVERY_INVENTORY) => inventory(state, params, HELD_PAGE),
         Some(RECORDS_CAUGHT_UP) => caught_up(state, params),
         _ => return crate::federated::caller_not_allowed(),
     };
@@ -566,6 +659,51 @@ pub(crate) fn serve(state: &ModuleState, body: Option<&Value>) -> Value {
             &error,
         )
     })
+}
+
+fn inventory(state: &ModuleState, params: &Value, limit: PageLimit) -> Result<Value, StoreError> {
+    let (Some(hold), Some(fleet_id)) = (params["hold"].as_str(), params["fleet_id"].as_str())
+    else {
+        return Ok(invalid("hold and fleet_id must be strings"));
+    };
+    let optional = |name| match params.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(value)) => Ok(Some(value.as_str())),
+        Some(_) => Err(invalid("snapshot and cursor must be strings")),
+    };
+    let (snapshot, cursor) = match (optional("snapshot"), optional("cursor")) {
+        (Ok(snapshot), Ok(cursor)) => (snapshot, cursor),
+        (Err(reply), _) | (_, Err(reply)) => return Ok(reply),
+    };
+    let now = state.runtime.fleet_guard.now_ms();
+    let mut page = match state
+        .store()
+        .fleet_recovery_inventory(hold, fleet_id, snapshot, cursor, limit, now)?
+    {
+        Some(Ok(page)) => page,
+        Some(Err(refusal)) => {
+            return Ok(tool_error(
+                refusal.code(),
+                "the page can't be read; start again",
+            ))
+        }
+        None => {
+            return Ok(tool_error(
+                "hold_unknown",
+                "the hold or fleet is not current here",
+            ))
+        }
+    };
+    let containers: Vec<_> = page
+        .containers
+        .drain(..)
+        .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+        .collect();
+    let mut result = json!({"snapshot": page.snapshot, "containers_b64url": containers, "to_sign": page.to_sign});
+    if let Some(cursor) = page.next_cursor {
+        result["next_cursor"] = json!(cursor);
+    }
+    Ok(json!({"result": result}))
 }
 
 fn invalid(message: &str) -> Value {
@@ -681,10 +819,16 @@ pub(crate) fn read_health(state: &ModuleState, metrics: &mut Value) {
         Ok::<_, StoreError>((
             store.fleet_records_to_sign()?,
             store.fleet_unread_denies(now)?,
+            state
+                .runtime
+                .fleet_guard
+                .first_book
+                .overdue(state.health.permission_wait_origin())
+                && store.awaits_book_for_permissions(None, None)?,
         ))
     });
     match read {
-        Ok((own, unread_denies)) => {
+        Ok((own, unread_denies, waiting_for_book)) => {
             let first = |kind: OwnKind| {
                 let made = own.iter().find(|(_, own)| own.kind == kind);
                 made.map(|(made_at, _)| *made_at)
@@ -696,6 +840,9 @@ pub(crate) fn read_health(state: &ModuleState, metrics: &mut Value) {
                 "unread_denies": unread_denies,
                 "unread_keys": unread_keys,
             });
+            if waiting_for_book {
+                metrics["sharedPermissions"]["waiting_for_book"] = json!(true);
+            }
         }
         Err(error) => {
             tracing::warn!(target: "health", %error, "shared permission health read failed");
@@ -740,6 +887,14 @@ pub(crate) fn health_findings(metrics: &Value) -> Vec<crate::health::Finding> {
              Connected Devices hasn't passed it on for more than an hour; check that Connected \
              Devices is running",
             Why::AnswerNotPassedOn,
+        ));
+    }
+    if overdue("waiting_for_book") {
+        notes.push(Finding::note(
+            "Permissions that you gave for several computers don't count here at the moment, \
+             because Connected Devices hasn't answered since the last start; check that \
+             Connected Devices is running",
+            Why::SharedPermissionsWait,
         ));
     }
     notes

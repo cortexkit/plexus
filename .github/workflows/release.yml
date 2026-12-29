@@ -268,7 +268,7 @@ jobs:
       - name: Build, sign and notarize the ck-plexus macOS app
         if: runner.os == 'macOS'
         id: macos-app
-        uses: cortexkit/commons/.github/actions/macos-module-app@43dd56f680310f2eef22b11b272d2497ef17caf0
+        uses: cortexkit/commons/.github/actions/macos-module-app@5a820206fed9f3e3822a08bcc8823418b3e9558b
         with:
           module-id: plexus
           program: target/release/ck-plexus
@@ -336,7 +336,7 @@ jobs:
 
       - name: Check the ck-plexus macOS app ZIP
         if: runner.os == 'macOS'
-        uses: cortexkit/commons/.github/actions/macos-module-app@43dd56f680310f2eef22b11b272d2497ef17caf0
+        uses: cortexkit/commons/.github/actions/macos-module-app@5a820206fed9f3e3822a08bcc8823418b3e9558b
         with:
           mode: check
           module-id: plexus

@@ -324,6 +324,8 @@ pub(super) fn tool_rules(
     store.read_permission_rows(|conn| {
         let connections = fleet_allows::connections_on_conn(conn)?;
         let allows = shared_allows_on_conn(store, conn, now)?;
+        let awaits_book =
+            !allows.is_empty() && crate::storage::fleet_guard::awaits_book_on_conn(conn)?;
         let (paused, mut stopped) = match connection {
             Some(_) => Default::default(),
             None => paused_allows_on_conn(conn, now)?,
@@ -347,7 +349,7 @@ pub(super) fn tool_rules(
             .map(|allow| (allow, Some(HeldBack::NeedsCheck)));
         Ok(allows
             .into_iter()
-            .map(|allow| (allow, None))
+            .map(|allow| (allow, awaits_book.then_some(HeldBack::CatchingUp)))
             .chain(paused)
             .chain(waiting)
             .filter_map(|((allow, fleet, signed_at_ms), held_back)| {
@@ -456,12 +458,14 @@ pub fn list_shared_email(
     let mut stopped = store.stopped_email_rules(super::RULE_OWNER)?;
     store.read_permission_rows(|conn| {
         let allows = shared_allows_on_conn(store, conn, now)?;
+        let awaits_book =
+            !allows.is_empty() && crate::storage::fleet_guard::awaits_book_on_conn(conn)?;
         let (paused, stopped_too) = paused_allows_on_conn(conn, now)?;
         stopped.extend(stopped_too);
         let titles = plugin_titles_on_conn(conn)?;
         Ok(allows
             .into_iter()
-            .map(|allow| (allow, false))
+            .map(|allow| (allow, awaits_book))
             .chain(paused.into_iter().map(|allow| (allow, true)))
             .filter(|((allow, ..), _)| {
                 fleet_allows::email_parts(allow).is_some()
