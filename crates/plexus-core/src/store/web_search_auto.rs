@@ -211,6 +211,55 @@ impl PlexusStore {
         })
     }
 
+    /// Keep the connection of a key that the person replaced in place: the vault
+    /// gives it a higher version and leaves its incarnation. So everything the
+    /// person set on the connection stays, such as a block or a permission they
+    /// took away. What the old key had been refused for no longer counts.
+    pub fn auto_search_key_replaced(
+        &self,
+        principal: &str,
+        key: &SearchKey,
+    ) -> Result<(), StoreError> {
+        self.inner.with_overview_write(|conn| {
+            let version = i64::try_from(key.record_version)
+                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+            let id: Option<String> = conn
+                .query_row(
+                    "UPDATE OR REPLACE web_search_auto_connections SET record_version=?5
+                     WHERE principal=?1 AND provider=?2 AND credential_id=?3 AND incarnation=?4
+                       AND record_version<>?5 AND revoked_at_ms IS NULL
+                     RETURNING connection_id",
+                    params![
+                        principal,
+                        key.provider,
+                        key.credential_id,
+                        key.incarnation,
+                        version
+                    ],
+                    |row| row.get(0),
+                )
+                .optional()?;
+            let Some(id) = id else { return Ok(()) };
+            conn.execute(
+                "UPDATE connections SET status='active', health_state='{}',
+                    generation=generation+1, updated_at_ms=?3
+                 WHERE principal=?1 AND connection_id=?2 AND status IN ('auth_required','degraded')",
+                (principal, &id, now_ms()),
+            )?;
+            let mut audit = AuditRecord::ceremony(
+                principal,
+                None,
+                Some(&id),
+                "auto_key_replaced",
+                "read",
+                None,
+            );
+            audit.actor = "plexus".into();
+            append_audit_on_conn(conn, &audit, None, None, None, None)?;
+            Ok(())
+        })
+    }
+
     /// Save the association before issuing the credential-binding ticket so a
     /// restart can resume incomplete discovery or remove the inert connection
     /// if the key vanishes.

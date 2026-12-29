@@ -580,7 +580,7 @@ async fn present_search_keys_wait_and_keep_the_same_connection() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn person_revoke_is_sticky_across_restart_but_new_incarnation_or_version_connects_new_id() {
+async fn person_revoke_is_sticky_across_restart_but_a_key_stored_anew_connects_new_id() {
     let state = fixture(true);
     Reconciler::default()
         .reconcile(&state, &only("exa"), 0, true)
@@ -633,26 +633,72 @@ async fn person_revoke_is_sticky_across_restart_but_new_incarnation_or_version_c
             .unwrap(),
         ["conn-web-search-exa-1"]
     );
-    new["result"]["credentials"][0]["record_version"] = json!(2);
-    reconciler.reconcile(&state, &new, 3, true).unwrap();
-    assert_eq!(
-        state
-            .store()
-            .connection(OWNER, "conn-web-search-exa-1")
-            .unwrap()
-            .unwrap()
-            .status,
-        "revoked"
-    );
-    assert_eq!(
-        state
-            .store()
-            .connection(OWNER, "conn-web-search-exa-2")
-            .unwrap()
-            .unwrap()
-            .status,
-        "active"
-    );
+}
+
+/// `ck auth put --replace` raises the version and leaves the incarnation. What the
+/// person set on the connection must not get lost with the old key.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_key_keeps_its_connection_and_what_the_person_forbade_on_it() {
+    let state = fixture(true);
+    let mut reconciler = Reconciler::default();
+    let mut list = |version: u64, key_state: &str| {
+        let mut reply = only("exa");
+        let row = &mut reply["result"]["credentials"][0];
+        row["record_version"] = json!(version);
+        row["state"] = json!(key_state);
+        reconciler.reconcile(&state, &reply, 0, true).unwrap();
+    };
+    list(1, "active");
+    let store = state.store();
+    store
+        .insert_policy(&plexus_core::PolicyInput {
+            policy_id: "block-search".into(),
+            principal: OWNER.into(),
+            connection_id: "conn-exa-rest".into(),
+            action_selector: "search".into(),
+            effect: "block".into(),
+            expires_at: None,
+        })
+        .unwrap();
+    let grant = store.list_grants(OWNER, "conn-exa-rest").unwrap()[0]
+        .grant_id
+        .clone();
+    assert!(store.revoke_grant(OWNER, &grant).unwrap());
+
+    let expect = |status: &str| {
+        let rows = connections(store, "exa_rest");
+        assert_eq!(rows.len(), 1, "no other connection is made");
+        assert_eq!(rows[0].connection_id, "conn-exa-rest");
+        assert_eq!(rows[0].status, status);
+        let grants = store.list_grants(OWNER, "conn-exa-rest").unwrap();
+        assert!(grants.iter().all(|grant| grant.revoked_at_ms.is_some()));
+        assert_eq!(
+            store
+                .list_policies(OWNER, Some("conn-exa-rest"))
+                .unwrap()
+                .len(),
+            1
+        );
+    };
+    list(2, "active");
+    expect("active");
+    // The service has refused the key for a while, and the person puts in another one.
+    list(2, "needs_reauth");
+    expect("auth_required");
+    list(3, "active");
+    expect("active");
+    let known = store.auto_search_connections(OWNER).unwrap();
+    assert_eq!(known.len(), 1);
+    assert_eq!(known[0].key.record_version, 3);
+    let audit = store.list_audit(OWNER).unwrap();
+    let count = |action: &str| {
+        audit
+            .iter()
+            .filter(|row| row.action.as_deref() == Some(action))
+            .count()
+    };
+    assert_eq!(count("auto_key_replaced"), 2);
+    assert_eq!(count("auto_key_removed"), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

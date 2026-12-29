@@ -311,6 +311,17 @@ impl Reconciler {
         for key in present.keys() {
             store.reconcile_restored_search_key(OWNER, key)?;
         }
+        for row in store.auto_search_connections(OWNER)? {
+            let replaced = present.keys().find(|key| {
+                key.provider == row.key.provider
+                    && key.credential_id == row.key.credential_id
+                    && key.incarnation == row.key.incarnation
+                    && key.record_version != row.key.record_version
+            });
+            if let (None, Some(key)) = (row.revoked_at_ms, replaced) {
+                store.auto_search_key_replaced(OWNER, key)?;
+            }
+        }
         let recorded = store.auto_search_connections(OWNER)?;
         for row in &recorded {
             if row.revoked_at_ms.is_some() {
