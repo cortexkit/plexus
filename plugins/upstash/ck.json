@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-upstash",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Upstash",
+  "summary": "Work with your Upstash databases and services.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "8f474e74a57270ff60cd6a7f3f0b1934b02cca84335ea79fa17fe656c181d04c",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b4db4130650edca535b1ed94bea065bf8e65485c16c67362d55dddf567c55b2d",
+      "bytes": 236
+    },
+    {
+      "path": "skills/upstash-guide/SKILL.md",
+      "sha256": "97c819d26cdd3e41152cb4bb3d670295770df2a2b3e9025457b1d069a23f901a",
+      "bytes": 256
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.upstash/v1",
+      "guide": "skills/upstash-guide/SKILL.md"
+    }
+  }
+}

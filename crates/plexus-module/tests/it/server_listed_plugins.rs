@@ -131,6 +131,371 @@ async fn next_vendor_packages_pass_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn developer_packages_pass_catalog_consumer_check() {
+    enum Auth {
+        Public,
+        OAuth,
+        Key(&'static str),
+    }
+
+    for (plugin, title, url, auth) in [
+        (
+            "airbyte",
+            "Airbyte",
+            "https://mcp.airbyte.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "aws-account",
+            "AWS Account (US East)",
+            "https://aws-mcp.us-east-1.api.aws/mcp?oauth=initialize",
+            Auth::OAuth,
+        ),
+        (
+            "aws-knowledge",
+            "AWS Knowledge",
+            "https://knowledge-mcp.global.api.aws/",
+            Auth::Public,
+        ),
+        (
+            "axiom",
+            "Axiom (US)",
+            "https://mcp.axiom.co/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "better-stack",
+            "Better Stack",
+            "https://mcp.betterstack.com/",
+            Auth::OAuth,
+        ),
+        (
+            "buildkite",
+            "Buildkite",
+            "https://mcp.buildkite.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "checkly",
+            "Checkly",
+            "https://api.checklyhq.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "circleci",
+            "CircleCI",
+            "https://mcp.circleci.com/v1/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "claude-platform-docs",
+            "Claude Platform Docs",
+            "https://platform.claude.com/docs/mcp",
+            Auth::Public,
+        ),
+        ("clerk", "Clerk", "https://mcp.clerk.com/mcp", Auth::OAuth),
+        (
+            "clickhouse",
+            "ClickHouse Cloud",
+            "https://mcp.clickhouse.cloud/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "cockroachdb",
+            "CockroachDB Cloud",
+            "https://cockroachlabs.cloud/mcp",
+            Auth::Key("cockroachdb"),
+        ),
+        (
+            "coderabbit",
+            "CodeRabbit (US)",
+            "https://mcp.coderabbit.ai/",
+            Auth::OAuth,
+        ),
+        (
+            "context7",
+            "Context7",
+            "https://mcp.context7.com/mcp",
+            Auth::Public,
+        ),
+        (
+            "coralogix",
+            "Coralogix (US1)",
+            "https://api.us1.coralogix.com/mgmt/api/v1/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "deepwiki",
+            "DeepWiki",
+            "https://mcp.deepwiki.com/mcp",
+            Auth::Public,
+        ),
+        (
+            "devin",
+            "Devin",
+            "https://mcp.devin.ai/mcp",
+            Auth::Key("devin"),
+        ),
+        (
+            "digitalocean",
+            "DigitalOcean",
+            "https://mcp.digitalocean.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "elastic",
+            "Elastic",
+            "https://mcp.elastic.co/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "elevenlabs",
+            "ElevenLabs (US)",
+            "https://api.elevenlabs.io/v1/mcp",
+            Auth::OAuth,
+        ),
+        ("exa", "Exa", "https://mcp.exa.ai/mcp", Auth::Public),
+        ("fal", "fal", "https://mcp.fal.ai/mcp-relay", Auth::OAuth),
+        (
+            "firecrawl",
+            "Firecrawl",
+            "https://mcp.firecrawl.dev/v2/mcp-oauth",
+            Auth::OAuth,
+        ),
+        (
+            "fivetran",
+            "Fivetran",
+            "https://api.fivetran.com/mcp",
+            Auth::OAuth,
+        ),
+        ("fly-io", "Fly.io", "https://mcp.fly.io", Auth::OAuth),
+        (
+            "github",
+            "GitHub",
+            "https://api.githubcopilot.com/mcp/",
+            Auth::Key("github-mcp"),
+        ),
+        (
+            "grafana",
+            "Grafana Cloud",
+            "https://mcp.grafana.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "heroku",
+            "Heroku",
+            "https://mcp.heroku.com/mcp",
+            Auth::OAuth,
+        ),
+        ("hex", "Hex (US)", "https://app.hex.tech/mcp", Auth::OAuth),
+        (
+            "honeycomb",
+            "Honeycomb (US)",
+            "https://mcp.honeycomb.io/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "incident-io",
+            "incident.io",
+            "https://mcp.incident.io/mcp",
+            Auth::OAuth,
+        ),
+        ("jina-ai", "Jina AI", "https://mcp.jina.ai/v1", Auth::Public),
+        (
+            "launchdarkly",
+            "LaunchDarkly",
+            "https://mcp.launchdarkly.com/mcp",
+            Auth::Key("launchdarkly"),
+        ),
+        (
+            "logfire",
+            "Logfire (US)",
+            "https://logfire-us.pydantic.dev/mcp",
+            Auth::OAuth,
+        ),
+        ("make", "Make", "https://mcp.make.com/", Auth::OAuth),
+        (
+            "microsoft-learn",
+            "Microsoft Learn",
+            "https://learn.microsoft.com/api/mcp",
+            Auth::Public,
+        ),
+        (
+            "mintlify",
+            "Mintlify",
+            "https://mcp.mintlify.com",
+            Auth::OAuth,
+        ),
+        (
+            "mistral",
+            "Mistral Studio",
+            "https://api.mistral.ai/mcp",
+            Auth::Key("mistral"),
+        ),
+        (
+            "motherduck",
+            "MotherDuck",
+            "https://api.motherduck.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "new-relic",
+            "New Relic (US)",
+            "https://mcp.newrelic.com/mcp/",
+            Auth::OAuth,
+        ),
+        ("ngrok", "ngrok", "https://mcp.ngrok.com/mcp", Auth::OAuth),
+        (
+            "openai-docs",
+            "OpenAI Developer Docs",
+            "https://developers.openai.com/mcp",
+            Auth::Public,
+        ),
+        (
+            "openalex",
+            "OpenAlex",
+            "https://mcp.openalex.org/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "perplexity",
+            "Perplexity",
+            "https://api.perplexity.ai/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "pinecone-docs",
+            "Pinecone Docs",
+            "https://docs.pinecone.io/mcp",
+            Auth::Public,
+        ),
+        (
+            "planetscale",
+            "PlanetScale",
+            "https://mcp.pscale.dev/mcp/planetscale",
+            Auth::OAuth,
+        ),
+        (
+            "postman",
+            "Postman (US)",
+            "https://mcp.postman.com/minimal",
+            Auth::OAuth,
+        ),
+        (
+            "pulumi",
+            "Pulumi",
+            "https://mcp.ai.pulumi.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "qdrant-cloud",
+            "Qdrant Cloud",
+            "https://api.cloud.qdrant.io/mcp",
+            Auth::Key("qdrant-cloud"),
+        ),
+        (
+            "qdrant-docs",
+            "Qdrant Docs",
+            "https://search.qdrant.tech/mcp",
+            Auth::Public,
+        ),
+        (
+            "readme",
+            "ReadMe",
+            "https://docs.readme.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "render",
+            "Render",
+            "https://mcp.render.com/mcp",
+            Auth::Key("render"),
+        ),
+        (
+            "retool",
+            "Retool",
+            "https://mcp.retool.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "rootly",
+            "Rootly",
+            "https://mcp.rootly.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "semgrep",
+            "Semgrep Read-only",
+            "https://semgrep.dev/api/mcp/read-only",
+            Auth::Key("semgrep"),
+        ),
+        (
+            "snyk-docs",
+            "Snyk Docs",
+            "https://docs.snyk.io/mcp",
+            Auth::Public,
+        ),
+        (
+            "snyk-evo",
+            "Snyk Evo (US1)",
+            "https://evo.snyk.io/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "sonarqube-cloud",
+            "SonarQube Cloud",
+            "https://api.sonarcloud.io/mcp",
+            Auth::Key("sonarqube-cloud"),
+        ),
+        (
+            "tavily",
+            "Tavily",
+            "https://mcp.tavily.com/mcp/",
+            Auth::OAuth,
+        ),
+        (
+            "terraform",
+            "HCP Terraform (US)",
+            "https://mcp.terraform.io/mcp",
+            Auth::Key("terraform"),
+        ),
+        (
+            "tinybird",
+            "Tinybird",
+            "https://mcp.tinybird.co/",
+            Auth::Key("tinybird"),
+        ),
+        ("turso", "Turso", "https://mcp.turso.ai/mcp", Auth::OAuth),
+        (
+            "upstash",
+            "Upstash",
+            "https://mcp.upstash.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "workos",
+            "WorkOS",
+            "https://mcp.workos.com/mcp",
+            Auth::OAuth,
+        ),
+        (
+            "zapier",
+            "Zapier",
+            "https://mcp.zapier.com/api/v1/connect",
+            Auth::Key("zapier"),
+        ),
+    ] {
+        match auth {
+            Auth::Public => check_package_with_needs(plugin, title, url, json!([])).await,
+            Auth::OAuth => check_package(plugin, title, url).await,
+            Auth::Key(provider) => {
+                check_package_with_needs(plugin, title, url, json!([{"provider": provider}])).await
+            }
+        }
+    }
+}
+
+#[tokio::test]
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
         (
@@ -255,7 +620,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 40);
+    assert_eq!(count, 105);
 }
 
 #[test]

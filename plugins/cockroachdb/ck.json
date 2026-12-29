@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-cockroachdb",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "CockroachDB Cloud",
+  "summary": "Explore schemas and query data in CockroachDB Cloud.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "404a04b3a2b198d32462f7bad0597ff893678fb0c67ee5740d2057f0b5d8dd43",
+      "bytes": 451
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "8b62dbd1c75d2fd0e54df4afcd3bc8389bba2ea596e74b710e38150d7944939a",
+      "bytes": 256
+    },
+    {
+      "path": "skills/cockroachdb-guide/SKILL.md",
+      "sha256": "aedd1b00017c84cb8288f03b62ccf905d9831c5c35fdbba58ab97489272b2d04",
+      "bytes": 417
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.cockroachdb/v1",
+      "guide": "skills/cockroachdb-guide/SKILL.md"
+    }
+  }
+}

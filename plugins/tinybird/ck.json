@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tinybird",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Tinybird",
+  "summary": "Explore Tinybird data and query published endpoints.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "420c4eaa925aa3b6eda3851f641c19ee26ab5869e85d0ebcb390a5981fb45b50",
+      "bytes": 438
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "15df194729505673a838bf65a93f5961ce58a02a0e817f54da0ca24c4ab25a39",
+      "bytes": 244
+    },
+    {
+      "path": "skills/tinybird-guide/SKILL.md",
+      "sha256": "aa715fcc92e9106c114e3fbd1ab1c867e439828d61ee352c45450c45cc8ef3fa",
+      "bytes": 350
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tinybird/v1",
+      "guide": "skills/tinybird-guide/SKILL.md"
+    }
+  }
+}

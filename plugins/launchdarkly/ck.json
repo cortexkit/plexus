@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-launchdarkly",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "LaunchDarkly",
+  "summary": "Inspect and manage feature flags in LaunchDarkly.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "34fad814ba34e9d9647cb672800a04f3ba97d4428c7934d5b3717d8732fff7d9",
+      "bytes": 454
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f38d921c1645ba0dbfaddb4bb75636e54642b0505d61e9f1e48b0f18d5deb079",
+      "bytes": 249
+    },
+    {
+      "path": "skills/launchdarkly-guide/SKILL.md",
+      "sha256": "b70b2b851df81615b2c5de6a9214b8b93bc1e1ba0e571a2685ca34e9c5c6df7c",
+      "bytes": 343
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.launchdarkly/v1",
+      "guide": "skills/launchdarkly-guide/SKILL.md"
+    }
+  }
+}

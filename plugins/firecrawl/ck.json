@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-firecrawl",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Firecrawl",
+  "summary": "Search the web and extract content from pages.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0a4cd8d9d6b5acc333aff56fdd62471fccd4551459bb7b714dfa2c1780a4d2bc",
+      "bytes": 375
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "a8da73c87a4930da6021dc687ad16cbb8206b1cefb6f31bb8c18da880adc4899",
+      "bytes": 240
+    },
+    {
+      "path": "skills/firecrawl-guide/SKILL.md",
+      "sha256": "e0a280559e7bbdcc705de9f9b61ae527bc55ea34f0917c401f4b56f6f1e990b2",
+      "bytes": 266
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.firecrawl/v1",
+      "guide": "skills/firecrawl-guide/SKILL.md"
+    }
+  }
+}

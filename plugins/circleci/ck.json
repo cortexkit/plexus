@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-circleci",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "CircleCI",
+  "summary": "Check CircleCI pipelines, jobs and test results.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "f455a604fe035e2f4af3d529c6f19eb1ecf858b73fce69bcfd1ce6fde2f9cc27",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e7423c19dc84a5ac307f6ce39697648d42d65a92f60916774676f4f676bf5c81",
+      "bytes": 240
+    },
+    {
+      "path": "skills/circleci-guide/SKILL.md",
+      "sha256": "82e7e6da5f36f004019f1854386ef337ecb4245d3c7f618259f2f8bbd410bec5",
+      "bytes": 294
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.circleci/v1",
+      "guide": "skills/circleci-guide/SKILL.md"
+    }
+  }
+}

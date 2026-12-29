@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-claude-platform-docs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Claude Platform Docs",
+  "summary": "Search the Claude Platform docs and API reference.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "256a5b2748375173cf50f53d9b036b54968dda2c97a03d091a9d308d03a3fd5b",
+      "bytes": 347
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c77d47b72805c648668c8b5103f9fd1f174d5acfc1520abeb8c3974efbaef864",
+      "bytes": 266
+    },
+    {
+      "path": "skills/claude-platform-docs-guide/SKILL.md",
+      "sha256": "0fc60d79d1ef3556e0d71b060a329bdeca4124c337c7b55f04903eeb946c7223",
+      "bytes": 303
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.claude-platform-docs/v1",
+      "guide": "skills/claude-platform-docs-guide/SKILL.md"
+    }
+  }
+}

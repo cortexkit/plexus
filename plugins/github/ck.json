@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-github",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "GitHub",
+  "summary": "Work with GitHub repositories, issues and pull requests.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "bffb437dad574465fc6dafb9a19195977e8c431edcc75b3ce5c31b20909d4a91",
+      "bytes": 448
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "aaa84b9b46419cf818db09fe0d67492663ef3e800a6977ec5bd422a3fde8d067",
+      "bytes": 244
+    },
+    {
+      "path": "skills/github-guide/SKILL.md",
+      "sha256": "550f933c271de5fe2d347a1f96b167e7f7c1d9debc70464c45a7b9da990f99ec",
+      "bytes": 409
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.github/v1",
+      "guide": "skills/github-guide/SKILL.md"
+    }
+  }
+}

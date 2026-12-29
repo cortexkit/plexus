@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-ngrok",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ngrok",
+  "summary": "Inspect endpoints, traffic and usage in ngrok.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "acf2f53e86bb776448252a7676e565d1d7cb88cc8399dfc3585b9ed8d7e9a8b2",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0a1770448d30f088fcee36dba8839febd1a936d4c90219c88b9ad7611dcf722f",
+      "bytes": 232
+    },
+    {
+      "path": "skills/ngrok-guide/SKILL.md",
+      "sha256": "3024c1875e4666327e17a9a65ea3377a33a2e506454286ca98690ab11cdb4c65",
+      "bytes": 264
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.ngrok/v1",
+      "guide": "skills/ngrok-guide/SKILL.md"
+    }
+  }
+}

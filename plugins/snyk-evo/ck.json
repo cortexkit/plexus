@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-snyk-evo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Snyk Evo (US1)",
+  "summary": "Review your Snyk Evo inventory and security findings.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "98e029ff090bdb3929b77a5911c8134531b981152a813615394b2b1d79a6837c",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cb1f5f1bd41a5ff1f6208d4316a1a266c843b84699dd716c940e538aef0eaba5",
+      "bytes": 251
+    },
+    {
+      "path": "skills/snyk-evo-guide/SKILL.md",
+      "sha256": "f6d51eeb33e7939c92a24326b2c9d926d782dd178a61943a4c5cbac4eee6ae8c",
+      "bytes": 386
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.snyk-evo/v1",
+      "guide": "skills/snyk-evo-guide/SKILL.md"
+    }
+  }
+}

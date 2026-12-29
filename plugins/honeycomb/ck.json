@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-honeycomb",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Honeycomb (US)",
+  "summary": "Investigate service behavior with Honeycomb data.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "36606b2c1aa23952adfbbc04d88e03d5cf6c221c66dcae0ea1e41e206245bbee",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5a6b84ddae16407ebdf40038739cda9a33430b287ad405463d610790e76b7c4c",
+      "bytes": 248
+    },
+    {
+      "path": "skills/honeycomb-guide/SKILL.md",
+      "sha256": "c8af1690655d8c51c640b6a151bd745e4aeb2e1782c306c4235cdf96f5c0d7bd",
+      "bytes": 304
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.honeycomb/v1",
+      "guide": "skills/honeycomb-guide/SKILL.md"
+    }
+  }
+}

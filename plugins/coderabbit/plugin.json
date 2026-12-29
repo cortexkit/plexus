@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "coderabbit",
+  "displayName": "CodeRabbit (US)",
+  "description": "Read CodeRabbit reviews and inspect pull requests.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "tavily",
+  "displayName": "Tavily",
+  "description": "Search the web and extract page content with Tavily.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

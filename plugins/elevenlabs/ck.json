@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-elevenlabs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ElevenLabs (US)",
+  "summary": "Generate speech and manage voices and agents in ElevenLabs.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0bde894c3aa573054020ae6f3ba07f95ea9fe4f614c9648d3cad9f63208b4b61",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "abd09c8a01352a01fbf3ba92521a9b9a1419b95a936d57ebc28092387fac0575",
+      "bytes": 260
+    },
+    {
+      "path": "skills/elevenlabs-guide/SKILL.md",
+      "sha256": "1afec06b7676b6c7f4459146dc7dbf96b5efd6f0139e09542d11fb1b43013d71",
+      "bytes": 357
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.elevenlabs/v1",
+      "guide": "skills/elevenlabs-guide/SKILL.md"
+    }
+  }
+}

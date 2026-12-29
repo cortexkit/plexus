@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-render",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Render",
+  "summary": "Inspect Render services, logs and deploys.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a34b6359fe2e0c4b3dd77a519f9c67ed325c2241db548765a8ed1bfe57e87b19",
+      "bytes": 436
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4bff06ef8ad5e0b59aa6c2cb66eff0aa913534ffb6c8f5e62600d05c97896f04",
+      "bytes": 230
+    },
+    {
+      "path": "skills/render-guide/SKILL.md",
+      "sha256": "c5e4dd6705c1e7ef8668e0f8e3d6694525afe7ad5c80ea808e347bad08a49da4",
+      "bytes": 321
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.render/v1",
+      "guide": "skills/render-guide/SKILL.md"
+    }
+  }
+}

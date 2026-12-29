@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "cockroachdb",
+  "displayName": "CockroachDB Cloud",
+  "description": "Explore schemas and query data in CockroachDB Cloud.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

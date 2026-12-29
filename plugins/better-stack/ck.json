@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-better-stack",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Better Stack",
+  "summary": "Check uptime monitors, incidents and telemetry in Better Stack.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "652b77be60866a4b9d2b6d1b1390c7231f95ce671101d3b7e12711d42aa1e77b",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1279e41a6176be54d7022103bb5e08ba236a68f0c08fc28fed865814b1ca7ce4",
+      "bytes": 263
+    },
+    {
+      "path": "skills/better-stack-guide/SKILL.md",
+      "sha256": "b45821b57da4f4f04b99edbbd90d917a27d352278401667bdbb382d03df961b0",
+      "bytes": 280
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.better-stack/v1",
+      "guide": "skills/better-stack-guide/SKILL.md"
+    }
+  }
+}

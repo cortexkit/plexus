@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-semgrep",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Semgrep Read-only",
+  "summary": "Read code findings from your Semgrep organization.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "673ff5d9d53c0de9e61116319a1eaa2c110e879c8a94890d16d6ec015085df2f",
+      "bytes": 449
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "80cb185bd7456a1a50a4bc1b249d5d001688565352a6dad6ac0ec7b115961889",
+      "bytes": 250
+    },
+    {
+      "path": "skills/semgrep-guide/SKILL.md",
+      "sha256": "16686023422165ec91509cfd7bfe98d243df30b14abea4a74fdd23425bbc318b",
+      "bytes": 373
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.semgrep/v1",
+      "guide": "skills/semgrep-guide/SKILL.md"
+    }
+  }
+}

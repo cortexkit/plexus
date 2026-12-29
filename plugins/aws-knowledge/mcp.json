@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "aws-knowledge": {
+      "type": "streamable-http",
+      "url": "https://knowledge-mcp.global.api.aws/",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "none"
+          }
+        }
+      }
+    }
+  }
+}

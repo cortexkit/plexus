@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-microsoft-learn",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Microsoft Learn",
+  "summary": "Search Microsoft documentation and code examples.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "4ca15c3dbaf41dfcea81df0bacd1500662086ff5ff8823469447747b831c5a9c",
+      "bytes": 341
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "327ffbc034f4c2dc991a531f79862f1b28cb6cb07113ef8c67cebe6b8ed5aeef",
+      "bytes": 255
+    },
+    {
+      "path": "skills/microsoft-learn-guide/SKILL.md",
+      "sha256": "245d70c5b7617905e719191d09c10a41cfe00ca7762dcff19ae90b7e132a1709",
+      "bytes": 317
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.microsoft-learn/v1",
+      "guide": "skills/microsoft-learn-guide/SKILL.md"
+    }
+  }
+}

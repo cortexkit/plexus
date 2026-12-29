@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mistral",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mistral Studio",
+  "summary": "Find and use resources in your Mistral Studio workspace.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "1ef3bbd07f9106b6c732e678a3a48cf7c23b49b5653e1a7d44b0ae40102323b0",
+      "bytes": 438
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3d7887e81941525fb13f035831359fab7cfd9058197d342c22080e4832033364",
+      "bytes": 253
+    },
+    {
+      "path": "skills/mistral-guide/SKILL.md",
+      "sha256": "301eeee5bb706248b3c3d376d45b6b81ea4ee9fb8683c80a2bd21860349fd754",
+      "bytes": 294
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mistral/v1",
+      "guide": "skills/mistral-guide/SKILL.md"
+    }
+  }
+}

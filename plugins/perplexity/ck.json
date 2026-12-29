@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-perplexity",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Perplexity",
+  "summary": "Search the web and research questions with Perplexity.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "1cee6fcc20e385b4b981e2611c11c0a09934af1b269e87a0b07489bc5147dbe3",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "88c3c2317c0d537266b63402c7649c860851223dc42520ea95471ade6ca57e0d",
+      "bytes": 250
+    },
+    {
+      "path": "skills/perplexity-guide/SKILL.md",
+      "sha256": "b853c69ca7aaa03228f5e8fc0e5e49932ce38b212a29ec1cfc7bccf17b9d7ccb",
+      "bytes": 308
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.perplexity/v1",
+      "guide": "skills/perplexity-guide/SKILL.md"
+    }
+  }
+}

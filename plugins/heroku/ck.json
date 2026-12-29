@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-heroku",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Heroku",
+  "summary": "Work with your Heroku apps.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "3a1ee3dcf59258a0c4af7b92d9207047f37bc1a1b100f86e7e4ddbf540948d21",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1955a71761b00d97137853e7c3f49746902cb770b968e1ac41572ca46d83fd6e",
+      "bytes": 215
+    },
+    {
+      "path": "skills/heroku-guide/SKILL.md",
+      "sha256": "672ef05982ed10ceef078a4918ef1cd03e107acc96341cd23b76930463f9cb0d",
+      "bytes": 263
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.heroku/v1",
+      "guide": "skills/heroku-guide/SKILL.md"
+    }
+  }
+}

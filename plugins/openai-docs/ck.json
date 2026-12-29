@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-openai-docs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "OpenAI Developer Docs",
+  "summary": "Search and read OpenAI developer documentation.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "af8d3ca316503f7955279811ddcbee2e2444a8bf91b78b03fffeb5f6e0fa070d",
+      "bytes": 335
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "113e9242a01bef0d0f4d3c35bb8d4178e93ad38467722a9d9e209b481615bf64",
+      "bytes": 255
+    },
+    {
+      "path": "skills/openai-docs-guide/SKILL.md",
+      "sha256": "c52c76b40db2fd03fc077d420a1b1f098d44bedd9afef7bccb8a6d6b66ef2016",
+      "bytes": 303
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.openai-docs/v1",
+      "guide": "skills/openai-docs-guide/SKILL.md"
+    }
+  }
+}

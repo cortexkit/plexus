@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-openalex",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "OpenAlex",
+  "summary": "Find research papers, authors and citations in OpenAlex.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "75d439cb35ece4118c380acf27b93a5e2115218b2bc64ae4ce6ade42d81af701",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "9cdd64eefd4865d241bd1e8964c2cdbc0eca67ebc3420eb0802353606c6aacc7",
+      "bytes": 248
+    },
+    {
+      "path": "skills/openalex-guide/SKILL.md",
+      "sha256": "c5d814c44906d543ec361eb2bb1b5b5961260b01a1a88f39085fda982be3dca0",
+      "bytes": 284
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.openalex/v1",
+      "guide": "skills/openalex-guide/SKILL.md"
+    }
+  }
+}

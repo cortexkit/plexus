@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "terraform",
+  "displayName": "HCP Terraform (US)",
+  "description": "Look up Terraform modules and work with HCP Terraform.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

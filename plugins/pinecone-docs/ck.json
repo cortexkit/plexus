@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-pinecone-docs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Pinecone Docs",
+  "summary": "Search Pinecone documentation.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "3f1c5076d4f40086edba373ab1fe9837afba76ac5bc888455cdbebb7ad9d8d64",
+      "bytes": 332
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "99f2f8df497fdfefc95a84cc1e26f7b57ce5644a6a8e33ad8ee1f37b9b1e939b",
+      "bytes": 232
+    },
+    {
+      "path": "skills/pinecone-docs-guide/SKILL.md",
+      "sha256": "4e6b373982dc99083ab31d3c1e4d18bc80f043de1d9200cbefdc814103ee3852",
+      "bytes": 255
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.pinecone-docs/v1",
+      "guide": "skills/pinecone-docs-guide/SKILL.md"
+    }
+  }
+}

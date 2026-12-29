@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "qdrant-cloud",
+  "displayName": "Qdrant Cloud",
+  "description": "Inspect and manage your Qdrant Cloud resources.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "coralogix",
+  "displayName": "Coralogix (US1)",
+  "description": "Query your Coralogix logs, metrics and traces.",
+  "version": "1.0.0",
+  "license": "MIT"
+}
