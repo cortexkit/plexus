@@ -348,13 +348,15 @@ impl PlexusStore {
     ) -> Result<Vec<ScopedGrantRow>, StoreError> {
         let now = now_ms();
         self.inner.with_read(|conn| {
-            let mut statement = conn.prepare(
+            let counts = super::fleet_guard::GRANT_COUNTS_FOR_CALL;
+            let mut statement = conn.prepare(&format!(
                 "SELECT grant_id, principal, connection_id, grantee_principal, risk_ceiling,
                         action_selectors, authority_kind, expires_at, generation, agent_id
-                 FROM call_grants WHERE principal=?1 AND connection_id=?2 AND authority_kind='invoke'
+                 FROM call_grants g WHERE principal=?1 AND connection_id=?2 AND authority_kind='invoke'
+                   AND (label_priority<>0 OR {counts})
                    AND ((agent_id IS NULL AND grantee_principal=?3 AND grantee_principal<>'*')
                          OR agent_id=?4) ORDER BY label_priority, grant_id",
-            )?;
+            ))?;
             let rows = statement
                 .query_map(
                     params![

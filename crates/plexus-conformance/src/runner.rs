@@ -1551,7 +1551,9 @@ fn verify_denial_audit(
         Denial::RecipientArgumentInvalid { .. } => "recipients",
         Denial::ApprovalPreviewTooLong { .. } => "policy",
         Denial::Grant(_) | Denial::GrantRefusal(_) => "grant",
-        Denial::PluginAgentGrantAbsent(_) | Denial::AgentScopeRequired => "grant",
+        Denial::PluginAgentGrantAbsent(_)
+        | Denial::PluginAccessNotCheckedYet { .. }
+        | Denial::AgentScopeRequired => "grant",
         Denial::Policy(_)
         | Denial::ActionRequestCreated { .. }
         | Denial::AccessPending { .. }

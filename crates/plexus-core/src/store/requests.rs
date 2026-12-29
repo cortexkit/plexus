@@ -585,11 +585,13 @@ impl PlexusStore {
             if generation != reservation.snapshot.connection {
                 return Ok(Some("authorization_snapshot_stale"));
             }
-            let mut query = conn.prepare_cached("SELECT grant_id,principal,connection_id,grantee_principal,risk_ceiling,
-                    action_selectors,authority_kind,expires_at,generation FROM call_grants
+            let counts = super::fleet_guard::GRANT_COUNTS_FOR_CALL;
+            let mut query = conn.prepare_cached(&format!("SELECT grant_id,principal,connection_id,grantee_principal,risk_ceiling,
+                    action_selectors,authority_kind,expires_at,generation FROM call_grants g
                 WHERE principal=?1 AND connection_id=?2 AND grant_id=?3 AND authority_kind='invoke'
+                   AND (label_priority<>0 OR {counts})
                   AND ((?4 IS NULL AND agent_id IS NULL AND grantee_principal=?5 AND grantee_principal<>'*')
-                       OR agent_id=?4) ORDER BY label_priority LIMIT 1")?;
+                        OR agent_id=?4) ORDER BY label_priority LIMIT 1"))?;
             let mut matches = |id: &str, generation: i64, agent: Option<&str>| -> rusqlite::Result<bool> {
                 let grant = query.query_row(rusqlite::params![reservation.principal,reservation.connection_id,id,agent,reservation.acting_principal],
                     |row| super::grants_store::map_grant_row(row, now)).optional()?;
@@ -1901,18 +1903,12 @@ impl PlexusStore {
             }
             None => false,
         };
+        let counts = super::fleet_guard::GRANT_COUNTS_FOR_CALL;
         #[allow(clippy::type_complexity)]
-        let current: Option<(
-            String,
-            i64,
-            i64,
-            i64,
-            i64,
-            Option<String>,
-            Option<i64>,
-        )> = conn
+        let current: Option<(String, i64, i64, i64, i64, Option<String>, Option<i64>)> = conn
             .query_row(
-                "SELECT status, expires_at,
+                &format!(
+                    "SELECT status, expires_at,
                         COALESCE((SELECT generation FROM connections
                          WHERE principal = ?1 AND connection_id = ?2), -1),
                         COALESCE((SELECT generation FROM catalog_actions
@@ -1944,19 +1940,22 @@ impl PlexusStore {
                                   AND c.schema_hash=reservations.schema_hash)
                               THEN 0 ELSE -1 END ELSE -1 END
                          WHEN ?8 AND grant_id IS NULL AND agent_grant_id IS NULL THEN 0
-                         ELSE COALESCE((SELECT generation FROM call_grants
+                          ELSE COALESCE((SELECT generation FROM call_grants g
                           WHERE principal = ?1 AND connection_id = ?2
                             AND (expires_at IS NULL OR expires_at > ?5)
                             AND grant_id = reservations.grant_id
+                             AND (label_priority<>0 OR {counts})
                           ORDER BY label_priority LIMIT 1), -1) END,
                         approval_request_id,
                         -- The agent grant of a call made as an agent, pinned
                         -- the same way. NULL when the call named no agent
                         -- grant or the grant is gone.
-                        (SELECT generation FROM grants
-                         WHERE principal = ?1 AND (expires_at IS NULL OR expires_at > ?5) AND grant_id = reservations.agent_grant_id)
+                         (SELECT generation FROM grants g
+                          WHERE principal = ?1 AND (expires_at IS NULL OR expires_at > ?5)
+                            AND grant_id = reservations.agent_grant_id AND {counts})
                  FROM reservations
-                 WHERE principal = ?1 AND reservation_id = ?4",
+                  WHERE principal = ?1 AND reservation_id = ?4"
+                ),
                 (
                     reservation.principal.as_str(),
                     reservation.connection_id.as_str(),

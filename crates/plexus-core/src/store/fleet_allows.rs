@@ -432,6 +432,7 @@ impl CallAllows {
         let mut allows: Vec<_> = conn
             .prepare_cached(&format!(
                 "SELECT {COLUMNS} FROM fleet_allows WHERE package=?1 AND agent_id=?2
+                   AND NOT EXISTS (SELECT 1 FROM fleet_guard WHERE awaits_book=1)
                  ORDER BY grant_id, row_key, action"
             ))?
             .query_map((&package, agent_id), stored_row)?

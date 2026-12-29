@@ -276,20 +276,25 @@ impl Grants {
 
     /// The plugin invoke grants that decide about one Fonso: its own and the
     /// module's. Each call asks for them, so the many grants of other Fonsos
-    /// are not read. The sources, which decide nothing, are left out.
+    /// are not read. Catalog lists aren't deciding about a call.
     fn read_for_agent(
         conn: &Connection,
         connection: &str,
         agent_id: &str,
+        for_call: bool,
     ) -> rusqlite::Result<Self> {
-        let mut query = conn.prepare_cached(
+        let counts = crate::storage::fleet_guard::GRANT_COUNTS_FOR_CALL;
+        let mut query = conn.prepare_cached(&format!(
             "SELECT grant_id, agent_id, expires_at, risk_ceiling, action_selectors,
                     NULL, NULL, 1
-             FROM grants
+             FROM grants g
              WHERE principal=?1 AND connection_id=?2 AND (agent_id IS NULL OR agent_id=?3)
-               AND grantee_principal=?4 AND authority_kind='invoke'",
+               AND grantee_principal=?4 AND authority_kind='invoke' AND (NOT ?5 OR {counts})",
+        ))?;
+        let rows = query.query_map(
+            (OWNER, connection, agent_id, PLUGIN_CARRIER, for_call),
+            map_grant,
         )?;
-        let rows = query.query_map((OWNER, connection, agent_id, PLUGIN_CARRIER), map_grant)?;
         Ok(Self(rows.collect::<rusqlite::Result<_>>()?))
     }
 
@@ -1628,7 +1633,8 @@ impl PlexusStore {
         &self,
         connection_id: &str,
         agent_id: Option<&str>,
-    ) -> Result<Option<PluginAccessState>, StoreError> {
+        for_call: bool,
+    ) -> Result<(Option<PluginAccessState>, Option<String>), StoreError> {
         self.inner.with_read(|conn| {
             let mut query = conn.prepare_cached(&format!(
                 "SELECT {INSTALL_COLUMNS} FROM catalog_plugin_installs WHERE connection_id=?1"
@@ -1636,25 +1642,42 @@ impl PlexusStore {
             // Keep the install cursor open while reading the manifest and grants.
             let mut rows = query.query([connection_id])?;
             let Some(row) = rows.next()? else {
-                return Ok(None);
+                return Ok((None, None));
             };
             let Some(agent_id) = agent_id else {
-                return Ok(Some(PluginAccessState::None));
+                return Ok((Some(PluginAccessState::None), None));
             };
             let install = map_install(row)?;
-            let served = Served::new(&installed_manifest(conn, &install)?);
-            let grants = Grants::read_for_agent(conn, connection_id, agent_id)?;
-            let granted = served.as_ref().is_some_and(|served| {
-                grants.module(served, now_ms()).is_some()
-                    && grants.0.iter().any(|grant| {
-                        grant.agent_id.as_deref() == Some(agent_id) && grant.complete(served)
-                    })
-            });
-            Ok(Some(if granted {
-                PluginAccessState::Granted
-            } else {
-                PluginAccessState::None
-            }))
+            let manifest = installed_manifest(conn, &install)?;
+            let served = Served::new(&manifest);
+            let now = now_ms();
+            let permits = |grants: Grants| {
+                served.as_ref().is_some_and(|served| {
+                    grants.module(served, now).is_some()
+                        && grants.0.iter().any(|grant| {
+                            grant.agent_id.as_deref() == Some(agent_id) && grant.complete(served)
+                        })
+                })
+            };
+            if permits(Grants::read_for_agent(
+                conn,
+                connection_id,
+                agent_id,
+                for_call,
+            )?) {
+                return Ok((Some(PluginAccessState::Granted), None));
+            }
+            // The unfiltered rows can explain a refusal, but cannot authorize a call.
+            let awaiting_book = for_call
+                && crate::storage::fleet_guard::awaits_book_on_conn(conn)?
+                && permits(Grants::read_for_agent(
+                    conn,
+                    connection_id,
+                    agent_id,
+                    false,
+                )?);
+            let held = awaiting_book.then(|| install.capability_title.unwrap_or(manifest.name));
+            Ok((Some(PluginAccessState::None), held))
         })
     }
 }

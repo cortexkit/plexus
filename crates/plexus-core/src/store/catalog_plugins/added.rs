@@ -1074,16 +1074,20 @@ mod tests {
         };
         assert_eq!(applied.changed_connections, [ID]);
         assert_eq!(
-            store.catalog_plugin_call_access(ID, Some("ada")).unwrap(),
-            Some(PluginAccessState::Granted)
+            store
+                .catalog_plugin_call_access(ID, Some("ada"), true)
+                .unwrap(),
+            (Some(PluginAccessState::Granted), None)
         );
         assert_eq!(
-            store.catalog_plugin_call_access(ID, Some("bo")).unwrap(),
-            Some(PluginAccessState::None)
+            store
+                .catalog_plugin_call_access(ID, Some("bo"), true)
+                .unwrap(),
+            (Some(PluginAccessState::None), None)
         );
         assert_eq!(
-            store.catalog_plugin_call_access(ID, None).unwrap(),
-            Some(PluginAccessState::None)
+            store.catalog_plugin_call_access(ID, None, true).unwrap(),
+            (Some(PluginAccessState::None), None)
         );
         store
             .add_target_rule(
