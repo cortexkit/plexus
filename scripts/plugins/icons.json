@@ -12,10 +12,10 @@
     "source_sha256": "e0aa3d8084234440af441e4d97ee4a388f68efe22c5cc29e5695a5267c06fd86"
   },
   "2chat": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://help.2chat.io/en/articles/14850208-create-an-mcp-connection-in-n8n"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "94f3da3508171b93bea97c4818985bd0acd8d7b4b72991be8cd34e436d032ced",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/77/13/6c/77136c6c-deac-8398-ff95-5e0b22a844ff/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "4ad5a32feee2eacf15f0499be0e88cbc142493135de64b28af6375d3a0f7a8a0"
   },
   "aave": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -30,10 +30,10 @@
     }
   },
   "adobe-analytics": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developer.adobe.com/analytics-mcp/docs/guides/"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "96a0599a9e561a28ce850c0122d2eeca277e117e416d93f45387da94fd7ae934",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/53/e3/df/53e3df8e-ec72-e852-57c0-d1afb3599573/AppIcon-0-0-1x_U007emarketing-0-6-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "39185649d43d908c84118077226ca071643bfbb7988c8bab8a8025c18c333d97"
   },
   "adobe-brand-intelligence": {
     "none": {
@@ -84,10 +84,10 @@
     "source_sha256": "4921c7c514e82dd386c568af0039b5cb067f5444108e393064882bbce357312b"
   },
   "akiflow": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://product.akiflow.com/help/articles/4302815-akiflow-mcp"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "1f609dbea4b684d6a5e0bd774f66c3060119b5c3e2c744f37fd588b9c621ee36",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/4b/57/bf/4b57bf1b-ce06-c14c-8eeb-174eae93ed44/AppIcon-0-0-1x_U007epad-0-9-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "ee2080a901f5480ba24c1f33a5910c0b43decb78ba7f4075c60c38417cc06ea2"
   },
   "aleph": {
     "none": {
@@ -167,10 +167,10 @@
     "source_sha256": "f466a02dd5cdd8d4bc59dca80a44985badbd25337f1ec7afe6eb7d6dc3f76893"
   },
   "astro-docs": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://docs.astro.build/en/guides/build-with-ai/"
-    }
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "8c0ff922a1844ac7263287e1cba16d36e0a8632de38fa6d4106e1c7c63c5458f",
+    "source": "https://docs.astro.build/favicon.svg",
+    "source_sha256": "776f997a32a7b273e81de9f60db925ed79b1c6bbbe766ad707cdba3c9ba5573d"
   },
   "atlan": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -209,10 +209,10 @@
     }
   },
   "aws-knowledge": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://awslabs.github.io/mcp/servers/aws-knowledge-mcp-server"
-    }
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "89f4548c719bfa463a3daaad61cbc8c126717c9925d80b6cf1c9fcde96eaad57",
+    "source": "https://awslabs.github.io/mcp/img/aws-logo.svg",
+    "source_sha256": "9e6e1d697ce8200b5c5a7bac19f23d75865d59bfbfea4a444a72be048f821543"
   },
   "axiom": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -442,10 +442,10 @@
     "source_sha256": "d27c7d6dd3533bf93243c5058e7a3791f5c3c613899759aac0fabe9dc0ccd71a"
   },
   "cockroachdb": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://docs.cockroachlabs.com/docs/cockroachcloud/connect-to-the-cockroachdb-cloud-mcp-server"
-    }
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "871f6ef8db00b45cc5af5614db6f5838d3e9330e12e5dc38eeaaec8e2b351e55",
+    "source": "https://github.com/cockroachdb.png?size=512",
+    "source_sha256": "e7f5c1c48ea749f6a8846839dc1e1a8626c5aeb8d6158f5e26b5d1d5c27d570c"
   },
   "coda": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -615,10 +615,10 @@
     }
   },
   "digitalocean": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.digitalocean.com/reference/mcp/configure-mcp/"
-    }
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "b177dd0022920025160133c686c8a058c7f7b7b691e3aede6d2229eb59f69ce7",
+    "source": "https://docs.digitalocean.com/favicon.svg",
+    "source_sha256": "3c70e37aff2456ab3976163ac49b2ec0db36b95ea0f919413b5bab51ee69ac9e"
   },
   "edamam": {
     "none": {
@@ -765,10 +765,10 @@
     "source_sha256": "805c6642bf782a6781dd8739bcff968008060461a005550e5d8a23030eca5096"
   },
   "folk": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developer.folk.app/mcp/connect"
-    }
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "de1f26c9db8fcd4e5157c7187d1d7f7b739a767805e888858ac68a7e1db4cb0c",
+    "source": "https://mintcdn.com/folk-cf968f5e/HcSGFJR-HRVkFe3E/assets/logo-icon-light.svg?fit=max&auto=format&n=HcSGFJR-HRVkFe3E&q=85&s=4d65a04018fb70dc2a45cb37fab9620b",
+    "source_sha256": "43eacc6093f921cade3527f3db51b7434cba75f65d7236037c893057bfc36078"
   },
   "fotor": {
     "none": {
@@ -925,10 +925,10 @@
     }
   },
   "hex": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://learn.hex.tech/docs/api-integrations/mcp-server"
-    }
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "8252fbc881391068fa8650b5f8cfb28265087c80167d09b0e0f4071c21c35fc2",
+    "source": "https://learn.hex.tech/img/logo.svg",
+    "source_sha256": "1a260a671dcfaa9664e4bff5d754ea393f4ee2045b76422e8308619e811fcfce"
   },
   "higgsfield": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -1056,10 +1056,10 @@
     }
   },
   "kiwi-com": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://www.kiwi.com/en/pages/mcp/"
-    }
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "ebfd156739bb16d1ee4be10271099af8c0904f715550d3805b38accae32a6bba",
+    "source": "https://images.kiwi.com/common/kiwicom-logo-mobile-no-whitespace.svg",
+    "source_sha256": "d140bb990a969c4fb5d90adf28299e96328a996fcf140626e2204de909a0631b"
   },
   "klaviyo": {
     "note": "Icon linked by the official service website; proportions preserved.",
