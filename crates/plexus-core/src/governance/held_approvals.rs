@@ -887,9 +887,10 @@ where
 
     /// Approvals withdraws a pending card whose temporary preview it lost in a
     /// restart. File the same call once more while its approval window is
-    /// open, and wait for the new card. Answers None when the call already had
-    /// its refilings, the window has closed or the session that made the call
-    /// has ended, so the withdrawal ends it.
+    /// open, and wait for the new card. A program's call also goes on waiting
+    /// when Approvals can't take the card yet. Answers None when the call
+    /// already had its refilings, the window has closed or the session that
+    /// made the call has ended, so the withdrawal ends it.
     fn refile_lost_preview(
         &self,
         request: &ActionRequestRecord,
@@ -898,6 +899,19 @@ where
     ) -> Option<Result<DispatchOutcome, Denial>> {
         if !self.raised_by_live_session(request) {
             return None;
+        }
+        let cards = self.consent_cards.as_ref()?;
+        // The program's call goes on waiting outside of this process.
+        let goes_on_waiting = |request: &ActionRequestRecord| {
+            let id = request.elicitation_id.as_deref()?;
+            let is_program = self.caller.program().is_some();
+            is_program.then(|| Err(self.pending_denial(request, id)))
+        };
+        if cards.approvals_now().unread() {
+            // Filing now would end the call, as if Approvals could never show it.
+            if let Some(waits) = goes_on_waiting(request) {
+                return Some(waits);
+            }
         }
         let claimed = self
             .store
@@ -938,14 +952,13 @@ where
         let current = match refiled {
             Some(Ok(current)) => current,
             Some(Err(denial)) => return Some(Err(denial)),
-            None => return None,
+            // The next look files it, as long as refilings are left.
+            None => return goes_on_waiting(request),
         };
-        let cards = self.consent_cards.as_ref()?;
-        let id = current.elicitation_id.clone()?;
-        if self.caller.program().is_some() {
-            // The program's call goes on waiting outside of this process.
-            return Some(Err(self.pending_denial(&current, &id)));
+        if let Some(waits) = goes_on_waiting(&current) {
+            return Some(waits);
         }
+        let id = current.elicitation_id.clone()?;
         Some(
             self.wait_on_card(cards, &current, scope, &id, deadline)
                 .and_then(|record| self.settle_card(current, scope, record, deadline)),
