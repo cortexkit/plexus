@@ -142,7 +142,7 @@ fn the_next_fleet_save_ends_the_line_from_a_failed_sql_commit() {
         "the append preceded the failed commit"
     );
     assert!(rig.removals().is_empty());
-    // A failed plugin write hides the projected grant until ordinary recovery finishes.
+    // After a failed write, no plugin access counts until this has repaired the grants.
     rig.store().recover_catalog_plugin_grants().unwrap();
     rig.step(FleetCall::Recheck);
     let entries = lines(&rig);
