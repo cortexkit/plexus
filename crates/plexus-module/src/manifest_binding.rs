@@ -2,7 +2,7 @@
 //! pass runs on every computer; installation reads and the questions to the
 //! vault skip a bot whose Fonso lives elsewhere or can't be placed.
 
-use crate::{blocking_section, ModuleState};
+use crate::ModuleState;
 use plexus_core::clock::wait_is_over;
 use plexus_core::github::manifest_binding::{DiscoveryPass, Progress, DISCOVERY_INTERVAL};
 use plexus_core::storage::github_bot_grants::VaultView;
@@ -61,13 +61,10 @@ fn spawn_every(
     interval: Duration,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let Some(peer) = state.runtime.vault_peer.as_ref() else {
+        if state.runtime.vault_peer.is_none() {
             return;
-        };
-        let mut progress = Progress::default();
-        let mut was_current = false;
-        let mut last_discovery = None;
-        let mut refusal_retry = FIRST_RETRY;
+        }
+        let mut discovery = Discovery::default();
         let mut next_woken_pass = tokio::time::Instant::now();
         let mut woken = false;
         let mut tick = tokio::time::interval(interval);
@@ -83,58 +80,92 @@ fn spawn_every(
                 _ = tokio::time::sleep_until(next_woken_pass), if woken => {
                     woken = false;
                     next_woken_pass = tokio::time::Instant::now() + Duration::from_secs(10);
-                    last_discovery = None;
+                    discovery.last = None;
                 },
                 _ = tick.tick() => {},
             }
-            blocking_section(|| {
-                let current = state.store().github_vault_view() == VaultView::Current;
-                if was_current != current {
-                    was_current = current;
-                    progress = Progress::default();
-                    last_discovery = None;
-                    refusal_retry = FIRST_RETRY;
-                }
-                let now = plexus_core::storage::now_ms();
-                if !current || !due(last_discovery, now, DISCOVERY_INTERVAL) {
-                    return;
-                }
-                let Some(reader) = crate::github_control_reader(&state) else {
-                    return;
-                };
-                let placements = crate::bot_setup::Placements::new(&state, "repository binding");
-                progress.look_first(state.runtime.manifest_binding_wake.take_first());
-                let result = DiscoveryPass {
-                    store: state.store(),
-                    vault: peer.as_ref(),
-                    reader: reader.as_ref(),
-                    lives_here: &|agent| placements.admits(agent),
-                    agent_projects: &state.runtime.agent_projects,
-                    repository_registry: state
-                        .runtime
-                        .repository_registry
-                        .as_deref()
-                        .map(|r| r as _),
-                    progress: &mut progress,
-                }
-                .discover(now);
-                let mut wait = DISCOVERY_INTERVAL;
-                if placements.unanswered() {
-                    wait = FIRST_RETRY;
-                }
-                if progress.ask_again_soon() {
-                    wait = wait.min(refusal_retry);
-                    refusal_retry = (refusal_retry * 2).min(DISCOVERY_INTERVAL);
-                } else {
-                    refusal_retry = FIRST_RETRY;
-                }
-                last_discovery = Some(discovered_at(now, wait));
-                if let Err(code) = result {
-                    tracing::warn!(target: "governance", refusal_code = %code, "manifest binding pass failed");
-                }
-            });
+            // A pass asks other modules about every bot, and each question can
+            // take until its own timeout when that module is away.
+            let state = Arc::clone(&state);
+            let pass = move || {
+                discovery.look(&state);
+                discovery
+            };
+            match crate::unless_stopped(&mut stop, pass).await {
+                Some(looked) => discovery = looked,
+                None => break,
+            }
         }
     })
+}
+
+/// What one pass leaves for the next.
+struct Discovery {
+    progress: Progress,
+    was_current: bool,
+    last: Option<i64>,
+    refusal_retry: Duration,
+}
+
+impl Default for Discovery {
+    fn default() -> Self {
+        Self {
+            progress: Progress::default(),
+            was_current: false,
+            last: None,
+            refusal_retry: FIRST_RETRY,
+        }
+    }
+}
+
+impl Discovery {
+    /// Look at every bot if it's time to.
+    fn look(&mut self, state: &ModuleState) {
+        let current = state.store().github_vault_view() == VaultView::Current;
+        if self.was_current != current {
+            *self = Self {
+                was_current: current,
+                ..Self::default()
+            };
+        }
+        let now = plexus_core::storage::now_ms();
+        if !current || !due(self.last, now, DISCOVERY_INTERVAL) {
+            return;
+        }
+        let (Some(peer), Some(reader)) = (
+            &state.runtime.vault_peer,
+            crate::github_control_reader(state),
+        ) else {
+            return;
+        };
+        let placements = crate::bot_setup::Placements::new(state, "repository binding");
+        self.progress
+            .look_first(state.runtime.manifest_binding_wake.take_first());
+        let result = DiscoveryPass {
+            store: state.store(),
+            vault: peer.as_ref(),
+            reader: reader.as_ref(),
+            lives_here: &|agent| placements.admits(agent),
+            agent_projects: &state.runtime.agent_projects,
+            repository_registry: state.runtime.repository_registry.as_deref().map(|r| r as _),
+            progress: &mut self.progress,
+        }
+        .discover(now);
+        let mut wait = DISCOVERY_INTERVAL;
+        if placements.unanswered() {
+            wait = FIRST_RETRY;
+        }
+        if self.progress.ask_again_soon() {
+            wait = wait.min(self.refusal_retry);
+            self.refusal_retry = (self.refusal_retry * 2).min(DISCOVERY_INTERVAL);
+        } else {
+            self.refusal_retry = FIRST_RETRY;
+        }
+        self.last = Some(discovered_at(now, wait));
+        if let Err(code) = result {
+            tracing::warn!(target: "governance", refusal_code = %code, "manifest binding pass failed");
+        }
+    }
 }
 
 /// The time to count the next discovery from, so that it is due after `wait`.
@@ -261,6 +292,43 @@ mod tests {
         );
         stop.send(()).await.unwrap();
         task.await.unwrap();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_does_not_wait_for_a_pass() {
+        struct Stuck(Mutex<Option<std::sync::mpsc::Receiver<()>>>, Arc<Notify>);
+        impl plexus_core::github::control::InstallationReader for Stuck {
+            fn repositories(
+                &self,
+                _: &str,
+            ) -> Result<plexus_core::credentials::InstallationRepositories, String> {
+                self.1.notify_one();
+                let answer = self.0.lock().unwrap().take().unwrap();
+                let _ = answer.recv_timeout(crate::bounded::HANG_GUARD);
+                Err("nobody answered".into())
+            }
+        }
+        let store = store_with_a_bot("manifest-stop");
+        view_arrives(&store);
+        let mut runtime = crate::runtime_for_test(store);
+        let (answer, waits) = std::sync::mpsc::channel();
+        let asked = Arc::new(Notify::new());
+        runtime.vault_peer = Some(Arc::new(Vault::default()));
+        runtime.github_control_reader =
+            Some(Arc::new(Stuck(Mutex::new(Some(waits)), asked.clone())));
+        let state = Arc::new(ModuleState {
+            runtime,
+            health: Arc::new(crate::health::HealthState::new()),
+        });
+        let (stop, receiver) = mpsc::channel(1);
+        let task = spawn_every(state, receiver, Duration::from_millis(10));
+        asked.notified().await;
+        drop(stop);
+        tokio::time::timeout(crate::bounded::HANG_GUARD / 2, task)
+            .await
+            .unwrap()
+            .unwrap();
+        drop(answer);
     }
 
     /// Nothing is asked until the vault's view is there, and the first look

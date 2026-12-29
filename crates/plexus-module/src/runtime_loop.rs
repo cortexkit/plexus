@@ -5,6 +5,8 @@ use settings::{AuditRetention, BootSettings, ConfigConnection, LiveSettings};
 
 pub(super) const HELLO_CORRELATION: u64 = 1;
 const EGRESS_BUFFER: usize = 64;
+/// How long the last frames may take to leave when the module ends.
+const LAST_FRAMES: std::time::Duration = std::time::Duration::from_secs(1);
 /// Refresh the diagnostic heartbeat age even while the dispatcher is idle.
 const IDLE_HEARTBEAT_WAKE: std::time::Duration = std::time::Duration::from_millis(1_000);
 
@@ -144,17 +146,12 @@ pub(super) async fn run(mut config: ModuleConfig) -> Result<(), ModuleError> {
     };
     let (mut reader, writer_half) = tokio::io::split(stream);
     let (writer, receiver) = mpsc::channel::<Frame>(EGRESS_BUFFER);
-    let writer_task = tokio::spawn(drain_writer(writer_half, receiver));
+    let egress = Egress::start(writer_half, receiver);
     let health = Arc::new(health::HealthState::new().with_poller_credential_repair());
     let route_bindings = Arc::new(RouteBindings::new());
     let loop_result =
         module_loop(&mut reader, writer.clone(), &config, health, route_bindings).await;
-    drop(writer);
-
-    let writer_result = writer_task
-        .await
-        .map_err(|error| ModuleError::Message(error.to_string()))?;
-    match (loop_result, writer_result) {
+    match (loop_result, egress.finish().await) {
         (Err(error), _) => Err(error),
         (Ok(()), Ok(())) => Ok(()),
         (Ok(()), Err(error)) => Err(error),
@@ -460,15 +457,62 @@ where
     result
 }
 
-pub(super) async fn drain_writer<W>(
+/// The task that writes the queued frames to the daemon.
+struct Egress {
+    task: tokio::task::JoinHandle<Result<(), ModuleError>>,
+    ended: tokio::sync::oneshot::Sender<()>,
+}
+
+impl Egress {
+    fn start<W>(writer_half: W, receiver: mpsc::Receiver<Frame>) -> Self
+    where
+        W: AsyncWrite + Unpin + Send + 'static,
+    {
+        let (ended, end) = tokio::sync::oneshot::channel();
+        Self {
+            task: tokio::spawn(drain_writer(writer_half, receiver, end)),
+            ended,
+        }
+    }
+
+    /// Write what is queued by now, and nothing after it.
+    ///
+    /// A call that nobody waits for any more can keep the runtime state and with
+    /// it a sender for half a minute. Waiting for the last sender to go would
+    /// hold up each restart until the daemon kills the process.
+    async fn finish(mut self) -> Result<(), ModuleError> {
+        let _ = self.ended.send(());
+        match tokio::time::timeout(LAST_FRAMES, &mut self.task).await {
+            Ok(written) => written.map_err(|error| ModuleError::Message(error.to_string()))?,
+            Err(_) => {
+                self.task.abort();
+                Ok(())
+            }
+        }
+    }
+}
+
+async fn drain_writer<W>(
     writer_half: W,
     mut receiver: mpsc::Receiver<Frame>,
+    mut end: tokio::sync::oneshot::Receiver<()>,
 ) -> Result<(), ModuleError>
 where
     W: AsyncWrite + Unpin,
 {
     let mut writer = BufWriter::new(writer_half);
-    while let Some(frame) = receiver.recv().await {
+    let mut ending = false;
+    loop {
+        let frame = tokio::select! {
+            frame = receiver.recv() => frame,
+            _ = &mut end, if !ending => {
+                ending = true;
+                // What was queued before still comes out of the receiver.
+                receiver.close();
+                continue;
+            }
+        };
+        let Some(frame) = frame else { break };
         write_frame(&mut writer, &frame)
             .await
             .map_err(|error| ModuleError::Message(error.to_string()))?;
@@ -630,6 +674,58 @@ fn parse_subc_arg(args: impl IntoIterator<Item = OsString>) -> Result<PathBuf, M
     Err(ModuleError::Message(
         "--subc <connection-file> is required".to_string(),
     ))
+}
+
+#[cfg(test)]
+mod egress_tests {
+    use super::*;
+
+    fn goodbye(correlation: u64) -> Frame {
+        Frame::build(
+            FrameType::Goodbye,
+            wire::control_flags(),
+            0,
+            0,
+            correlation,
+            vec![],
+        )
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn the_end_waits_for_the_queued_frames_but_not_for_the_last_sender() {
+        let (mut here, there) = tokio::io::duplex(4_096);
+        let (writer, receiver) = mpsc::channel(EGRESS_BUFFER);
+        let egress = Egress::start(there, receiver);
+        for correlation in 1..=2 {
+            writer.send(goodbye(correlation)).await.unwrap();
+        }
+        // As a call does that is still on its way in another thread.
+        let still_held = writer.clone();
+        let end = async {
+            egress.finish().await.unwrap();
+            for correlation in 1..=2 {
+                let frame = read_frame(&mut here).await.unwrap().unwrap();
+                assert_eq!(frame.header.corr, correlation);
+            }
+            assert!(read_frame(&mut here).await.unwrap().is_none());
+        };
+        tokio::time::timeout(crate::bounded::HANG_GUARD, end)
+            .await
+            .unwrap();
+        assert!(still_held.send(goodbye(3)).await.is_err());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn the_end_does_not_wait_for_a_daemon_that_reads_nothing() {
+        let (_here, there) = tokio::io::duplex(1);
+        let (writer, receiver) = mpsc::channel(EGRESS_BUFFER);
+        let egress = Egress::start(there, receiver);
+        writer.send(goodbye(1)).await.unwrap();
+        let started = tokio::time::Instant::now();
+        egress.finish().await.unwrap();
+        assert_eq!(started.elapsed(), LAST_FRAMES);
+    }
 }
 
 #[cfg(test)]
