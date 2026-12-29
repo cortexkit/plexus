@@ -862,6 +862,56 @@ async fn an_allow_setting_for_a_listed_tool_does_what_the_person_verified() {
     assert_eq!(in_force("remove"), "ask_first");
 }
 
+/// The page says what happens with the setting for changes, not only what is stored for the tool.
+#[tokio::test]
+async fn the_page_shows_a_change_that_runs_without_asking() {
+    let mut rig = Rig::new();
+    let server = Server::pending(rig.state.store(), "Demo Service", json!([]));
+    let edit = tool(
+        "edit",
+        json!({"readOnlyHint":false,"destructiveHint":false}),
+    );
+    server.refresh_with_extra(Some(false), Some(edit));
+    rig.bind(Some("alfonso-desktop")).await;
+    let safety = rig.state.runtime.engine.safety_settings().clone();
+    let open = |allow_ask_first_writes| {
+        safety.apply(plexus_core::safety_settings::SafetyChoices {
+            allow_ask_first_writes,
+            ..Default::default()
+        });
+    };
+    for (setting, is_open, edit, label) in [
+        (None, false, "ask_first", "Ask first before letting a Fonso"),
+        (None, true, "allow", "Your settings let a Fonso"),
+        (
+            Some("ask_first"),
+            true,
+            "ask_first",
+            "Ask first before letting a Fonso",
+        ),
+    ] {
+        if let Some(effect) = setting {
+            rig.state
+                .store()
+                .set_policy("direct", ID, "edit", effect, None)
+                .unwrap();
+        }
+        open(is_open);
+        let listed = body(&rig.call("policies.list", json!({"connection_id":ID})).await);
+        let row = |action: &str| {
+            let rows = listed["policies"].as_array().unwrap();
+            rows.iter().find(|row| row["action"] == action).unwrap()
+        };
+        assert_eq!(row("edit")["in_force"], edit, "{setting:?} {is_open}");
+        assert_eq!(row("edit")["default"], "ask_first");
+        assert!(
+            row("edit")["label"].as_str().unwrap().starts_with(label),
+            "{listed}"
+        );
+        assert_eq!(row("remove")["in_force"], "ask_first");
+    }
+}
+
 #[tokio::test]
 async fn server_tools_app_refuses_destructive_allows_but_accepts_denies() {
     let mut rig = Rig::new();

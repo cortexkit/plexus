@@ -321,6 +321,103 @@ fn fresh_plugin_write_asks_first_and_only_sends_after_allow() {
     assert_eq!(f.sent(), 1);
 }
 
+/// Which changes run without a card with the safety level Open, and which ask all the same.
+#[test]
+fn the_setting_for_changes_covers_a_plugin_but_never_what_may_delete() {
+    // Label, who gave it, what the server says about deleting, whether the package wants a
+    // question, the person's own setting for the tool, and whether the call runs.
+    type Case = (
+        &'static str,
+        &'static str,
+        Value,
+        Option<bool>,
+        Option<&'static str>,
+        bool,
+    );
+    let keeps = json!({"destructiveHint": false});
+    let cases: [Case; 11] = [
+        ("write", "server", keeps.clone(), Some(false), None, true),
+        ("write", "you", json!({}), Some(false), None, true),
+        ("write", "server", json!({}), Some(false), None, false),
+        (
+            "write",
+            "server",
+            json!({"destructiveHint": true}),
+            Some(false),
+            None,
+            false,
+        ),
+        ("write", "server", keeps.clone(), Some(true), None, false),
+        ("write", "you", keeps.clone(), Some(true), None, false),
+        ("write", "server", keeps.clone(), None, None, false),
+        ("write", "reviewed", keeps.clone(), Some(false), None, false),
+        (
+            "destructive",
+            "server",
+            keeps.clone(),
+            Some(false),
+            None,
+            false,
+        ),
+        (
+            "unclassified",
+            "server",
+            Value::Null,
+            Some(false),
+            None,
+            false,
+        ),
+        (
+            "write",
+            "server",
+            keeps,
+            Some(false),
+            Some("ask_first"),
+            false,
+        ),
+    ];
+    for (label, source, annotations, package_asks, setting, runs) in cases {
+        let case = format!("{label} {source} {annotations} {package_asks:?} {setting:?}");
+        let f = Fixture::new();
+        f.store().sql_for_test(|conn| {
+            conn.execute(
+                "UPDATE catalog_actions SET tool_label=?1, tool_label_source=?2,
+                   tool_annotations_json=?3, tool_read_ask_first=?4 WHERE name=?5",
+                (label, source, annotations.to_string(), package_asks, UPDATE),
+            )
+        });
+        if let Some(effect) = setting {
+            f.store()
+                .set_policy(OWNER, CONNECTION, UPDATE, effect, None)
+                .unwrap();
+        }
+        let open = |allow_ask_first_writes| {
+            f.engine
+                .safety_settings()
+                .apply(crate::safety_settings::SafetyChoices {
+                    allow_ask_first_writes,
+                    ..Default::default()
+                });
+        };
+        if runs {
+            open(true);
+            let reservation = f.engine.authorize(request(UPDATE)).unwrap();
+            let outcome = f.engine.revalidate_and_dispatch(&reservation);
+            assert_eq!(outcome.transmission, TransmissionState::Sent, "{case}");
+            open(false);
+            let denial = f.engine.authorize(request(UPDATE)).unwrap_err();
+            assert!(
+                matches!(denial, Denial::ActionRequestCreated { .. }),
+                "{case}"
+            );
+            assert_eq!(f.sent(), 1, "{case}");
+        } else {
+            open(true);
+            f.park_write();
+        }
+    }
+}
+
 #[test]
 fn plugin_ask_first_write_sends_nothing_after_agent_revocation() {
     let f = Fixture::new();
