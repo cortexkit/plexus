@@ -24,7 +24,7 @@ use plexus_core::governance::SettledCall;
 use plexus_core::storage::held_calls::LateRow;
 use plexus_core::storage::open_questions::OpenQuestion;
 use plexus_core::web_search::routing::RouteFactPublisher;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
@@ -38,6 +38,15 @@ pub(crate) const HOLDS_PROGRAM_CALLS: bool = true;
 
 /// How often everything open is looked at, although no notice came.
 const LOOK: Duration = Duration::from_secs(60);
+/// When a card is read again after a notice said that it's settled and a look brought nothing.
+/// Approvals sends the notice for a card that it lost in a restart as soon as it's back, and it can
+/// be too early to read or file one then. Without these looks the person would wait up to a minute.
+const LOOK_AGAIN: [Duration; 4] = [
+    Duration::from_secs(1),
+    Duration::from_secs(3),
+    Duration::from_secs(10),
+    Duration::from_secs(30),
+];
 /// How many answered calls are sent at the same time.
 const SENDS_AT_ONCE: usize = 8;
 const ENTRIES_PER_PAGE: u32 = 100;
@@ -55,7 +64,8 @@ pub(crate) struct LateCalls {
     holds: AtomicBool,
     incarnation: String,
     wake: tokio::sync::Notify,
-    settled_cards: Mutex<BTreeSet<String>>,
+    /// Cards to read now, each with the number of looks of [`LOOK_AGAIN`] that it has had.
+    settled_cards: Mutex<BTreeMap<String, usize>>,
 }
 
 impl Default for LateCalls {
@@ -84,20 +94,28 @@ impl LateCalls {
         self.wake.notify_one();
     }
 
-    /// Read this card now, because its answer may have come.
+    /// Approvals says that this card is settled. Read it until that has an effect here.
     pub(crate) fn card_settled(&self, card_id: &str) {
-        self.note_settled(card_id);
+        self.note_settled(card_id, 0);
         self.wake();
     }
 
-    fn note_settled(&self, card_id: &str) {
+    /// Read this card once now, because its answer may have come.
+    pub(crate) fn card_may_be_settled(&self, card_id: &str) {
+        self.note_settled(card_id, LOOK_AGAIN.len());
+        self.wake();
+    }
+
+    fn note_settled(&self, card_id: &str, looks: usize) {
         self.settled_cards
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(card_id.to_owned());
+            .entry(card_id.to_owned())
+            .and_modify(|known| *known = looks.min(*known))
+            .or_insert(looks);
     }
 
-    fn take_settled_cards(&self) -> BTreeSet<String> {
+    fn take_settled_cards(&self) -> BTreeMap<String, usize> {
         std::mem::take(
             &mut *self
                 .settled_cards
@@ -250,8 +268,8 @@ fn store_reply(state: &Arc<ModuleState>, settled: SettledCall) {
     }
 }
 
-/// Look at one question. Answers whether it moved on, because its answer can have decided
-/// others, too.
+/// Look at one question. Answers whether it moved on or got another card. Its answer can have
+/// decided others, too.
 fn follow(state: &Arc<ModuleState>, question: &OpenQuestion) -> bool {
     let status = || {
         state
@@ -259,7 +277,7 @@ fn follow(state: &Arc<ModuleState>, question: &OpenQuestion) -> bool {
             .action_request(&question.principal, &question.request_id)
             .ok()
             .flatten()
-            .map(|request| request.status)
+            .map(|request| (request.status, request.elicitation_id))
     };
     let before = status();
     for settled in state.runtime.engine.follow_question(question) {
@@ -386,19 +404,24 @@ impl Follower {
         self.taken.retain(|taken| turns.contains(taken));
         for question in questions {
             let has_turn = turn(&question).is_some_and(|turn| self.taken.insert(turn));
-            let is_settled = settled.contains(&question.card_id);
+            let looks = settled.get(&question.card_id).copied();
             let card_id = question.card_id.clone();
-            if (looks_at_all || has_turn || is_settled) && !self.start(question) && is_settled {
+            if !(looks_at_all || has_turn || looks.is_some()) || self.start(question, looks) {
+                continue;
+            }
+            if let Some(looks) = looks {
                 // The look that still runs may have read the card before the answer came. Its
                 // end starts the next pass.
-                self.state.runtime.late_calls.note_settled(&card_id);
+                self.state.runtime.late_calls.note_settled(&card_id, looks);
             }
         }
     }
 
-    /// Follow one question in a task of its own. Answers false when one does already.
-    fn start(&mut self, question: OpenQuestion) -> bool {
+    /// Follow one question in a task of its own. Answers false when one does already. `looks` is
+    /// the number of looks that a settled card has had.
+    fn start(&mut self, question: OpenQuestion, looks: Option<usize>) -> bool {
         let request_id = question.request_id.clone();
+        let card_id = question.card_id.clone();
         let is_new = self
             .busy
             .lock()
@@ -432,6 +455,13 @@ impl Follower {
                 .remove(&request_id);
             if moved.unwrap_or(false) {
                 state.runtime.late_calls.wake();
+            } else if let Some((looks, wait)) =
+                looks.and_then(|looks| Some((looks, LOOK_AGAIN.get(looks)?)))
+            {
+                tokio::time::sleep(*wait).await;
+                let late_calls = &state.runtime.late_calls;
+                late_calls.note_settled(&card_id, looks + 1);
+                late_calls.wake();
             }
         });
         true

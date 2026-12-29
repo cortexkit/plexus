@@ -7,9 +7,10 @@ use crate::late_calls::pass_for_test;
 use cortexkit_role_tool_provider::result::MAX_RESULT_BYTES;
 use cortexkit_role_tool_provider::{HELD_REPLY_V1, TOOL_RESULT_V1_CAPABILITY};
 use plexus_core::agent_registry::{AgentLookup, AgentRegistry, BotResidence};
-use plexus_core::consent_card::{CONSENT_WITHDRAW, OPTION_APPROVE};
+use plexus_core::consent_card::{Declared, CONSENT_GET, CONSENT_WITHDRAW, OPTION_APPROVE};
 use plexus_core::storage::held_calls::LateRow;
 use plexus_core::transport::MockResponse;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// The samples for Automations.
 const HELD: &str = "held-program-calls-v1";
@@ -24,6 +25,10 @@ struct Desk {
     cards: Mutex<Vec<(Value, Value)>>,
     /// Each call with the session of its route, or null for Plexus's own route.
     calls: Mutex<Vec<Value>>,
+    /// The operation that Approvals can't serve yet after a restart, and how often it fails.
+    not_ready: Mutex<Option<(&'static str, usize)>>,
+    /// Whether the daemon lists Approvals as running.
+    is_listed: AtomicBool,
 }
 
 impl Desk {
@@ -44,6 +49,17 @@ impl Desk {
                 record["state"] = json!("withdrawn");
                 record["withdrawn_reason"] = json!("preview_unavailable");
             }
+        }
+    }
+
+    fn fails(&self, operation: &str) -> bool {
+        let mut not_ready = self.not_ready.lock().unwrap();
+        match &mut *not_ready {
+            Some((failing, left)) if *failing == operation && *left > 0 => {
+                *left -= 1;
+                true
+            }
+            _ => false,
         }
     }
 
@@ -95,6 +111,14 @@ impl ElicitationRoute for Desk {
         true
     }
 
+    fn declared_by(&self, _: &str) -> Declared {
+        if self.is_listed.load(Ordering::Relaxed) {
+            Declared::Separately
+        } else {
+            Declared::Unread
+        }
+    }
+
     fn module_provides(&self, _: &str, capability: &str) -> bool {
         matches!(capability, "consent-own-cards/v1" | "consent-take-over/v1")
     }
@@ -105,6 +129,9 @@ impl ElicitationRoute for Desk {
         params: Value,
         _: Duration,
     ) -> Result<Value, ElicitationCallError> {
+        if self.fails(operation) {
+            return Err(ElicitationCallError::NotSent);
+        }
         Ok(self.serve(Value::Null, operation, params))
     }
 
@@ -115,7 +142,7 @@ impl ElicitationRoute for Desk {
         params: Value,
         _: Duration,
     ) -> Result<Value, ElicitationCallError> {
-        if operation == CONSENT_AWAIT {
+        if operation == CONSENT_AWAIT || self.fails(operation) {
             // A call that waits inside its request gives up at once.
             return Err(ElicitationCallError::NotSent);
         }
@@ -189,6 +216,7 @@ struct Rig {
 fn rig() -> Rig {
     let (mut state, transport) = mock_module();
     let (desk, runs) = (Arc::new(Desk::default()), Arc::new(Runs::default()));
+    desk.is_listed.store(true, Ordering::Relaxed);
     let runtime = &mut Arc::get_mut(&mut state).unwrap().runtime;
     runtime.agent_registry = Arc::new(EverybodyIsHere);
     runtime.engine = GovernanceEngine::new(
@@ -537,5 +565,54 @@ async fn a_program_goes_on_waiting_when_approvals_restarts_more_than_once() {
     rig.desk.answer("card-3", "answered", Some(OPTION_APPROVE));
     pass_for_test(&rig.state).await;
     assert_eq!(rig.late().len(), 1);
+    assert_eq!(rig.sent(), 1);
+}
+
+/// Right after a restart the daemon may not list Approvals yet, or Approvals can't take a card.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_program_goes_on_waiting_while_approvals_is_not_ready_for_a_card() {
+    let rig = rig();
+    rig.hold("program-1", "run-1/save", "Garden plan").await;
+    rig.desk.restart();
+    rig.desk.is_listed.store(false, Ordering::Relaxed);
+    pass_for_test(&rig.state).await;
+    rig.desk.is_listed.store(true, Ordering::Relaxed);
+    *rig.desk.not_ready.lock().unwrap() = Some((CONSENT_REQUEST, 1));
+    pass_for_test(&rig.state).await;
+    assert!(rig.late().is_empty(), "the program still waits");
+    assert_eq!(rig.desk.cards.lock().unwrap().len(), 1);
+    pass_for_test(&rig.state).await;
+    assert_eq!(rig.desk.state("card-2"), "pending");
+    assert!(rig.late().is_empty());
+}
+
+/// The notice about a card can come before Approvals can be asked for it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_settled_card_that_cannot_be_read_yet_is_read_again_soon() {
+    let rig = rig();
+    let card = rig.hold("program-1", "run-1/save", "Garden plan").await;
+    let reads = || {
+        let calls = rig.desk.calls.lock().unwrap();
+        let is_read = |call: &&Value| call["request"]["method"] == CONSENT_GET;
+        calls.iter().filter(is_read).count()
+    };
+    let (_stop, stopped) = tokio::sync::mpsc::channel(1);
+    let task = crate::late_calls::spawn(Arc::clone(&rig.state), stopped);
+    let before_the_next_look = Duration::from_secs(45);
+    let done = tokio::time::timeout(before_the_next_look, async {
+        // The first look at everything. The next one is a minute away.
+        while reads() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        *rig.desk.not_ready.lock().unwrap() = Some((CONSENT_GET, 1));
+        rig.desk.answer(&card, "answered", Some(OPTION_APPROVE));
+        rig.state.runtime.late_calls.card_settled(&card);
+        while rig.late().is_empty() {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    done.await
+        .expect("the answer is acted on before the next look at everything");
+    task.abort();
     assert_eq!(rig.sent(), 1);
 }
