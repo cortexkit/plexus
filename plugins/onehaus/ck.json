@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-onehaus",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "OneHaus",
+  "summary": "Manage household schedules, chores, and shopping lists.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c0a79f0f3358562424c3b0e3d36136577049f6176147a5ff740bbd5b242bcc3b",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "af31ce51482f87b1b6bdb33a67dcf5140918b61ef1b1b105a71d6266ab1aa11b",
+      "bytes": 245
+    },
+    {
+      "path": "skills/onehaus-guide/SKILL.md",
+      "sha256": "73710dc8cc57899e70f2a5fd308cb66d39cfd72d60c8cda257209cdc12f172e1",
+      "bytes": 369
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.onehaus/v1",
+      "guide": "skills/onehaus-guide/SKILL.md"
+    }
+  }
+}

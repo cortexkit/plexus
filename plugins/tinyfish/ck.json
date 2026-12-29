@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tinyfish",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "TinyFish",
+  "summary": "Search, fetch, and work with web pages through TinyFish.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "8f65fb59b06f99db5d30f006ee3e920e2a17d6560388a51a67ea819538c558ac",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "124a93de8c59dba9fc189824c3caafbcb709d0227c200319526409cb9ce5cf8e",
+      "bytes": 248
+    },
+    {
+      "path": "skills/tinyfish-guide/SKILL.md",
+      "sha256": "745098415096e58443c33a24d9b861d8fc21ae61cd0aed6ea3a739774436bb57",
+      "bytes": 400
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tinyfish/v1",
+      "guide": "skills/tinyfish-guide/SKILL.md"
+    }
+  }
+}

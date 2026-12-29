@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-upload-post",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Upload-Post",
+  "summary": "Publish social posts and manage replies in Upload-Post.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "fcd030713f07d96d1cd66492ed357326e76a65b0ef79f9d4a5d2f33c555c27af",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c81e7e407bb50b98f27da1b06f35f113d0cc9ac97bee01503bebab6ea965d009",
+      "bytes": 253
+    },
+    {
+      "path": "skills/upload-post-guide/SKILL.md",
+      "sha256": "c5f8e5a0f50e1a3ceb220a31cb0d533057b9faa9b517d9202de01706b0217892",
+      "bytes": 420
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.upload_post/v1",
+      "guide": "skills/upload-post-guide/SKILL.md"
+    }
+  }
+}

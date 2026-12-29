@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-meshy",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Meshy",
+  "summary": "Create, texture, rig, and download 3D models in Meshy.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "2712e72742fabaf5e268b8f96bad4005fb3daf8a09f94406ce522bd043c7352f",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ca77922e151c1812e29b2e78fde3992dc6b0fd509c265716fdba2687a1232801",
+      "bytes": 240
+    },
+    {
+      "path": "skills/meshy-guide/SKILL.md",
+      "sha256": "4b7a90e04a722d558430c4f19c7f7a322afd63a87b740866c8430642623beec9",
+      "bytes": 386
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.meshy/v1",
+      "guide": "skills/meshy-guide/SKILL.md"
+    }
+  }
+}

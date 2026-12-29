@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "timelinesai-whatsapp",
+  "displayName": "TimelinesAI for WhatsApp",
+  "description": "Find, organize, and reply to WhatsApp chats in TimelinesAI.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

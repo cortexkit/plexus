@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-rollstack",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Rollstack",
+  "summary": "Build, update, and share reports and slide decks in Rollstack.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "b5ce14c0864e8c7323abc383f0d677c400eaa15fc3606b05dcf8b54f036650b9",
+      "bytes": 376
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "27867b2c6b86b850633671b6952517da336a8ea5cd0c189839deb418ea46e6c9",
+      "bytes": 256
+    },
+    {
+      "path": "skills/rollstack-guide/SKILL.md",
+      "sha256": "ae39f4549eed65ed5b31c8aeb313e10a062a69d15d3c0c81f4960682f4ca5007",
+      "bytes": 375
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.rollstack/v1",
+      "guide": "skills/rollstack-guide/SKILL.md"
+    }
+  }
+}

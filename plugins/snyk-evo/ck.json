@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-snyk-evo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Snyk Evo (US1)",
+  "summary": "Review AI assets, issues, and policies in Snyk Evo.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "98e029ff090bdb3929b77a5911c8134531b981152a813615394b2b1d79a6837c",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "039c387a95ce1df6c48203c73e91d53993a64ab043e61d590abf2d9827db229e",
+      "bytes": 249
+    },
+    {
+      "path": "skills/snyk-evo-guide/SKILL.md",
+      "sha256": "6fef5d361a9d433ab8efd58f96a9733b96940ec661d74f36e4591cd3a2a3c1da",
+      "bytes": 469
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.snyk_evo/v1",
+      "guide": "skills/snyk-evo-guide/SKILL.md"
+    }
+  }
+}

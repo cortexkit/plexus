@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-postsider",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "PostSider",
+  "summary": "Draft, schedule, and publish posts in PostSider.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "f60d063067d940f7e621afda07b0c0d836c12f2bd4ee8af78cfaf2f35c32b98a",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6d89a1d69a37b3138072fee5a985498ef0d163c11593a807bfea0996955c07da",
+      "bytes": 242
+    },
+    {
+      "path": "skills/postsider-guide/SKILL.md",
+      "sha256": "21b8f962f1aff36ee52eb6b90972da706edfaf2662f51700a5bf82460ba5b901",
+      "bytes": 341
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.postsider/v1",
+      "guide": "skills/postsider-guide/SKILL.md"
+    }
+  }
+}

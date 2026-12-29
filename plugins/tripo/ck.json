@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tripo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Tripo Studio",
+  "summary": "Generate, texture, rig, and export 3D models in Tripo Studio.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0c8b62fa348db46217033ae71a488993902479d9eebde610ad4f632454812d87",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "54e104d61a49f99b1b46e1da409cfeac05b5170765a1a56a583e1732aab59aca",
+      "bytes": 254
+    },
+    {
+      "path": "skills/tripo-guide/SKILL.md",
+      "sha256": "9e2be8bdbb05d2393b08929acaea9b0b74dea3d0fd98870fa187a87325594615",
+      "bytes": 419
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tripo/v1",
+      "guide": "skills/tripo-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-transcribe-so",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Transcribe.so",
+  "summary": "Transcribe audio and video and search saved transcripts.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "207e0039ed0786bd340aea0beda3271acf2716697da9cdb8bdf08a728dc666fb",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d62d47fc239ceca1982c00aa7480f1bf7fb3080bad4fb08bbf1af04703483b0e",
+      "bytes": 258
+    },
+    {
+      "path": "skills/transcribe-so-guide/SKILL.md",
+      "sha256": "148bbdbefa7c9587ac38ba058038052bfe65aa12d91913a9041b8d27703f5f52",
+      "bytes": 399
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.transcribe_so/v1",
+      "guide": "skills/transcribe-so-guide/SKILL.md"
+    }
+  }
+}

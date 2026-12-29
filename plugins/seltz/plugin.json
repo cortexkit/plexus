@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "seltz",
+  "displayName": "Seltz",
+  "description": "Search the web and fetch pages with Seltz.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

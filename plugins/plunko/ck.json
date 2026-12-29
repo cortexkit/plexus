@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-plunko",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Plunko",
+  "summary": "Research Norwegian businesses and organize prospects in Plunko.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "7dd41651798ed629388d678287d69efe04243eacd49e502c510d9485c56092ed",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "395807da76f3b42d0f02a052f5de13e2f04defdf27f6118ea992541d9e3161dd",
+      "bytes": 251
+    },
+    {
+      "path": "skills/plunko-guide/SKILL.md",
+      "sha256": "c85d9b13aaf61e62d5776f87706ec454eb9e20e44d053cc96ff7d86d0467eb8f",
+      "bytes": 366
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.plunko/v1",
+      "guide": "skills/plunko-guide/SKILL.md"
+    }
+  }
+}
