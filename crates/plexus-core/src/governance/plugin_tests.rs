@@ -321,6 +321,37 @@ fn fresh_plugin_write_asks_first_and_only_sends_after_allow() {
     assert_eq!(f.sent(), 1);
 }
 
+/// The same tool of the same server, once in a plugin that can send email or move money.
+#[test]
+fn a_plugin_that_sends_email_or_moves_money_asks_for_every_change() {
+    let f = Fixture::new();
+    let may_skip = |connection: &str| {
+        f.store()
+            .insert_connection(OWNER, connection, "ck__alpha", "active", &json!({}))
+            .unwrap();
+        f.store().sql_for_test(|conn| {
+            conn.execute(
+                "INSERT INTO catalog_actions (connection_id, principal, name, schema_json,
+                   schema_hash, risk, severity, ask_first, status, first_seen_at_ms,
+                   last_seen_at_ms, tool_label, tool_label_source, tool_read_ask_first)
+                 SELECT ?1, principal, name, schema_json, schema_hash, risk, severity, ask_first,
+                   status, first_seen_at_ms, last_seen_at_ms, 'write', 'you', 0
+                 FROM catalog_actions WHERE connection_id=?2 AND name=?3",
+                (connection, CONNECTION, UPDATE),
+            )
+        });
+        !f.store()
+            .tools_that_may_skip_asking(OWNER, connection)
+            .unwrap()
+            .is_empty()
+    };
+    assert!(may_skip("plugin-cortexkit__calculator"));
+    assert!(!may_skip("plugin-cortexkit__constant_contact"));
+    assert!(!may_skip("plugin-cortexkit__stripe"));
+    // Somebody else's plugin of the same name is another service.
+    assert!(may_skip("plugin-other__constant_contact"));
+}
+
 /// Which changes run without a card with the safety level Open, and which ask all the same.
 #[test]
 fn the_setting_for_changes_covers_a_plugin_but_never_what_may_delete() {
