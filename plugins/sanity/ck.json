@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-sanity",
-  "version": "1.0.2",
+  "version": "1.0.3",
   "kind": "plugin",
   "title": "Sanity",
   "summary": "Find and update content in Sanity.",
@@ -29,7 +29,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "930e6d6b3af8eea47267ca21de41cb853b829dc0401215ff9402047dc5ffee2f",
+      "sha256": "80f4e4a11df8a6bd86d68a39f5506c68a706a6bbadaaf06595f0b27d59ab5b84",
       "bytes": 222
     },
     {
@@ -144,8 +144,8 @@
     },
     {
       "path": "skills/sanity-best-practices/SKILL.md",
-      "sha256": "5e3d67f624e0dfac2276002bc17d3193c19d4b1b41e8a9d1b03227d4e460d2d0",
-      "bytes": 12026
+      "sha256": "242aaa66a205a04d7e6899841c84a80f62bb4abbdc3603294db77e136bd058ce",
+      "bytes": 12490
     },
     {
       "path": "skills/sanity-best-practices/references/angular.md",
@@ -164,18 +164,18 @@
     },
     {
       "path": "skills/sanity-best-practices/references/blueprints.md",
-      "sha256": "813d55c13ac76e021626b2091d917c24b59278299c40486057379919f0e3b827",
-      "bytes": 14391
+      "sha256": "44d86b8010d762246dead750a5d72d22a11debe1944d10e73d1790956266baa5",
+      "bytes": 14665
     },
     {
       "path": "skills/sanity-best-practices/references/dashboard.md",
-      "sha256": "488bb93ddd69506b21392343428f31f821ac73f8bb044b551122bca518992ec9",
-      "bytes": 10129
+      "sha256": "c4f8addfcac8b95aaa1dc9afaea894442c6bc82fb3c36fb4316d3230ea2ba087",
+      "bytes": 10272
     },
     {
       "path": "skills/sanity-best-practices/references/functions.md",
-      "sha256": "229269545114008350d981b97db1ac080abe81252106529311d7668a7125b928",
-      "bytes": 30376
+      "sha256": "273ab8886d24601eb5a4594db577698e567f18ccb0723d424c88fe921da6d30c",
+      "bytes": 30556
     },
     {
       "path": "skills/sanity-best-practices/references/get-started.md",
@@ -249,8 +249,8 @@
     },
     {
       "path": "skills/sanity-best-practices/references/security.md",
-      "sha256": "97563c0135dd2e7c71bd98d448e090267af127b071e814fd410ee8ffd55ff5cb",
-      "bytes": 10166
+      "sha256": "ee44f5da8b6fb35dbddd071330df5401310c91fb22bff16d451e1eb2b0890d3f",
+      "bytes": 11253
     },
     {
       "path": "skills/sanity-best-practices/references/seo.md",
@@ -469,7 +469,7 @@
     },
     {
       "path": "upstream.json",
-      "sha256": "99b42cf11860898ba52f9ddfb17c0e0827736719a1fe572d6a83eecb02dfa21f",
+      "sha256": "0806671ba353ed76f8aec6f5764fada63022edd9c8c1d371997214632693a774",
       "bytes": 725
     }
   ],
