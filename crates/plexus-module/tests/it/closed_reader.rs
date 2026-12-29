@@ -4,14 +4,15 @@
 use super::bounded;
 use cortexkit_test_support::ckdev_binary;
 use std::io::Read;
+use std::path::Path;
 use std::process::{Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// Run a command whose reader is gone before the first byte. Returns what it said on stderr, too.
-fn without_reader(binary: &str, argument: &str) -> (ExitStatus, String) {
+fn without_reader(binary: &Path, argument: &str) -> (ExitStatus, String) {
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    let mut child = Command::new(ckdev_binary(binary))
+    let mut child = Command::new(binary)
         .arg(argument)
         .stdout(writer)
         .stderr(Stdio::piped())
@@ -41,11 +42,13 @@ fn without_reader(binary: &str, argument: &str) -> (ExitStatus, String) {
 
 #[test]
 fn a_report_ends_quietly_without_its_reader() {
+    let admin = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus-admin"));
+    let module = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus"));
     for (binary, argument) in [
-        (env!("CARGO_BIN_EXE_ck-plexus-admin"), "--help"),
-        (env!("CARGO_BIN_EXE_ck-plexus-admin"), "--version"),
-        (env!("CARGO_BIN_EXE_ck-plexus"), "--help"),
-        (env!("CARGO_BIN_EXE_ck-plexus"), "--version"),
+        (&admin, "--help"),
+        (&admin, "--version"),
+        (&module, "--help"),
+        (&module, "--version"),
     ] {
         let (status, said) = without_reader(binary, argument);
         assert!(status.success(), "{argument}: {status}: {said}");
@@ -56,8 +59,9 @@ fn a_report_ends_quietly_without_its_reader() {
 /// Another program reads these, and half of one must not pass for a whole one.
 #[test]
 fn a_document_without_its_reader_is_an_error_in_words() {
+    let module = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus"));
     for argument in ["--manifest", "--causes"] {
-        let (status, said) = without_reader(env!("CARGO_BIN_EXE_ck-plexus"), argument);
+        let (status, said) = without_reader(&module, argument);
         assert_eq!(status.code(), Some(1), "{argument}: {said}");
         assert!(said.contains("could not be written"), "{argument}: {said}");
         assert!(!said.contains("panicked"), "{argument}: {said}");
