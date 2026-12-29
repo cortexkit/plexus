@@ -88,7 +88,7 @@ fn coverage(
                 Ok(()) => json!({"result": {"covered": true}}),
                 Err(reason) => {
                     let mut reply = not_covered(reason.code());
-                    reason.add_disconnection(&mut reply["result"]);
+                    reason.add_account(&mut reply["result"]);
                     reply
                 }
             };
@@ -281,12 +281,18 @@ impl Reason {
         }
     }
 
-    fn add_disconnection(&self, reply: &mut Value) {
-        if let Self::Unwatched(Unwatched::AccountDisconnected { account, reason }) = self {
-            reply["account"] = json!(account);
-            if let Some(reason) = reason {
-                reply["disconnected"] = json!(reason.code());
+    fn add_account(&self, reply: &mut Value) {
+        match self {
+            Self::Unwatched(Unwatched::AccountDisconnected { account, reason }) => {
+                reply["account"] = json!(account);
+                if let Some(reason) = reason {
+                    reply["disconnected"] = json!(reason.code());
+                }
             }
+            Self::Unwatched(Unwatched::HeldElsewhere { account }) => {
+                reply["account"] = json!(account);
+            }
+            _ => {}
         }
     }
 }
@@ -339,7 +345,7 @@ fn app_row(asked: &str, verdict: Result<(), Reason>) -> Value {
                 "covered": (!matches!(reason, Reason::Unknown)).then_some(false),
                 "reason": reason.code(),
             });
-            reason.add_disconnection(&mut row);
+            reason.add_account(&mut row);
             row
         }
     }

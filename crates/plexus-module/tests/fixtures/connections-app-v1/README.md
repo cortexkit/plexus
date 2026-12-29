@@ -59,6 +59,10 @@ recorded frames, not additional fields on the wire.
   app connections ended, newest first by `ended_at_ms`. `reason` is present only
   when the relay gave a known reason. With no ended accounts, `ended` is omitted.
   A change to this list changes the digest even when both counts stay the same.
+- `overview-github-app-held.json`: `github_app.held` names the organizations that
+  another CortexKit account had already connected when the person last connected
+  GitHub, since 0.1.18. It stays until the person connects GitHub again. With none,
+  `held` is omitted.
 - `overview-problems.json`: the body of `connections.overview {}` on a computer
   whose proxy doesn't answer and whose network inspects connections. While a row
   is `degraded` because its service couldn't be used for one of these causes, it

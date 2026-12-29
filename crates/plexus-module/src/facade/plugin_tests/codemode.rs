@@ -583,7 +583,7 @@ async fn code_program_discovery_lists_the_fonsos_granted_plugin_tools() {
 }
 
 /// The same preset-less read on any route other than a Basal code program's
-/// keeps the discovery answer: presets and no tools, byte for byte.
+/// keeps the discovery answer: presets and no tools.
 #[tokio::test]
 async fn discovery_on_other_routes_lists_no_tools() {
     let (state, _) = mock_module();
@@ -618,20 +618,19 @@ async fn discovery_on_other_routes_lists_no_tools() {
     ];
     for (route, bindings) in routes {
         let reply = call_request(&state, &bindings, &discovery_request()).await;
+        // The two digests cover the texts of all tools, so they say nothing here.
+        let mut listed = reply.clone();
+        for digest in ["catalog_digest", "generation"] {
+            assert!(listed.as_object_mut().unwrap().remove(digest).is_some());
+        }
         assert_eq!(
-            plexus_core::jcs_sha256(&reply).unwrap(),
-            DISCOVERY_DIGEST,
-            "{route}: {reply}"
+            listed,
+            json!({"presets": ["head", "worker", "reader", "flow"], "tools": []}),
+            "{route}"
         );
     }
 }
 
-/// SHA-256 of the JCS (RFC 8785 canonical JSON) form of the discovery reply above. It was recorded
-/// before code-program routes listed tools for a preset-less read. The reply
-/// carries the generation of all tool definitions, so record it again when a
-/// definition changes, such as a tool's description.
-const DISCOVERY_DIGEST: &str =
-    "sha256:df40c4532e5ebc78ad84cebc92a2e619e96e6f8cce7f3440e251ef602c078463";
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_authority_is_limited_to_named_plugin_tools() {
     let (state, transport) = mock_module();

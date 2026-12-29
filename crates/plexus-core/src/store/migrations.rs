@@ -2419,6 +2419,14 @@ CREATE TABLE given_reports (
     tries INTEGER NOT NULL
 );",
     },
+    Migration {
+        version: 131,
+        statements: "
+CREATE TABLE github_app_held (
+    installation_id INTEGER PRIMARY KEY,
+    account TEXT NOT NULL
+);",
+    },
 ];
 
 /// The steps after which the version before can go on with the store, so that
@@ -2460,6 +2468,11 @@ const HARMLESS: &[HarmlessStep] = &[
     HarmlessStep {
         version: 130,
         because: "An older program leaves the queued history reports alone.",
+    },
+    HarmlessStep {
+        version: 131,
+        because: "An older program can ignore which GitHub accounts another CortexKit account \
+                  holds. The next repository list says it again.",
     },
 ];
 

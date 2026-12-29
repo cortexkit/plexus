@@ -1,0 +1,23 @@
+{
+  "reply": {
+    "body": {
+      "repositories": [
+        {
+          "account": "example-org",
+          "covered": false,
+          "reason": "github_account_held_elsewhere",
+          "repository": "example-org/alpha"
+        }
+      ]
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "github.coverage",
+    "params": {
+      "repositories": [
+        "example-org/alpha"
+      ]
+    }
+  }
+}

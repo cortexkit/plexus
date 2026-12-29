@@ -67,6 +67,7 @@ fn all_pages_make_one_list() {
         AppRepositoryList {
             repositories: vec![row(812345678, 73150), row(812345681, 73153)],
             ended: vec![],
+            held: vec![],
         }
     );
     assert!(requests[0].starts_with("GET /v1/relay/github/repositories HTTP/1.1"));
@@ -97,6 +98,36 @@ fn an_account_whose_connection_ended_is_read_from_the_recorded_reply() {
     assert_eq!(ended.account_login, "acme");
     assert_eq!(ended.reason, Some(AppDisconnection::AdminLeft));
     assert_eq!(ended.ended_at_ms, 1_798_390_800_000);
+}
+
+#[test]
+fn an_organization_that_another_account_holds_is_read_from_the_recorded_reply() {
+    let pages = ["held-first-page", "held-last-page"].map(|name| reply(&sample(name)));
+    let listed = read_with(pages.into()).0.unwrap();
+    assert!(listed.repositories.is_empty());
+    assert_eq!(listed.ended.len(), 1);
+    let held = |installation_id, account_login: &str| HeldInstallation {
+        installation_id,
+        account_login: account_login.into(),
+    };
+    assert_eq!(
+        listed.held,
+        [held(73155, "first-org"), held(73156, "second-org")]
+    );
+}
+
+#[test]
+fn bad_held_rows_do_not_spoil_the_repository_list() {
+    let (listed, _) = read_with(vec![page(json!({
+        "repositories":[{"id":1,"full_name":"live-org/repo","installation_id":1}],
+        "held":[false, {}, {"installation_id":0,"account_login":"acme"},
+            {"installation_id":42,"account_login":"acme/two"},
+            {"installation_id":43,"account_login":"Acme-Org","extra":true}]
+    }))]);
+    let listed = listed.unwrap();
+    assert_eq!(listed.repositories.len(), 1);
+    assert_eq!(listed.held.len(), 1);
+    assert_eq!(listed.held[0].account_login, "Acme-Org");
 }
 
 fn page(body: Value) -> String {
