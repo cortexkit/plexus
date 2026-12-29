@@ -149,12 +149,11 @@ impl Request {
             .into_iter()
             .map(|name| (agent_id.clone(), name))
             .collect();
-        // The person verifies that it's them for every "Always allow" on a page, whatever
-        // they chose for everyday permissions.
         Ok(Some(prepared_reply(
             state,
             prepared,
-            Signing::Check,
+            // The use of one tool is an everyday permission; an email never gets here.
+            Signing::everyday(state),
             json!(names),
             json!(to_sign.subject_names),
         )))

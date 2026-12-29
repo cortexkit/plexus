@@ -292,8 +292,12 @@ async fn a_signed_tool_counts_at_once_and_ends_the_rule_of_this_computer() {
     let page = Page::new("page-tool").await;
     page.allow_here();
     let params = saving(fonso(CEDAR));
-    // The person verifies that it's them on this page at every level.
-    page.rig.approvals.now().card_check = Some(json!({"card_check": "tap"}));
+    // One tool is an everyday permission, so the person's setting decides how it's signed.
+    for signing in ["tap", "check"] {
+        page.rig.approvals.now().card_check = Some(json!({"card_check": signing}));
+        let prepared = page.prepare(&params).await;
+        assert_eq!(prepared["result"]["records"][0]["signing"], signing);
+    }
     let prepared = page.prepare(&params).await;
     let result = &prepared["result"];
     let record = &result["records"][0];
@@ -301,7 +305,6 @@ async fn a_signed_tool_counts_at_once_and_ends_the_rule_of_this_computer() {
         record["lines"],
         json!(["Cedar may always use save_note with Mail."])
     );
-    assert_eq!(record["signing"], "check");
     assert_eq!(result["names"], json!({CEDAR: "Cedar"}));
     assert_eq!(result["subject_names"], json!({MAIL: "Mail"}));
     assert_eq!(result["computers"][ELSEWHERE]["name"], "Laptop");

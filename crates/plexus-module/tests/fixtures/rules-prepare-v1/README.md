@@ -31,8 +31,10 @@ Each file holds `{request, reply}`.
    and details. `unknown_method` means an older Service Connections: go on with step 5.
 2. **Show** `lines`, and the computers in `computers`. For one with `name_source: "unknown"`, say
    "another computer".
-3. **Sign** the one record with "Verify it's you" (`signing: "check"`), and call `rules.add` with the
-   same parameters and `container_b64url`. Nothing is asked a second time.
+3. **Sign** the one record as `signing` says, and call `rules.add` with the same parameters and
+   `container_b64url`. `tap` is the key that signs after a tap: the person's setting takes one for
+   everyday permissions, and one tool is such a permission. `check` is "Verify it's you", which is
+   also taken where a tap is enough. Nothing is asked a second time.
 4. **Publish** the container with `fleet.record_publish`, with `subject_names` if `publish_accepts`
    lists them. Do it for `unchanged`, too: the answer that got lost came before the publishing.
 5. **Without a record,** call `rules.add` as before, without a container. Service Connections then

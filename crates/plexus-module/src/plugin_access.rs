@@ -461,14 +461,10 @@ pub(super) async fn prepare_grant(
         Ok(Preparation::Unavailable) => return Ok(only_here()),
         Err(error) => return Ok(store_failure(&error)),
     };
-    let signing = match crate::fleet_guard::tap(state) {
-        Tap::Allowed => Signing::Tap,
-        _ => Signing::Check,
-    };
     Ok(prepared_reply(
         state,
         prepared,
-        signing,
+        Signing::everyday(state),
         json!({agent_id: name}),
         json!({package: title}),
     ))
@@ -484,6 +480,17 @@ pub(super) enum Signing {
     Tap,
     /// "Verify it's you".
     Check,
+}
+
+impl Signing {
+    /// For an everyday permission, as the person's setting has it at this moment. It asks
+    /// Approvals.
+    pub(super) fn everyday(state: &ModuleState) -> Self {
+        match crate::fleet_guard::tap(state) {
+            Tap::Allowed => Self::Tap,
+            _ => Self::Check,
+        }
+    }
 }
 
 /// What an app needs in order to show a permission, have it signed and publish it.
