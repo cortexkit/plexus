@@ -25,11 +25,7 @@ pub(super) enum Classified {
 }
 
 /// How an attempt that reached (or may have reached) the vendor is reported
-/// to routing. A refused key and a used-up plan are facts about one key, and
-/// this module pauses that key itself. Routing knows only the provider's
-/// route: told of either, it would skip the route for an hour, also with the
-/// key that the person puts in its place. `rejected` never counts against the
-/// route. A throttle carries the wait only when the vendor named it.
+/// to routing. A throttle carries the wait only when the vendor named it.
 pub(super) fn attempt_status(
     classified: &Classified,
     dispatched: &DispatchOutcome,
@@ -40,7 +36,8 @@ pub(super) fn attempt_status(
         Classified::Serve(_) => AttemptStatus::Served,
         Classified::Reject => AttemptStatus::Rejected,
         Classified::MoveOn { reason, .. } => match reason {
-            SkipReason::Quota | SkipReason::Credential => AttemptStatus::Rejected,
+            SkipReason::Quota => AttemptStatus::KeyUsedUp,
+            SkipReason::Credential => AttemptStatus::KeyRefused,
             SkipReason::Throttled => AttemptStatus::Throttled {
                 retry_after_ms: dispatched.retry_after_ms.filter(|_| {
                     matches!(dispatched.outcome, TransportOutcome::VendorFailed { .. })

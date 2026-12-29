@@ -117,10 +117,13 @@ treated as "not seen yet" (retryable `backend_unavailable` with backend
    `route.report` and `attempt_outcome`: `served`, `served_empty` (zero
    results, which ends the search), `throttled` (with `retry_after_ms` only
    when the vendor named the wait), `unavailable`, or `rejected` (400/422,
-   which also ends the search). A refused key and a used-up plan are reported
-   as `rejected`, too, although the search goes on with the next provider:
-   they are facts about one key, and routing 0.1 would leave the provider's
-   route out for an hour, also with the key that the person puts in its place.
+   which also ends the search). A refused key and a used-up plan are facts
+   about one key, and the provider's route must stay open for the key that the
+   person puts in its place. So they go out without `attempt_outcome`, as
+   `outcome: "refused"` with `refusal_class: "credential_refused"` and as
+   `outcome: "failed"` with `runner_code: "quota_exhausted"`: routing only
+   writes these down (`select_search.key_reports`). A router without
+   `report_outcomes` gets `rejected` instead.
    Plexus pauses the connection itself, for a minute after a refused key and
    an hour after a used-up plan, and ends that pause as soon as the vault lists
    another version of the key. Plexus also reports

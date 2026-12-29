@@ -113,6 +113,7 @@ fn describe_must_serve_search_selection() {
         read_describe_reply(Ok(json!({"result": serving.clone()}))),
         Ok(DescribeFacts {
             attempt_outcomes: true,
+            report_outcomes: false,
             route_fact_stream: false,
         })
     );
@@ -127,6 +128,7 @@ fn describe_must_serve_search_selection() {
         read_describe_reply(Ok(json!({"result": legacy_reports}))),
         Ok(DescribeFacts {
             attempt_outcomes: false,
+            report_outcomes: false,
             route_fact_stream: false,
         })
     );
@@ -174,11 +176,19 @@ fn describe_reads_route_fact_stream_only_from_capabilities() {
 #[test]
 fn outcome_report_message_ids_include_the_delivery_key() {
     assert_eq!(
-        route_report_message_id(&report_params("dec", AttemptStatus::Served, true)),
+        route_report_message_id(&report_params(
+            "dec",
+            AttemptStatus::Served,
+            facts(true, true)
+        )),
         Some("dec:outcome".into())
     );
     assert_eq!(
-        route_report_message_id(&report_params("dec", AttemptStatus::Served, false)),
+        route_report_message_id(&report_params(
+            "dec",
+            AttemptStatus::Served,
+            facts(false, false)
+        )),
         Some("dec:outcome".into())
     );
     assert_eq!(
@@ -193,7 +203,7 @@ fn outcome_report_message_ids_include_the_delivery_key() {
 
 #[test]
 fn reports_pair_each_status_with_its_legacy_outcome() {
-    let report = |status| report_params("dec", status, true);
+    let report = |status| report_params("dec", status, facts(true, true));
     for (status, name, outcome) in [
         (AttemptStatus::Served, "served", "completed"),
         (AttemptStatus::ServedEmpty, "served_empty", "completed"),
@@ -220,9 +230,41 @@ fn reports_pair_each_status_with_its_legacy_outcome() {
             "attempt_outcome": {"status": "throttled", "retry_after_ms": 0}})
     );
     assert_eq!(
-        report_params("dec", AttemptStatus::Rejected, false),
+        report_params("dec", AttemptStatus::Rejected, facts(false, false)),
         json!({"decision_id": "dec", "outcome": "cancelled"})
     );
+}
+
+/// The two forms of `select_search.key_reports`, which never pause the provider's route.
+#[test]
+fn a_report_about_the_key_never_counts_against_the_route() {
+    for (status, written_down) in [
+        (
+            AttemptStatus::KeyRefused,
+            json!({"decision_id": "dec", "outcome": "refused", "refusal_class": "credential_refused"}),
+        ),
+        (
+            AttemptStatus::KeyUsedUp,
+            json!({"decision_id": "dec", "outcome": "failed", "runner_code": "quota_exhausted"}),
+        ),
+    ] {
+        assert_eq!(
+            report_params("dec", status, facts(true, true)),
+            written_down
+        );
+        assert_eq!(
+            report_params("dec", status, facts(true, false)),
+            report_params("dec", AttemptStatus::Rejected, facts(true, false))
+        );
+    }
+}
+
+fn facts(attempt_outcomes: bool, report_outcomes: bool) -> DescribeFacts {
+    DescribeFacts {
+        attempt_outcomes,
+        report_outcomes,
+        route_fact_stream: false,
+    }
 }
 
 #[test]

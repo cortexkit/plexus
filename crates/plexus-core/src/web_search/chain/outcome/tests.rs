@@ -319,13 +319,15 @@ fn a_refused_key_or_a_used_up_plan_does_not_count_against_the_route() {
             &dispatched,
         )
     };
-    for (code, signal) in [
-        ("http_401", None),
-        ("http_403", Some(ErrorSignal::CredentialRejected)),
-        ("http_402", None),
-        ("http_429", Some(ErrorSignal::QuotaExhausted)),
+    let rejected = Some(ErrorSignal::CredentialRejected);
+    let used_up = Some(ErrorSignal::QuotaExhausted);
+    for (code, signal, expected) in [
+        ("http_401", None, AttemptStatus::KeyRefused),
+        ("http_403", rejected, AttemptStatus::KeyRefused),
+        ("http_402", None, AttemptStatus::KeyUsedUp),
+        ("http_429", used_up, AttemptStatus::KeyUsedUp),
     ] {
-        assert_eq!(status(code, signal), AttemptStatus::Rejected, "{code}");
+        assert_eq!(status(code, signal), expected, "{code}");
     }
     assert_eq!(status("http_403", None), AttemptStatus::Unavailable);
 }

@@ -226,6 +226,7 @@ fn missing_publisher_and_failed_insert_keep_reports_call_only() {
     let service = routed_service(&router, &clock);
     let facts = routing::DescribeFacts {
         attempt_outcomes: true,
+        report_outcomes: true,
         route_fact_stream: true,
     };
     service.report_attempt(

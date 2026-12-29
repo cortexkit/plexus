@@ -66,6 +66,7 @@ const REQUIRED_GROUPS: [&str; 4] = [
     "select_eligible_routes",
 ];
 const ATTEMPT_OUTCOMES_GROUP: &str = "report_attempt_outcomes";
+const REPORT_OUTCOMES_GROUP: &str = "report_outcomes";
 
 /// One search route, identified by provider and model: the key of the search
 /// row in the model catalog module (Fusiform) that routing prices it from.
@@ -333,6 +334,7 @@ fn result_of(body: &Value) -> Option<&Value> {
 pub struct DescribeFacts {
     /// The router reads `attempt_outcome` on reports (§16.6).
     pub attempt_outcomes: bool,
+    pub report_outcomes: bool,
     /// The router durably consumes body-bearing route facts from the bus.
     pub route_fact_stream: bool,
 }
@@ -444,6 +446,7 @@ pub fn read_describe_reply(
     }
     Ok(DescribeFacts {
         attempt_outcomes: listed("capabilities", ATTEMPT_OUTCOMES_GROUP),
+        report_outcomes: listed("capabilities", REPORT_OUTCOMES_GROUP),
         route_fact_stream: listed("capabilities", "route_fact_stream"),
     })
 }
@@ -459,9 +462,13 @@ pub enum AttemptStatus {
         retry_after_ms: Option<u64>,
     },
     Unavailable,
-    /// The provider refused the request itself (400 or 422), or the key; never
-    /// counted against the route.
+    /// The provider refused the request itself (400 or 422); never counted
+    /// against the route.
     Rejected,
+    /// The provider refused the key.
+    KeyRefused,
+    /// The key's plan is used up.
+    KeyUsedUp,
 }
 
 impl AttemptStatus {
@@ -471,7 +478,7 @@ impl AttemptStatus {
             Self::ServedEmpty => "served_empty",
             Self::Throttled { .. } => "throttled",
             Self::Unavailable => "unavailable",
-            Self::Rejected => "rejected",
+            Self::Rejected | Self::KeyRefused | Self::KeyUsedUp => "rejected",
         }
     }
 
@@ -479,7 +486,7 @@ impl AttemptStatus {
     fn companion(self) -> &'static str {
         match self {
             Self::Served | Self::ServedEmpty => "completed",
-            Self::Rejected => "cancelled",
+            Self::Rejected | Self::KeyRefused | Self::KeyUsedUp => "cancelled",
             _ => "failed",
         }
     }
@@ -488,9 +495,26 @@ impl AttemptStatus {
 /// The `route.report` params for one attempt. A router that does not read
 /// `attempt_outcome` is sent only the legacy `outcome`, since it would refuse
 /// a member it does not read (§2).
-pub fn report_params(decision_id: &str, status: AttemptStatus, attempt_outcomes: bool) -> Value {
+///
+/// A refused key and a used-up plan are facts about one key, and this module
+/// pauses that key itself. Routing knows only the provider's route and must go
+/// on offering it, for the key that the person puts in its place. So it hears
+/// them in the form that it only writes down (`select_search.key_reports`), or
+/// as a rejected request where it doesn't read that form.
+pub fn report_params(decision_id: &str, status: AttemptStatus, facts: DescribeFacts) -> Value {
+    match status {
+        AttemptStatus::KeyRefused if facts.report_outcomes => {
+            return json!({"decision_id": decision_id, "outcome": "refused",
+                "refusal_class": "credential_refused"});
+        }
+        AttemptStatus::KeyUsedUp if facts.report_outcomes => {
+            return json!({"decision_id": decision_id, "outcome": "failed",
+                "runner_code": "quota_exhausted"});
+        }
+        _ => {}
+    }
     let mut params = json!({"decision_id": decision_id, "outcome": status.companion()});
-    if attempt_outcomes {
+    if facts.attempt_outcomes {
         let mut outcome = json!({"status": status.status()});
         if let AttemptStatus::Throttled {
             retry_after_ms: Some(wait),

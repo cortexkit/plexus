@@ -547,7 +547,7 @@ impl WebSearchService {
         facts: routing::DescribeFacts,
         scope: Option<&crate::scope::CallScope>,
     ) {
-        let params = routing::report_params(decision_id, status, facts.attempt_outcomes);
+        let params = routing::report_params(decision_id, status, facts);
         // A crash after dispatch audit but before this insert can lose one report, as today's call can.
         let queued = self.route_fact_publisher.is_some()
             && routing::route_report_message_id(&params).is_some_and(|msg_id| {

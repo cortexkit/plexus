@@ -90,6 +90,7 @@ fn ready_priced_search(store: &PlexusStore) {
         decision_id: "decision-test".into(),
         routing_facts: routing::DescribeFacts {
             attempt_outcomes: false,
+            report_outcomes: false,
             route_fact_stream: false,
         },
         card: budget::SpendingCard {
