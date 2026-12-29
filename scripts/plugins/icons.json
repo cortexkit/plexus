@@ -48,10 +48,10 @@
     }
   },
   "adwave": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://adwave.com/help/mcp"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "beccfc8a3c580fd0cffae5fe9a4d354b7eb08604684c89d983ea33f192760048",
+    "source": "https://adwave.com/assets/images/favicon-342e25587aacdba6e504af3d103f54e5.svg",
+    "source_sha256": "8aafd7973b7c11e359aa117fde9b7dd00f94422fa2a00f0a8ec447d472f13b21"
   },
   "affinity": {
     "none": {
@@ -78,10 +78,10 @@
     "source_sha256": "1875d18bf33291f53d2c78e9e9485551ab45d998a5cef8ad25c966f518e57d45"
   },
   "airwallex": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://www.airwallex.com/docs/developer-tools/ai/agentos"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "08ce44150c972f7db2fec655f3b347aa64941721a30b784b15c5c0f331cd7dd2",
+    "source": "https://github.com/airwallex.png?size=512",
+    "source_sha256": "4921c7c514e82dd386c568af0039b5cb067f5444108e393064882bbce357312b"
   },
   "akiflow": {
     "none": {
@@ -96,10 +96,10 @@
     }
   },
   "algolia": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://www.algolia.com/doc/guides/model-context-protocol/productivity-mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "2a1c510f906f9325abae8276b456fbd2d967e426b39589b07a2ec258f2b76bd7",
+    "source": "https://github.com/algolia.png?size=512",
+    "source_sha256": "1508025018c9c7143bc8a735075fc443f3e78029ac0cd89ac88af8dff257cc00"
   },
   "allo": {
     "none": {
@@ -251,10 +251,10 @@
     "source_sha256": "496e55f7b5f32830c1f473d110fec195bdf590b0e8af9b42c8d9802e1894e633"
   },
   "bitrise": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://docs.bitrise.io/en/bitrise-platform/ai/bitrise-mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "7b6d0542ed215c66c3f791af584315e37a8e624b67a7104320292e315d9462ef",
+    "source": "https://github.com/bitrise-io.png?size=512",
+    "source_sha256": "2811f13affcb76cb900643314793eb82ab2a132d178ef54e0ffe6dab024590c4"
   },
   "blotato": {
     "none": {
@@ -269,10 +269,10 @@
     "source_sha256": "6fb3db0383dc052237aef190cfbc12ae346051cad5f22da3f9da46d404901cf2"
   },
   "brevo": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developers.brevo.com/docs/integration-guide"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "8f064e755fc1a8d3a8eacbfbcf89dc3ad8a08273a32ad9e1e806b91df92ea59d",
+    "source": "https://github.com/getbrevo.png?size=512",
+    "source_sha256": "703918d1b1c5f367a5c5e92cfb1ec5e2c5bf494611152ac47b244b313baeb95e"
   },
   "brex": {
     "none": {
@@ -293,10 +293,10 @@
     "source_sha256": "aa60670477b36b664ea3e6a1b23041a20c795744bb78b2858964b055f69fc29b"
   },
   "buffer": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developers.buffer.com/guides/integrations/mcp.html"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "5b1b22673279b86789b1c367c9c9773e3cb13a3782cc28ac47995bedd611ff1b",
+    "source": "https://github.com/bufferapp.png?size=512",
+    "source_sha256": "67e00ca70cf6ce1daee66db0c2c09d9b005df62f9e41560ddb328f090b692bf8"
   },
   "buildkite": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -317,10 +317,10 @@
     "source_sha256": "74be0fd7dc9d93ec31df54161d5487b3ead45fbced4ac186c5b1ca43001a4728"
   },
   "calendly": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developer.calendly.com/docs/mcp/calendly-mcp-server"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "4fe25dc0c13678e8c171ffaae8ba937d28c8765d6046628d7a1b62e99fc22185",
+    "source": "https://github.com/calendly.png?size=512",
+    "source_sha256": "daa54e435331d9a252a12944f534d000d3703039305aa965bc3698e7c2a3f206"
   },
   "call4me": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -335,10 +335,10 @@
     "source_sha256": "49512b474d4df654125019c73231f171215ff6e4a3ae86e6fa47ce73d0e2b4b1"
   },
   "cartesia": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.cartesia.ai/tools/ai/mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "547470e347dc8bdcc52bc86c6197573ce286210f322a98d1d524315843b5b4d5",
+    "source": "https://github.com/cartesia-ai.png?size=512",
+    "source_sha256": "17d1b03bde63167ceba2ef006d746e4ad113854b6ce859a3bf49a15a24333d07"
   },
   "chatway": {
     "none": {
@@ -430,10 +430,10 @@
     "source_sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290"
   },
   "cloudinary": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://cloudinary.com/documentation/cloudinary_llm_mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "b3f1e55255dfff69574ee0f96558dba80f32f843fc677a66381db17efcc2bcd9",
+    "source": "https://github.com/cloudinary.png?size=512",
+    "source_sha256": "3a52e6cbb4dd37b1558baec28b6ba986c79d2d6ad435ef68f93e106ff1edf8b6"
   },
   "cobrain": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -448,10 +448,10 @@
     }
   },
   "coda": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://help.coda.io/hc/en-us/articles/44722661982989-Connect-to-the-Coda-MCP"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "5e3ac48e595aec34847700fd7024cb11ce6e3bf90af8ccd36a528f2ba7ad71e4",
+    "source": "https://github.com/coda.png?size=512",
+    "source_sha256": "bf6f0fa5fabfb110d6e08b4a000d444364fef50d124047d0409f25b9c7759c97"
   },
   "coderabbit": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -472,22 +472,22 @@
     "source_sha256": "e11192723ac59733aa7b0b98bf26fd4a1d0598ebb2978537b8224b30e4b61497"
   },
   "composio": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.composio.dev/docs/composio-connect"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c2a1c449924c1c1f89b5643b152e4be4ea024207e04e866b8430ef3397a26c7c",
+    "source": "https://github.com/ComposioHQ.png?size=512",
+    "source_sha256": "94c8cd0239f17f4b896f97aace10f499b266da1a67d17c5d95673ffe08cc9309"
   },
   "confidence": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://confidence.spotify.com/docs/guides/build-with-an-ai-assistant"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "55f89ae5764dbb3b96f0bffe22a0ed4bfc4e7614dce7fa6fc2ebe9ab381bc3b8",
+    "source": "https://confidence.spotify.com/icon.svg?icon.3notwjog9eg3y.svg",
+    "source_sha256": "5dccf8019f024bb84ac605f40d421a95ffffdf614369cd420b92de5683a71ede"
   },
   "confluent": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://docs.confluent.io/cloud/current/ai/ai-tools/managed-mcp-server.html"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "0934a76adfb705267e9e67f933f3594d1043e3ad6e474b88fcc979f91619862b",
+    "source": "https://github.com/confluentinc.png?size=512",
+    "source_sha256": "f5a1d38c80159415fd619f8f09156e57c8f1d5f2ad5a67a47da1532df6cad27c"
   },
   "consensus": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -502,10 +502,10 @@
     }
   },
   "contentful": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://www.contentful.com/marketplace/contentful-remote-mcp/"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "283083afb65d9e0bafda6895afa8aa2f97072667ba58ed4e91e557f537b64267",
+    "source": "https://github.com/contentful.png?size=512",
+    "source_sha256": "e8f717d314444c48d123b991e8e086c23f70f509241eed2325851a16e6954bd9"
   },
   "context7": {
     "none": {
@@ -520,10 +520,10 @@
     }
   },
   "coralogix": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://coralogix.com/docs/user-guides/mcp-server/setup/"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "8ac29ad0162d3b342897d7b1f35d764a31ed5a6f0a3a054d3ac62ddd2687c143",
+    "source": "https://coralogix.com/favicon.svg?v=1",
+    "source_sha256": "ad2a32621dc66267d7594ac4f52d5d93df2f29bced5c5f30d4e54064b501c742"
   },
   "costory": {
     "none": {
@@ -573,10 +573,10 @@
     "source_sha256": "fb4a81e22f45af8deb6150401f2668364c063d33b2795a5e219660f03de7586b"
   },
   "dataforseo": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://dataforseo.com/model-context-protocol"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "3f0922d1deb764b9246fec558979131522fb3c72e6af974deee873df2fc9c02c",
+    "source": "https://github.com/dataforseo.png?size=512",
+    "source_sha256": "2fd4c5982ca27ecdca6a78840e30642751e0d13386d37190df1a2956fcccca10"
   },
   "dealroom": {
     "none": {
@@ -669,10 +669,10 @@
     }
   },
   "evernote": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://help.evernote.com/hc/en-us/articles/51596325640339-Evernote-MCP-Model-Context-Protocol"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "bd0c8612058510e2bd24fa10abd472a695906178460344f0549cc4bc1d83899c",
+    "source": "https://github.com/Evernote.png?size=512",
+    "source_sha256": "d5b4924ad3e2549a199404c6f49cf10465aba625cb18a2eee0f6319a962b0185"
   },
   "exa": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -735,10 +735,10 @@
     }
   },
   "fireflies": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.fireflies.ai/getting-started/mcp-configuration"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "11003b2e30b0eee44c0e15f42ebcdf1bfd37191415f8b42517d8a639a518e31e",
+    "source": "https://github.com/firefliesai.png?size=512",
+    "source_sha256": "62e123d92bc59975c45293e33e1a703b770d9a86e21f58e9b0db97091c7e77e5"
   },
   "fish-audio": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -747,10 +747,10 @@
     "source_sha256": "c9084a0116941c01c8edd8c61892c8d7b2f57a23764b9776542c35e11d2f8315"
   },
   "fivetran": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://fivetran.com/docs/mcp-server"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "b2c008f5e83cbdf0957ac0f6fef9fae69aa91a609bf78e9f70882832fe70b83e",
+    "source": "https://github.com/fivetran.png?size=512",
+    "source_sha256": "9ea4373972b31ce0f9a2736785cc755d59081e62e390999d2506260da7d292cd"
   },
   "floot": {
     "none": {
@@ -759,10 +759,10 @@
     }
   },
   "fly-io": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.fly.io/model-context-protocol/flyctl-server"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "75a39b21ceaa4f31149c6feb74545b14dcdc8fffe68135a953b70adf733fc1f4",
+    "source": "https://github.com/superfly.png?size=512",
+    "source_sha256": "805c6642bf782a6781dd8739bcff968008060461a005550e5d8a23030eca5096"
   },
   "folk": {
     "none": {
@@ -878,10 +878,10 @@
     "source_sha256": "96ffc5fadaceabe17a3ee3c879bc5937b9a3743071e9d2dd11f4b3db3df0c7cc"
   },
   "gorgias": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.gorgias.com/en-US/connect-your-ai-assistant-to-the-gorgias-mcp-6310546"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "6f082a6fffe5e74f823ddb14696f2f531d8cb92542bba907df80f2bb34cd68bd",
+    "source": "https://github.com/gorgias.png?size=512",
+    "source_sha256": "40b8941898b69def78b933897593cd5e989337b9d155197b1c30d633aeb23a60"
   },
   "grafana": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -907,10 +907,10 @@
     }
   },
   "help-scout": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.helpscout.com/article/1779-connect-your-ai-agent-with-help-scout-to-search-conversations-and-pull-reports"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c2f29c23125db843f48b9c98f54bb8e88698b36597ba9723aa16f84439efecbd",
+    "source": "https://github.com/helpscout.png?size=512",
+    "source_sha256": "7605e638744301c388fc010f58e20c0094feeeb9181838a82325eadfa16a1d2f"
   },
   "heroku": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -949,10 +949,10 @@
     }
   },
   "honcho": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://honcho.dev/docs/v3/guides/integrations/mcp.md"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "a96a2a5d442eac3c71aca564e778ee468be836ed602c04c234656587bef8d057",
+    "source": "https://honcho.dev/Honcho_Pixel-05.svg",
+    "source_sha256": "09af766548ab6ef3e65cac27641b8163e11184d782a2a3643f6b643946045084"
   },
   "honeycomb": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -978,10 +978,10 @@
     "source_sha256": "942cad1ccda905ac5a659dfd2d78b344fccfb84a8a3ac3721e08f488205638a0"
   },
   "ibkr": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://www.interactivebrokers.com/en/trading/ai-integrations.php"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "0fe2fb9dd1456e931a839f46a5852f1cc8725e9c96ba15469e3b374af4b81667",
+    "source": "https://github.com/InteractiveBrokers.png?size=512",
+    "source_sha256": "215b4e3215309ae96ce0df4ea67c13ebc2e75113fa3f2494412b506a27c84fed"
   },
   "ifttt": {
     "none": {
@@ -990,10 +990,10 @@
     }
   },
   "incident-io": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.incident.io/ai/remote-mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "3628afba3078cd685ed49ce9faa1725757d019ca7db070b3100ed48dcedbec34",
+    "source": "https://github.com/incident-io.png?size=512",
+    "source_sha256": "1482fcb7f32a5776e6d80fd0c7f9af6ba6f6268c5a5135387d5d4b933736d146"
   },
   "instantly": {
     "none": {
@@ -1002,10 +1002,10 @@
     }
   },
   "intercom": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developers.intercom.com/docs/guides/mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "7614dfa54a15964330568b04262db8251fb0755c8f029bc8b38074100fafd01c",
+    "source": "https://github.com/intercom.png?size=512",
+    "source_sha256": "9c8c9e791147180bebbfea17ecb39d07277f07adfdfcac9b9ab7263f688b67b5"
   },
   "invideo": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -1014,16 +1014,16 @@
     "source_sha256": "513559e312c2b2ade9aa11130a42ab0dce54fbc6938c09daa8e7c60ba62b72d2"
   },
   "jam": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://jam.dev/docs/jam-mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "2867a4ebf4b6211bd4a8193544d46ae98c39f35841797f45962a80d1e0a20dfb",
+    "source": "https://github.com/jamdotdev.png?size=512",
+    "source_sha256": "b03544197838de79e8a25bb8b33002791d42c07d2e0fb86e6d90eb17c1eda289"
   },
   "jina-ai": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://github.com/jina-ai/MCP/"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "29087fd8aa2b62a71fedd8bf63e88035498d14e95f78aeba260d5434813244b5",
+    "source": "https://github.com/jina-ai.png?size=512",
+    "source_sha256": "aa77f6402a9e8ecc7e7b616be439d7b211f0385fa5c3c301109bcea19888e141"
   },
   "jobtread": {
     "none": {
@@ -1032,10 +1032,10 @@
     }
   },
   "jotform": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://www.jotform.com/developers/mcp/platforms/other-clients/"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c9e24eef0d13ff817f2dc5415b68e9bcd6470f7999aae853bffea89745beb808",
+    "source": "https://github.com/jotform.png?size=512",
+    "source_sha256": "0e460694347572855e79a7c16502c2b06a59679800750aea333e48b2b7d48c38"
   },
   "kajabi": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -1098,10 +1098,10 @@
     "source_sha256": "247c4e35716c3263d04b697ad19ff1868cb8ed321a12454e27224d34ee11f1eb"
   },
   "launchdarkly": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://launchdarkly.com/docs/home/getting-started/mcp-hosted"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "14663fa66d01eee90378c2c16bb4f4ab8ae56801f55b298b895b2a1fbad92c41",
+    "source": "https://github.com/launchdarkly.png?size=512",
+    "source_sha256": "23a2f0de1573f5eb6604f22796f38d1f1b837ee47dbeea20badfbd8417b8c20c"
   },
   "lemlist": {
     "none": {
@@ -1134,10 +1134,10 @@
     }
   },
   "logrocket": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://docs.logrocket.com/docs/mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "9692610340338c2e26489b0bd1326515228993a14b74219baea9b259a4f7ed49",
+    "source": "https://github.com/LogRocket.png?size=512",
+    "source_sha256": "44c2dc3913862afd13e26470d84b83b3738ec12de92b99cf417ea4f2a1739e66"
   },
   "longbridge": {
     "none": {
