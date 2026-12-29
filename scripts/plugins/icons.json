@@ -102,10 +102,10 @@
     "source_sha256": "1508025018c9c7143bc8a735075fc443f3e78029ac0cd89ac88af8dff257cc00"
   },
   "allo": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://withallo.com/mcp"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "739f8e59b4b7569570bbd709a12a827664c656c40458e8e5c23870c1559d4603",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/d3/3e/fe/d33efeca-4d6a-4b0a-3853-50543e8606cf/AppIcon-0-0-1x_U007ephone-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "03b2575e0a4f25e4e2629eb1fc401005650c682dcd78717730b98bcbf87b15f6"
   },
   "alltrails": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -131,10 +131,10 @@
     "source_sha256": "66539980eb1c77ab911987e3f017608eaab1e7124140677529b41c75d5cc6bed"
   },
   "ando": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.ando.so/docs/ando-mcp"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "635f565b48e9bb56017bc626e2ce1fe043db01ba55c29f1b1a9772ddc2f41227",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/01/f0/5a/01f05a5d-611d-62cf-6d28-4f26c70201ea/production-0-0-1x_U007epad-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "dc57fa37399b90367f250f7ba4b7916280675c24bf727515b58308d1fd17aef5"
   },
   "apify": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -203,10 +203,10 @@
     "source_sha256": "1e32c9b3b050d195888c8b1e1c88b5634a77eb8d0a7e173e07f76105e69bb632"
   },
   "aws-account": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.aws.amazon.com/agent-toolkit/latest/userguide/oauth-authentication.html"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "1b7adcf905cf5bbcdbe14ee3bf8b55dbcdcea4f1c08eef56f6c9984498e5cef1",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ce/af/d4/ceafd467-6625-be01-9017-324048d159ed/AppIcon-0-0-1x_U007epad-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "7a5ccd176e154dca0d045023dace87ef25801410cddd1b6cfade9ab18e9a75ba"
   },
   "aws-knowledge": {
     "note": "Official mark centered on a white tile, the background used by the service.",
@@ -221,10 +221,10 @@
     "source_sha256": "fdcf6de365e4d4684af4bbec4578d1ca02a93b30c5954f7f0e5cef9ca58bcf4d"
   },
   "base44": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.base44.com/developers/backend/overview/mcp-server"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "1a757a9c2e72eac22ccce4cc98f1710554d8a6ab1002c8e1164e8ce91256025e",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/23/69/fe/2369fea8-6ef0-4d8c-f5df-ef12023eb00a/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "4af9b8a4f4d199fcb0991f72be49e156a62b4a124942a1e218a0882d46c928ec"
   },
   "basecamp": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -275,10 +275,10 @@
     "source_sha256": "703918d1b1c5f367a5c5e92cfb1ec5e2c5bf494611152ac47b244b313baeb95e"
   },
   "brex": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developer.brex.com/docs/mcp"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "753b1217ffb79c7eb9a3bdb97522084bf50bb4ffe248786f768ecbad7307f227",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/1a/63/44/1a634459-9651-57ca-0c6d-12368f337e4b/AppIcon-0-0-1x_U007ephone-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "60f59ec297a3a11b3e305b472ea8951ec3cef02b4825d12e83133441e99091ab"
   },
   "brightdata": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -341,10 +341,10 @@
     "source_sha256": "17d1b03bde63167ceba2ef006d746e4ad113854b6ce859a3bf49a15a24333d07"
   },
   "chatway": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://developers.chatway.app/mcp/guides.mcp_overview"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "9f1ffc5bffa09209af35999094d81e5605c2de55c410c84e57ed0b2b2163f3bf",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/6d/5b/07/6d5b070b-8f38-0853-98db-cf8ccd525c83/AppIcon-0-0-1x_U007ephone-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "8da4992b4cdaae5b273785327dff76c2154a5f680f3d73ace852210e7d77c1a7"
   },
   "checkly": {
     "note": "Official organization avatar, centered without enlargement.",
