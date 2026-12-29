@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-ifttt",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "IFTTT",
+  "summary": "Connect apps and run actions through IFTTT.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "47a894cb1dac9e896a3c76401931a29b1c7e804f2b61766b1f63d5849e391d74",
+      "bytes": 354
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c514c9ad8f32827b2613ec8443641a169a35aae6f69503171bd5956d3730c040",
+      "bytes": 229
+    },
+    {
+      "path": "skills/ifttt-guide/SKILL.md",
+      "sha256": "431b4d985185310859917eefe143200d81470ef4382cd9d0c7f27260d7fd90db",
+      "bytes": 261
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.ifttt/v1",
+      "guide": "skills/ifttt-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-hex",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Hex",
+  "summary": "Find and work with analyses and notebooks in Hex.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a736afdc7792e672f79a34461ae65d239a023ccabef7dbf03f70e88ca4453802",
+      "bytes": 355
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "28ed33adce136c15ece115bd4733e34fc1e2b57b693afaf32018585a6c2b1286",
+      "bytes": 231
+    },
+    {
+      "path": "skills/hex-guide/SKILL.md",
+      "sha256": "f455aac6da0c0fc5b36e6e77d4b8d461b2908cf88353a9df93f5b067c3f73357",
+      "bytes": 302
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.hex/v1",
+      "guide": "skills/hex-guide/SKILL.md"
+    }
+  }
+}

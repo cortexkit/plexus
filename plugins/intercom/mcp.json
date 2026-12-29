@@ -7,10 +7,8 @@
       "extensions": {
         "io.cortexkit": {
           "auth": {
-            "method": "api_key",
-            "key_provider": "intercom",
-            "header": "Authorization",
-            "prefix": "Bearer "
+            "method": "oauth",
+            "oauth_profile": "mcp"
           }
         }
       }

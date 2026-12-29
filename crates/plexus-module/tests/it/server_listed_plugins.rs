@@ -160,6 +160,7 @@ async fn everyday_oauth_packages_pass_catalog_consumer_check() {
         ),
         ("fireflies", "Fireflies.ai", "https://api.fireflies.ai/mcp"),
         ("gorgias", "Gorgias", "https://mcp.gorgias.com/mcp"),
+        ("intercom", "Intercom (US)", "https://mcp.intercom.com/mcp"),
         ("help-scout", "Help Scout", "https://mcp.helpscout.net/mcp"),
         ("jotform", "Jotform", "https://mcp.jotform.com/"),
         ("kit", "Kit", "https://app.kit.com/mcp"),
@@ -249,7 +250,6 @@ async fn everyday_api_key_packages_pass_catalog_consumer_check() {
             "Google Maps",
             "https://mapstools.googleapis.com/mcp",
         ),
-        ("intercom", "Intercom (US)", "https://mcp.intercom.com/mcp"),
         ("zapier", "Zapier", "https://mcp.zapier.com/api/v1/connect"),
     ] {
         check_package_with_needs(plugin, title, url, json!([{"provider": plugin}])).await;
@@ -426,6 +426,50 @@ async fn supplied_vendor_batch_3_passes_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn supplied_vendor_batch_4_passes_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        ("hevy", "Hevy", "https://mcp.hevy.com/mcp"),
+        ("hex", "Hex", "https://app.hex.tech/mcp"),
+        ("higgsfield", "Higgsfield", "https://mcp.higgsfield.ai/mcp"),
+        (
+            "highlevel",
+            "HighLevel",
+            "https://services.leadconnectorhq.com/mcp/",
+        ),
+        ("hindsight", "Hindsight", "https://api.hindsight.ai/mcp"),
+        ("hospitable", "Hospitable", "https://mcp.hospitable.com/mcp"),
+        ("hostinger", "Hostinger", "https://mcp.hostinger.com/"),
+        (
+            "ibkr",
+            "Interactive Brokers",
+            "https://api.ibkr.com/v1/api/mcp-public",
+        ),
+        ("ifttt", "IFTTT", "https://ifttt.com/mcp"),
+        ("incidentio", "incident.io", "https://mcp.incident.io/mcp"),
+        ("instantly", "Instantly", "https://mcp.instantly.ai/"),
+        ("invideo", "Invideo", "https://mcp.invideo.io/mcp"),
+        ("jobtread", "JobTread", "https://api.jobtread.com/mcp"),
+        ("kajabi", "Kajabi", "https://mcp.kajabi.com/mcp"),
+        (
+            "kensho",
+            "Kensho",
+            "https://kfinance.kensho.com/integrations/mcp",
+        ),
+        (
+            "knowify",
+            "Knowify",
+            "https://assistant.knowify.com/api/v2/mcp",
+        ),
+        ("krisp", "Krisp", "https://mcp.krisp.ai/mcp"),
+    ] {
+        check_package(plugin, title, url).await;
+    }
+    for (plugin, title, url) in [("honcho", "Honcho", "https://mcp.honcho.dev/")] {
+        check_package_with_needs(plugin, title, url, json!([{"provider": plugin}])).await;
+    }
+}
+
+#[tokio::test]
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
         (
@@ -550,7 +594,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 157);
+    assert_eq!(count, 175);
 }
 
 #[test]

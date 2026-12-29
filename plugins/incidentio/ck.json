@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-incidentio",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "incident.io",
+  "summary": "Review incidents, alerts, and on-call schedules.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "18b55b1f08b76a269cb83ec29299b75b3abb420915ed6976a802117913f7eb50",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "dc019827741af3332d295dc332d54ff095554a5d8087a43254143335ec8b5096",
+      "bytes": 245
+    },
+    {
+      "path": "skills/incidentio-guide/SKILL.md",
+      "sha256": "f7560eaa7fc8882bcdf46ba9232667ad6f4bdab3c5aee47224ac7ff20cacdaae",
+      "bytes": 271
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.incidentio/v1",
+      "guide": "skills/incidentio-guide/SKILL.md"
+    }
+  }
+}

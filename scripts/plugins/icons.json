@@ -660,10 +660,82 @@
       "link": "https://docs.helpscout.com/article/1779-connect-your-ai-agent-with-help-scout-to-search-conversations-and-pull-reports"
     }
   },
+  "hevy": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://mcp.hevy.com/docs"
+    }
+  },
+  "hex": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://learn.hex.tech/docs/api-integrations/mcp-server"
+    }
+  },
+  "higgsfield": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://higgsfield.ai/creator-hub/help-center/integrations/what-is-higgsfield-mcp"
+    }
+  },
+  "highlevel": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.gohighlevel.com/support/solutions/articles/155000008391-highlevel-mcp-for-anthropic-increased-scopes"
+    }
+  },
+  "hindsight": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.hindsight.ai/cloud/mcp/"
+    }
+  },
+  "honcho": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://honcho.dev/docs/v3/guides/integrations/mcp.md"
+    }
+  },
+  "hospitable": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.hospitable.com/en/articles/14424057-connect-an-ai-agent-to-hospitable-using-mcp"
+    }
+  },
+  "hostinger": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.hostinger.com/connect/skill.md"
+    }
+  },
   "hugging-face": {
     "sha256": "ef371483345601110709b9a1189ecb824567c8dc2364a4a3061e7f752b301c9e",
     "source": "https://huggingface.co/datasets/huggingface/brand-assets/resolve/233827f481bf0f0f413795f1f3cd1b131f77e55a/hf-logo.svg",
     "source_sha256": "942cad1ccda905ac5a659dfd2d78b344fccfb84a8a3ac3721e08f488205638a0"
+  },
+  "ibkr": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.interactivebrokers.com/en/trading/ai-integrations.php"
+    }
+  },
+  "ifttt": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://ifttt.com/mcp"
+    }
+  },
+  "incidentio": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.incident.io/ai/remote-mcp"
+    }
+  },
+  "instantly": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.instantly.ai/mcp/quickstart"
+    }
   },
   "intercom": {
     "none": {
@@ -671,10 +743,34 @@
       "link": "https://developers.intercom.com/docs/guides/mcp"
     }
   },
+  "invideo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.invideo.io/start/no-terminal"
+    }
+  },
+  "jobtread": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.jobtread.com/blog/the-jobtread-ai-connector-what-it-is-and-how-it-works"
+    }
+  },
   "jotform": {
     "none": {
       "reason": "This package does not include an icon.",
       "link": "https://www.jotform.com/developers/mcp/servers/jotform/"
+    }
+  },
+  "kajabi": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.kajabi.com/en/articles/17175695-connect-kajabi-to-claude-or-chatgpt"
+    }
+  },
+  "kensho": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.kensho.com/llmreadyapi/mcp/custom/oauth-authorization-code"
     }
   },
   "kit": {
@@ -693,6 +789,18 @@
     "none": {
       "reason": "This package does not include an icon.",
       "link": "https://developers.klaviyo.com/en/docs/connect_to_the_klaviyo_mcp_server"
+    }
+  },
+  "knowify": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://knowify.zendesk.com/hc/en-us/articles/49623682048660-Getting-started-with-the-Knowify-AI-Connector"
+    }
+  },
+  "krisp": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.krisp.ai/hc/en-us/articles/25396920405148-Krisp-MCP"
     }
   },
   "linear": {

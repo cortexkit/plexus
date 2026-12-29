@@ -14,8 +14,8 @@
   "files": [
     {
       "path": "mcp.json",
-      "sha256": "19ba84ed92f2a1723803f607f7f9f386e9109d46f6eac69f33d2e853828b0a23",
-      "bytes": 442
+      "sha256": "55cc03987253b9fec09bd90b3f1e1b2e9f5f9504328c1d602aaf707945831f33",
+      "bytes": 364
     },
     {
       "path": "plugin.json",
@@ -24,8 +24,8 @@
     },
     {
       "path": "skills/intercom-guide/SKILL.md",
-      "sha256": "0e25c779e2e7e32e0f3fc46a474c75c939a1735ad64f2667aeba759978e5facf",
-      "bytes": 365
+      "sha256": "0fbd8f7660e992ee02abe0621eb8b0a4a28e49be9ab15812085e9234977d00fe",
+      "bytes": 324
     }
   ],
   "body": {

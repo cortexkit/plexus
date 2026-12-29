@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-kensho",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Kensho",
+  "summary": "Find financial and market data from S&P Global.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "e5a4371c326d23b5fbe89c541a644831c6c24543bb4e31e6173b61fe690c3141",
+      "bytes": 378
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "521800bc44a6d04f4b0f7c2327661fabc65d16487149d065f2078f7cac5545e4",
+      "bytes": 235
+    },
+    {
+      "path": "skills/kensho-guide/SKILL.md",
+      "sha256": "38eb4967c4bfd6c1dcd0087644a884437fbed5d3615a6653717055758822a39e",
+      "bytes": 299
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.kensho/v1",
+      "guide": "skills/kensho-guide/SKILL.md"
+    }
+  }
+}

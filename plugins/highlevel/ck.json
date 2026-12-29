@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-highlevel",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "HighLevel",
+  "summary": "Look up and manage customer records in HighLevel.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "dcc7042cfca41d96693ae24f873709f0a5ef28fad8ed41dc8545faeab57683d5",
+      "bytes": 378
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bb3a0dda770a0c9ba06bd97790e8a93d74da90e9f2d978e5401d06f8eade1450",
+      "bytes": 243
+    },
+    {
+      "path": "skills/highlevel-guide/SKILL.md",
+      "sha256": "e049bad13c2075728d1d65cf544d42777b8d8faf21e933e443c9a3accf6e6ef6",
+      "bytes": 342
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.highlevel/v1",
+      "guide": "skills/highlevel-guide/SKILL.md"
+    }
+  }
+}

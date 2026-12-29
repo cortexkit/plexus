@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "honcho": {
+      "type": "streamable-http",
+      "url": "https://mcp.honcho.dev/",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "api_key",
+            "key_provider": "honcho",
+            "header": "Authorization",
+            "prefix": "Bearer "
+          }
+        }
+      }
+    }
+  }
+}
