@@ -4,9 +4,9 @@ Recorded from Plexus's own handlers, for the apps and for Agents and Projects. T
 person lets a Fonso use a plugin on several computers with one signature: on the card that
 installs the plugin, and with the switch on its page.
 
-**Plexus doesn't send any of this yet.** The switch in its code is off. Until it's turned on,
-`plugin_access.prepare` always answers as in `switch-prepare-only-this-computer.json`,
-`container_b64url` is an unknown field, and no section has `grant`.
+**Plexus sends this since 0.1.19.** Before that, `plugin_access.prepare` always answers as in
+`switch-prepare-only-this-computer.json`, `container_b64url` is an unknown field, and no section
+has `grant`.
 
 Each file holds `{request, reply}` unless the table says something else.
 

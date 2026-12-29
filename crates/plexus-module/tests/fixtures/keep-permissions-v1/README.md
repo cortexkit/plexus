@@ -5,8 +5,8 @@ CortexKit on one computer and lets some Fonsos use plugins. When a second comput
 permissions count on the first one only. One card asks about them, and one "Verify it's you" makes
 them count on both.
 
-**Plexus files no such card yet.** The switch in its code is off, together with everything else that
-is signed for all computers. Only what is said below under "Moving to another group" holds already.
+**Plexus files this card since 0.1.19,** together with everything else that is signed for all
+computers. What is said below under "Moving to another group" holds in earlier versions, too.
 
 | File | What it holds |
 | --- | --- |
