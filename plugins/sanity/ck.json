@@ -13,6 +13,11 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "1758e424a488f66dfd0dfa1e6720a1dc835d19d32b17cdf77c7afd6f58a455d7",
+      "bytes": 263
+    },
+    {
       "path": "LICENSE",
       "sha256": "0c0014ad61d54783a1c7c71585fc62a8e9e4ae1c913bc8606d9b9183dfd652b4",
       "bytes": 1063
