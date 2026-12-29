@@ -2,7 +2,7 @@
 //! each reason that the person can do something about, from fixed words of our
 //! own. A provider's own text never gets here.
 
-use super::{providers, ProviderSkip, SkipReason};
+use super::{providers, ProviderSkip, SkipReason, WebSearchRefusal};
 
 /// For the reasons that nobody can act on and that left no line in the log.
 pub(super) const NOBODY_CAN_TAKE_IT: &str =
@@ -14,6 +14,45 @@ pub(super) fn person_can_act(reason: SkipReason) -> bool {
         reason,
         SkipReason::Quota | SkipReason::Allowance | SkipReason::SpendLimit | SkipReason::Credential
     )
+}
+
+/// The refusal of a search that ends at the limit of one provider's key. When the person can do
+/// something about another provider, too, such as replace its refused key, raising the limit isn't
+/// the only way on, and the Fonso hears about both.
+pub(super) fn beside_a_key_without_room(
+    refusal: WebSearchRefusal,
+    provider: &str,
+    skipped: &[ProviderSkip],
+    causes: &[ProviderSkip],
+) -> WebSearchRefusal {
+    let mut providers: Vec<ProviderSkip> = skipped
+        .iter()
+        .filter(|skip| skip.provider != provider)
+        .cloned()
+        .collect();
+    let has_another_way_on = providers
+        .iter()
+        .map(|skip| reason_of(skip, causes))
+        .any(|reason| person_can_act(reason) && reason != SkipReason::SpendLimit);
+    if !has_another_way_on {
+        return refusal;
+    }
+    providers.push(ProviderSkip {
+        provider: provider.to_owned(),
+        reason: SkipReason::SpendLimit,
+    });
+    WebSearchRefusal::StillPaused {
+        providers,
+        causes: causes.to_vec(),
+    }
+}
+
+/// Why a provider was skipped, or for a paused one why it is paused, if that is known.
+fn reason_of(skip: &ProviderSkip, causes: &[ProviderSkip]) -> SkipReason {
+    causes
+        .iter()
+        .find(|cause| skip.reason == SkipReason::Cooldown && cause.provider == skip.provider)
+        .map_or(skip.reason, |cause| cause.reason)
 }
 
 /// Whether the log says more about this reason.
@@ -37,12 +76,7 @@ pub(super) fn text(skipped: &[ProviderSkip], causes: &[ProviderSkip]) -> String 
         .iter()
         .filter(|skip| skip.reason != SkipReason::NotGranted)
         .map(|skip| {
-            let reason = causes
-                .iter()
-                .find(|cause| {
-                    skip.reason == SkipReason::Cooldown && cause.provider == skip.provider
-                })
-                .map_or(skip.reason, |cause| cause.reason);
+            let reason = reason_of(skip, causes);
             let title = providers::provider_named(&skip.provider)
                 .map_or(skip.provider.as_str(), |provider| provider.title);
             (title, reason)
@@ -133,6 +167,33 @@ mod tests {
                 ),
                 expected
             );
+        }
+    }
+
+    /// The next search doesn't ask a provider whose key was just refused.
+    #[test]
+    fn a_limit_is_named_beside_what_the_person_can_repair() {
+        let limit = || WebSearchRefusal::SpendLimitReached { detail: None };
+        let end = |reason, causes: &[ProviderSkip]| {
+            let skipped = skips(&[("tavily", reason), ("exa", SkipReason::SpendLimit)]);
+            beside_a_key_without_room(limit(), "exa", &skipped, causes)
+        };
+        let paused = skips(&[("tavily", SkipReason::Credential)]);
+        for refusal in [
+            end(SkipReason::Credential, &[]),
+            end(SkipReason::Cooldown, &paused),
+        ] {
+            let wire = refusal.to_wire();
+            let message = wire["error"]["message"].as_str().unwrap();
+            assert!(message.starts_with("Tavily refused the key."), "{message}");
+            assert_eq!(message.matches("for the Exa key is reached").count(), 1);
+        }
+        for reason in [
+            SkipReason::Unavailable,
+            SkipReason::NotGranted,
+            SkipReason::SpendLimit,
+        ] {
+            assert_eq!(end(reason, &[]), limit());
         }
     }
 

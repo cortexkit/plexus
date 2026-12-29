@@ -1361,7 +1361,16 @@ impl WebSearchService {
                                 key_without_room = Some(refusal);
                                 return Err(SkipReason::SpendLimit);
                             }
-                            terminal_search = Some(Err(refusal));
+                            terminal_search = Some(Err(
+                                if budget::is_limit_of_the_key(&refusal, key.as_deref()) {
+                                    let skipped = &audit.chain.as_ref().unwrap().skipped;
+                                    unavailable::beside_a_key_without_room(
+                                        refusal, name, skipped, &causes,
+                                    )
+                                } else {
+                                    refusal
+                                },
+                            ));
                             return Err(SkipReason::Unavailable);
                         }
                     };
@@ -1524,7 +1533,13 @@ impl WebSearchService {
         }
         // There was no time left to ask about it again.
         if let Some(first) = without_room {
-            return Err(first.refusal);
+            let skipped = &audit.chain.as_ref().unwrap().skipped;
+            return Err(unavailable::beside_a_key_without_room(
+                first.refusal,
+                &first.candidate.name,
+                skipped,
+                &causes,
+            ));
         }
         let skipped = &audit.chain.as_ref().unwrap().skipped;
         if !skipped.is_empty()

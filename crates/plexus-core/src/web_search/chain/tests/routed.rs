@@ -603,7 +603,8 @@ fn a_search_goes_on_with_another_key_until_none_has_room() {
         name: &'static str,
         /// The limit that is reached for the keys of Tavily and Exa.
         limits: [Option<&'static str>; 2],
-        exa_is_down: bool,
+        /// The answer of Exa, if it isn't results.
+        exa_fails: Option<&'static str>,
         served_by: Option<&'static str>,
         /// The key of each question, and whether it may file a card.
         asked: &'static [(&'static str, bool)],
@@ -615,7 +616,7 @@ fn a_search_goes_on_with_another_key_until_none_has_room() {
         Case {
             name: "one key",
             limits: [Some("sign_in"), None],
-            exa_is_down: false,
+            exa_fails: None,
             served_by: Some("exa"),
             asked: &[(TAVILY, false), (EXA, false)],
             limit: "",
@@ -623,7 +624,7 @@ fn a_search_goes_on_with_another_key_until_none_has_room() {
         Case {
             name: "both keys",
             limits: [Some("sign_in"), Some("sign_in")],
-            exa_is_down: false,
+            exa_fails: None,
             served_by: None,
             asked: &[(TAVILY, false), (EXA, false), (TAVILY, true)],
             limit: "sign_in",
@@ -631,7 +632,15 @@ fn a_search_goes_on_with_another_key_until_none_has_room() {
         Case {
             name: "one key, and the other service is down",
             limits: [Some("sign_in"), None],
-            exa_is_down: true,
+            exa_fails: Some("http_503"),
+            served_by: None,
+            asked: &[(TAVILY, false), (EXA, false), (TAVILY, true)],
+            limit: "sign_in",
+        },
+        Case {
+            name: "one key, and the other service refuses its key",
+            limits: [Some("sign_in"), None],
+            exa_fails: Some("http_401"),
             served_by: None,
             asked: &[(TAVILY, false), (EXA, false), (TAVILY, true)],
             limit: "sign_in",
@@ -639,7 +648,7 @@ fn a_search_goes_on_with_another_key_until_none_has_room() {
         Case {
             name: "everything",
             limits: [Some("overall"), Some("overall")],
-            exa_is_down: false,
+            exa_fails: None,
             served_by: None,
             asked: &[(TAVILY, false), (TAVILY, true)],
             limit: "overall",
@@ -647,7 +656,7 @@ fn a_search_goes_on_with_another_key_until_none_has_room() {
         Case {
             name: "spending that isn't added up yet",
             limits: [Some("sign_in totals_unsynced"), None],
-            exa_is_down: false,
+            exa_fails: None,
             served_by: None,
             asked: &[(TAVILY, false), (TAVILY, true)],
             limit: "sign_in",
@@ -655,7 +664,7 @@ fn a_search_goes_on_with_another_key_until_none_has_room() {
         Case {
             name: "one key, then the project",
             limits: [Some("sign_in"), Some("project")],
-            exa_is_down: false,
+            exa_fails: None,
             served_by: None,
             asked: &[(TAVILY, false), (EXA, false), (EXA, true)],
             limit: "project",
@@ -677,13 +686,12 @@ fn a_search_goes_on_with_another_key_until_none_has_room() {
                     },
                 )
                 .unwrap();
-            transport.set_response(if case.exa_is_down {
-                MockResponse::VendorError {
-                    code: "http_503".into(),
-                    message: "down".into(),
-                }
-            } else {
-                hit()
+            transport.set_response(match case.exa_fails {
+                Some(code) => MockResponse::VendorError {
+                    code: code.into(),
+                    message: "no results".into(),
+                },
+                None => hit(),
             });
             let router = router(&["tavily", "exa"]);
             let questions = Arc::new(Mutex::new(Vec::<Value>::new()));
@@ -735,6 +743,18 @@ fn a_search_goes_on_with_another_key_until_none_has_room() {
             let answer = search(&service, &engine, "direct");
             match case.served_by {
                 Some(provider) => assert_eq!(answer.unwrap().backend, provider, "{name}"),
+                None if case.exa_fails == Some("http_401") && !files_cards => {
+                    let error = answer.unwrap_err().to_wire()["error"].clone();
+                    assert_eq!(error["code"], "web_search_unavailable", "{name}");
+                    assert_eq!(
+                        error["message"],
+                        "Exa refused the key. The person can replace it in Alfonso under 'Sign-ins \
+                         & keys'.\nThe spending limit that the person set for the Tavily key is \
+                         reached. The person can change it in Alfonso.\nSearching again fails the \
+                         same way until then.",
+                        "{name}"
+                    );
+                }
                 None => {
                     let refused = answer.unwrap_err();
                     assert_eq!(refused.code(), "spend_limit_reached", "{name}");
@@ -756,7 +776,7 @@ fn a_search_goes_on_with_another_key_until_none_has_room() {
             // Nothing went to a service whose key had no room.
             assert_eq!(
                 transport.requests().len(),
-                usize::from(case.served_by.is_some() || case.exa_is_down),
+                usize::from(case.served_by.is_some() || case.exa_fails.is_some()),
                 "{name}"
             );
         }
