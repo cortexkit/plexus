@@ -83,6 +83,12 @@ async fn a_first_book_hold_survives_restart_and_requires_a_new_answer() {
     assert!(!rig.may_use(CEDAR, MAIL));
     let step = step(&rig.state, FleetCall::Recheck).unwrap().unwrap();
     assert!(step.awaits_book && step.needs_records);
+    let unnamed = resync(&rig.state, &fake).await;
+    assert!(
+        unnamed.is_empty(),
+        "no answer before the book names a group"
+    );
+    follow(&rig.state, &book_with_hold(HOLD));
     *fake.refuses.lock().unwrap() = Some(RESYNC);
     let refused = resync(&rig.state, &fake).await;
     *fake.refuses.lock().unwrap() = None;
