@@ -65,7 +65,7 @@ pub(crate) struct Caller<'a> {
 pub(crate) async fn run<P: Composite>(
     caller: Caller<'_>,
     plan: impl FnOnce() -> Result<P, Value>,
-    apply: impl FnOnce(&P) -> Value,
+    apply: impl FnOnce(&P, bool) -> Value,
 ) -> Result<Value, ModuleError> {
     let state = caller.state;
     let plan = match plan() {
@@ -75,7 +75,7 @@ pub(crate) async fn run<P: Composite>(
     if plan.dry_run() || plan.already_satisfied() {
         return Ok(json!({ "result": plan.preview() }));
     }
-    if operator_confirmation::should_prompt(state, true)
+    let verified = if operator_confirmation::should_prompt(state, true)
         || !blocking_section(|| plan.repeats_choice(state))
     {
         if let Err(refusal) = operator_confirmation::confirm(
@@ -93,7 +93,10 @@ pub(crate) async fn run<P: Composite>(
                 &refusal,
             ));
         }
-    }
+        operator_confirmation::verified_after_confirmation(caller.method)
+    } else {
+        false
+    };
     if caller
         .route_bindings
         .binding(caller.route.channel, caller.route.epoch)?
@@ -110,7 +113,7 @@ pub(crate) async fn run<P: Composite>(
             },
         ));
     }
-    Ok(apply(&plan))
+    Ok(apply(&plan, verified))
 }
 
 pub(crate) fn refusal(code: &str, message: impl Into<String>) -> Value {

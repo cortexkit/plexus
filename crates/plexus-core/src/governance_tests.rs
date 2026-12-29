@@ -258,7 +258,14 @@ fn label_grant_is_audited_and_a_label_change_stops_reserved_dispatch() {
         }),
     };
     let plan = store.plan_label_change("direct", &change).unwrap().unwrap();
-    let grant = store.apply_label_change(&plan).unwrap().unwrap().unwrap();
+    let grant = store
+        .apply_label_change(
+            &plan,
+            crate::storage::history_reports::PressBy::command(false),
+        )
+        .unwrap()
+        .unwrap()
+        .unwrap();
     let sent = engine.authorize(request()).unwrap();
     assert_eq!(sent.grant_id, grant);
     assert_eq!(
@@ -284,7 +291,13 @@ fn label_grant_is_audited_and_a_label_change_stops_reserved_dispatch() {
         .plan_label_change("direct", &unrelated)
         .unwrap()
         .unwrap();
-    store.apply_label_change(&plan).unwrap().unwrap();
+    store
+        .apply_label_change(
+            &plan,
+            crate::storage::history_reports::PressBy::command(false),
+        )
+        .unwrap()
+        .unwrap();
     let outcome = engine.revalidate_and_dispatch(&pending);
     assert_eq!(outcome.transmission, TransmissionState::NotSent);
     assert_eq!(engine.transport().requests().len(), 1);

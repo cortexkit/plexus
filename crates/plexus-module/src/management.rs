@@ -212,7 +212,7 @@ pub(super) async fn handle_management_request(
             .flatten()
             .or_else(|| operator_confirmation::summary(method, params))
     };
-    if let Some(summary) = summary {
+    let verified = if let Some(summary) = summary {
         if let Err(refusal) = operator_confirmation::confirm(
             method,
             &summary,
@@ -244,7 +244,10 @@ pub(super) async fn handle_management_request(
         if let Some(refusal) = bot_setup_refusal() {
             return send_tool_response(writer, version, channel, epoch, correlation, refusal).await;
         }
-    }
+        operator_confirmation::verified_after_confirmation(method)
+    } else {
+        false
+    };
     let confirm = operator_confirmation::ConfirmRoute {
         route,
         writer,
@@ -356,7 +359,7 @@ pub(super) async fn handle_management_request(
         manifest::ADMIN_REBIND_CREDENTIAL_OP => {
             ceremony::rebind_credential(state, &principal_key, params)
         }
-        manifest::ADMIN_GRANT_OP => ceremony::grant(state, &principal_key, params),
+        manifest::ADMIN_GRANT_OP => ceremony::grant(state, &principal_key, params, verified),
         manifest::ADMIN_WIDEN_CEILING_OP => ceremony::widen_ceiling(state, &principal_key, params),
         manifest::ADMIN_LIST_GRANTS_OP => {
             ceremony::list_grants(state, &principal_key, params).await

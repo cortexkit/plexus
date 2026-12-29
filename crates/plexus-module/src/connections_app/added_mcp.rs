@@ -332,7 +332,7 @@ impl Request {
         let mut nonce = [0; 16];
         getrandom::fill(&mut nonce).map_err(|error| operation_failure(&error))?;
         let review_id = plexus_core::jcs::sha256_hex(&nonce);
-        if !params.picks.is_empty() {
+        let verified = if !params.picks.is_empty() {
             let summary = local_summary(manifest.name(), entry.entry(), &labels);
             if !self.confirm(Method::AddMcp, "-", &[], &summary).await? {
                 return Ok(json!({"outcome":"declined"}));
@@ -341,13 +341,16 @@ impl Request {
             entry = self
                 .read_reviewed_entry(state, &params.server, &params.server_digest)
                 .await?;
-        }
+            operator_confirmation::verified_after_confirmation(Method::AddMcp.name())
+        } else {
+            false
+        };
         let picks = PagePicks {
             picks: InstallPicks {
                 review_id,
                 agent_ids: params.picks,
             },
-            place: self.press_place(),
+            by: self.press_by(verified),
         };
         let reviewed_digest = params.server_digest;
         let applied = self
@@ -469,7 +472,9 @@ impl Request {
         {
             return Ok(json!({"outcome":"declined"}));
         }
-        let place = self.press_place();
+        let by = self.press_by(operator_confirmation::verified_after_confirmation(
+            Method::AcceptMcpChange.name(),
+        ));
         let mut names = names.after_confirmation().await;
         names.agents.extend(known_agents);
         // The settings can change while the person answers.
@@ -487,7 +492,7 @@ impl Request {
                             &id,
                             &server_digest,
                             actor,
-                            place.map(|place| (place, &names)),
+                            by.map(|by| (by, &names)),
                         )
                         .map_err(|error| store_failure(&error))
                 },
@@ -572,7 +577,9 @@ impl Request {
                 review_id,
                 agent_ids: params.picks,
             },
-            place: self.press_place(),
+            by: self.press_by(operator_confirmation::verified_after_confirmation(
+                Method::AddMcp.name(),
+            )),
         };
         let applied = self
             .write(state.store(), Method::AddMcp, move |store, _| {
@@ -660,16 +667,14 @@ impl Request {
         {
             return Ok(json!({"outcome":"declined"}));
         }
-        let place = self.press_place();
+        let by = self.press_by(operator_confirmation::verified_after_confirmation(
+            Method::RemoveMcp.name(),
+        ));
         let names = names.after_confirmation().await;
         let applied = self
             .write(state.store(), Method::RemoveMcp, move |store, actor| {
                 store
-                    .remove_mcp_with_history(
-                        &target,
-                        actor.principal,
-                        place.map(|place| (place, &names)),
-                    )
+                    .remove_mcp_with_history(&target, actor.principal, by.map(|by| (by, &names)))
                     .map_err(|error| store_failure(&error))?
                     .ok_or_else(not_added)
             })

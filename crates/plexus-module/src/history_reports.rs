@@ -165,6 +165,15 @@ pub(super) fn spawn(
 }
 
 #[cfg(test)]
+pub(crate) fn take_test_report(store: &PlexusStore, kind: ReportKind) -> Option<serde_json::Value> {
+    let report = store
+        .first_history_report(kind, plexus_core::storage::now_ms())
+        .unwrap()?;
+    store.finish_history_report(kind, &report.id).unwrap();
+    Some(serde_json::from_str(&report.body).unwrap())
+}
+
+#[cfg(test)]
 #[path = "history_reports_tests.rs"]
 mod tests;
 

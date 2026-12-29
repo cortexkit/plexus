@@ -42,7 +42,7 @@ pub(crate) async fn provision(
             method: manifest::ADMIN_GITHUB_WATCH_PROVISION_OP,
         },
         || blocking_section(|| plan(state, params)),
-        |planned| blocking_section(|| apply(state, planned)),
+        |planned, _| blocking_section(|| apply(state, planned)),
     )
     .await
 }

@@ -351,7 +351,7 @@ pub(crate) async fn report_for_changed_program_sample(
     names: &plexus_core::storage::history_reports::RuleNames,
 ) -> String {
     use plexus_core::storage::catalog_plugins::AcceptLocalChange;
-    use plexus_core::storage::history_reports::PressPlace;
+    use plexus_core::storage::history_reports::PressBy;
     use plexus_core::storage::target_rules::{
         AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
     };
@@ -388,7 +388,7 @@ pub(crate) async fn report_for_changed_program_sample(
                     kind: "operator_app",
                     principal: "direct"
                 },
-                Some((PressPlace::ThisComputer, names)),
+                Some((PressBy::command(false), names)),
             )
             .unwrap(),
         AcceptLocalChange::Accepted
@@ -443,6 +443,9 @@ async fn adopting_without_picks_asks_nothing_and_discovers_under_the_lease() {
     assert_eq!(
         body(&reply),
         json!({"connection_id":CONNECTION,"state":"pending"})
+    );
+    assert!(
+        crate::history_reports::take_test_report(rig.state.store(), ReportKind::Given).is_none()
     );
     tokio::time::timeout(crate::bounded::HANG_GUARD, async {
         loop {
@@ -684,6 +687,10 @@ async fn adopting_with_picks_takes_one_presence_check_naming_the_program() {
         body(&reply),
         json!({"connection_id":CONNECTION,"state":"pending"})
     );
+    let report = crate::history_reports::take_test_report(rig.state.store(), ReportKind::Given)
+        .expect("the local server picks were reported");
+    assert_eq!(report["pressed"], "server_added");
+    assert_eq!(report["by"]["verified"], true);
     let listed = body(
         &rig.call(crate::plugin_access::LIST, json!({"agent_id":ADA}))
             .await,

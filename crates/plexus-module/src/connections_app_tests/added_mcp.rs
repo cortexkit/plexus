@@ -612,6 +612,13 @@ async fn capture_access() -> Value {
     assert_eq!(frame.header.ty, FrameType::Response, "{}", body(&frame));
     fleet.await.unwrap();
     let connection = body(&frame)["connection_id"].as_str().unwrap().to_owned();
+    let given = crate::history_reports::take_test_report(
+        rig.state.store(),
+        plexus_core::storage::history_reports::ReportKind::Given,
+    )
+    .expect("the server picks were reported");
+    assert_eq!(given["pressed"], "server_added");
+    assert_eq!(given["by"]["verified"], true);
     let granted = body(
         &rig.call(crate::plugin_access::LIST, json!({"agent_id":AGENT}))
             .await,
@@ -659,6 +666,13 @@ async fn capture_access() -> Value {
     assert!(store.connection("direct", &connection).unwrap().is_some());
     let remove = confirm(&mut rig, REMOVE, json!({"connection_id":connection})).await;
     assert_eq!(body(&remove), json!({"outcome":"removed"}));
+    let removed = crate::history_reports::take_test_report(
+        &store,
+        plexus_core::storage::history_reports::ReportKind::Removed,
+    )
+    .expect("the server removal was reported");
+    assert_eq!(removed["pressed"], "server_removed");
+    assert!(removed["by"].get("verified").is_none());
     assert!(store
         .manifest_json(plexus_core::CATALOG_PRINCIPAL, "added__teamdocs")
         .unwrap()

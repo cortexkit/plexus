@@ -333,6 +333,15 @@ fn manifest_declares_routine_operations_and_revokes_and_all_widening_ones_confir
     let revokes: std::collections::BTreeSet<_> = REVOKES.iter().copied().collect();
     assert!(routine.is_disjoint(&revokes));
     assert_eq!(declared, routine.union(&revokes).copied().collect());
+    for operation in declared {
+        assert!(
+            !operator_confirmation::verified_after_confirmation(operation),
+            "{operation} can be acknowledged without asking the person"
+        );
+    }
+    assert!(operator_confirmation::verified_after_confirmation(
+        manifest::ADMIN_GRANT_OP
+    ));
     let widening: std::collections::BTreeSet<_> = WIDENING.iter().copied().collect();
     assert!(routine.is_subset(&widening));
 
@@ -437,7 +446,7 @@ async fn oversized_summary_is_refused_locally_without_sending_or_applying() {
             method: case.method,
         },
         || Ok(Oversized),
-        |_| {
+        |_, _| {
             applied.store(true, std::sync::atomic::Ordering::SeqCst);
             json!({"applied": true})
         },
@@ -897,7 +906,7 @@ async fn safety_repeat_choices_skips_only_the_stored_search_key() {
                     risk_ceiling: "read".into(),
                     action_selectors: vec!["search".into()],
                     authority_kind: "invoke".into(),
-                    expires_at: None,
+                    expires_at: Some(plexus_core::storage::now_ms() + 60 * 60 * 1000),
                 })
                 .unwrap();
         }
@@ -911,6 +920,16 @@ async fn safety_repeat_choices_skips_only_the_stored_search_key() {
         let response = ceremony_with_peer(&case, Ok(()), still_prompts).await;
         assert!(response.get("result").is_some(), "{method}: {response}");
         assert_ne!(case.snapshot(false), before, "{method}");
+        let report = crate::history_reports::take_test_report(
+            case.state.store(),
+            plexus_core::storage::history_reports::ReportKind::Given,
+        )
+        .expect("the grant was reported");
+        assert_eq!(report["pressed"], "command_line");
+        assert_eq!(
+            report["by"].get("verified"),
+            still_prompts.then_some(&Value::Bool(true))
+        );
     }
 }
 
@@ -976,6 +995,30 @@ async fn grant_label_applies_labels_ceiling_and_grant_under_one_confirmation() {
     assert_eq!(reply["result"]["grant_id"], grants[0].grant_id);
     assert_eq!(grants[0].grantee_principal, "reserved:basal");
     assert_eq!(grants[0].authority_kind, "poll");
+    let report = crate::history_reports::take_test_report(
+        store,
+        plexus_core::storage::history_reports::ReportKind::Given,
+    )
+    .expect("the label grant was reported");
+    assert_eq!(report["pressed"], "command_line");
+    assert_eq!(report["by"]["verified"], true);
+
+    let revoked = super::web_search_provider_admin_tests::request(
+        &case.state,
+        &case.path,
+        json!({"method":manifest::ADMIN_REVOKE_GRANT_OP,"params":{"grant_id":grants[0].grant_id}}),
+        Ok(()),
+    )
+    .await;
+    assert_eq!(revoked.prompts.len(), 1, "{}", revoked.reply);
+    assert_eq!(revoked.reply["result"]["revoked"], true);
+    let report = crate::history_reports::take_test_report(
+        store,
+        plexus_core::storage::history_reports::ReportKind::Removed,
+    )
+    .expect("the label grant removal was reported");
+    assert_eq!(report["pressed"], "command_line");
+    assert!(report["by"].get("verified").is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

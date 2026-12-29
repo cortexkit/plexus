@@ -987,7 +987,7 @@ impl PlexusStore {
         &self,
         request: &GrantMintRequest,
     ) -> Result<Result<GrantRecord, CeremonyRefusal>, StoreError> {
-        self.mint_grant_bounded_with(request, None)
+        self.mint_grant_bounded_with(request, None, history_reports::PressBy::command(false))
     }
 
     /// [`Self::mint_grant_bounded`] with its audit row, built from the minted
@@ -997,8 +997,9 @@ impl PlexusStore {
         &self,
         request: &GrantMintRequest,
         audit: &dyn Fn(&GrantRecord) -> AuditRecord,
+        by: history_reports::PressBy,
     ) -> Result<Result<GrantRecord, CeremonyRefusal>, StoreError> {
-        self.mint_grant_bounded_with(request, Some(audit))
+        self.mint_grant_bounded_with(request, Some(audit), by)
     }
 
     /// Mint several grants in one fenced transaction, each bounded exactly as
@@ -1009,17 +1010,19 @@ impl PlexusStore {
         &self,
         requests: &[GrantMintRequest],
         audit: &dyn Fn(&GrantRecord) -> AuditRecord,
+        by: history_reports::PressBy,
     ) -> Result<Result<Vec<GrantRecord>, CeremonyRefusal>, StoreError> {
-        self.mint_grants_bounded_with(requests, Some(audit))
+        self.mint_grants_bounded_with(requests, Some(audit), by)
     }
 
     fn mint_grant_bounded_with(
         &self,
         request: &GrantMintRequest,
         audit: AuditFor<'_, GrantRecord>,
+        by: history_reports::PressBy,
     ) -> Result<Result<GrantRecord, CeremonyRefusal>, StoreError> {
         Ok(self
-            .mint_grants_bounded_with(std::slice::from_ref(request), audit)?
+            .mint_grants_bounded_with(std::slice::from_ref(request), audit, by)?
             .map(|mut minted| minted.remove(0)))
     }
 
@@ -1027,6 +1030,7 @@ impl PlexusStore {
         &self,
         requests: &[GrantMintRequest],
         audit: AuditFor<'_, GrantRecord>,
+        by: history_reports::PressBy,
     ) -> Result<Result<Vec<GrantRecord>, CeremonyRefusal>, StoreError> {
         if requests
             .iter()
@@ -1046,7 +1050,7 @@ impl PlexusStore {
             });
             let minted = mint_grants_bounded_on_conn(conn, requests, audit)?;
             let reported = minted.is_ok()
-                && history_reports::enqueue_given_by_command(self, conn, before, now)?;
+                && history_reports::enqueue_given_by_command(self, conn, before, now, by)?;
             Ok((minted, reported))
         })?;
         self.wake_history_reports(reported);
@@ -1236,8 +1240,9 @@ impl PlexusStore {
         grant_id: &str,
         actor: &str,
         audit: &dyn Fn(&GrantSummary) -> AuditRecord,
+        by: history_reports::PressBy,
     ) -> Result<bool, StoreError> {
-        use super::history_reports::{Press, PressPlace};
+        use super::history_reports::Press;
         let (applied, reported) = self.inner.with_overview_write_if(|conn| {
             let now = now_ms();
             let plugin =
@@ -1253,7 +1258,7 @@ impl PlexusStore {
                     conn,
                     now,
                     Press::CommandTook,
-                    PressPlace::ThisComputer,
+                    by,
                     false,
                     rows.unwrap_or_default(),
                 )?

@@ -339,16 +339,22 @@ async fn plugin_access_grant_instances_match_captured_publications() {
     let rows = live_grant_rows(scratch.as_ref());
     let (carrier, _) = rows.iter().find(|(_, agent)| agent.is_none()).unwrap();
     let lost = store
-        .revoke_catalog_plugin_grant_audited("direct", carrier, "direct", &|_| {
-            plexus_core::storage::AuditRecord::ceremony(
-                "direct",
-                None,
-                None,
-                "revoke_grant",
-                "read",
-                None,
-            )
-        })
+        .revoke_catalog_plugin_grant_audited(
+            "direct",
+            carrier,
+            "direct",
+            plexus_core::storage::history_reports::PressBy::command(false),
+            &|_| {
+                plexus_core::storage::AuditRecord::ceremony(
+                    "direct",
+                    None,
+                    None,
+                    "revoke_grant",
+                    "read",
+                    None,
+                )
+            },
+        )
         .unwrap()
         .unwrap();
     let [lost]: [_; 1] = lost.try_into().unwrap();

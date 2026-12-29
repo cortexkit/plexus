@@ -584,7 +584,7 @@ fn tools_that_an_older_version_held_wait_for_an_approval() {
 /// new one withdraw it, whether the tools changed or not.
 #[test]
 fn removal_history_change_reports_only_the_rules_withdrawn_for_that_program() {
-    use crate::storage::history_reports::{PressPlace, RuleNames};
+    use crate::storage::history_reports::{PressBy, RuleNames};
     let server = Server::listed(&[tool("edit")]);
     let mut ids = Vec::new();
     for (action, effect) in [
@@ -632,7 +632,7 @@ fn removal_history_change_reports_only_the_rules_withdrawn_for_that_program() {
                     kind: "operator_app",
                     principal: OWNER
                 },
-                Some((PressPlace::ThisComputer, &names)),
+                Some((PressBy::command(false), &names)),
             )
             .unwrap(),
         AcceptLocalChange::Accepted

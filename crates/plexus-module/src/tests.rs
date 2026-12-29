@@ -1598,7 +1598,7 @@ mod credential_rebind;
 mod operator_confirmation_tests;
 
 #[path = "web_search_provider_admin_tests.rs"]
-mod web_search_provider_admin_tests;
+pub(crate) mod web_search_provider_admin_tests;
 
 #[path = "composite_admin_tests.rs"]
 mod composite_admin_tests;

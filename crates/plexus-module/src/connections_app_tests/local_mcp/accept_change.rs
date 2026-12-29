@@ -288,6 +288,44 @@ async fn refusals() -> Value {
 }
 
 #[tokio::test]
+async fn history_marks_the_check_that_withdraws_rules_for_a_changed_program() {
+    use plexus_core::storage::target_rules::{
+        AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
+    };
+    let (adapter, _scratch, mut rig) = added(first_entry()).await;
+    probe(&rig).unwrap();
+    let rule = rig
+        .state
+        .store()
+        .add_target_rule(
+            "direct",
+            CONNECTION,
+            &NewTargetRule {
+                holder: RuleHolder::AnyLocal,
+                action: "write_note".into(),
+                target: RuleTarget::Action,
+                effect: RuleEffect::Allow,
+                made_by: RuleOrigin::App,
+            },
+        )
+        .unwrap();
+    assert!(matches!(rule, AddRuleOutcome::Applied(_)), "{rule:?}");
+    let next = changed_entry();
+    adapter.set_entry(SERVER, next.clone());
+    accepted(&mut rig, &next).await;
+    let report = crate::history_reports::take_test_report(rig.state.store(), ReportKind::Removed)
+        .expect("the rules for the old program were reported");
+    assert_eq!(report["pressed"], "server_change_accepted");
+    assert_eq!(report["by"]["verified"], true);
+
+    let reply = rig.call(ACCEPT, params(&next)).await;
+    assert_eq!(body(&reply), json!({"outcome":"unchanged"}));
+    assert!(
+        crate::history_reports::take_test_report(rig.state.store(), ReportKind::Removed).is_none()
+    );
+}
+
+#[tokio::test]
 async fn the_check_names_the_changed_program_and_the_fonsos_that_use_it() {
     let (adapter, scratch, mut rig) = added(first_entry()).await;
     let fleet = fleet_with(&mut rig, &scratch, vec![(ADA.into(), "Ada".into())]).await;

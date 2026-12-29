@@ -7,7 +7,7 @@ use std::path::Path;
 use super::fleet_allows::CallAllows;
 use super::fleet_denies::{CallDenies, SharedDeny};
 use super::fleet_guard::{PlaceForDenies, SharedRows};
-use super::history_reports::{Press, PressPlace, RuleNames};
+use super::history_reports::{Press, PressBy, RuleNames};
 use super::*;
 use crate::federated::card::CallerIdentity;
 use crate::governance::Denial;
@@ -365,7 +365,7 @@ impl PlexusStore {
         rule: &NewTargetRule,
         actor: AuditActor<'_>,
         place: Option<PlaceForDenies>,
-        history: Option<(PressPlace, &RuleNames)>,
+        history: Option<(PressBy, &RuleNames)>,
     ) -> Result<AddRuleOutcome, StoreError> {
         let journal = self.restriction_journal();
         let add = |conn: &Connection| {

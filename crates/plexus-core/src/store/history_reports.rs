@@ -63,6 +63,23 @@ pub enum PressPlace {
     Phone(Option<PressDevice>),
 }
 
+/// Where the press happened and whether the daemon checked it with the person.
+#[derive(Clone, Copy)]
+pub struct PressBy {
+    pub place: PressPlace,
+    pub verified: bool,
+}
+
+impl PressBy {
+    pub fn new(place: PressPlace, verified: bool) -> Self {
+        Self { place, verified }
+    }
+
+    pub fn command(verified: bool) -> Self {
+        Self::new(PressPlace::ThisComputer, verified)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) enum Press {
     PluginOff,
@@ -146,7 +163,7 @@ fn report_body(
     id: &str,
     now: i64,
     press: Press,
-    place: PressPlace,
+    by: PressBy,
     shared: bool,
     rows: Vec<Value>,
 ) -> Value {
@@ -154,7 +171,7 @@ fn report_body(
     let rows: Vec<Value> = rows.into_iter().take(MAX_ROWS).map(as_reported).collect();
     // This queued message keeps the English and words as they were at the press.
     // Neither text is written back to the permission store.
-    let (place, device) = match place {
+    let (place, device) = match by.place {
         PressPlace::ThisComputer => ("this_computer", None),
         PressPlace::PairedComputer(device) => ("paired_computer", device),
         PressPlace::Phone(device) => ("phone", device),
@@ -170,6 +187,9 @@ fn report_body(
     if let Some(PressDevice(fingerprint)) = device {
         body["by"]["device"] = json!(format!("{fingerprint:032x}"));
     }
+    if by.verified {
+        body["by"]["verified"] = json!(true);
+    }
     if more > 0 {
         body["more"] = json!(more);
     }
@@ -181,7 +201,7 @@ pub(crate) fn enqueue(
     conn: &Connection,
     now: i64,
     press: Press,
-    place: PressPlace,
+    by: PressBy,
     shared: bool,
     rows: Vec<Value>,
 ) -> rusqlite::Result<bool> {
@@ -194,7 +214,7 @@ pub(crate) fn enqueue(
         return Ok(false);
     }
     let id = hex::encode(nonce);
-    let body = report_body(&id, now, press, place, shared, rows).to_string();
+    let body = report_body(&id, now, press, by, shared, rows).to_string();
     let kind = press.kind();
     conn.execute(
         &format!(
@@ -231,13 +251,14 @@ pub(crate) fn enqueue_given_by_command(
     conn: &Connection,
     before: Option<crate::permissions::ListedBefore>,
     now: i64,
+    by: PressBy,
 ) -> rusqlite::Result<bool> {
     let rows = before.and_then(|before| snapshot(|| before.given(store, conn, now)));
     enqueue(
         conn,
         now,
         Press::CommandGave,
-        PressPlace::ThisComputer,
+        by,
         false,
         rows.unwrap_or_default(),
     )
@@ -380,7 +401,7 @@ mod tests {
                     conn,
                     at,
                     Press::PluginOff,
-                    PressPlace::ThisComputer,
+                    PressBy::command(false),
                     false,
                     vec![json!({"id":"row"})],
                 )
@@ -412,7 +433,7 @@ mod tests {
                     conn,
                     now + n,
                     Press::PluginOff,
-                    PressPlace::ThisComputer,
+                    PressBy::command(false),
                     false,
                     vec![json!({"id":n})],
                 )?;

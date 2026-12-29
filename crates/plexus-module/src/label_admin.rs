@@ -232,7 +232,10 @@ pub(crate) async fn change(
     composite_admin::run(
         caller,
         || label_plan(state, owner, method, params),
-        |plan| match state.store().apply_label_change(&plan.plan) {
+        |plan, verified| match state.store().apply_label_change(
+            &plan.plan,
+            plexus_core::storage::history_reports::PressBy::command(verified),
+        ) {
             Ok(Ok(grant_id)) => {
                 json!({"result":{"applied":true,"grant_id":grant_id,"plan_digest":plan.digest}})
             }
@@ -410,7 +413,7 @@ pub(crate) async fn issue_ticket(
     composite_admin::run(
         caller,
         || ticket_plan(state, owner, params),
-        |plan| ceremony::issue_ticket_with_labels(state, owner, params, Some(&plan.labels)),
+        |plan, _| ceremony::issue_ticket_with_labels(state, owner, params, Some(&plan.labels)),
     )
     .await
 }

@@ -1,23 +1,28 @@
 //! Cross-module samples captured from the outbox after real store writes.
 
+use super::take_test_report;
 use crate::fleet_guard::tests::{
     install_version, plugin_at, samples, set_time, SharingRig, PACKAGE,
 };
+use crate::manifest;
 use crate::test_support::open_memory_store;
+use crate::tests::web_search_provider_admin_tests::{request, state_with_endpoint, Outcome};
 use plexus_core::storage::catalog_plugins::{
     AddMcpOutcome, AddedMcpManifest, InstallPicks, McpAuth, PagePicks,
 };
 use plexus_core::storage::fleet_guard::PlaceForDenies;
-use plexus_core::storage::history_reports::{PressDevice, PressPlace, ReportKind, RuleNames};
+use plexus_core::storage::history_reports::{
+    PressBy, PressDevice, PressPlace, ReportKind, RuleNames,
+};
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
 use plexus_core::storage::{
-    now_ms, AuditActor, AuditRecord, DeleteConnectionOutcome, GrantMintRequest, LooseningWrite,
-    PlexusStore,
+    AuditActor, AuditRecord, DeleteConnectionOutcome, GrantMintRequest, LooseningWrite, PlexusStore,
 };
+use plexus_core::test_scratch::Scratch;
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, path::PathBuf};
+use std::{collections::BTreeMap, path::PathBuf, sync::Arc};
 
 const OWNER: &str = "direct";
 const CEDAR: &str = "agent_0123456789abcdef";
@@ -39,16 +44,9 @@ fn recorded(store: &PlexusStore) -> Value {
 }
 
 fn recorded_as(store: &PlexusStore, kind: ReportKind) -> Value {
-    let report = store
-        .first_history_report(kind, now_ms())
-        .unwrap()
-        .expect("press wrote a history report");
-    store.finish_history_report(kind, &report.id).unwrap();
-    assert!(store
-        .first_history_report(kind, now_ms())
-        .unwrap()
-        .is_none());
-    serde_json::from_str(&report.body).unwrap()
+    let report = take_test_report(store, kind).expect("press wrote a history report");
+    assert!(take_test_report(store, kind).is_none());
+    report
 }
 
 fn install_plugin_with_access(store: &PlexusStore) -> String {
@@ -71,7 +69,7 @@ fn switch() -> Value {
     let store = open_memory_store("history sample: local switch");
     install_plugin_with_access(&store);
     store
-        .switch_off_catalog_plugin_access(CEDAR, PACKAGE, OWNER, PressPlace::ThisComputer)
+        .switch_off_catalog_plugin_access(CEDAR, PACKAGE, OWNER, PressBy::command(false))
         .unwrap();
     recorded(&store)
 }
@@ -96,7 +94,7 @@ fn signed_switch() -> Value {
     rig.deliver(&grant.sign());
     assert!(rig.may_use(BIRCH, PACKAGE));
     store
-        .switch_off_catalog_plugin_access(BIRCH, PACKAGE, OWNER, PressPlace::ThisComputer)
+        .switch_off_catalog_plugin_access(BIRCH, PACKAGE, OWNER, PressBy::command(false))
         .unwrap();
     recorded(store)
 }
@@ -170,7 +168,10 @@ fn remove_server() -> Value {
         .remove_mcp_with_history(
             &target,
             OWNER,
-            Some((PressPlace::PairedComputer(None), &names())),
+            Some((
+                PressBy::new(PressPlace::PairedComputer(None), false),
+                &names(),
+            )),
         )
         .unwrap()
         .unwrap();
@@ -187,24 +188,35 @@ fn revoke_grant() -> Value {
         .find(|grant| grant.connection_id == connection && grant.agent_id.as_deref() == Some(CEDAR))
         .unwrap();
     store
-        .revoke_catalog_plugin_grant_audited(OWNER, &grant.grant_id, OWNER, &|_| {
-            AuditRecord::ceremony(OWNER, None, Some(&connection), "revoke_grant", "read", None)
-        })
+        .revoke_catalog_plugin_grant_audited(
+            OWNER,
+            &grant.grant_id,
+            OWNER,
+            PressBy::command(false),
+            &|_| {
+                AuditRecord::ceremony(OWNER, None, Some(&connection), "revoke_grant", "read", None)
+            },
+        )
         .unwrap()
         .unwrap();
     recorded(&store)
 }
 
-fn delete_connection() -> Value {
-    let store = open_memory_store("history sample: admin connection deletion");
-    let connection = added_server(&store, "Notebook", "notebook", &[]);
+fn server_with_rule(store: &PlexusStore) -> String {
+    let connection = added_server(store, "Notebook", "notebook", &[]);
     add_rule(
-        &store,
+        store,
         &connection,
         CEDAR,
         RuleTarget::Action,
         RuleEffect::Allow,
     );
+    connection
+}
+
+fn delete_connection() -> Value {
+    let store = open_memory_store("history sample: admin connection deletion");
+    let connection = server_with_rule(&store);
     let LooseningWrite::NeedsCheck(ending) = store
         .plan_delete_connection_confirmation(OWNER, &connection)
         .unwrap()
@@ -213,7 +225,13 @@ fn delete_connection() -> Value {
     };
     assert!(matches!(
         store
-            .delete_connection_checked(OWNER, &connection, Some(&ending), &names())
+            .delete_connection_checked(
+                OWNER,
+                &connection,
+                Some(&ending),
+                &names(),
+                PressBy::command(false)
+            )
             .unwrap(),
         LooseningWrite::Written(DeleteConnectionOutcome::Deleted { .. })
     ));
@@ -249,7 +267,7 @@ fn remove_server_with_many_rules() -> Value {
     }
     let target = store.added_mcp_target(&connection).unwrap().unwrap();
     store
-        .remove_mcp_with_history(&target, OWNER, Some((PressPlace::ThisComputer, &names())))
+        .remove_mcp_with_history(&target, OWNER, Some((PressBy::command(false), &names())))
         .unwrap()
         .unwrap();
     recorded(&store)
@@ -260,7 +278,7 @@ fn switched_on() -> Value {
     install_plugin_with_access(&store);
     let digest = &store.catalog_plugin_installs().unwrap()[0].manifest_sha256;
     let device = PressDevice::parse("5eb94746bbabfdb0835f9ea91fe36f6c");
-    let place = Some(PressPlace::Phone(device));
+    let place = Some(PressBy::new(PressPlace::Phone(device), false));
     store
         .switch_on_catalog_plugin_access(BIRCH, PACKAGE, digest, None, "press", place)
         .unwrap();
@@ -274,9 +292,10 @@ fn server_with_two_fonsos() -> Value {
             review_id: "history-sample-review".into(),
             agent_ids: [CEDAR, BIRCH].map(String::from).into(),
         },
-        place: Some(PressPlace::PairedComputer(PressDevice::parse(
-            "f05fcd1fe8d7be51f79bf91c6b7cf285",
-        ))),
+        by: Some(PressBy::new(
+            PressPlace::PairedComputer(PressDevice::parse("f05fcd1fe8d7be51f79bf91c6b7cf285")),
+            false,
+        )),
     };
     add_server(&store, "Docs", "docs", picks);
     recorded_as(&store, ReportKind::Given)
@@ -302,7 +321,7 @@ fn rule_on_the_page(
         kind: "direct",
         principal: OWNER,
     };
-    let history = Some((PressPlace::ThisComputer, &names()));
+    let history = Some((PressBy::command(false), &names()));
     store
         .add_target_rule_with_history(OWNER, connection, rule, actor, for_all, history)
         .unwrap();
@@ -351,8 +370,7 @@ fn deny_on_all_computers() -> Value {
     rule_on_the_page(store, connection, &rule, everywhere)
 }
 
-fn grant_for_a_module() -> Value {
-    let store = open_memory_store("history sample: admin grant");
+fn seed_grantable_connection(store: &PlexusStore) {
     let settings = json!({});
     store
         .insert_connection(OWNER, "exa", "exa_rest", "active", &settings)
@@ -363,6 +381,11 @@ fn grant_for_a_module() -> Value {
             [],
         )
     });
+}
+
+fn grant_for_a_module() -> Value {
+    let store = open_memory_store("history sample: admin grant");
+    seed_grantable_connection(&store);
     store
         .mint_grant_bounded_audited(
             &GrantMintRequest {
@@ -375,10 +398,97 @@ fn grant_for_a_module() -> Value {
                 expires_at: None,
             },
             &|_| AuditRecord::ceremony(OWNER, None, Some("exa"), "grant", "read", None),
+            PressBy::command(false),
         )
         .unwrap()
         .unwrap();
     recorded_as(&store, ReportKind::Given)
+}
+
+async fn admin_command(
+    store: &Arc<PlexusStore>,
+    path: &std::path::Path,
+    method: &str,
+    params: Value,
+) -> Outcome {
+    let state = state_with_endpoint(store, None);
+    request(
+        &state,
+        path,
+        json!({"method":method,"params":params}),
+        Ok(()),
+    )
+    .await
+}
+
+async fn confirmed_grant() -> Value {
+    let scratch = Scratch::database("history confirmed grant");
+    let path = scratch.path();
+    let store = Arc::new(crate::test_support::open_file_store(path));
+    seed_grantable_connection(&store);
+    let granted = admin_command(
+        &store,
+        path,
+        manifest::ADMIN_GRANT_OP,
+        json!({
+            "connection_id":"exa", "grantee_principal":"reserved:broca",
+            "authority_kind":"invoke", "risk_ceiling":"read", "action_selectors":["*"]
+        }),
+    )
+    .await;
+    assert_eq!(granted.prompts.len(), 1, "{}", granted.reply);
+    let grant_id = granted.reply["result"]["grant"]["grant_id"]
+        .as_str()
+        .unwrap();
+    let report = recorded_as(&store, ReportKind::Given);
+    assert_eq!(
+        report["by"],
+        json!({"place":"this_computer","verified":true})
+    );
+
+    let revoked = admin_command(
+        &store,
+        path,
+        manifest::ADMIN_REVOKE_GRANT_OP,
+        json!({"grant_id":grant_id}),
+    )
+    .await;
+    assert_eq!(revoked.prompts.len(), 1, "{}", revoked.reply);
+    assert_eq!(revoked.reply["result"]["revoked"], true);
+    let removal = recorded(&store);
+    assert_eq!(removal["by"], json!({"place":"this_computer"}));
+    report
+}
+
+async fn delete_by_command(pre_revoke: bool) -> Value {
+    let scratch = Scratch::database("history checked deletion");
+    let path = scratch.path();
+    let store = Arc::new(crate::test_support::open_file_store(path));
+    let connection = server_with_rule(&store);
+    if pre_revoke {
+        assert!(store.revoke_connection(OWNER, &connection).unwrap());
+    }
+    let deleted = admin_command(
+        &store,
+        path,
+        manifest::ADMIN_DELETE_CONNECTION_OP,
+        json!({"connection_id":connection,"dry_run":false}),
+    )
+    .await;
+    assert_eq!(
+        deleted.reply["result"]["outcome"], "deleted",
+        "{}",
+        deleted.reply
+    );
+    assert_eq!(deleted.prompts.len(), usize::from(!pre_revoke));
+    let report = recorded(&store);
+    let by = if pre_revoke {
+        json!({"place":"this_computer"})
+    } else {
+        json!({"place":"this_computer","verified":true})
+    };
+    assert_eq!(report["by"], by);
+    report
 }
 
 fn normalize(body: &mut Value, press: usize) {
@@ -412,6 +522,7 @@ async fn capture() -> String {
         revoke_grant(),
         delete_connection(),
         remove_server_with_many_rules(),
+        delete_by_command(false).await,
     ];
     assert_eq!(reports[0]["pressed"], "plugin_off");
     assert_eq!(reports[0]["scope"], "this_computer");
@@ -431,10 +542,11 @@ async fn capture() -> String {
     assert_eq!(reports[6]["pressed"], "server_removed");
     assert_eq!(reports[6]["rows"].as_array().unwrap().len(), 64);
     assert_eq!(reports[6]["more"], 2);
+    assert_eq!(reports[7]["pressed"], "command_line");
     lines("permissions.report_removed", &mut reports)
 }
 
-fn capture_given() -> String {
+async fn capture_given() -> String {
     let mut reports = [
         switched_on(),
         server_with_two_fonsos(),
@@ -442,6 +554,7 @@ fn capture_given() -> String {
         deny_for_one_site(),
         deny_on_all_computers(),
         grant_for_a_module(),
+        confirmed_grant().await,
     ];
     let facts: Vec<_> = reports
         .iter()
@@ -463,6 +576,7 @@ fn capture_given() -> String {
             ("rule_added", "this_computer", 1, false),
             ("rule_added", "this_computer", 1, true),
             ("rule_added", "all_computers", 1, true),
+            ("command_line", "this_computer", 1, false),
             ("command_line", "this_computer", 1, false),
         ]
     );
@@ -516,5 +630,12 @@ async fn removal_history_wire_samples() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn given_history_wire_samples() {
-    compare_or_write("history-given-v1", capture_given(), capture_given);
+    let reports = capture_given().await;
+    let again = capture_given().await;
+    compare_or_write("history-given-v1", reports, || again);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn deletion_history_omits_verification_when_nobody_was_asked() {
+    delete_by_command(true).await;
 }

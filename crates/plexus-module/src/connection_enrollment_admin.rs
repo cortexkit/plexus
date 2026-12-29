@@ -240,7 +240,7 @@ async fn serve(
             method: purpose.method(),
         },
         plan,
-        |plan| apply(state, principal, plan),
+        |plan, verified| apply(state, principal, plan, verified),
     )
     .await
 }
@@ -863,7 +863,7 @@ impl Composite for Plan {
 /// Run the confirmed plan through the paths the manual commands use: the
 /// ticket ceremony, the facade connect (with its discovery), then the grants,
 /// `configure` and policies in plan order.
-fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
+fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan, verified: bool) -> Value {
     let connection_id = plan.connection_id.as_str();
     let command = plan.purpose.command();
     let discovery = match plan.step {
@@ -941,6 +941,7 @@ fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
                         "risk_ceiling": risk,
                         "action_selectors": actions,
                     }),
+                    verified,
                 ),
             ),
             Step::Filters { requested, .. } => {

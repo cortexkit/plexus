@@ -2,7 +2,7 @@ use super::*;
 use crate::grant_journal::{self, Revocation};
 use crate::manifest::Risk;
 use crate::storage::fleet_guard::FleetRow;
-use crate::storage::history_reports::{self, Press, PressPlace};
+use crate::storage::history_reports::{self, Press, PressBy};
 use cortexkit_fleet_guard::Scope;
 use sha2::{Digest, Sha256};
 use std::sync::Mutex;
@@ -937,7 +937,7 @@ pub(super) fn report_access_on_conn<'a>(
     install: &Install,
     agents: impl IntoIterator<Item = &'a str>,
     press: Press,
-    place: PressPlace,
+    by: PressBy,
     now: i64,
 ) -> rusqlite::Result<bool> {
     let rows = history_reports::snapshot(|| {
@@ -954,7 +954,7 @@ pub(super) fn report_access_on_conn<'a>(
             })
             .collect()
     });
-    history_reports::enqueue(conn, now, press, place, false, rows.unwrap_or_default())
+    history_reports::enqueue(conn, now, press, by, false, rows.unwrap_or_default())
 }
 
 impl PlexusStore {
@@ -1285,8 +1285,8 @@ impl PlexusStore {
     /// Grant like [`Self::grant_catalog_plugin_access`]. For a local server,
     /// `server_digest` is the settings digest the person saw; the grant is
     /// refused with [`PluginGrantOutcome::ServerChanged`] unless it is still
-    /// the recorded one, checked in the same write as the grant. With a place,
-    /// the history hears about the press if it gave the Fonso something.
+    /// the recorded one, checked in the same write as the grant. With `by`, the
+    /// history hears about the press if it gave the Fonso something.
     pub fn switch_on_catalog_plugin_access(
         &self,
         agent_id: &str,
@@ -1294,7 +1294,7 @@ impl PlexusStore {
         manifest_sha256: &str,
         server_digest: Option<&str>,
         request_id: &str,
-        place: Option<PressPlace>,
+        by: Option<PressBy>,
     ) -> Result<PluginGrantOutcome, StoreError> {
         let mut reported = false;
         let outcome = self.plugin_write(false, |conn| {
@@ -1351,11 +1351,11 @@ impl PlexusStore {
             } else {
                 PluginAccessState::None
             };
-            if let Some(place) =
-                place.filter(|_| state == PluginAccessState::Granted && !before.contains_key(&pair))
+            if let Some(by) =
+                by.filter(|_| state == PluginAccessState::Granted && !before.contains_key(&pair))
             {
                 reported =
-                    report_access_on_conn(conn, &install, [agent_id], Press::PluginOn, place, now)?;
+                    report_access_on_conn(conn, &install, [agent_id], Press::PluginOn, by, now)?;
             }
             Ok(PluginGrantOutcome::Applied {
                 state,
@@ -1420,7 +1420,7 @@ impl PlexusStore {
         agent_id: &str,
         package: &str,
         actor: &str,
-        place: PressPlace,
+        by: PressBy,
     ) -> Result<Vec<PluginPairChange>, StoreError> {
         let (changes, reported) = self.fleet_write(|conn| {
             let Some(install) = install_for_package(conn, package)? else {
@@ -1434,14 +1434,8 @@ impl PlexusStore {
             .flatten();
             let mut reported = false;
             if let Some((row, shared)) = removed {
-                reported = history_reports::enqueue(
-                    conn,
-                    now,
-                    Press::PluginOff,
-                    place,
-                    shared,
-                    vec![row],
-                )?;
+                reported =
+                    history_reports::enqueue(conn, now, Press::PluginOff, by, shared, vec![row])?;
             }
             let changes = self
                 .revoke_catalog_plugin_access_at(
@@ -1555,6 +1549,7 @@ impl PlexusStore {
         principal: &str,
         grant_id: &str,
         actor: &str,
+        by: PressBy,
         audit: &dyn Fn(&GrantSummary) -> AuditRecord,
     ) -> Result<Option<Vec<PluginPairChange>>, StoreError> {
         if principal != OWNER {
@@ -1618,7 +1613,7 @@ impl PlexusStore {
                     }).collect())
                 })
             }).unwrap_or_default();
-            let reported = history_reports::enqueue(conn, now, Press::CommandTook, PressPlace::ThisComputer, false, rows)?;
+            let reported = history_reports::enqueue(conn, now, Press::CommandTook, by, false, rows)?;
             Ok((Some(pair_changes(&before, &after, &labels([&install]))), reported))
         })?;
         self.wake_history_reports(reported);

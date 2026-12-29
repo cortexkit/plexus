@@ -268,7 +268,7 @@ impl PlexusStore {
         confirmed_digest: &str,
         actor: AuditActor<'_>,
         history: Option<(
-            crate::storage::history_reports::PressPlace,
+            crate::storage::history_reports::PressBy,
             &crate::storage::history_reports::RuleNames,
         )>,
     ) -> Result<AcceptLocalChange, StoreError> {
@@ -287,7 +287,7 @@ impl PlexusStore {
             }
             let now = now_ms();
             let mut reported = false;
-            if let Some((place, names)) = history {
+            if let Some((by, names)) = history {
                 if let Some(rows) = history_reports::snapshot(|| {
                     let tools = Self::tools_of_accepted_program(conn, principal, connection_id)?;
                     crate::permissions::connection_removal_rows(
@@ -304,7 +304,7 @@ impl PlexusStore {
                         conn,
                         now,
                         Press::ServerChangeAccepted,
-                        place,
+                        by,
                         false,
                         rows,
                     )?;
