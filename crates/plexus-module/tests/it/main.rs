@@ -8,6 +8,7 @@ mod rust_sources;
 mod causes_flag;
 mod check_catalog;
 mod cli_help;
+mod closed_reader;
 mod consent_requester;
 mod consumer_identity_source_scan;
 mod doctor;

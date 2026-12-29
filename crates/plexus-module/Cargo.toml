@@ -62,6 +62,8 @@ required-features = ["test-support"]
 
 [dependencies]
 cortexkit-causes = { workspace = true }
+# Printing that survives a reader who stops early, as in `ck plexus-admin … | head -1`.
+cortexkit-cli-output = "=0.1.1"
 cortexkit-doctor = "=0.7.7"
 cortexkit-log = { workspace = true }
 cortexkit-restore = "=0.1.10"

@@ -31,7 +31,7 @@ const RECHECK_AFTER: Duration = Duration::from_secs(3);
 
 pub fn run(args: &[OsString]) -> ExitCode {
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        println!("{USAGE}");
+        cortexkit_cli_output::outln!("{USAGE}");
         return ExitCode::SUCCESS;
     }
     let command = Call::parse_or_exit(args.iter().cloned());
@@ -54,15 +54,13 @@ pub fn run(args: &[OsString]) -> ExitCode {
             return ExitCode::from(3);
         }
     };
-    let mut out = io::stdout().lock();
     if command.json {
         answer
-            .write_to(&mut out)
+            .write_to(&mut io::stdout().lock())
             .map_or(ExitCode::FAILURE, |code| ExitCode::from(code as u8))
     } else {
-        writeln!(out, "{}", answer.sentence).map_or(ExitCode::FAILURE, |()| {
-            ExitCode::from(answer.exit_code() as u8)
-        })
+        cortexkit_cli_output::outln!("{}", answer.sentence);
+        ExitCode::from(answer.exit_code() as u8)
     }
 }
 

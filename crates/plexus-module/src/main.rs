@@ -1,4 +1,5 @@
 #![forbid(unsafe_code)]
+#![deny(clippy::print_stdout)]
 
 use std::process::ExitCode;
 
@@ -25,8 +26,14 @@ fn main() -> ExitCode {
                 );
                 return ExitCode::from(2);
             }
-            print!("{}", plexus_core::causes::list().to_json());
-            return ExitCode::SUCCESS;
+            let causes = plexus_core::causes::list().to_json();
+            return match cortexkit_cli_output::write_all(causes.as_bytes()) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("ck-plexus: the causes could not be written: {error}");
+                    ExitCode::FAILURE
+                }
+            };
         }
         _ => {}
     }

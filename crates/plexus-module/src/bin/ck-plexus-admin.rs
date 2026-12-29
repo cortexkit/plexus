@@ -7,12 +7,14 @@
 //! that drives it.
 //!
 //! Every command uses the running module's management surface.
+#![deny(clippy::print_stdout)]
 
 use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use cortexkit_cli_output::{errln, outln};
 use serde_json::{json, Value};
 
 #[cfg(test)]
@@ -40,10 +42,10 @@ fn main() -> ExitCode {
     let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
     if raw.iter().any(|arg| arg == "--ck-domain") {
         if raw.len() == 1 {
-            println!("{DOMAIN_HEADLINE}");
+            outln!("{DOMAIN_HEADLINE}");
             return ExitCode::SUCCESS;
         }
-        eprintln!("ck plexus-admin: --ck-domain is valid only as the only argument");
+        errln!("ck plexus-admin: --ck-domain is valid only as the only argument");
         return ExitCode::from(EXIT_USAGE);
     }
 
@@ -52,7 +54,7 @@ fn main() -> ExitCode {
     // The main thread waits on the operator's confirmation and carries the
     // reply, so it is protected like the runtime threads it starts.
     if let Err(error) = plexus_core::thread_protection::protect_current_thread() {
-        eprintln!("ck plexus-admin: {error}");
+        errln!("ck plexus-admin: {error}");
         return ExitCode::FAILURE;
     }
     // This is a standalone operator client, never a supervised module. When it
@@ -76,9 +78,9 @@ fn main() -> ExitCode {
         Ok(()) => ExitCode::SUCCESS,
         Err(failure) => {
             if failure.code == EXIT_USAGE && !failure.message.contains("--help") {
-                eprintln!("{}; see --help", failure.message);
+                errln!("{}; see --help", failure.message);
             } else {
-                eprintln!("{}", failure.message);
+                errln!("{}", failure.message);
             }
             ExitCode::from(failure.code)
         }
@@ -409,13 +411,19 @@ onboard-github-bot --inventory <file> --actions a,b --carrier <principal>
     bindings and grants that exist, and refuses a handle that differs.
 ";
 
+/// Print JSON for a script. Unlike a report for a person, it must not get lost unnoticed.
+fn document(json: impl fmt::Display) -> Result<(), Failure> {
+    cortexkit_cli_output::write_all(format!("{json}\n").as_bytes())
+        .map_err(|error| Failure::unknown(format!("the result could not be written: {error}")))
+}
+
 fn run(arguments: &[String]) -> Result<(), Failure> {
     let Some(command) = arguments.first() else {
-        eprintln!("{}", usage());
+        errln!("{}", usage());
         return Err(Failure::usage("a command is required"));
     };
     if command == "--help" || command == "-h" || command == "help" {
-        println!("{}", usage());
+        outln!("{}", usage());
         return Ok(());
     }
     if command_spec(command).is_none()
@@ -423,14 +431,14 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
             .iter()
             .any(|arg| matches!(arg.as_str(), "--help" | "-h"))
     {
-        println!("{}", usage());
+        outln!("{}", usage());
         return Ok(());
     }
     if command == "--version" {
         if let Some(extra) = arguments.get(1) {
             return Err(Failure::usage(format!("unexpected argument '{extra}'")));
         }
-        println!(
+        outln!(
             "ck-plexus-admin {} (commit {}, lock {})",
             env!("CARGO_PKG_VERSION"),
             env!("PLEXUS_BUILD_COMMIT"),
@@ -557,7 +565,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         "widen-and-grant" => widen_and_grant_request(&flags)?,
         "onboard-github-bot" => onboard_github_bot_request(&flags)?,
         other => {
-            eprintln!("{}", usage());
+            errln!("{}", usage());
             return Err(Failure::usage(format!("unknown command '{other}'")));
         }
     };
@@ -570,7 +578,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         if preview.get("error").is_some() {
             return report(command, &preview, &flags);
         }
-        eprintln!("{:#}", preview["result"]);
+        errln!("{:#}", preview["result"]);
     }
     if matches!(command.as_str(), "label-add" | "grant-label") {
         return preview_then_apply(command, &connection_file, module_id, method, params, &flags);
@@ -619,10 +627,9 @@ fn preview_then_apply(
     // was applied (for issue-ticket, the ticket), so scripts that read the result
     // never read a plan for a change that may then be refused.
     if flags.has("--dry-run") {
-        println!("{rendered}");
-        return Ok(());
+        return document(rendered);
     }
-    eprintln!("{rendered}");
+    errln!("{rendered}");
     params["dry_run"] = json!(false);
     params["plan_digest"] = json!(digest);
     let response = call_management(connection_file, module_id, method, params)?;
@@ -1073,18 +1080,18 @@ fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
         _ if !spec.subcommands.is_empty() && child.is_none() => " <subcommand>",
         _ => "",
     };
-    println!(
+    outln!(
         "usage: ck plexus-admin {}{child_name}{positional} [options]\n\n{}",
         spec.name,
         as_sentence(child.map_or(spec.description, |(_, description)| description))
     );
     if child.is_none() && !spec.subcommands.is_empty() {
-        println!("\nsubcommands:");
+        outln!("\nsubcommands:");
         for (name, description) in spec.subcommands {
-            println!("  {name:<20} {}", as_sentence(description));
+            outln!("  {name:<20} {}", as_sentence(description));
         }
     }
-    println!("\noptions:\n  -h, --help           Show this help");
+    outln!("\noptions:\n  -h, --help           Show this help");
     let flags = if spec.name == "github-watch" && child.is_some_and(|(name, _)| name == "export") {
         &[][..]
     } else {
@@ -1096,7 +1103,7 @@ fn print_command_help(spec: &CommandSpec, child: Option<(&str, &str)>) {
         } else {
             " <value>"
         };
-        println!("  {flag}{value:<12} {}", option_description(flag));
+        outln!("  {flag}{value:<12} {}", option_description(flag));
     }
 }
 
@@ -2144,15 +2151,15 @@ fn call_module(
             Failure::transport(format!("connect {}: {error}", connection_file.display()))
         })?;
         if request["method"] == plexus_module::manifest::ADMIN_REVOKE_GRANT_OP && confirmation {
-            eprintln!("If the grant exists, verify it's you on this computer to remove it.");
+            errln!("If the grant exists, verify it's you on this computer to remove it.");
         } else if confirmation && asks_only_to_remove(&request) {
-            eprintln!("If this takes something away, verify it's you on this computer to do it.");
+            errln!("If this takes something away, verify it's you on this computer to do it.");
         } else if confirmation && asks_only_to_loosen(&request) {
-            eprintln!(
+            errln!(
                 "If this loosens what is set now, verify it's you on this computer to apply it."
             );
         } else if confirmation {
-            eprintln!("waiting for you to verify it's you on this computer…");
+            errln!("waiting for you to verify it's you on this computer…");
         }
         let bytes = consumer
             .call(
@@ -2295,7 +2302,7 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
     // applied but its audit row could not be written), so it is printed
     // whether the answer is a result or a refusal.
     if let Some(warning) = response.get("warning") {
-        eprintln!(
+        errln!(
             "warning: {}: {}",
             warning["code"].as_str().unwrap_or("unknown_warning"),
             warning["message"].as_str().unwrap_or("no message")
@@ -2303,7 +2310,7 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
     }
     if let Some(error) = response.get("error") {
         if command == "github-watch" && error.get("connections").is_some() {
-            eprintln!("{:#}", error["connections"]);
+            errln!("{:#}", error["connections"]);
         }
         let code = error["code"].as_str().unwrap_or("unknown_error");
         let message = error["message"].as_str().unwrap_or("no message");
@@ -2325,21 +2332,18 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
             if result["connections"].as_array().is_some_and(Vec::is_empty)
                 && result.get("dry_run").is_none()
             {
-                eprintln!("no active mirrored GitHub watch connections to export");
+                errln!("no active mirrored GitHub watch connections to export");
             }
-            println!("{result:#}");
+            document(format_args!("{result:#}"))?;
         }
         "label-add" | "label-remove" | "grant-label" => {
-            println!(
-                "{}",
-                serde_json::to_string_pretty(result).expect("management response JSON")
-            )
+            document(serde_json::to_string_pretty(result).expect("management response JSON"))?;
         }
         "issue-ticket" => {
-            println!("ticket_id:     {}", text(&result["ticket_id"]));
-            println!("connection_id: {}", text(&result["connection_id"]));
-            println!("expires_at:    {}", text(&result["expires_at"]));
-            println!(
+            outln!("ticket_id:     {}", text(&result["ticket_id"]));
+            outln!("connection_id: {}", text(&result["connection_id"]));
+            outln!("expires_at:    {}", text(&result["expires_at"]));
+            outln!(
                 "ceiling:       risk={} actions={}",
                 text(&result["ceiling"]["risk"]),
                 list(&result["ceiling"]["action_selectors"])
@@ -2350,12 +2354,12 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
             // `{namespace}_{tool}` with the namespace defaulting to the module
             // id. Naming only one sends half the readers to a tool that does
             // not exist on their side.
-            println!("next:          connections op=connect with this ticket_id");
-            println!("               (over MCP the tool is named plexus_connections)");
+            outln!("next:          connections op=connect with this ticket_id");
+            outln!("               (over MCP the tool is named plexus_connections)");
         }
         "grant" => {
             for line in grant_lines(&result["grant"]) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "list-connections" => {
@@ -2364,14 +2368,14 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
                 .cloned()
                 .unwrap_or_default();
             for connection in &connections {
-                println!("{}", connection_row(connection));
+                outln!("{}", connection_row(connection));
             }
-            println!("{} connection(s)", connections.len());
+            outln!("{} connection(s)", connections.len());
         }
         "list-grants" => {
             let grants = result["grants"].as_array().cloned().unwrap_or_default();
             if grants.is_empty() {
-                println!("no grants");
+                outln!("no grants");
                 return Ok(());
             }
             // Expired grants are hidden unless --all. This list is READ TO DECIDE
@@ -2389,7 +2393,7 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
             // operator scans, and the id is what they then paste into revoke-grant.
             for grant in &shown {
                 if let Some(label) = grant["label"].as_str() {
-                    println!(
+                    outln!(
                         "{}  label:{}  {}  {}  {}  {} ({} connections)",
                         text(&grant["grant_id"]),
                         label,
@@ -2401,93 +2405,93 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
                     );
                     continue;
                 }
-                println!("{}", grant_row(grant));
+                outln!("{}", grant_row(grant));
             }
             // A filter that says nothing is indistinguishable from an empty set, so
             // the hidden count is always reported -- the same reason a zero needs its
             // denominator. Without it, "3 grant(s)" on a box holding 63 reads as the
             // whole truth.
-            println!("{}", grants_summary(shown.len(), hidden));
+            outln!("{}", grants_summary(shown.len(), hidden));
         }
         "set-policy" => {
             let policy = &result["policy"];
-            println!("policy_id:       {}", text(&policy["policy_id"]));
-            println!("connection_id:   {}", text(&policy["connection_id"]));
-            println!("action_selector: {}", text(&policy["action_selector"]));
-            println!("effect:          {}", text(&policy["effect"]));
-            println!("expires_at:      {}", text(&policy["expires_at"]));
+            outln!("policy_id:       {}", text(&policy["policy_id"]));
+            outln!("connection_id:   {}", text(&policy["connection_id"]));
+            outln!("action_selector: {}", text(&policy["action_selector"]));
+            outln!("effect:          {}", text(&policy["effect"]));
+            outln!("expires_at:      {}", text(&policy["expires_at"]));
         }
         "list-policies" => {
             let policies = result["policies"].as_array().cloned().unwrap_or_default();
             if policies.is_empty() {
-                println!("no policies");
+                outln!("no policies");
                 return Ok(());
             }
             let (shown, hidden) = partition_grants(&policies, flags.has("--all"));
             for policy in &shown {
-                println!("{}", policy_row(policy));
+                outln!("{}", policy_row(policy));
             }
-            println!(
+            outln!(
                 "{} policy(s), {hidden} expired hidden (use --all)",
                 shown.len()
             );
         }
         "remove-policy" => {
             if result["removed"].as_bool().unwrap_or(false) {
-                println!("policy removed");
+                outln!("policy removed");
             } else {
-                println!("no such policy (already removed)");
+                outln!("no such policy (already removed)");
             }
         }
         "review-action" => {
             for line in review_lines(result) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "handle-grant" => {
             for line in handle_grant_lines(result) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "widen-ceiling" => {
             for line in widen_ceiling_lines(result) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "handle-unbind" => {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(result).unwrap_or_default()
             );
         }
         "handle-bind" => {
             for line in handle_bind_lines(result) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "rebind-credential" => {
             for line in rebind_credential_lines(result) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "delete-connection" => {
             for line in delete_connection_lines(result) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "set-web-search-limit" => {
             for line in web_search_limit_lines(result) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "set-web-search-allowance" => {
             for line in web_search_change_lines(result) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "add-web-search-provider" => {
             for line in add_web_search_provider_lines(result) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "add-write-connection"
@@ -2495,20 +2499,20 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
         | "widen-and-grant"
         | "onboard-github-bot" => {
             for line in composite_lines(result) {
-                println!("{line}");
+                outln!("{line}");
             }
         }
         "repin-action" => {
-            println!("action re-pinned: {}", text(&result["action"]));
-            println!("status:          {}", text(&result["status"]));
-            println!("schema_hash:     {}", text(&result["schema_hash"]));
+            outln!("action re-pinned: {}", text(&result["action"]));
+            outln!("status:          {}", text(&result["status"]));
+            outln!("schema_hash:     {}", text(&result["schema_hash"]));
         }
         "revoke-grant" => {
             let removed = result["revoked"].as_bool().unwrap_or(false);
             if removed {
-                println!("grant revoked");
+                outln!("grant revoked");
             } else {
-                println!("no such grant (already revoked)");
+                outln!("no such grant (already revoked)");
             }
         }
         // A command with no renderer prints the raw reply. Before this arm
@@ -2516,7 +2520,7 @@ fn report(command: &str, response: &Value, flags: &Flags) -> Result<(), Failure>
         // wording and reported "no such grant" for replies that had
         // nothing to do with grants.
         _ => {
-            println!(
+            outln!(
                 "{}",
                 serde_json::to_string_pretty(result).unwrap_or_default()
             );

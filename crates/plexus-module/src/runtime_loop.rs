@@ -63,7 +63,7 @@ pub async fn run_entry() -> Result<(), ModuleError> {
     // which would turn a bad command line into a crash with no usable message.
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args.iter().any(|arg| arg == "--help" || arg == "-h") {
-        println!("usage: ck-plexus [--version | --help | --manifest | --causes | --check-catalog <dir> | --subc <file>]\n\n  -h, --help             Show this help\n  --subc <file>          Start the module with the supervisor's connection file (the supervisor passes it)\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --causes               Print the list of causes as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest or no .jsonc file; 2: usage or I/O error\n\n{}", crate::restore::USAGE);
+        cortexkit_cli_output::outln!("usage: ck-plexus [--version | --help | --manifest | --causes | --check-catalog <dir> | --subc <file>]\n\n  -h, --help             Show this help\n  --subc <file>          Start the module with the supervisor's connection file (the supervisor passes it)\n  --version              Print the build version\n  --manifest             Print the module manifest with its build provenance as JSON, without supervisor, store or network access\n  --causes               Print the list of causes as JSON, without supervisor, store or network access\n  --check-catalog <dir>  Validate catalog manifests without supervisor, store or network access\n                        Exit 0: all ok; 1: refused manifest or no .jsonc file; 2: usage or I/O error\n\n{}", crate::restore::USAGE);
         return Ok(());
     }
     if args.first().is_some_and(|arg| arg == "--version") {
@@ -74,7 +74,7 @@ pub async fn run_entry() -> Result<(), ModuleError> {
             );
             std::process::exit(2);
         }
-        println!("{}", version_line());
+        cortexkit_cli_output::outln!("{}", version_line());
         return Ok(());
     }
     // SUBC's placement gate runs a staged binary with only `--manifest`, with
@@ -90,8 +90,11 @@ pub async fn run_entry() -> Result<(), ModuleError> {
             );
             std::process::exit(2);
         }
-        println!("{}", printed_manifest());
-        return Ok(());
+        // The placement gate must not take half a manifest for a whole one.
+        return cortexkit_cli_output::write_all(format!("{}\n", printed_manifest()).as_bytes())
+            .map_err(|error| {
+                ModuleError::Message(format!("the manifest could not be written: {error}"))
+            });
     }
     if args.first().is_some_and(|arg| arg == "--check-catalog") {
         if args.len() != 2 || args[1].to_string_lossy().starts_with('-') {

@@ -181,12 +181,12 @@ pub(super) fn check_catalog(directory: &Path) -> i32 {
                 CatalogFolderError::Unreadable(_) => (1, 2),
                 CatalogFolderError::NoManifests(_) => (0, 1),
             };
-            println!("catalog: 0 ok, 0 refused, {io_errors} I/O errors");
+            cortexkit_cli_output::outln!("catalog: 0 ok, 0 refused, {io_errors} I/O errors");
             return status;
         }
     };
     let (ok, refused, io_errors) = tally_catalog(&files);
-    println!("catalog: {ok} ok, {refused} refused, {io_errors} I/O errors");
+    cortexkit_cli_output::outln!("catalog: {ok} ok, {refused} refused, {io_errors} I/O errors");
     if io_errors > 0 {
         2
     } else if refused > 0 {
@@ -206,18 +206,18 @@ pub(super) fn tally_catalog(files: &[CatalogFile]) -> (usize, usize, usize) {
         match manifest {
             Err(CatalogFileError::Read(error)) => {
                 io_errors += 1;
-                println!(
+                cortexkit_cli_output::outln!(
                     "unreadable {}: read catalog manifest: {error}",
                     path.display()
                 );
             }
             Ok(_) => {
                 ok += 1;
-                println!("ok {}", path.display());
+                cortexkit_cli_output::outln!("ok {}", path.display());
             }
             Err(CatalogFileError::Refused(error)) => {
                 refused += 1;
-                println!("refused {}: {error}", path.display());
+                cortexkit_cli_output::outln!("refused {}: {error}", path.display());
             }
         }
     }

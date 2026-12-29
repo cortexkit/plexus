@@ -6,6 +6,8 @@
 
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 #![cfg_attr(windows, deny(unsafe_code))]
+// `println!` panics when its reader has stopped early; `cortexkit_cli_output` prints without that.
+#![cfg_attr(not(test), deny(clippy::print_stdout))]
 
 /// Refuse a bare `eprintln!` in this crate. A daemon diagnostic goes to the
 /// shared log through `tracing`, as `plexus_core::logging` describes; standard
