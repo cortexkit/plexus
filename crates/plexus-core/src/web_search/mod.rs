@@ -325,7 +325,7 @@ impl WebSearchRefusal {
                 )
             }
             Self::NoRoute { connected, .. } => format!(
-                "AI Model Routing can't choose the connected {} for web search yet ({}). The person can update CortexKit with `ck upgrade`, or add another provider in Alfonso under 'Sign-ins & keys' with an API key for {}. Searching again fails the same way until then.",
+                "AI Model Routing can't choose the connected {} for web search now ({}). After a failure it leaves a provider out for up to an hour, so a later search may work. If it stays like this, the person can update CortexKit with `ck upgrade`, or add another provider in Alfonso under 'Sign-ins & keys' with an API key for {}.",
                 if connected.len() == 1 { "provider" } else { "providers" },
                 connected.join(", "),
                 providers::searchable_titles()
@@ -467,7 +467,10 @@ pub struct WebSearchService {
     chain_cooldowns: std::sync::Mutex<std::collections::HashMap<String, i64>>,
     /// Why the cooldown of a connection began. It says something only while
     /// that cooldown lasts.
-    chain_pauses: std::sync::Mutex<std::collections::HashMap<String, SkipReason>>,
+    chain_pauses: std::sync::Mutex<std::collections::HashMap<String, chain::Pause>>,
+    /// Which key the vault last listed for each reference, by the reference's
+    /// fingerprint.
+    listed_keys: RwLock<BTreeMap<String, chain::ListedKey>>,
     /// Why a provider, by name, couldn't be reached at its last search, and until
     /// when that counts: as long as the cooldown that the failure began.
     chain_problems: std::sync::Mutex<std::collections::HashMap<String, (ConnectProblem, i64)>>,
@@ -518,6 +521,7 @@ impl WebSearchService {
             chain_backends: [(backend.name(), backend)].into(),
             chain_cooldowns: Default::default(),
             chain_pauses: Default::default(),
+            listed_keys: Default::default(),
             chain_problems: Default::default(),
             router: None,
             budget_peer: None,
@@ -566,6 +570,24 @@ impl WebSearchService {
             .collect();
         *self
             .vault_charge_metadata
+            .write()
+            .unwrap_or_else(|error| error.into_inner()) = by_fingerprint;
+    }
+
+    /// Take over which search keys the vault lists: the reference, the key's incarnation and
+    /// its version. A pause that was about the key ends when the person replaces that key.
+    pub fn note_listed_keys(&self, listed: impl IntoIterator<Item = (String, String, u64)>) {
+        let by_fingerprint = listed
+            .into_iter()
+            .map(|(id, incarnation, version)| {
+                (
+                    ConnectionCredentialBinding::Reference(id).fingerprint(),
+                    (incarnation, version),
+                )
+            })
+            .collect();
+        *self
+            .listed_keys
             .write()
             .unwrap_or_else(|error| error.into_inner()) = by_fingerprint;
     }
@@ -665,18 +687,10 @@ impl WebSearchService {
     /// cooled it down, in milliseconds; 0 when it is not cooling. Cooldowns
     /// live only in this process, so a restarted module reports 0.
     pub fn cooldown_remaining_ms(&self, connection_id: &str) -> u64 {
-        let until = self
-            .chain_cooldowns
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(connection_id)
-            .copied();
         let now = (self.clock)();
-        until
-            .filter(|until| !chain::cooldown_over(*until, now))
-            .map_or(0, |until| {
-                u64::try_from(until.saturating_sub(now)).unwrap_or(0)
-            })
+        self.paused_until(connection_id, now).map_or(0, |until| {
+            u64::try_from(until.saturating_sub(now)).unwrap_or(0)
+        })
     }
 
     /// Run one search for `caller` with the tool's closed argument schema.

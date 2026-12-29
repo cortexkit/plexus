@@ -306,8 +306,9 @@ fn default_errors_are_unavailable() {
     }
 }
 
+/// Routing would leave the provider out for an hour, also with the next key.
 #[test]
-fn only_a_401_reports_a_credential_failure() {
+fn a_refused_key_or_a_used_up_plan_does_not_count_against_the_route() {
     use crate::manifest::ErrorSignal;
     use crate::web_search::routing::AttemptStatus;
     let status = |code: &str, signal| {
@@ -318,14 +319,14 @@ fn only_a_401_reports_a_credential_failure() {
             &dispatched,
         )
     };
-    assert_eq!(status("http_401", None), AttemptStatus::Credential);
-    // A manifest may name a 403 a credential rejection, and plexus still
-    // cools that connection down as one, but routing is told only that the
-    // provider was unavailable: a 403 is never a credential failure there.
-    assert_eq!(
-        status("http_403", Some(ErrorSignal::CredentialRejected)),
-        AttemptStatus::Unavailable
-    );
+    for (code, signal) in [
+        ("http_401", None),
+        ("http_403", Some(ErrorSignal::CredentialRejected)),
+        ("http_402", None),
+        ("http_429", Some(ErrorSignal::QuotaExhausted)),
+    ] {
+        assert_eq!(status(code, signal), AttemptStatus::Rejected, "{code}");
+    }
     assert_eq!(status("http_403", None), AttemptStatus::Unavailable);
 }
 
@@ -350,10 +351,6 @@ fn attempt_statuses_follow_the_classification() {
         AttemptStatus::Throttled {
             retry_after_ms: None
         }
-    );
-    assert_eq!(
-        status(failed("http_402", "pay"), None),
-        AttemptStatus::Quota
     );
     assert_eq!(
         status(failed("http_400", "bad"), None),

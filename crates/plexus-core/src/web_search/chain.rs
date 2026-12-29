@@ -24,6 +24,23 @@ pub const WEB_SEARCH_CHAIN_DEADLINE: Duration = Duration::from_secs(120);
 pub const WEB_SEARCH_ATTEMPT_BOUND: Duration = Duration::from_secs(65);
 const DESCRIBE_RETRY_MS: i64 = 5_000;
 
+/// The vault's id for a stored key (its incarnation) and the version of its value. Storing a key
+/// anew changes the first, replacing it in place the second.
+pub(super) type ListedKey = (String, u64);
+
+/// The key that an attempt was made with, as the vault listed it before the attempt.
+#[derive(Clone)]
+pub(super) struct UsedKey {
+    fingerprint: String,
+    listed: Option<ListedKey>,
+}
+
+/// Why a connection is paused.
+pub(super) struct Pause {
+    reason: SkipReason,
+    key: UsedKey,
+}
+
 /// Whether the pause of a connection that ends at `until` is over.
 pub(super) fn cooldown_over(until: i64, now: i64) -> bool {
     is_due(until, outcome::LONGEST_COOLDOWN_MS as i64, now)
@@ -255,37 +272,69 @@ impl WebSearchService {
         self.standing_checks(store, connection, action, now_ms)?;
         // Cooldown is connection-local. A provider's other account stays usable.
         if self
-            .chain_cooldowns
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .get(&connection.connection_id)
-            .is_some_and(|until| !cooldown_over(*until, now_ms))
+            .paused_until(&connection.connection_id, now_ms)
+            .is_some()
         {
             return Err(SkipReason::Cooldown);
         }
         Ok(())
     }
 
-    /// Skip this connection for a while after a failure. A longer pause that
-    /// already runs stays, with its reason.
-    fn pause(&self, connection_id: &str, reason: SkipReason, cooldown_ms: u64) {
-        let now = (self.clock)();
-        let until = now.saturating_add(cooldown_ms as i64);
-        let mut cooldowns = self
+    /// When the pause of this connection ends, if it is paused. A refused key and a used-up plan
+    /// belong to one key, so such a pause is over once the person has replaced it.
+    pub(super) fn paused_until(&self, connection_id: &str, now: i64) -> Option<i64> {
+        let until = self
             .chain_cooldowns
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let paused_until = cooldowns
-            .entry(connection_id.to_owned())
-            .or_insert(i64::MIN);
-        if until < *paused_until && !cooldown_over(*paused_until, now) {
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(connection_id)
+            .copied()
+            .filter(|until| !cooldown_over(*until, now))?;
+        let replaced = self
+            .chain_pauses
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .get(connection_id)
+            .is_some_and(|pause| {
+                matches!(pause.reason, SkipReason::Credential | SkipReason::Quota)
+                    && self.used_key(&pause.key.fingerprint).listed != pause.key.listed
+            });
+        (!replaced).then_some(until)
+    }
+
+    /// The key behind a reference as the vault lists it now. Read it before the attempt: when the
+    /// person replaces the key meanwhile, the pause is then about the earlier one.
+    fn used_key(&self, fingerprint: &str) -> UsedKey {
+        UsedKey {
+            fingerprint: fingerprint.to_owned(),
+            listed: self
+                .listed_keys
+                .read()
+                .unwrap_or_else(|error| error.into_inner())
+                .get(fingerprint)
+                .cloned(),
+        }
+    }
+
+    /// Skip this connection for a while after a failure. A longer pause that
+    /// already runs stays, with its reason.
+    fn pause(&self, connection_id: &str, reason: SkipReason, cooldown_ms: u64, key: UsedKey) {
+        let now = (self.clock)();
+        let until = now.saturating_add(cooldown_ms as i64);
+        if self
+            .paused_until(connection_id, now)
+            .is_some_and(|running| until < running)
+        {
             return;
         }
-        *paused_until = until;
+        self.chain_cooldowns
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(connection_id.to_owned(), until);
         self.chain_pauses
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(connection_id.to_owned(), reason);
+            .insert(connection_id.to_owned(), Pause { reason, key });
     }
 
     /// For a connection skipped with `reason`: why it is paused, if it is and the
@@ -303,7 +352,7 @@ impl WebSearchService {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .get(connection_id)
-            .copied()
+            .map(|pause| pause.reason)
             .filter(|reason| unavailable::person_can_act(*reason))
             .map(|reason| ProviderSkip {
                 provider: provider.to_owned(),
@@ -851,8 +900,9 @@ impl WebSearchService {
                         }));
                         if select == 0 {
                             // No provider was asked, so "the request failed" would
-                            // be untrue. An older model catalog can lack the row of
-                            // a provider that this version connects.
+                            // be untrue. Routing doesn't say whether it paused the
+                            // providers or doesn't know them: an older model catalog
+                            // can lack the row of one that this version connects.
                             return Err(WebSearchRefusal::NoRoute {
                                 connected,
                                 providers: skipped.clone(),
@@ -1339,6 +1389,7 @@ impl WebSearchService {
                     terminal_search = Some(Err(refusal));
                     return Err(SkipReason::Unavailable);
                 }
+                let used_key = self.used_key(&reservation.credential_fingerprint);
                 let dispatched = if report_usage {
                     dispatch_with_usage(
                         engine,
@@ -1400,7 +1451,7 @@ impl WebSearchService {
                         reason,
                         cooldown_ms,
                     } => {
-                        self.pause(&connection.connection_id, reason, cooldown_ms);
+                        self.pause(&connection.connection_id, reason, cooldown_ms, used_key);
                         return Err(reason);
                     }
                 };
@@ -1754,6 +1805,7 @@ impl WebSearchService {
                 return Ok(ReviewedDispatch::Expired);
             }
             let attribution = budget_request.attribution();
+            let used_key = self.used_key(&reservation.credential_fingerprint);
             let dispatched = if reports_search_usage(engine.store(), &reservation) {
                 dispatch_with_usage(
                     engine,
@@ -1831,7 +1883,7 @@ impl WebSearchService {
                     reason,
                     cooldown_ms,
                 } => {
-                    self.pause(&connection.connection_id, reason, cooldown_ms);
+                    self.pause(&connection.connection_id, reason, cooldown_ms, used_key);
                     if transmission == TransmissionState::NotSent
                         && matches!(reason, SkipReason::Unavailable | SkipReason::Throttled)
                     {

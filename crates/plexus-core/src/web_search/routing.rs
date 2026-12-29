@@ -454,15 +454,13 @@ pub enum AttemptStatus {
     Served,
     /// The provider answered with no results. It still served the search.
     ServedEmpty,
-    Quota,
     /// `retry_after_ms` is set only when the provider itself named the wait.
     Throttled {
         retry_after_ms: Option<u64>,
     },
-    Credential,
     Unavailable,
-    /// The provider refused the request itself (400 or 422); never counted
-    /// against the route.
+    /// The provider refused the request itself (400 or 422), or the key; never
+    /// counted against the route.
     Rejected,
 }
 
@@ -471,9 +469,7 @@ impl AttemptStatus {
         match self {
             Self::Served => "served",
             Self::ServedEmpty => "served_empty",
-            Self::Quota => "quota",
             Self::Throttled { .. } => "throttled",
-            Self::Credential => "credential",
             Self::Unavailable => "unavailable",
             Self::Rejected => "rejected",
         }

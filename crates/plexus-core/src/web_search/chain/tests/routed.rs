@@ -1004,6 +1004,64 @@ fn tracker_credits_prefer_only_active_positive_balances_without_skipping_spend_c
     assert!(calls[9]["params"].get("est_cost_nanos").is_none());
 }
 
+/// Somebody types their first key wrong and then puts the right one in its place: the next
+/// search must work, whatever the wrong one led to. The same for a plan that was used up.
+#[test]
+fn a_replaced_key_searches_at_once() {
+    for (code, says) in [
+        ("http_401", "Exa refused the key."),
+        ("http_402", "Exa has no credit left"),
+    ] {
+        let (engine, transport) = super::super::super::tests::granted_exa_engine(code);
+        transport.set_response(MockResponse::VendorError {
+            code: code.into(),
+            message: "refused".into(),
+        });
+        let router = router(&["exa"]);
+        let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)));
+        let listed = |version| {
+            service.note_listed_keys([("test:exa".into(), "key-1".into(), version)]);
+        };
+        let refusal = || {
+            let refusal = search(&service, &engine, "direct").unwrap_err().to_wire();
+            refusal["error"]["message"].as_str().unwrap().to_owned()
+        };
+        listed(1);
+        assert!(refusal().starts_with(says), "{code}");
+        assert_eq!(
+            router.params("route.report")[0]["attempt_outcome"],
+            json!({"status":"rejected"}),
+            "{code}"
+        );
+        // The same key isn't sent again, also when the vault lists it once more.
+        listed(1);
+        assert!(refusal().starts_with(says), "{code}");
+        assert_eq!(transport.requests().len(), 1, "{code}");
+
+        listed(2);
+        transport.set_response(hit());
+        assert!(search(&service, &engine, "direct").is_ok(), "{code}");
+        assert_eq!(service.cooldown_remaining_ms("exa"), 0, "{code}");
+    }
+}
+
+/// A new key doesn't bring back a provider that is down.
+#[test]
+fn a_replaced_key_ends_no_other_pause() {
+    let (engine, transport) = super::super::super::tests::granted_exa_engine("replaced-down");
+    transport.set_response(MockResponse::VendorError {
+        code: "http_503".into(),
+        message: "down".into(),
+    });
+    let router = router(&["exa"]);
+    let service = routed_service(&router, &Arc::new(AtomicI64::new(NOW)));
+    service.note_listed_keys([("test:exa".into(), "key-1".into(), 1)]);
+    assert!(search(&service, &engine, "direct").is_err());
+    service.note_listed_keys([("test:exa".into(), "key-2".into(), 1)]);
+    assert!(search(&service, &engine, "direct").is_err());
+    assert_eq!(transport.requests().len(), 1);
+}
+
 #[test]
 fn only_tracker_credits_change_allowance_left() {
     let request = |mode: &str| {
@@ -1273,8 +1331,9 @@ fn a_connected_provider_that_routing_does_not_know_is_named() {
     let text = error["message"].as_str().unwrap();
     assert!(
         text.starts_with(
-            "AI Model Routing can't choose the connected provider for web search yet (Exa). The \
-             person can update CortexKit with `ck upgrade`, or add another provider in Alfonso"
+            "AI Model Routing can't choose the connected provider for web search now (Exa). After a \
+             failure it leaves a provider out for up to an hour, so a later search may work. If it \
+             stays like this, the person can update CortexKit with `ck upgrade`"
         ),
         "{text}"
     );

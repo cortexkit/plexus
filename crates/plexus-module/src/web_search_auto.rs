@@ -280,6 +280,7 @@ impl Reconciler {
             Err(()) => {
                 // An unsupported listing cannot confirm that any key is still plan-covered.
                 state.runtime.web_search.replace_vault_charge_metadata([]);
+                state.runtime.web_search.note_listed_keys([]);
                 // Trying again helps only once the vault lists more. The vault
                 // then sends a notice, which starts the next try.
                 self.retries.clear();
@@ -292,6 +293,16 @@ impl Reconciler {
                 .iter()
                 .map(|(key, metadata)| (key.credential_id.clone(), *metadata)),
         );
+        state
+            .runtime
+            .web_search
+            .note_listed_keys(present.keys().map(|key| {
+                (
+                    key.credential_id.clone(),
+                    key.incarnation.clone(),
+                    key.record_version,
+                )
+            }));
         // Revoking is final for a key, so it needs a list that would have
         // shown the key.
         let complete = lists_category(reply, CATEGORY);

@@ -197,8 +197,6 @@ fn reports_pair_each_status_with_its_legacy_outcome() {
     for (status, name, outcome) in [
         (AttemptStatus::Served, "served", "completed"),
         (AttemptStatus::ServedEmpty, "served_empty", "completed"),
-        (AttemptStatus::Quota, "quota", "failed"),
-        (AttemptStatus::Credential, "credential", "failed"),
         (AttemptStatus::Unavailable, "unavailable", "failed"),
         (AttemptStatus::Rejected, "rejected", "cancelled"),
         (

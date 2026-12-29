@@ -439,7 +439,12 @@ fn pauses_from_a_clock_that_was_ahead_are_over() {
         let now = now.clone();
         Arc::new(move || now.load(Ordering::SeqCst))
     };
-    service.pause("exa", SkipReason::Quota, 3_600_000);
+    service.pause(
+        "exa",
+        SkipReason::Quota,
+        3_600_000,
+        service.used_key("test:exa"),
+    );
     assert_eq!(service.cooldown_remaining_ms("exa"), 3_600_000);
     let unreachable = (NOW + DAY + DESCRIBE_RETRY_MS, "unreachable".to_owned());
     service.routing_describe.state.lock().unwrap().failed = Some(unreachable);
@@ -451,7 +456,12 @@ fn pauses_from_a_clock_that_was_ahead_are_over() {
     assert_eq!(service.cooldown_remaining_ms("exa"), 0);
     assert!(asks().is_ok());
     // A pause that begins now isn't taken for the shorter one.
-    service.pause("exa", SkipReason::Unavailable, 60_000);
+    service.pause(
+        "exa",
+        SkipReason::Unavailable,
+        60_000,
+        service.used_key("test:exa"),
+    );
     assert_eq!(service.cooldown_remaining_ms("exa"), 60_000);
 }
 

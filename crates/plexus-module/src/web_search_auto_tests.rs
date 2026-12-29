@@ -1162,6 +1162,51 @@ impl RoutingPeer for PricedExa {
     }
 }
 
+/// The first search key was typed wrong, and the person puts the right one in its place.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_key_that_the_vault_lists_as_replaced_is_used_at_once() {
+    let initial = fixture(true);
+    let store = initial.store().clone();
+    let mut runtime = crate::runtime_for_test(store.clone());
+    runtime.web_search = Arc::new(WebSearchService::exa().with_router(Arc::new(
+        FakeRouter::ranked(vec![RouteRef::new("exa", "search")]),
+    )));
+    let state = Arc::new(ModuleState {
+        runtime,
+        health: initial.health.clone(),
+    });
+    let vendor = Arc::new(MockTransport::default());
+    let credentials = Arc::new(StubCredentialSource::default());
+    credentials.set_success(b"apikey:exa", b"fixture-key".to_vec(), None, 1);
+    let engine = GovernanceEngine::new(store, credentials, vendor.clone());
+    let mut reconciler = Reconciler::default();
+    let mut list = |version: u64| {
+        let mut reply = only("exa");
+        reply["result"]["credentials"][0]["record_version"] = json!(version);
+        reconciler.reconcile(&state, &reply, 0, true).unwrap();
+    };
+    let search = || {
+        let args = json!({"query":"library opening hours"});
+        let service = &state.runtime.web_search;
+        service.search(&engine, "reserved:broca", args.as_object().unwrap())
+    };
+
+    list(1);
+    vendor.set_response(MockResponse::VendorError {
+        code: "http_401".into(),
+        message: "invalid key".into(),
+    });
+    assert!(search().is_err());
+    assert!(search().is_err());
+    assert_eq!(vendor.requests().len(), 1, "a refused key pauses");
+
+    list(2);
+    vendor.set_response(MockResponse::Success(json!({
+        "results":[{"url":"https://example.com","title":"Local fixture result"}]
+    })));
+    assert_eq!(search().unwrap().backend, "exa");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn paid_search_checks_the_basis_from_the_latest_vault_listing_without_reporting_it() {
     let db = Scratch::database("search-charge-basis");

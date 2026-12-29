@@ -62,7 +62,10 @@ A computer's own model catalog can be older than this table. Routing accepts a
 declared route that its catalog doesn't know and leaves it out of the choice, so
 the other providers keep working. If no other one is connected, routing answers
 `no_route`, and the refusal (`web_search_unavailable`) names the connected
-provider and says that nothing was sent to it.
+provider. Routing gives the same answer while it leaves out every connected
+provider after a failure, and doesn't say which of the two it is. So the
+refusal tells the Fonso both: a later search may work, and if it doesn't, the
+person can update CortexKit.
 
 HELLO declares every row, because the store (and so which providers are
 connected) cannot be read before HELLO_ACK. After readiness, and on every
@@ -112,10 +115,15 @@ treated as "not seen yet" (retryable `backend_unavailable` with backend
    contract asks this of every spender, and Model Runner and routing do the same.
 5. An attempt that reached, or may have reached, the vendor is reported with
    `route.report` and `attempt_outcome`: `served`, `served_empty` (zero
-   results, which ends the search), `quota`, `throttled` (with
-   `retry_after_ms` only when the vendor named the wait), `credential` (HTTP
-   401 only; a 403 is never a credential failure), `unavailable`, or
-   `rejected` (400/422, which also ends the search). Plexus also reports
+   results, which ends the search), `throttled` (with `retry_after_ms` only
+   when the vendor named the wait), `unavailable`, or `rejected` (400/422,
+   which also ends the search). A refused key and a used-up plan are reported
+   as `rejected`, too, although the search goes on with the next provider:
+   they are facts about one key, and routing 0.1 would leave the provider's
+   route out for an hour, also with the key that the person puts in its place.
+   Plexus pauses the connection itself, for a minute after a refused key and
+   an hour after a used-up plan, and ends that pause as soon as the vault lists
+   another version of the key. Plexus also reports
    usage when the Spending Tracker is installed for every attempted send on a
    hosted provider with a key, whether or not the search has a price or a
    spending hold. A search that didn't send, used no key, or went to the
