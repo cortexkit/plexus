@@ -253,10 +253,10 @@ impl Exchange {
                 return Err(Error::UndoMissing);
             }
         }
-        let mut usage_unreadable = false;
+        let mut sent_unreadable = false;
         // No module ran with a partial placement, so there is no new work to carry over.
         if !placing {
-            usage_unreadable = self.carry_over(undo, files, &taken_back, work)?;
+            sent_unreadable = self.carry_over(undo, files, &taken_back, work)?;
         }
 
         remove_ready(&self.data.join(READY))?;
@@ -264,7 +264,7 @@ impl Exchange {
         self.save(undo)?;
         Ok(Undo {
             carried_journals: self.carried_journals,
-            usage_unreadable,
+            sent_unreadable,
         })
     }
 
@@ -290,7 +290,7 @@ impl Exchange {
             work.after_change()?;
         }
         let live = self.data.join(&files.database);
-        restore_data::carry_back_usage(&taken_back.join(&files.database), &live, work)
+        restore_data::carry_back_sent(&taken_back.join(&files.database), &live, work)
     }
 
     fn mark_carried(&mut self, undo: &Path) -> Result<(), Error> {

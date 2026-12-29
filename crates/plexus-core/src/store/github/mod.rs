@@ -869,7 +869,8 @@ fn expire_attempted_receipt(
     Ok(Some(unknown))
 }
 
-const RECEIPT_COLUMNS: &str = "agent_id, request_nonce, request_fingerprint, state, claim_owner,
+pub(in crate::storage) const RECEIPT_COLUMNS: &str =
+    "agent_id, request_nonce, request_fingerprint, state, claim_owner,
     claim_lease_expires_at, authority_baseline, effects, action_request_id, outcome,
     refusal_code, created_at, updated_at";
 

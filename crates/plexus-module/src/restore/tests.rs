@@ -285,6 +285,47 @@ fn restore_takes_only_the_folder_of_the_planned_source() {
     }
 }
 
+/// Catches an unreadable store that is replaced without the person's yes, or never, although they
+/// gave it: in the confirmed plan, or by hand with `--replace`.
+#[test]
+fn restore_replaces_an_unreadable_store_only_when_the_person_agreed() {
+    let refused_or_placed = |plan: Option<Value>, replace: bool| {
+        let f = Fixture::new();
+        fs::create_dir(&f.data).unwrap();
+        fs::write(f.data.join("store.db"), b"damaged store").unwrap();
+        let Some(rows) = plan else {
+            let args: &[&str] = if replace {
+                &["<folder>", "--replace"]
+            } else {
+                &["<folder>"]
+            };
+            return f.call(args, &f.backup).code;
+        };
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(write_document(&f.backup, &document()))
+        );
+        let mut service = f.run_stub("place", &digest);
+        service.0["plan"]["modules"][0]["lost_here"] = rows;
+        let plan: Plan = serde_json::from_value(service.0["plan"].clone()).unwrap();
+        service.0["plan_sha256"] = json!(plan.canonical_digest().unwrap());
+        let request =
+            Call::parse([f.backup.as_os_str(), "--run".as_ref(), "rr_test".as_ref()]).unwrap();
+        execute(&f.data, &request, &service, Work::new(|| {}), Instant::now)
+            .unwrap()
+            .code
+    };
+    for (plan, replace, code) in [
+        (None, false, "here_unreadable"),
+        (None, true, "placed"),
+        (Some(json!([])), false, "here_unreadable"),
+        (Some(json!([{"what":"unreadable"}])), false, "placed"),
+    ] {
+        let case = format!("{plan:?}, by hand with --replace: {replace}");
+        assert_eq!(refused_or_placed(plan, replace), code, "{case}");
+    }
+}
+
 #[test]
 fn restore_rechecks_a_slow_run_right_before_exchange() {
     for (slow, change) in [
@@ -551,7 +592,7 @@ fn restore_undo_usage_alone_does_not_claim_a_revocation() {
         assert_eq!(
             answer
                 .sentence
-                .contains("Spending reports couldn't be read or carried over"),
+                .contains("couldn't be read. The files are kept in the undo folder"),
             damaged
         );
     }

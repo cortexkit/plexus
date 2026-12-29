@@ -40,7 +40,16 @@ pub(crate) struct Inspected {
     pub unreadable: bool,
     /// The Fonsos that came here from another computer with their bots.
     pub arrived: Vec<String>,
-    pending_usage: Vec<UsageRow>,
+    sent: Sent,
+}
+
+/// What a store that is replaced has sent. The store that takes its place must
+/// know it: a paid search still has to be reported, and a module may ask once
+/// more for a GitHub write that was done already.
+#[derive(Default)]
+struct Sent {
+    usage: Vec<UsageRow>,
+    receipts: Vec<Vec<rusqlite::types::Value>>,
 }
 
 fn read_only(path: &Path, immutable: bool, work: &Work) -> rusqlite::Result<Connection> {
@@ -89,7 +98,9 @@ pub(crate) fn inspect_backup(
     ))
 }
 
-pub(crate) fn inspect_existing(path: &Path, read_usage: bool, work: &Work) -> Inspected {
+/// Read what is here now. With `replace`, it's about to be replaced: then the
+/// caller has the only right to write to it, and what it has sent must be read.
+pub(crate) fn inspect_existing(path: &Path, replace: bool, work: &Work) -> Inspected {
     use crate::restore::file_exists;
     match file_exists(path) {
         Ok(true) => {}
@@ -101,25 +112,26 @@ pub(crate) fn inspect_existing(path: &Path, read_usage: bool, work: &Work) -> In
             }
         }
     }
-    let Some(immutable) = existing_mode(path) else {
+    let Some(immutable) = existing_mode(path).or(replace.then_some(false)) else {
         return Inspected::default();
     };
     match read_only(path, immutable, work).and_then(|conn| {
         conn.query_row("SELECT count(*) FROM sqlite_schema", [], |r| {
             r.get::<_, i64>(0)
         })?;
-        Ok(conn)
+        let sent = if replace {
+            sent(&conn)?
+        } else {
+            Sent::default()
+        };
+        Ok((conn, sent))
     }) {
-        Ok(conn) => Inspected {
+        Ok((conn, sent)) => Inspected {
             counts: counts(&conn, false, false),
             group: group(&conn),
             // A store from before bots could move has no such table.
             arrived: restored::arrived(&conn).unwrap_or_default(),
-            pending_usage: if read_usage {
-                pending_usage(&conn).unwrap_or_default()
-            } else {
-                Vec::new()
-            },
+            sent,
             unreadable: false,
         },
         Err(error) => Inspected {
@@ -151,14 +163,52 @@ fn existing_mode(path: &Path) -> Option<bool> {
 
 type UsageRow = (String, String, i64, i64);
 
-fn pending_usage(conn: &Connection) -> rusqlite::Result<Vec<UsageRow>> {
-    conn.prepare("SELECT producer_ref,params_json,next_attempt_at_ms,failures FROM usage_outbox ORDER BY sequence")?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect()
+fn sent(conn: &Connection) -> rusqlite::Result<Sent> {
+    // A store from before one of these tables has nothing to say there.
+    let has_table = |name: &str| {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+            [name],
+            |r| r.get::<_, bool>(0),
+        )
+    };
+    let mut sent = Sent::default();
+    if has_table("usage_outbox")? {
+        sent.usage = conn
+            .prepare("SELECT producer_ref,params_json,next_attempt_at_ms,failures FROM usage_outbox ORDER BY sequence")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+    }
+    if has_table("github_bot_receipt")? {
+        // Nothing was sent for one that still waits for a person.
+        let mut query = conn.prepare(&format!(
+            "SELECT {} FROM github_bot_receipt WHERE state<>'pending_approval'",
+            github_store::RECEIPT_COLUMNS
+        ))?;
+        let columns = query.column_count();
+        sent.receipts = query
+            .query_map([], |r| (0..columns).map(|i| r.get(i)).collect())?
+            .collect::<rusqlite::Result<_>>()?;
+    }
+    Ok(sent)
 }
 
-fn insert_usage(conn: &Connection, rows: &[UsageRow]) -> rusqlite::Result<bool> {
+fn insert_sent(conn: &Connection, sent: &Sent) -> rusqlite::Result<bool> {
     let mut inserted = false;
-    for (producer_ref, params_json, next_attempt, failures) in rows {
+    let insert_receipt = format!(
+        "INSERT OR REPLACE INTO github_bot_receipt ({})
+         SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13
+         WHERE NOT EXISTS (SELECT 1 FROM github_bot_receipt r
+             WHERE r.agent_id=?1 AND r.request_nonce=?2 AND r.updated_at>=?13)",
+        github_store::RECEIPT_COLUMNS
+    );
+    for row in &sent.receipts {
+        inserted |= conn
+            .prepare_cached(&insert_receipt)?
+            .execute(rusqlite::params_from_iter(row))?
+            != 0;
+    }
+    for (producer_ref, params_json, next_attempt, failures) in &sent.usage {
         inserted |= conn.execute(
             "INSERT INTO usage_outbox(producer_ref,params_json,next_attempt_at_ms,failures)
              VALUES (?1,?2,?3,?4) ON CONFLICT(producer_ref) DO NOTHING",
@@ -170,18 +220,15 @@ fn insert_usage(conn: &Connection, rows: &[UsageRow]) -> rusqlite::Result<bool> 
 
 /// A store that cannot be read stays in the undo folder; it must not prevent
 /// the old files from coming back. Do not start either store or replay journals.
-pub(crate) fn carry_back_usage(taken: &Path, live: &Path, work: &Work) -> Result<bool, Error> {
+pub(crate) fn carry_back_sent(taken: &Path, live: &Path, work: &Work) -> Result<bool, Error> {
     if !crate::restore::file_exists(taken)? {
         return Ok(false);
     }
-    let Some(rows) = existing_mode(taken).and_then(|immutable| {
-        read_only(taken, immutable, work)
-            .and_then(|conn| pending_usage(&conn))
-            .ok()
-    }) else {
+    let immutable = existing_mode(taken).unwrap_or(false);
+    let Ok(sent) = read_only(taken, immutable, work).and_then(|conn| sent(&conn)) else {
         return Ok(true);
     };
-    if rows.is_empty() {
+    if sent.usage.is_empty() && sent.receipts.is_empty() {
         return Ok(false);
     }
     let Ok(mut conn) =
@@ -192,7 +239,7 @@ pub(crate) fn carry_back_usage(taken: &Path, live: &Path, work: &Work) -> Result
     let Ok(transaction) = conn.transaction() else {
         return Ok(true);
     };
-    let inserted = match insert_usage(&transaction, &rows) {
+    let inserted = match insert_sent(&transaction, &sent) {
         Ok(inserted) => inserted,
         Err(error) if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) => {
             return Err(Error::no_room());
@@ -334,6 +381,9 @@ fn rest(
     // The backup may say "no limits" from before the person set one. Without that
     // note a paid search waits for the Spending Tracker's answer.
     conn.execute("DELETE FROM web_search_spend_memory", [])?;
+    // Before the marks, because a write of a bot takes its mark away, and these
+    // were made before the backup came here.
+    insert_sent(conn, &here.sent)?;
     restored::mark(conn)?;
     let mut email_allows_dropped = 0i64;
     if !backup.this_computer {
@@ -395,7 +445,6 @@ fn rest(
         .to_string(),
     );
     append_audit_on_conn(conn, &row, None, None, None, None)?;
-    insert_usage(conn, &here.pending_usage)?;
     let names = if backup.this_computer {
         Vec::new()
     } else {

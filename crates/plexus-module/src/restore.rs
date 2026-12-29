@@ -13,6 +13,7 @@ use cortexkit_restore::call::{Call, CallKind};
 use cortexkit_restore::folder::{FolderError, Handoff};
 use cortexkit_restore::plan::Plan;
 use cortexkit_restore::run::{Phase, Step};
+use cortexkit_restore::What;
 use cortexkit_store::StorageDescriptor;
 use plexus_core::causes::{Names, Why};
 use plexus_core::restore::{self, Backup, Counts, Error, Files, Outcome, Summary, Work};
@@ -207,6 +208,15 @@ fn read_backup(
         made_at_ms: i64::try_from(handoff.made_at_ms.unwrap_or_default()).unwrap_or(i64::MAX),
         this_computer: handoff.this_computer,
         undo: confirmed.and_then(|(_, step)| step.undo.clone()),
+        may_replace_unreadable: match confirmed {
+            Some((plan, _)) => plan
+                .modules
+                .iter()
+                .filter(|module| module.module == DEFAULT_MODULE_ID)
+                .flat_map(|module| &module.lost_here)
+                .any(|row| row.what.as_str() == What::UNREADABLE),
+            None => matches!(command.kind, CallKind::TakeOver { replace: true, .. }),
+        },
         sources,
     })
 }
@@ -305,8 +315,8 @@ fn execute(
             if undo.carried_journals {
                 sentence.push_str(" What you revoked since the restore stays revoked.");
             }
-            if undo.usage_unreadable {
-                sentence.push_str(" Spending reports couldn't be read or carried over; the files are kept in the undo folder.");
+            if undo.sent_unreadable {
+                sentence.push_str(" What was sent to GitHub and which searches were paid for since the restore couldn't be read. The files are kept in the undo folder.");
             }
             Answer::new(AnswerResult::Undone, sentence)
         }
@@ -470,6 +480,10 @@ fn refused(error: Error) -> Answer {
         Error::InUse => (
             codes::IN_USE,
             "CortexKit is using these files. Stop it first.",
+        ),
+        Error::HereUnreadable => (
+            codes::HERE_UNREADABLE,
+            "What's here can't be read, so nothing was replaced. Agree to replace it, or repair it first.",
         ),
         Error::RunUnknown => (codes::RUN_UNKNOWN, "This restore run isn't available."),
         Error::Failed(_) | Error::UndoMissing => unreachable!("handled as command failures"),

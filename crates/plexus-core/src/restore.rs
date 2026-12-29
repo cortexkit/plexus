@@ -42,6 +42,8 @@ pub enum Error {
     FonsoNotMadeHere(Vec<String>),
     RunUnknown,
     UndoMissing,
+    /// The store here can't be read, and the person hasn't agreed to replace it.
+    HereUnreadable,
     /// With the reason, for whoever has to find out why.
     Failed(String),
     #[cfg(test)]
@@ -115,7 +117,9 @@ pub enum Outcome {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Undo {
     pub carried_journals: bool,
-    pub usage_unreadable: bool,
+    /// What the store that leaves had sent couldn't be read, so the one that
+    /// came back doesn't know it.
+    pub sent_unreadable: bool,
 }
 
 pub struct Backup {
@@ -126,6 +130,8 @@ pub struct Backup {
     pub made_at_ms: i64,
     pub this_computer: bool,
     pub undo: Option<PathBuf>,
+    /// The person knows that the store here can't be read, and agreed to replace it.
+    pub may_replace_unreadable: bool,
     /// Validated source paths, keyed by their name beside the live database.
     pub sources: BTreeMap<String, PathBuf>,
 }
@@ -304,6 +310,9 @@ pub fn apply(
     let here = restore_data::inspect_existing(&live_db, !check, &work);
     if !backup.this_computer && !here.arrived.is_empty() {
         return Err(Error::FonsoNotMadeHere(here.arrived));
+    }
+    if !check && here.unreadable && !backup.may_replace_unreadable {
+        return Err(Error::HereUnreadable);
     }
     let Some(summary) = prepare::check(files, backup, &data, &here, &work)? else {
         return Ok(Outcome::Nothing);

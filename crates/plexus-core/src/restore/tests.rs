@@ -44,6 +44,7 @@ impl Fixture {
             made_at_ms: 10,
             this_computer: false,
             undo: Some(undo.clone()),
+            may_replace_unreadable: false,
             sources: files
                 .backup
                 .iter()
@@ -94,7 +95,10 @@ impl Fixture {
             .collect()
     }
 
-    fn old_sidecars(&self) {
+    /// Every file that can lie beside the database. With these contents SQLite can't read it,
+    /// so replacing it needs the person's yes.
+    fn old_sidecars(&mut self) {
+        self.backup.may_replace_unreadable = true;
         for name in [
             "store.db-wal",
             "store.db-shm",
@@ -145,7 +149,7 @@ fn restore_check_and_place_do_not_change_the_handoff() {
 #[test]
 fn restore_cut_at_every_install_move_recovers_with_undo_or_by_hand() {
     for service in [false, true] {
-        let initial = Fixture::new();
+        let mut initial = Fixture::new();
         initial.old_sidecars();
         let moves = initial.live_files().len() + initial.files.backup.len();
         for cut in 1..=moves {
@@ -203,11 +207,11 @@ fn restore_cut_at_every_install_move_recovers_with_undo_or_by_hand() {
 
 #[test]
 fn restore_cut_at_every_undo_operation_puts_back_the_previous_files() {
-    let initial = Fixture::new();
+    let mut initial = Fixture::new();
     initial.old_sidecars();
     let operations = initial.live_files().len() + initial.files.backup.len() - 1;
     for cut in 1..=operations {
-        let f = Fixture::new();
+        let mut f = Fixture::new();
         f.old_sidecars();
         let mut here = f.live_files();
         let mark = here.remove(FLEET_MARK).unwrap();
@@ -313,7 +317,7 @@ fn restore_undo_cut_repeats_journal_and_usage_carry_over() {
                     f.undo(0),
                     Ok(Outcome::Undone(Undo {
                         carried_journals: true,
-                        usage_unreadable: false
+                        sent_unreadable: false
                     }))
                 ),
                 "{case}"
@@ -363,7 +367,7 @@ fn restore_undo_returns_old_files_even_when_new_store_is_unreadable() {
         f.undo(0),
         Ok(Outcome::Undone(Undo {
             carried_journals: false,
-            usage_unreadable: true
+            sent_unreadable: true
         }))
     ));
     assert_eq!(f.live_files(), here);
@@ -371,6 +375,78 @@ fn restore_undo_returns_old_files_even_when_new_store_is_unreadable() {
         fs::read(f.undo.join("taken-back/store.db")).unwrap(),
         b"damaged store"
     );
+}
+
+/// A module may ask for the same GitHub write again. Without the receipt, the bot would write a
+/// second comment.
+#[test]
+fn a_github_write_stays_known_through_a_restore_and_its_undo() {
+    let f = Fixture::new();
+    let write = |path: &Path, nonce: &str, state: &str, updated_at: i64| {
+        Connection::open(path)
+            .unwrap()
+            .execute(
+                "INSERT OR REPLACE INTO github_bot_receipt(agent_id,request_nonce,
+                     request_fingerprint,state,effects,outcome,created_at,updated_at)
+                 VALUES ('agent',?1,'fingerprint',?2,'[]','{\"id\":1}',1,?3)",
+                rusqlite::params![nonce, state, updated_at],
+            )
+            .unwrap();
+    };
+    let known = |path: &Path| -> Vec<(String, String)> {
+        read_only(path)
+            .prepare("SELECT request_nonce, state FROM github_bot_receipt ORDER BY request_nonce")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    let rows = |rows: &[(&str, &str)]| -> Vec<(String, String)> {
+        rows.iter()
+            .map(|(a, b)| ((*a).into(), (*b).into()))
+            .collect()
+    };
+    write(f.original(), "both", "pending", 1);
+    write(f.original(), "older", "completed", 1);
+    write(&f.live(), "both", "completed", 2);
+    write(&f.live(), "after the backup", "outcome_unknown", 2);
+    write(&f.live(), "asks a person", "pending_approval", 2);
+
+    assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
+    let restored = [
+        ("after the backup", "outcome_unknown"),
+        ("both", "completed"),
+        ("older", "completed"),
+    ];
+    assert_eq!(known(&f.live()), rows(&restored));
+
+    write(&f.live(), "after the restore", "completed", 3);
+    assert!(matches!(
+        f.undo(0),
+        Ok(Outcome::Undone(Undo {
+            sent_unreadable: false,
+            ..
+        }))
+    ));
+    assert_eq!(label(&f.live()), "existing");
+    let mut all = rows(&restored);
+    all.insert(1, ("after the restore".into(), "completed".into()));
+    all.insert(2, ("asks a person".into(), "pending_approval".into()));
+    assert_eq!(known(&f.live()), all);
+}
+
+#[test]
+fn an_unreadable_store_is_only_replaced_when_the_person_agreed() {
+    let mut f = Fixture::new();
+    fs::write(f.live(), b"damaged store").unwrap();
+    let here = f.live_files();
+    assert!(matches!(f.apply(true, 0), Ok(Outcome::WouldPlace(_))));
+    assert!(matches!(f.apply(false, 0), Err(Error::HereUnreadable)));
+    assert_eq!(f.live_files(), here);
+    f.backup.may_replace_unreadable = true;
+    assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
+    assert_eq!(label(&f.live()), "from-old-user");
 }
 
 #[test]
