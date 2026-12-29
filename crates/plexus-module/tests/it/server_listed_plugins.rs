@@ -133,21 +133,38 @@ async fn next_vendor_packages_pass_catalog_consumer_check() {
 #[tokio::test]
 async fn hermes_vendor_packages_pass_catalog_consumer_check() {
     for (plugin, title, url) in [
+        (
+            "adaptlypost",
+            "AdaptlyPost",
+            "https://mcp.adaptlypost.com/mcp",
+        ),
         ("adwave", "Adwave", "https://waverunner.adwave.com/api/mcp"),
-        ("apify", "Apify", "https://mcp.apify.com"),
+        ("audionotes", "Audionotes", "https://api.audionotes.app/mcp"),
+        ("call4me", "call4me", "https://call4.me/mcp"),
         ("chatway", "Chatway", "https://mcp.chatway.app/mcp"),
+        ("costory", "Costory", "https://app-api.costory.io/mcp"),
+        (
+            "courier-by-autolane",
+            "Courier by Autolane",
+            "https://mcp.goautolane.com/courier-mcp",
+        ),
         ("creem", "Creem", "https://mcp.creem.io/mcp"),
         (
             "elevenlabs",
             "ElevenLabs",
             "https://api.elevenlabs.io/v1/mcp",
         ),
+        ("endless", "Endless", "https://mcp.endless.app"),
+        ("equibles", "Equibles", "https://mcp.equibles.com/mcp"),
         (
             "firecrawl",
             "Firecrawl",
             "https://mcp.firecrawl.dev/v2/mcp-oauth",
         ),
         ("fish-audio", "Fish Audio", "https://api.fish.audio/mcp"),
+        ("fotor", "Fotor", "https://mcp.fotor.com/mcp"),
+        ("frihet", "Frihet", "https://mcp.frihet.io/mcp"),
+        ("fulcra", "Fulcra", "https://mcp.fulcradynamics.com/mcp"),
         (
             "listen-notes",
             "Listen Notes",
@@ -155,17 +172,30 @@ async fn hermes_vendor_packages_pass_catalog_consumer_check() {
         ),
         ("maven-bio", "Maven Bio", "https://mcp.mavenbio.com"),
         ("meshy", "Meshy", "https://mcp.meshy.ai/mcp"),
+        ("onehaus", "OneHaus", "https://mcp.onehaus.app"),
+        (
+            "peakflo-spaces",
+            "Spaces by Peakflo",
+            "https://api.peakflo.ai/mcp",
+        ),
+        ("plunko", "Plunko", "https://plunko.no/api/mcp"),
         ("postonce", "PostOnce", "https://postonce.to/mcp"),
         ("postsider", "PostSider", "https://mcp.postsider.com/mcp"),
+        ("repliqo", "Repliqo", "https://api.repliqo.app/mcp"),
         (
             "rollstack",
             "Rollstack",
             "https://api.rollstack.com/public/v1/mcp",
         ),
+        ("runa", "Runa", "https://mcp.joinruna.com/mcp"),
         ("seltz", "Seltz", "https://mcp.seltz.ai/mcp"),
+        ("sendhour", "Sendhour", "https://sendhour.com/mcp"),
+        ("shipstatic", "ShipStatic", "https://mcp.shipstatic.com"),
         ("snyk-evo", "Snyk Evo (US1)", "https://evo.snyk.io/mcp"),
+        ("sprites", "Sprites", "https://mcp.sprites.ai/mcp"),
         ("superlist", "Superlist", "https://app.superlist.com/mcp"),
-        ("tavily", "Tavily", "https://mcp.tavily.com/mcp/"),
+        ("taplio", "Taplio", "https://mcp.taplio.com/"),
+        ("taskaid", "Taskaid", "https://taskaid.ai/mcp"),
         ("testmu-ai", "TestMu AI", "https://mcp.lambdatest.com/mcp"),
         (
             "timelinesai-whatsapp",
@@ -184,6 +214,12 @@ async fn hermes_vendor_packages_pass_catalog_consumer_check() {
             "https://transcribe.so/mcp",
         ),
         ("tripo", "Tripo Studio", "https://msapi.tripo3d.ai/mcp"),
+        (
+            "upload-post",
+            "Upload-Post",
+            "https://mcp.upload-post.com/mcp",
+        ),
+        ("xpost", "xpost", "https://xpost.to/api/mcp"),
     ] {
         check_package(plugin, title, url).await;
     }
@@ -201,6 +237,12 @@ async fn hermes_vendor_packages_pass_catalog_consumer_check() {
             "Bearer ",
         ),
         ("mayar", "Mayar", "https://mcp.mayar.id/mcp", ""),
+        (
+            "taskade",
+            "Taskade",
+            "https://www.taskade.com/mcp",
+            "Bearer ",
+        ),
     ] {
         check_package_with_needs(plugin, title, url, json!([{"provider": plugin}])).await;
         let path = plugin_dir(plugin).join("mcp.json");
@@ -338,7 +380,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 66);
+    assert_eq!(count, 87);
 }
 
 #[test]

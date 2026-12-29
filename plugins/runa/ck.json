@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-runa",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Runa",
+  "summary": "Find meeting notes and save follow-up items in Runa.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "caab292278fcf6c16d948b7ff85ac828481edfc697af356d252b2df016946b7d",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "53d72f6c7270260bad735569b57e5dd8267f8cb703ca973712a7f1ab547ed8ed",
+      "bytes": 236
+    },
+    {
+      "path": "skills/runa-guide/SKILL.md",
+      "sha256": "c87de5ebe19ea35942c891f453e3421b0e6539a84228e63ffdb52f6edfb5a880",
+      "bytes": 401
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.runa/v1",
+      "guide": "skills/runa-guide/SKILL.md"
+    }
+  }
+}

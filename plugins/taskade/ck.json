@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-taskade",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Taskade",
+  "summary": "Work with Taskade projects, tasks, and apps.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "da34e980cdcecdbf67a4cd2fa5c0b00cc7bfec7d4967d552445dc9e333181db2",
+      "bytes": 439
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "849fc5ba007a1dee5ff1e6a10eb66431a29b4735f077e2aa49a6790c1c2e17e3",
+      "bytes": 234
+    },
+    {
+      "path": "skills/taskade-guide/SKILL.md",
+      "sha256": "26a15c746be24d46a21971c6b604e2d50276e62b38abb3b68b936d64e4a2bff3",
+      "bytes": 412
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.taskade/v1",
+      "guide": "skills/taskade-guide/SKILL.md"
+    }
+  }
+}

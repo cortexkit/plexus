@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "repliqo",
+  "displayName": "Repliqo",
+  "description": "Triage shared inboxes and reply to email in Repliqo.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

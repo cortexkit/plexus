@@ -1,4 +1,10 @@
 {
+  "adaptlypost": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://adaptlypost.com"
+    }
+  },
   "adwave": {
     "none": {
       "reason": "This release does not include an icon.",
@@ -16,12 +22,6 @@
     "source": "https://raw.githubusercontent.com/amplitude/mcp-marketplace/58e9d33c2867dff69ff834c566a0e320e8a06677/plugins/amplitude/assets/logo.svg",
     "source_sha256": "66539980eb1c77ab911987e3f017608eaab1e7124140677529b41c75d5cc6bed"
   },
-  "apify": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://docs.apify.com/mcp"
-    }
-  },
   "atlassian": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "637d6dfa5282beb54f21d0a195fa7e46f3e02e4002dfeafa6424284e075498d4",
@@ -33,6 +33,18 @@
     "sha256": "bfcf476487ddc8080800de691e1015e83e3548a413d43e714b0f26e1413c5b00",
     "source": "https://a.storyblok.com/f/234930/cc1430be9f/attio-logo-pack.zip",
     "source_sha256": "f2a55cbfd8705514b266aea70580452465f1977962a1f34501443b0d23e8db6d"
+  },
+  "audionotes": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://www.audionotes.app/mcp"
+    }
+  },
+  "call4me": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://call4.me/mcp"
+    }
   },
   "canva": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -57,6 +69,18 @@
     "source": "https://raw.githubusercontent.com/cloudflare/skills/632f781b4a1f889050af7dbf70e83375135ba1ad/icon.png",
     "source_sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290"
   },
+  "costory": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://docs.costory.io/features/mcp"
+    }
+  },
+  "courier-by-autolane": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://docs.goautolane.com/courier/courier-mcp"
+    }
+  },
   "creem": {
     "none": {
       "reason": "This release does not include an icon.",
@@ -80,6 +104,18 @@
       "link": "https://elevenlabs.io/docs/eleven-api/resources/mcp-server"
     }
   },
+  "endless": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://endless.app/mcp"
+    }
+  },
+  "equibles": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://equibles.com/docs/mcp"
+    }
+  },
   "figma": {
     "note": "Archive member: Figma Brand Assets/Figma Icon (Full-color)/Figma Icon (Full-color).svg.",
     "sha256": "63a05aa562ac70965f24c2c973cfafad14255b87836b47c3564f0369792de248",
@@ -96,6 +132,24 @@
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.fish.audio/overview/mcp"
+    }
+  },
+  "fotor": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://www.fotor.com/mcp/"
+    }
+  },
+  "frihet": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://docs.frihet.io/en/desarrolladores/ai-agent"
+    }
+  },
+  "fulcra": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://docs.fulcradynamics.com/mcp/"
     }
   },
   "gitlab": {
@@ -231,6 +285,12 @@
     "source": "https://www.notion.com/front-static/logo-ios-v2.png",
     "source_sha256": "c5f36638af616579948b2255d14762cbf5d529f160db0710a791943da09d65a6"
   },
+  "onehaus": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://onehaus.app/docs/connect"
+    }
+  },
   "pagerduty": {
     "sha256": "53a2f7c704c8dea25ecef50a7505ca7adebb23196b18b336fe2d8f97df3706af",
     "source": "https://www.pagerduty.com/favicon/prod/icon.svg",
@@ -241,6 +301,18 @@
     "sha256": "a792e387d011f61ba4f28304fb89ebd5126d727a2be686eff20560e4eed3d078",
     "source": "https://raw.githubusercontent.com/paypal/AI-Toolkit/89ac03f4f7fe27a45163ebeae44a61899735cdd4/assets/Avatars-Square-PayPal-RGB.svg",
     "source_sha256": "d1446cb495c57b528ec652faed428227b88f55346a51de0aae8648440d769e75"
+  },
+  "peakflo-spaces": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://spaces.peakflo.ai/docs/mcp/"
+    }
+  },
+  "plunko": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://plunko.no/integrasjoner/claude"
+    }
   },
   "posthog": {
     "note": "PostHog's rounded tile. The untiled mark has a black part that disappears on dark backgrounds.",
@@ -266,10 +338,22 @@
     "source_sha256": "b02d5fa9e12d74e6bebbdb771f100c47f64600da89835a742602c530d5ffd6a6",
     "note": "Cropped to the tile, without the source's empty margin."
   },
+  "repliqo": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://docs.repliqo.app/mcp/"
+    }
+  },
   "rollstack": {
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.rollstack.com/api/mcp-server"
+    }
+  },
+  "runa": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://www.joinruna.com/blog/runa-chatgpt-claude-meeting-context"
     }
   },
   "sanity": {
@@ -284,11 +368,23 @@
       "link": "https://docs.seltz.ai/mcp-server"
     }
   },
+  "sendhour": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://sendhour.com/docs"
+    }
+  },
   "sentry": {
     "note": "Rendered with the background color stated in the SVG itself; the smaller untiled variant disappears on dark backgrounds.",
     "sha256": "2b92fdca8f2b02f01c8b499cb31d48d9a7c04c2bee5f847fad093361f71c09a9",
     "source": "https://raw.githubusercontent.com/getsentry/plugin-claude/d2388177a1d6b2726d55befcb829908bda149ed8/assets/logo.svg",
     "source_sha256": "e5935afc31e5084860e5ddafae804b0620d38345bd09250c9ef081edae0ef733"
+  },
+  "shipstatic": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://docs.shipstatic.com/mcp"
+    }
   },
   "slack": {
     "sha256": "7735633d19e01d5b3d59c55fb341ad894a2b84b351709b4f5720599c30a1ebc7",
@@ -299,6 +395,12 @@
     "none": {
       "reason": "This release does not include an icon.",
       "link": "https://docs.snyk.io/agent-security/evo-by-snyk/platform-surfaces/evo-mcp-server"
+    }
+  },
+  "sprites": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://sprites.ai/mcp"
     }
   },
   "stripe": {
@@ -318,10 +420,22 @@
       "link": "https://help.superlist.com/en/articles/658028-superlist-mcp-server"
     }
   },
-  "tavily": {
+  "taplio": {
     "none": {
       "reason": "This release does not include an icon.",
-      "link": "https://docs.tavily.com/documentation/mcp"
+      "link": "https://taplio.com/taplio-linkedin-mcp"
+    }
+  },
+  "taskade": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://www.taskade.com/docs/mcp/hosted-mcp"
+    }
+  },
+  "taskaid": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://taskaid.ai/docs/mcp"
     }
   },
   "testmu-ai": {
@@ -365,6 +479,12 @@
       "link": "https://www.tripo3d.ai/help/mcp/getting-started-with-tripo-studio-mcp"
     }
   },
+  "upload-post": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://docs.upload-post.com/guides/mcp-server-integration"
+    }
+  },
   "vercel": {
     "note": "Vercel's avatar (white triangle on a black tile) drawn at 512 px; the untiled black mark disappears on dark.",
     "sha256": "4379e7fd2b6000bfd3fc10563036d9908aadd16596804a2e242760de884ac6e7",
@@ -381,5 +501,11 @@
     "sha256": "4a19e750bda808545f3b84d2d62502aca98a101c58b1f413bd9ab75cea2937fd",
     "source": "https://play-lh.googleusercontent.com/5QoCalg4ySzDncF8lhWUVCYy6UzWnUCBjYB0ouRt8k5QARhiYT78IDcecoa6oGFT_S4UmZBWCaVvJS_Pp-HJqXg=w512-h512",
     "source_sha256": "5a39c1c35a0813ab8925248990100c7d6578d39f3f5de228f9a6e046c9db8251"
+  },
+  "xpost": {
+    "none": {
+      "reason": "This release does not include an icon.",
+      "link": "https://xpost.to/mcp"
+    }
   }
 }

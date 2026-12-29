@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.testmu-ai/v1",
+      "tag": "plugin:cortexkit.testmu_ai/v1",
       "guide": "skills/testmu-ai-guide/SKILL.md"
     }
   }

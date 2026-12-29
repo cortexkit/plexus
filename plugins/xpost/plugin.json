@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "xpost",
+  "displayName": "xpost",
+  "description": "Draft, schedule, and review social posts in xpost.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

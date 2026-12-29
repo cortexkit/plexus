@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-endless",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Endless",
+  "summary": "Find workspace assets and create media in Endless.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "3e75ded535fd0e6868df1a43e6601ade283f9a4b78aac5fe6d774bd0c80afd23",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ce0d2a9f9a13871933e4d6bd9049bbae2b00938306635b55c1c61310bb14ad0e",
+      "bytes": 240
+    },
+    {
+      "path": "skills/endless-guide/SKILL.md",
+      "sha256": "89af291036a111867440043f52d3a48338336e545048dd7ee8aa6042f0ea1d10",
+      "bytes": 367
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.endless/v1",
+      "guide": "skills/endless-guide/SKILL.md"
+    }
+  }
+}

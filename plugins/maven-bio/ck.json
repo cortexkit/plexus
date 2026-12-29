@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.maven-bio/v1",
+      "tag": "plugin:cortexkit.maven_bio/v1",
       "guide": "skills/maven-bio-guide/SKILL.md"
     }
   }

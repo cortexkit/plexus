@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.transcribe-so/v1",
+      "tag": "plugin:cortexkit.transcribe_so/v1",
       "guide": "skills/transcribe-so-guide/SKILL.md"
     }
   }

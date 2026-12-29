@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-shipstatic",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ShipStatic",
+  "summary": "Publish static sites and manage domains in ShipStatic.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "f434386356db195b645ffca5953e5f268743be7ddb4978199d05eb5d5e7b990d",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e88b38dea75052a608c872b081fdbf5f3d7345447ffa54e411ae51a52f011a4b",
+      "bytes": 250
+    },
+    {
+      "path": "skills/shipstatic-guide/SKILL.md",
+      "sha256": "0dfd2666e8769bbb684a3e3f32bfb68e788964aa9160673658c8774513991fc5",
+      "bytes": 365
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.shipstatic/v1",
+      "guide": "skills/shipstatic-guide/SKILL.md"
+    }
+  }
+}

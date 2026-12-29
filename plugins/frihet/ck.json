@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-frihet",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Frihet",
+  "summary": "Handle invoices, expenses, and accounting records in Frihet.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "324e684fc2e2e1115d46d475b8516f15d7988abba59e919c650e9db67d8b0c4b",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cdc061ed41d1b2255f6e67339dd094911255b1caac54fcc855d1d97f95fd261b",
+      "bytes": 248
+    },
+    {
+      "path": "skills/frihet-guide/SKILL.md",
+      "sha256": "914d2c1040732c45a3e40a18abf1b33eec01dc6544ec4ef6c8a579e3f4739495",
+      "bytes": 374
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.frihet/v1",
+      "guide": "skills/frihet-guide/SKILL.md"
+    }
+  }
+}

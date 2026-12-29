@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.timelinesai-whatsapp/v1",
+      "tag": "plugin:cortexkit.timelinesai_whatsapp/v1",
       "guide": "skills/timelinesai-whatsapp-guide/SKILL.md"
     }
   }
