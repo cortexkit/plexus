@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-statsig",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Statsig",
+  "summary": "Work with experiments and feature flags in Statsig.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "7b6f784b85ced11b5c8ab87175e5dcab3257d3f575649113e22c56cc8ec3a21a",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c48c49ff2d911baf9e82eb0139ca15dc81b4da4dcfb45b5369241f0fcc5dab0e",
+      "bytes": 241
+    },
+    {
+      "path": "skills/statsig-guide/SKILL.md",
+      "sha256": "7ba9ea86a1a84b195dbbc57cfd971224d04ad8d21a97fb7dfac35c221a0c1b10",
+      "bytes": 309
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.statsig/v1",
+      "guide": "skills/statsig-guide/SKILL.md"
+    }
+  }
+}

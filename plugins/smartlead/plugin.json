@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "smartlead",
+  "displayName": "Smartlead",
+  "description": "Work with Smartlead campaigns and leads.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

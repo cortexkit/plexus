@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "searchatlas",
+  "displayName": "Search Atlas",
+  "description": "Look up SEO and marketing data in Search Atlas.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

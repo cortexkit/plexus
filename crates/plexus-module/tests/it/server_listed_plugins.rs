@@ -714,6 +714,147 @@ async fn developer_packages_pass_catalog_consumer_check() {
             "https://mcp2.readwise.io/mcp",
             SignIn::OAuth,
         ),
+        (
+            "pennylane",
+            "Pennylane",
+            "https://mcp.pennylane.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "refero",
+            "Refero",
+            "https://api.refero.design/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "resend",
+            "Resend",
+            "https://mcp.resend.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "restream",
+            "Restream",
+            "https://mcp.restream.io/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "revenuecat",
+            "RevenueCat",
+            "https://mcp.revenuecat.ai/mcp",
+            SignIn::Key("revenuecat"),
+        ),
+        (
+            "robinhood",
+            "Robinhood Trading",
+            "https://agent.robinhood.com/mcp/trading",
+            SignIn::OAuth,
+        ),
+        ("runpod", "Runpod", "https://mcp.runpod.io/", SignIn::OAuth),
+        (
+            "runway",
+            "Runway",
+            "https://mcp.runwayml.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "ryze",
+            "Ryze AI",
+            "https://connector.get-ryze.ai/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "salesloft",
+            "Salesloft",
+            "https://mcp.salesloft.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "scrapecreators",
+            "Scrape Creators",
+            "https://api.scrapecreators.com/mcp",
+            SignIn::Key("scrapecreators"),
+        ),
+        (
+            "searchatlas",
+            "Search Atlas",
+            "https://mcp.searchatlas.com/mcp/",
+            SignIn::OAuth,
+        ),
+        (
+            "semrush",
+            "Semrush",
+            "https://mcp.semrush.com/v2/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "seranking",
+            "SE Ranking",
+            "https://api.seranking.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "servicem8",
+            "ServiceM8",
+            "https://api.servicem8.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "smartlead",
+            "Smartlead",
+            "https://mcp.smartlead.ai/mcp",
+            SignIn::Key("smartlead"),
+        ),
+        (
+            "snaptrade",
+            "SnapTrade Portfolio",
+            "https://agent.snaptrade.com/mcp/portfolio",
+            SignIn::OAuth,
+        ),
+        (
+            "spacefast",
+            "Spacefast",
+            "https://mcp.spacefast.com",
+            SignIn::OAuth,
+        ),
+        ("speko", "Speko", "https://mcp.speko.ai/mcp", SignIn::OAuth),
+        (
+            "statsig",
+            "Statsig",
+            "https://api.statsig.com/v3/mcp",
+            SignIn::OAuth,
+        ),
+        ("sunra", "Sunra", "https://mcp.sunra.ai", SignIn::OAuth),
+        (
+            "sunsama",
+            "Sunsama",
+            "https://api.sunsama.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "superhuman",
+            "Superhuman Mail",
+            "https://mcp.mail.superhuman.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "superme",
+            "SuperMe",
+            "https://mcp.superme.ai",
+            SignIn::OAuth,
+        ),
+        (
+            "supermemory",
+            "Supermemory",
+            "https://mcp.supermemory.ai/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "svelte",
+            "Svelte",
+            "https://mcp.svelte.dev/mcp",
+            SignIn::Public,
+        ),
     ] {
         match auth {
             SignIn::Public => check_package_with_needs(plugin, title, url, Value::Null).await,
@@ -850,7 +991,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 150);
+    assert_eq!(count, 176);
 }
 
 #[test]

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "superme",
+  "displayName": "SuperMe",
+  "description": "Work with your SuperMe assistant from other apps.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

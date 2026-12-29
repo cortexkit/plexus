@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-seranking",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "SE Ranking",
+  "summary": "Research keywords, domains and backlinks in SE Ranking.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "fb0d8b7c194d689bbbbbcae6c178b5a0547210e024b301036afd74ed6821d845",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5c066681925ad0bfffafbbdf9fe5ed3f8e06f7c82e28c1f944110705bed83850",
+      "bytes": 250
+    },
+    {
+      "path": "skills/seranking-guide/SKILL.md",
+      "sha256": "eb9df4e817943dbe0d6f1fc07ba082bb08aca97275feee23e4f25c373b7724fc",
+      "bytes": 328
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.seranking/v1",
+      "guide": "skills/seranking-guide/SKILL.md"
+    }
+  }
+}

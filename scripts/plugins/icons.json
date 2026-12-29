@@ -608,6 +608,12 @@
     "source": "https://raw.githubusercontent.com/paypal/AI-Toolkit/89ac03f4f7fe27a45163ebeae44a61899735cdd4/assets/Avatars-Square-PayPal-RGB.svg",
     "source_sha256": "d1446cb495c57b528ec652faed428227b88f55346a51de0aae8648440d769e75"
   },
+  "pennylane": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://pennylane-mcp.readme.io/docs/getting-started"
+    }
+  },
   "perplexity": {
     "none": {
       "reason": "Logo not included in this release.",
@@ -752,10 +758,28 @@
       "link": "https://docs.readwise.io/tools/mcp"
     }
   },
+  "refero": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://doc.refero.design/mcp/getting-started"
+    }
+  },
   "render": {
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://render.com/docs/mcp-server"
+    }
+  },
+  "resend": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://resend.com/docs/mcp-server"
+    }
+  },
+  "restream": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://restream.io/mcp/docs"
     }
   },
   "retool": {
@@ -764,10 +788,46 @@
       "link": "https://docs.retool.com/org-users/guides/mcp"
     }
   },
+  "revenuecat": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.revenuecat.com/docs/tools/mcp/setup"
+    }
+  },
+  "robinhood": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://robinhood.com/us/en/support/articles/onboarding-an-external-agent/"
+    }
+  },
   "rootly": {
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://docs.rootly.com/integrations/mcp-server"
+    }
+  },
+  "runpod": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.runpod.io/get-started/mcp-servers"
+    }
+  },
+  "runway": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.runwayml.com/hc/en-us/articles/51931843164691-Connecting-to-Runway-MCP"
+    }
+  },
+  "ryze": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.get-ryze.ai/claude/connect"
+    }
+  },
+  "salesloft": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.salesloft.com/s/article/Connect-Salesloft-MCP-Server-in-ChatGPT"
     }
   },
   "sanity": {
@@ -776,10 +836,28 @@
     "source": "https://raw.githubusercontent.com/sanity-io/agent-toolkit/28fe93318e5017f51b8e867afd8236745be93db5/assets/logo.svg",
     "source_sha256": "6c906e695bfcf004f7fee0b1d7388967da4a7c6a2c2f7935dac2576d04887c4c"
   },
+  "scrapecreators": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.scrapecreators.com/integrations/mcp/"
+    }
+  },
+  "searchatlas": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.searchatlas.com/hc/searchatlas-help/articles/1786754954-how-to-connect-mcp-overview.md"
+    }
+  },
   "semgrep": {
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://docs.semgrep.dev/mcp/authentication"
+    }
+  },
+  "semrush": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developer.semrush.com/api/v4/semrush-mcp/server-setup/"
     }
   },
   "sentry": {
@@ -788,10 +866,34 @@
     "source": "https://raw.githubusercontent.com/getsentry/plugin-claude/d2388177a1d6b2726d55befcb829908bda149ed8/assets/logo.svg",
     "source_sha256": "e5935afc31e5084860e5ddafae804b0620d38345bd09250c9ef081edae0ef733"
   },
+  "seranking": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://seranking.com/api/integrations/mcp/"
+    }
+  },
+  "servicem8": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://support.servicem8.com/help-center/tips-trick-more/more/how-to-connect-servicem8-to-chatgpt-with-mcp"
+    }
+  },
   "slack": {
     "sha256": "7735633d19e01d5b3d59c55fb341ad894a2b84b351709b4f5720599c30a1ebc7",
     "source": "https://play-lh.googleusercontent.com/C9w-zv2PzpS-Rr9L8PUveRfv36lfYiB2kPKiEy45ucveIYMCoUW1nKQls5VxXSJyUsNxC_s7nFqpIAbqlLbSKA=w512-h512",
     "source_sha256": "1f4326c20819c5856f1e5146ac91a7ffc17717e3eb01b0729d9b142bf4fdde4e"
+  },
+  "smartlead": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://api.smartlead.ai/mcp/setup"
+    }
+  },
+  "snaptrade": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.snaptrade.com/docs/mcp-server"
+    }
   },
   "snyk-docs": {
     "none": {
@@ -811,16 +913,70 @@
       "link": "https://docs.sonarsource.com/sonarqube-mcp-server/setup/sonarqube-cloud-hosted"
     }
   },
+  "spacefast": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://api.spacefast.com/setup.md"
+    }
+  },
+  "speko": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.speko.ai/quickstart/mcp"
+    }
+  },
+  "statsig": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.statsig.com/integrations/mcp/manual-setup"
+    }
+  },
   "stripe": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "9d51666392aa912c9d250e627c16cf762fa0b2b7bf4b76e1d54e5c3aafb73a8f",
     "source": "https://images.stripeassets.com/fzn2n1nzq965/2phuvRabuaCNWJGPHi7EFY/c74b44260751b74905cf417e5886d757/parallelogram.svg?q=80&w=1082",
     "source_sha256": "7253e3eb4657773723a696a1f4ad9c8f62794191b9f09c1359db74a51d2d3ae5"
   },
+  "sunra": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.sunra.ai/multimodal/mcp-server-setup"
+    }
+  },
+  "sunsama": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.sunsama.com/docs/ai/mcp/"
+    }
+  },
   "supabase": {
     "sha256": "d645aa9f649d13cd12b19c1d9c864f0163ad5331da202a68b90d9272a4430278",
     "source": "https://supabase.com/brand-assets/supabase-icon-green-transparent.svg",
     "source_sha256": "eb9ffcd100ad26228a578100ba7cbfc5b383e4995338d122abdc6a3b4d210ed3"
+  },
+  "superhuman": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.superhuman.com/hc/en-us/articles/46005696690317-Superhuman-Mail-MCP-Server"
+    }
+  },
+  "superme": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.superme.ai/support?section=api-and-mcp"
+    }
+  },
+  "supermemory": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://supermemory.ai/docs/supermemory-mcp/setup"
+    }
+  },
+  "svelte": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://svelte.dev/docs/ai/remote-setup"
+    }
   },
   "tavily": {
     "none": {

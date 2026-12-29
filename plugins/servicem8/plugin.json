@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "servicem8",
+  "displayName": "ServiceM8",
+  "description": "Check jobs and account information in ServiceM8.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

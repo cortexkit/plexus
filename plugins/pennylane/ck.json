@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-pennylane",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Pennylane",
+  "summary": "Find accounting records and invoices in Pennylane.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "133d9ac634abddc0f95088d64d923bff2b0693b0f73e77b603e1c9d98f34cae2",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5b1ae6c866dce4fd97324df243b43b123ecd1eb0c57a119a655fd7e57ac86395",
+      "bytes": 244
+    },
+    {
+      "path": "skills/pennylane-guide/SKILL.md",
+      "sha256": "84a03504dc22b48042880915a482ffb5ab19d369be79e843a394697214254401",
+      "bytes": 348
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.pennylane/v1",
+      "guide": "skills/pennylane-guide/SKILL.md"
+    }
+  }
+}

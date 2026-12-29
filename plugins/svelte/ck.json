@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-svelte",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Svelte",
+  "summary": "Look up Svelte documentation and check Svelte code.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "b97903e0d1705369de26fcef67f52cde08e98de3066b9f2f992ac0cfd38bd4b0",
+      "bytes": 323
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "aaead2c28e0f4504f8ce02c07ec43557fb032c0df9c8a1d7cd69603e4141fb99",
+      "bytes": 239
+    },
+    {
+      "path": "skills/svelte-guide/SKILL.md",
+      "sha256": "e349586296f87cd25c9db263ce33a90cd9e8a7752765b58979b8c01251b88447",
+      "bytes": 288
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.svelte/v1",
+      "guide": "skills/svelte-guide/SKILL.md"
+    }
+  }
+}
