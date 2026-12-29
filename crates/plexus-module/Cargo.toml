@@ -64,7 +64,7 @@ required-features = ["test-support"]
 cortexkit-causes = { workspace = true }
 cortexkit-doctor = "=0.7.7"
 cortexkit-log = { workspace = true }
-cortexkit-restore = "=0.1.8"
+cortexkit-restore = "=0.1.10"
 # `tokio` opens the relay's connection, through the computer's proxy where one is set.
 cortexkit-tls = { workspace = true, features = ["tokio"] }
 cortexkit-role-agent-data = "0.5.1"
