@@ -13,6 +13,11 @@
   },
   "files": [
     {
+      "path": "assets/icon.png",
+      "sha256": "5421a2d6b71459aa4f5e1ba0b40beab6309094d9e721424253b876379ec31ad5",
+      "bytes": 114426
+    },
+    {
       "path": "mcp.json",
       "sha256": "c1061c970654a1781a2edefa2ff90a301fe02f40e4e62035fd6e5b57a9ec6bf3",
       "bytes": 331
