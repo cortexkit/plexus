@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "elastic": {
+      "type": "streamable-http",
+      "url": "https://www.elastic.co/docs/_mcp/",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "none"
+          }
+        }
+      }
+    }
+  }
+}

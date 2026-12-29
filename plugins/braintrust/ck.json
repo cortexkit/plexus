@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-braintrust",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Braintrust (US)",
+  "summary": "Inspect Braintrust traces and evaluations.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "78e46985b7190fe7e0a90bf6a4764a6bb05ac806a7e1faaa8e6ad79ae57b1c22",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "635a62fdbbbfcccf3423fcde3a68566892f387dbdab6ba6cb016207d41744401",
+      "bytes": 243
+    },
+    {
+      "path": "skills/braintrust-guide/SKILL.md",
+      "sha256": "72a5fd6f7495e6e8fbfbf57e4f145c2eb5f35024649f22d08383d3f7266fbc5f",
+      "bytes": 272
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.braintrust/v1",
+      "guide": "skills/braintrust-guide/SKILL.md"
+    }
+  }
+}

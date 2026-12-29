@@ -10,6 +10,12 @@
     "source": "https://raw.githubusercontent.com/amplitude/mcp-marketplace/58e9d33c2867dff69ff834c566a0e320e8a06677/plugins/amplitude/assets/logo.svg",
     "source_sha256": "66539980eb1c77ab911987e3f017608eaab1e7124140677529b41c75d5cc6bed"
   },
+  "astro-docs": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.astro.build/en/guides/build-with-ai/"
+    }
+  },
   "atlassian": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "637d6dfa5282beb54f21d0a195fa7e46f3e02e4002dfeafa6424284e075498d4",
@@ -22,11 +28,47 @@
     "source": "https://a.storyblok.com/f/234930/cc1430be9f/attio-logo-pack.zip",
     "source_sha256": "f2a55cbfd8705514b266aea70580452465f1977962a1f34501443b0d23e8db6d"
   },
+  "axiom": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://axiom.co/docs/console/intelligence/mcp-server"
+    }
+  },
+  "bitrise": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.bitrise.io/en/bitrise-platform/ai/bitrise-mcp"
+    }
+  },
+  "braintrust": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.braintrust.dev/integrations/developer-tools/mcp"
+    }
+  },
   "canva": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "f9b294f13f7706bf3311dda960936d923102929963016e27baed998b6dc06060",
     "source": "https://raw.githubusercontent.com/canva-sdks/canva-skills/ffc3ebd735436f53bd6c5bf2e4cb2dc188b613cf/plugins/canva/assets/logo-canva.svg",
     "source_sha256": "49512b474d4df654125019c73231f171215ff6e4a3ae86e6fa47ce73d0e2b4b1"
+  },
+  "circleci": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://circleci.com/docs/guides/toolkit/connecting-to-the-circleci-mcp-server/"
+    }
+  },
+  "clay": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://university.clay.com/docs/connect-to-clay-mcp"
+    }
+  },
+  "clickstack": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://clickhouse.com/docs/clickstack/observability/mcp"
+    }
   },
   "clickup": {
     "sha256": "5f3d063a98c63f25edd776e316f27e902bbcd5b453443a06a259f83b046ffea8",
@@ -39,10 +81,34 @@
     "source": "https://raw.githubusercontent.com/cloudflare/skills/632f781b4a1f889050af7dbf70e83375135ba1ad/icon.png",
     "source_sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290"
   },
+  "consensus": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.consensus.app/mcp-clients/other-mcp-clients"
+    }
+  },
+  "contentful": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://www.contentful.com/marketplace/contentful-remote-mcp/"
+    }
+  },
   "datadog": {
     "sha256": "675b0e04fac5a0026f38e23e04e43201eaee4f1918a73cf65eb3c36f842267b8",
     "source": "https://play-lh.googleusercontent.com/Q5ICznddz5-D3K2Cp_QgoSAbdAnqqWGQw2GYajAF4BrBE3ev_7qW3eb7y5LwpQak1dyYg_ovn5YSkGKeg5aX=w512-h512",
     "source_sha256": "fb4a81e22f45af8deb6150401f2668364c063d33b2795a5e219660f03de7586b"
+  },
+  "devcycle": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.devcycle.com/cli-mcp/mcp-getting-started/"
+    }
+  },
+  "elastic": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://www.elastic.co/docs/get-started/machine-readable-docs"
+    }
   },
   "figma": {
     "note": "Archive member: Figma Brand Assets/Figma Icon (Full-color)/Figma Icon (Full-color).svg.",
@@ -114,16 +180,64 @@
     "source": "https://www.granola.ai/favicon/favicon.svg",
     "source_sha256": "c42653671d2257bd9605d1794456734012bcfc1632a344fed638116839c8e7a9"
   },
+  "heroku": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://devcenter.heroku.com/articles/heroku-remote-mcp-server"
+    }
+  },
+  "honeycomb": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.honeycomb.io/integrations/mcp/configuration-guide"
+    }
+  },
   "hugging-face": {
     "sha256": "ef371483345601110709b9a1189ecb824567c8dc2364a4a3061e7f752b301c9e",
     "source": "https://huggingface.co/datasets/huggingface/brand-assets/resolve/233827f481bf0f0f413795f1f3cd1b131f77e55a/hf-logo.svg",
     "source_sha256": "942cad1ccda905ac5a659dfd2d78b344fccfb84a8a3ac3721e08f488205638a0"
+  },
+  "jam": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://jam.dev/docs/jam-mcp"
+    }
+  },
+  "langchain-docs": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.langchain.com/use-these-docs"
+    }
   },
   "linear": {
     "note": "Archive member: linear-icon.svg. Official tiled app icon from Linear's brand kit; the untiled black mark is weak on dark backgrounds.",
     "sha256": "a7371ee28161a44e1a8269a440ca120079b60984ff8a4a11ac4e20b45294b4e7",
     "source": "https://static.linear.app/design-assets/Linear-Brand-Assets.zip?v=3",
     "source_sha256": "94e12fb9c93933e85e2e81cfeb535636ae535a82303fe9ee355e93cd35cc920a"
+  },
+  "logfire": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://pydantic.dev/docs/logfire/guides/mcp-server/"
+    }
+  },
+  "logrocket": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.logrocket.com/docs/mcp"
+    }
+  },
+  "mermaid-chart": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://mermaid.ai/docs/ai/mcp-server"
+    }
+  },
+  "microsoft-learn": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://learn.microsoft.com/en-us/training/support/mcp-developer-reference"
+    }
   },
   "miro": {
     "note": "Miro's official Google Play icon; the pinned plugin bitmap is 192×192.",
@@ -136,6 +250,12 @@
     "sha256": "198d4ecc6fcb33bf18e1da84b215d69f902b32ff907ad813b65a1bfa55b7f635",
     "source": "https://raw.githubusercontent.com/mondaycom/mcp/c3034ec0ad1cd5c90f5863535543ad955bacbb2b/assets/logo.svg",
     "source_sha256": "b9f6c653091c78d3ea7f09446f0983799ebd2fdefd6f60780091e1ffc6f2b87a"
+  },
+  "motherduck": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://motherduck.com/docs/key-tasks/ai-and-motherduck/mcp-workflows/mcp-setup/"
+    }
   },
   "neon": {
     "sha256": "aec2925272fac1a7498e9d159422b504332decb4e4d12a7cd0f92ca0b5055b4a",
@@ -152,6 +272,12 @@
     "sha256": "9d807d2a34fcbe7ef991c6a9d2a96ea0b017a4ac0331ca7a9e3ae0af81813eab",
     "source": "https://www.notion.com/front-static/logo-ios-v2.png",
     "source_sha256": "c5f36638af616579948b2255d14762cbf5d529f160db0710a791943da09d65a6"
+  },
+  "nuxt": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://nuxt.com/docs/4.x/guide/ai/mcp"
+    }
   },
   "pagerduty": {
     "sha256": "53a2f7c704c8dea25ecef50a7505ca7adebb23196b18b336fe2d8f97df3706af",
@@ -176,6 +302,12 @@
     "source_sha256": "b02d5fa9e12d74e6bebbdb771f100c47f64600da89835a742602c530d5ffd6a6",
     "note": "Cropped to the tile, without the source's empty margin."
   },
+  "raygun": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://raygun.com/documentation/product-guides/raygun-mcp-server/"
+    }
+  },
   "sanity": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "0e97ec12075aa0b86ee7fdcea5f108df3794ce68fa687f2a515f579142cace93",
@@ -193,6 +325,12 @@
     "source": "https://play-lh.googleusercontent.com/C9w-zv2PzpS-Rr9L8PUveRfv36lfYiB2kPKiEy45ucveIYMCoUW1nKQls5VxXSJyUsNxC_s7nFqpIAbqlLbSKA=w512-h512",
     "source_sha256": "1f4326c20819c5856f1e5146ac91a7ffc17717e3eb01b0729d9b142bf4fdde4e"
   },
+  "sp-global": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.kensho.com/llmreadyapi/mcp/custom/oauth-authorization-code"
+    }
+  },
   "stripe": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "9d51666392aa912c9d250e627c16cf762fa0b2b7bf4b76e1d54e5c3aafb73a8f",
@@ -203,6 +341,12 @@
     "sha256": "d645aa9f649d13cd12b19c1d9c864f0163ad5331da202a68b90d9272a4430278",
     "source": "https://supabase.com/brand-assets/supabase-icon-green-transparent.svg",
     "source_sha256": "eb9ffcd100ad26228a578100ba7cbfc5b383e4995338d122abdc6a3b4d210ed3"
+  },
+  "thousandeyes": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://docs.thousandeyes.com/product-documentation/integration-guides/thousandeyes-mcp-server"
+    }
   },
   "todoist": {
     "sha256": "4c4e26a83eb5c78334ae67948764408c62f04d87edacb802b22a1f4a42d45c21",
@@ -219,6 +363,12 @@
     "sha256": "f502e7852c6902a0897c73a73fefde071ff559ad279929866c8328de235c69e7",
     "source": "https://dhygzobemt712.cloudfront.net/Logo/Social_Square_Blue.svg",
     "source_sha256": "1d0a4b22e94c0c82503a44e2a94e4b993e12ced6c39f482ec04047acbdbd6091"
+  },
+  "webull": {
+    "none": {
+      "reason": "No logo in the initial package.",
+      "link": "https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/"
+    }
   },
   "wix": {
     "note": "Wix's own tiled Website Builder app icon. Wix publishes its stylized name as its mark; no separate product glyph was found.",

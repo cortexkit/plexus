@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-webull",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Webull",
+  "summary": "View market and account data and manage Webull orders.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "47211ee93b7f38ef1bb32343baec88fda4381c7425d53c1962f3d39e35068aa9",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "df0a2908e930f028e514d203f9e3f2806a99fb2d73a059f5649212f012b0a206",
+      "bytes": 242
+    },
+    {
+      "path": "skills/webull-guide/SKILL.md",
+      "sha256": "5852224c508988b3e12031c361103c0248d750528b9e9bce6694ee04937760b5",
+      "bytes": 282
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.webull/v1",
+      "guide": "skills/webull-guide/SKILL.md"
+    }
+  }
+}

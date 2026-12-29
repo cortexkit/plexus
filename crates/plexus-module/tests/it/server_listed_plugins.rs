@@ -131,6 +131,97 @@ async fn next_vendor_packages_pass_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn remote_service_packages_pass_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        ("axiom", "Axiom (US)", "https://mcp.axiom.co/mcp"),
+        (
+            "braintrust",
+            "Braintrust (US)",
+            "https://api.braintrust.dev/mcp",
+        ),
+        ("circleci", "CircleCI", "https://mcp.circleci.com/v1/mcp"),
+        ("clay", "Clay", "https://api.clay.com/v3/mcp"),
+        (
+            "clickstack",
+            "ClickStack",
+            "https://mcp.clickhouse.cloud/clickstack",
+        ),
+        ("consensus", "Consensus", "https://mcp.consensus.app/mcp"),
+        ("contentful", "Contentful", "https://mcp.contentful.com/mcp"),
+        ("devcycle", "DevCycle", "https://mcp.devcycle.com/mcp"),
+        ("heroku", "Heroku", "https://mcp.heroku.com/mcp"),
+        (
+            "honeycomb",
+            "Honeycomb (US)",
+            "https://mcp.honeycomb.io/mcp",
+        ),
+        ("jam", "Jam", "https://mcp.jam.dev/mcp"),
+        (
+            "logfire",
+            "Logfire (US)",
+            "https://logfire-us.pydantic.dev/mcp",
+        ),
+        ("logrocket", "LogRocket", "https://mcp.logrocket.com/mcp"),
+        (
+            "mermaid-chart",
+            "Mermaid Chart",
+            "https://mcp.mermaid.ai/mcp",
+        ),
+        ("motherduck", "MotherDuck", "https://api.motherduck.com/mcp"),
+        ("raygun", "Raygun", "https://api.raygun.com/v3/mcp"),
+        (
+            "sp-global",
+            "S&P Global",
+            "https://kfinance.kensho.com/integrations/mcp",
+        ),
+        (
+            "thousandeyes",
+            "ThousandEyes",
+            "https://api.thousandeyes.com/mcp",
+        ),
+        ("webull", "Webull", "https://api.webull.com/mcp"),
+    ] {
+        check_package(plugin, title, url).await;
+    }
+    check_package_with_needs(
+        "bitrise",
+        "Bitrise",
+        "https://mcp.bitrise.io/",
+        json!([{"provider": "bitrise"}]),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn public_docs_packages_pass_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        (
+            "astro-docs",
+            "Astro Docs",
+            "https://mcp.docs.astro.build/mcp",
+        ),
+        (
+            "elastic",
+            "Elastic Docs",
+            "https://www.elastic.co/docs/_mcp/",
+        ),
+        (
+            "langchain-docs",
+            "LangChain Docs",
+            "https://docs.langchain.com/mcp",
+        ),
+        (
+            "microsoft-learn",
+            "Microsoft Learn",
+            "https://learn.microsoft.com/api/mcp",
+        ),
+        ("nuxt", "Nuxt", "https://nuxt.com/mcp"),
+    ] {
+        check_package_with_needs(plugin, title, url, json!([])).await;
+    }
+}
+
+#[tokio::test]
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
         (

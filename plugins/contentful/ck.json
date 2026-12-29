@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-contentful",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Contentful",
+  "summary": "Read and update content in Contentful.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c742e2ff728b92e044c5a9ea0c2e9cd228c58d9a9f33cc4c1a44e0683b560f3b",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "127419787de9b4d70708450788f0cdfde10bd609b3129a3e1f13bae12185acfb",
+      "bytes": 234
+    },
+    {
+      "path": "skills/contentful-guide/SKILL.md",
+      "sha256": "b0d07b2c2f8454d861a15e88362c4ee185aa1dc07dfc2dd5b7bd629a33be87fe",
+      "bytes": 393
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.contentful/v1",
+      "guide": "skills/contentful-guide/SKILL.md"
+    }
+  }
+}

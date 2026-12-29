@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-motherduck",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "MotherDuck",
+  "summary": "Query MotherDuck databases.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "9386189788c76081f3ef1431ba385051517613d86cac89000b87b585f813b4fe",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "db7d30c962d7b8d84f19cb5d84646fda5ddea655c483d76de473cc8737214864",
+      "bytes": 223
+    },
+    {
+      "path": "skills/motherduck-guide/SKILL.md",
+      "sha256": "9fc1b8aac87ab40079bf405d80f6fa06c0dee87b58e92aa5ba43ad95e902f57a",
+      "bytes": 230
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.motherduck/v1",
+      "guide": "skills/motherduck-guide/SKILL.md"
+    }
+  }
+}

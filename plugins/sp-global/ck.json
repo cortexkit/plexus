@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-sp-global",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "S&P Global",
+  "summary": "Look up S&P Global company and market data.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "bc86a70d1faf9440c506da2bbee46a725de4a9b9d5ba6f1340bac81aebacab1f",
+      "bytes": 381
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1b782b908f192015f45969d6f51fce70d0d95452b04dc84ead243177f3884834",
+      "bytes": 238
+    },
+    {
+      "path": "skills/sp-global-guide/SKILL.md",
+      "sha256": "e1e104d41f79e8281601b5990c7c62526f97aca177384aa473543ccf82f6fbe6",
+      "bytes": 289
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.sp-global/v1",
+      "guide": "skills/sp-global-guide/SKILL.md"
+    }
+  }
+}

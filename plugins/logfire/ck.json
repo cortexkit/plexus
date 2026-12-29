@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-logfire",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Logfire (US)",
+  "summary": "Inspect Logfire traces, metrics, and logs.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c143bb9c9cdf6c626e9899be51911a7f094d0ad1f8e6731c729bf799a57afe81",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "15bf14443b2770dd604fdc973ae957cc6a8919952ae8d86ac634bbe09e4fe1c5",
+      "bytes": 237
+    },
+    {
+      "path": "skills/logfire-guide/SKILL.md",
+      "sha256": "fac673e57a0c89795eb18334c582794b3af966b5c400b845c41525539512fe38",
+      "bytes": 304
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.logfire/v1",
+      "guide": "skills/logfire-guide/SKILL.md"
+    }
+  }
+}

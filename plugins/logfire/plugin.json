@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "logfire",
+  "displayName": "Logfire (US)",
+  "description": "Inspect Logfire traces, metrics, and logs.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

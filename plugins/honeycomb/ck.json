@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-honeycomb",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Honeycomb (US)",
+  "summary": "Query Honeycomb telemetry and investigate incidents.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "36606b2c1aa23952adfbbc04d88e03d5cf6c221c66dcae0ea1e41e206245bbee",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "81de10879ff500f72e845b074b0dd6624c8d0c395b1e5e1f2fb849001f49dab1",
+      "bytes": 251
+    },
+    {
+      "path": "skills/honeycomb-guide/SKILL.md",
+      "sha256": "9fdda88014adbd5f070a098ba25872fc5fdbf9e485e2be0a75bc67d11ad5afcd",
+      "bytes": 328
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.honeycomb/v1",
+      "guide": "skills/honeycomb-guide/SKILL.md"
+    }
+  }
+}

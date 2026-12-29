@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "bitrise": {
+      "type": "streamable-http",
+      "url": "https://mcp.bitrise.io/",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "api_key",
+            "key_provider": "bitrise",
+            "header": "Authorization",
+            "prefix": "Bearer "
+          }
+        }
+      }
+    }
+  }
+}

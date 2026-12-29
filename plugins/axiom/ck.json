@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-axiom",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Axiom (US)",
+  "summary": "Query logs and events in Axiom.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "06600ebee0d4752b8c69a0d4395b8fb5d954078eff934ab6ec6dbabbcfe0770f",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1813442002dfdcd02828d8c90ade650f2565356a97d66149a306ccfafccfd778",
+      "bytes": 222
+    },
+    {
+      "path": "skills/axiom-guide/SKILL.md",
+      "sha256": "411303c6479f4eda4303aa3b68a7aa4162fef7958c21b658fc7cbc635be26084",
+      "bytes": 310
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.axiom/v1",
+      "guide": "skills/axiom-guide/SKILL.md"
+    }
+  }
+}

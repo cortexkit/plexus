@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-elastic",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Elastic Docs",
+  "summary": "Search Elastic documentation.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "fc84b32a172e56a97e879e61c1f149e38e6849c1043752a60cf040b91d3083f5",
+      "bytes": 331
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7e9c4590f3bf0678f7a6e2e02ee4efcbf2b4b9baca02d0b3bcba7eeee5b4a53a",
+      "bytes": 224
+    },
+    {
+      "path": "skills/elastic-guide/SKILL.md",
+      "sha256": "68e2d7c90b9aebe139df1e14ff4549e56e023470b76a59756deb98be16e5e81f",
+      "bytes": 241
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.elastic/v1",
+      "guide": "skills/elastic-guide/SKILL.md"
+    }
+  }
+}
