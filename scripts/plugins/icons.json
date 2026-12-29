@@ -1140,16 +1140,16 @@
     }
   },
   "longbridge": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://open.longbridge.com/docs/mcp"
-    }
+    "source": "https://github.com/longbridge.png?size=512",
+    "source_sha256": "887bdabe04a216b95bc5a6b403f776231eb8f9946f64f0444a8bcdab618d9474",
+    "sha256": "1b328cbf7cc787331f2f00ab17bc354b51f4e2780e2f342bc91980ecdd759829",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "lovable": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.lovable.dev/integrations/lovable-mcp-server"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/b6/46/7b/b6467b0a-91eb-c92b-c9dc-46abffa7cd6c/app-icon-0-0-1x_U007epad-0-0-0-1-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "95051e34337f421356370d8fcbe0051e292caa672a82b0c4aa12a8351801d905",
+    "sha256": "e50ce418e71d3f919713581d081698e1097ffc5e5a321fc35b7fbead259a9db7",
+    "note": "Official App Store icon for Lovable: Build Apps With AI."
   },
   "lusha": {
     "none": {
@@ -1164,10 +1164,10 @@
     }
   },
   "magicpatterns": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://www.magicpatterns.com/docs/documentation/features/mcp-server/overview"
-    }
+    "source": "https://github.com/magicpatterns.png?size=512",
+    "source_sha256": "46eeef5fd31c6953c02c354e049fe462fcc049226fad7957a6c56f096873b581",
+    "sha256": "0de56ec4200a97eff8a3fb8f195920c41beb735ffdc12295add4336f42f7622b",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "magnific": {
     "none": {
@@ -1176,28 +1176,28 @@
     }
   },
   "mailchimp": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://mailchimp.com/developer/mcp/guides/connect"
-    }
+    "source": "https://github.com/mailchimp.png?size=512",
+    "source_sha256": "63631a9c4adb792138ef5ab63edcb658e84bc9785bd44f299ab9e2c10962cd6f",
+    "sha256": "c426c4201c42a9c1694b32e75c70e3c48a023581ff7f397b8cd2abda95fff434",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "mailerlite": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://developers.mailerlite.com/mcp"
-    }
+    "source": "https://github.com/mailerlite.png?size=512",
+    "source_sha256": "0c930668975c54ac6cffa4cb5ba54d695ae0ac45b906eb32a18c2abc133574fd",
+    "sha256": "b8e9c4519ea16e247201477911018917d6016321ffe32920f69548eedf80e47a",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "make": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://developers.make.com/mcp-server/connect-using-oauth"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/54/20/7e/54207e94-740b-20c7-9a53-a6884784f42f/AppIcon-0-0-1x_U007emarketing-0-6-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "483164f89e302c566aa9ac7f9966b84a1096f76d0c4e988a059c33ef252e28ae",
+    "sha256": "94bee959e53a651ba49dcdc20f2e9d1f6f65ac57eb8010521cb0abf1532c2c03",
+    "note": "Official App Store icon for Make for iOS."
   },
   "mapbox": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.mapbox.com/api/guides/mcp-server/"
-    }
+    "source": "https://github.com/mapbox.png?size=512",
+    "source_sha256": "3c56dbef8ebda7a4d462205682a4be3f9832d8ac10207917244a2cd9ed0bcc92",
+    "sha256": "f0780a9c6059fa30318b05a7b431f2e4aea2a03bb05625fb283fd891c535a8d0",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "massive": {
     "none": {
@@ -1206,10 +1206,10 @@
     }
   },
   "maven-bio": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://mavenbio.com/integrations/mcp"
-    }
+    "source": "https://mavenbio.com/android-chrome-512x512.png",
+    "source_sha256": "fc472e351d2ccf9754d7e2b62b6210ba7851f6da2916420715fbda29612c8928",
+    "sha256": "4b019a59917df7b32063c7f9d623dc9568b5310149aae67e74532f2335b652f9",
+    "note": "Icon linked from the service website."
   },
   "mayar": {
     "none": {
@@ -1230,16 +1230,16 @@
     }
   },
   "mercury": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.mercury.com/docs/connecting-mercury-mcp"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/07/dd/68/07dd6803-2c9b-a035-5eda-da25d2fc76af/AppIcon-Release-0-0-1x_U007ephone-0-1-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "1701a1180c5161aedc22e11ed8292a423cacef6f4a41ba6c22a02115f46a60a4",
+    "sha256": "1219bafc3cad1babb52248c8287c4e5e678f42e2de50b33e0cac11200e1dfded",
+    "note": "Official App Store icon for Mercury | Bank Differently."
   },
   "mermaid-chart": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://mermaid.ai/docs/ai/mcp-server"
-    }
+    "source": "https://github.com/Mermaid-Chart.png?size=512",
+    "source_sha256": "54a0357bc36aae8d748843cd95e223caafe6acb15858b83871f69dcc58ef4da8",
+    "sha256": "a97ffc98384f1c00d229144fb0b781ab3ef57049cfe81d55f0920bdbf231eebe",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "meshy": {
     "none": {
@@ -1248,10 +1248,10 @@
     }
   },
   "metricool": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://help.metricool.com/how-to-connect-metricools-mcp-eqp9h"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/cd/fe/56/cdfe5606-a818-95af-3408-e2af0a8b8f6a/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "9ca2323ca44a9775afce0eaf88a063f4fb686ee11d531c9e1ca36f7a44aa7fc9",
+    "sha256": "e067d403658e4f7b7524defaef4f36cc905d4b272c30c0f7be64c77a28713042",
+    "note": "Official App Store icon for Metricool."
   },
   "microsoft-learn": {
     "none": {
@@ -1260,10 +1260,10 @@
     }
   },
   "mintlify": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://www.mintlify.com/docs/ai/mintlify-mcp"
-    }
+    "source": "https://github.com/mintlify.png?size=512",
+    "source_sha256": "5bf346651aca4780eff06e94d894e86cbb484e7c5f5aaf01c6a06b1430f87b9b",
+    "sha256": "b1f6fc61f504d839399752b1da2a2fc804a203b4f061c42b725de098e579aeeb",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "miro": {
     "note": "Miro's official Google Play icon; the pinned plugin bitmap is 192×192.",
@@ -1272,10 +1272,10 @@
     "source_sha256": "82bff259eb346bc1f2aee558d0d6cc08b83ef2b3246a93a8c281ba97f7935270"
   },
   "mixpanel": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://github.com/mixpanel/docs/blob/main/docs/mcp.mdx"
-    }
+    "source": "https://github.com/mixpanel.png?size=512",
+    "source_sha256": "3dc807f93e0c3daa6fdacbc76b701ed13d8e674ea93bbbf336afb6d1c7316073",
+    "sha256": "196ce4a5f9bdb3c4c5a750fc30cd5db720f4261a99f1f522944e0ac965056fe8",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "mobbin": {
     "none": {
@@ -1302,10 +1302,10 @@
     }
   },
   "moomoo": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://open.moomoo.com/mcp-docs/overview"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ef/c4/2d/efc42d21-5214-1ae6-5c53-39bdd38897f0/AppIcon-MooMoo-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "522d4779b2ef7cf7fcc0b6b5e32369595d63cac73cadcf33019eb2ddde8a2367",
+    "sha256": "c4f245db60f1d0ce2657c24fd571563c45619564b6721c21dbc3a97b05308345",
+    "note": "Official App Store icon for moomoo: Investing & Trading."
   },
   "motherduck": {
     "none": {
@@ -1314,16 +1314,16 @@
     }
   },
   "mural": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://www.mural.co/blog/get-started-with-mural-mcp-server"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/3d/f8/b8/3df8b8e7-1d71-bf63-0bb2-c1d56562481a/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "ae885b22915eb9899b0386144e2c4a8cb89c8620a4ece12a9337a9b95e9e24d0",
+    "sha256": "57305b3e879a66e01ad58c74f15b7403b94e147f200a4d4d586d03b20f110d00",
+    "note": "Official App Store icon for Mural - Visual Collaboration."
   },
   "navan": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://developer.navan.com/mcp/"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/db/7d/c3/db7dc334-7146-14a3-7ce8-d054d5e930c1/AppIcon-0-0-1x_U007ephone-0-1-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "1e0fc7b78e354757fe666c23f5f54f82a8870689637f0758056ad9ac20fd67e8",
+    "sha256": "b9e63364ff90679d6e5429b0848d437dcf74689b5ef60c14ab23f0b8b1434482",
+    "note": "Official App Store icon for Navan."
   },
   "neon": {
     "sha256": "aec2925272fac1a7498e9d159422b504332decb4e4d12a7cd0f92ca0b5055b4a",
@@ -1337,10 +1337,10 @@
     "source_sha256": "648078f838c6b1cd3e1db940120f32834bb02ce0fc777973ad963e84c5edb5d2"
   },
   "new-relic": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.newrelic.com/docs/agentic-ai/mcp/setup/"
-    }
+    "source": "https://github.com/newrelic.png?size=512",
+    "source_sha256": "7be98338c5209cd3f090f39e9e6157029ca21d7b98aeba43dea5adb9e52f5a18",
+    "sha256": "ce658183121184683fb63f0ce2d3ae98f3c9af71ee610c2dc9e8fea2abd9bdd8",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "ngrok": {
     "none": {
@@ -1349,10 +1349,10 @@
     }
   },
   "northbeam": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.northbeam.io/docs/northbeam-mcp"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/cd/95/fb/cd95fbe8-891b-ca95-9af5-e9acb7ff0ef0/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "5cd4e2e96aaeae2dd7b4134e9a60fc7e9f8b8fd6460f4b448c2dc9963c15ce2c",
+    "sha256": "bcfb9eee33ba28676e64109f3256ae918208f4cfecf2215ceee50870c010ed04",
+    "note": "Official App Store icon for Northbeam."
   },
   "notion": {
     "sha256": "9d807d2a34fcbe7ef991c6a9d2a96ea0b017a4ac0331ca7a9e3ae0af81813eab",
@@ -1360,10 +1360,10 @@
     "source_sha256": "c5f36638af616579948b2255d14762cbf5d529f160db0710a791943da09d65a6"
   },
   "nuxt": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://nuxt.com/docs/4.x/guide/ai/mcp"
-    }
+    "source": "https://github.com/nuxt.png?size=512",
+    "source_sha256": "5606275f7a80a0ddd4f4a699f46690785ca2088c42dce1eafe7d937900820f9f",
+    "sha256": "92f44a00901ccac201041d88417f8d4f446fd80aa14644ea3973edc47ecb2675",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "omneky": {
     "none": {
@@ -1384,10 +1384,10 @@
     }
   },
   "onehaus": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://onehaus.app/docs/connect"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/76/7d/72/767d72a9-9d1c-60dc-976f-3390b7bdc977/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "22720417a839c00d17d208def8d56a3ba42aad1ac760408a57c900345802de7d",
+    "sha256": "ee91f1f67a341aa3cc6abd1d2eeff797592e239c33f79e23bd6ab06fb2ed1b3c",
+    "note": "Official App Store icon for OneHaus: Household Organizer."
   },
   "openai-docs": {
     "none": {
@@ -1414,22 +1414,22 @@
     }
   },
   "opusclip": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://help.opus.pro/api-reference/agent-setup"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/4d/3b/ea/4d3bea85-e49c-4976-2994-d9e28adc7639/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "578aa4b317a8272537719a2a0d3b90b283584aeb80da6aacc2b5f4611e18341f",
+    "sha256": "318beaabef711f5fcc73a348d9e8dcae2c384313e3c72646986cf558426e25d8",
+    "note": "Official App Store icon for OpusClip - AI video clipping."
   },
   "oreilly": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://www.oreilly.com/online-learning/support/mcp-guide.html"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/97/bd/9a/97bd9a58-42ee-08fb-61b3-31cc9e028acb/AppIcon-0-0-1x_U007epad-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "932d10aa790c967424783264317592265cc1d87c5829a2e7833d047ae562a385",
+    "sha256": "20a5de2d394111fcfb6e71539980a151095c3b9718c1ae343003d359340ff064",
+    "note": "Official App Store icon for O'Reilly."
   },
   "otter": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://help.otter.ai/hc/en-us/articles/35287607569687-Otter-MCP-Server"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/a2/0c/35/a20c35c2-89b3-5cf7-fcd5-9a76892c4bfd/otter-logo-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "47cccabf4ed647cef7894f6fc300169afbaeb88a671303b5cf8e1dd0c4e68908",
+    "sha256": "6be53bf046623d787f71fd98c7e27a543f40e96487a8c257939542bf49c8e27e",
+    "note": "Official App Store icon for Otter Transcribe Voice Notes."
   },
   "outer": {
     "none": {
@@ -1443,10 +1443,10 @@
     "source_sha256": "cd5e1aab481e30ae9b874aa652011560aae097e411b38c76426743caf0518291"
   },
   "pandadoc": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://developers.pandadoc.com/docs/how-to-use-the-pandadoc-mcp-server"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/41/02/fb/4102fb0a-e77a-5503-f4d9-e82055ae4843/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "a368cad93b2481a7e4add150de47ac7d67a97c0dece5e18582bb5ae13f73fda6",
+    "sha256": "b9e2c5f3ee58ae5128a2ccb7f8cc87b63e96d7a8e4a22515ba839cfbe6cfdc63",
+    "note": "Official App Store icon for PandaDoc - Create & Send docs."
   },
   "paper-cloud": {
     "none": {
@@ -1479,16 +1479,16 @@
     }
   },
   "perplexity": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.perplexity.ai/docs/getting-started/integrations/mcp-server"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/fa/86/09/fa860938-23b7-bed5-670b-f0136908f7a4/AppIcon-0-0-1x_U007epad-0-0-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "0ed32155e504b405ae17a8e46533e171e5b1d3f92f481ae7d7590b732fa25793",
+    "sha256": "388559fbf96a5a85b1e9e0a51dc5a181cf9ced1e8796125d989fe86487bcdfe2",
+    "note": "Official App Store icon for Perplexity: AI Agent & Search."
   },
   "phantom-connect": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://docs.phantom.com/resources/mcp-server"
-    }
+    "source": "https://github.com/phantom.png?size=512",
+    "source_sha256": "02af9fea9323f7a6cc780b41f77513835541a02570e8aec67f7367970edd9449",
+    "sha256": "4e548667636161c9124c2a1336254d769a67ff1517bdb76b6582c0d86a659ad4",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "photon": {
     "none": {
@@ -1497,10 +1497,10 @@
     }
   },
   "picsart": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://picsart.com/tutorials/how-to-connect-picsart-mcp-to-claude-for-ai-powered-content-creation/"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/39/42/ab/3942ab53-0880-cd72-7d72-94410d218dad/AppIcon-0-0-1x_U007emarketing-0-8-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "25a6ad42f71ff3f6930792751823e4d58081b966adf01b61db213dc19d616135",
+    "sha256": "139336bc725b149aef49fc2716ebfc0e825fc2d9627fe2ff62eec3d884bcc587",
+    "note": "Official App Store icon for Picsart AI Photo Editor, Video."
   },
   "pinecone-docs": {
     "none": {
@@ -1509,16 +1509,16 @@
     }
   },
   "pipedrive": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://support.pipedrive.com/en/article/mcp"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/fd/5c/d6/fd5cd688-27c9-efd4-1fa5-f7922792f378/AppIcon-0-0-1x_U007epad-0-1-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "c7ecf2f7cf46e6a260a22f77096ecf7e40bea92a47daa168ba499966a0c37757",
+    "sha256": "1752d549b2e7ea592c7344a3909154b7403cdbc85f430f920a4b0a5add40b9a3",
+    "note": "Official App Store icon for Pipedrive – Sales CRM."
   },
   "planetscale": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://planetscale.com/docs/mcp-server"
-    }
+    "source": "https://github.com/planetscale.png?size=512",
+    "source_sha256": "25aae8236b760e95b37bf09461e8de188b84b37ec7976d307ae7fba8df833816",
+    "sha256": "4c311521a7cd1c5195c91a5b52f556e59e04c7ad499221a5d85b6e3e62ef046d",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "planningcenter": {
     "none": {
@@ -1527,10 +1527,10 @@
     }
   },
   "plaud": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://support.plaud.ai/hc/en-us/articles/57751078986265-Plaud-MCP"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/7e/c6/21/7ec6216a-e013-8f81-f1c1-35dd929f347c/AppIcon-0-0-1x_U007epad-0-1-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "f5c16bfaa9c588b3cda1a9223864666c3df52fdd96aad67a3ff918e10272ee01",
+    "sha256": "56ffb0e05441fd9c2e57f060a1683a72dd76a0cbd065c8188074d2900a81239c",
+    "note": "Official App Store icon for Plaud: AI Work Companion."
   },
   "plunko": {
     "none": {
@@ -1605,22 +1605,22 @@
     }
   },
   "qdrant-cloud": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://qdrant.tech/documentation/qdrant-mcp/cloud/"
-    }
+    "source": "https://github.com/qdrant.png?size=512",
+    "source_sha256": "d828304c83ff121f34212a7960c5f86eac715621d972d22965f51cca1ab8770a",
+    "sha256": "32dbab071e3acdb12f47fc02b595dbfc9b484ac4468d68c168f219f332541ec6",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "qdrant-docs": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://qdrant.tech/documentation/qdrant-mcp/docs/"
-    }
+    "source": "https://github.com/qdrant.png?size=512",
+    "source_sha256": "d828304c83ff121f34212a7960c5f86eac715621d972d22965f51cca1ab8770a",
+    "sha256": "32dbab071e3acdb12f47fc02b595dbfc9b484ac4468d68c168f219f332541ec6",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "qonto": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.qonto.com/mcp/overview"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/b7/0e/3f/b70e3fc2-fa7f-6cd9-2e92-4a70c50740bd/AppIcon-0-0-1x_U007ephone-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "4bc2c268f824f4486067d3db57b454c79d718d998ba1b237cf1c1cbc5ac70a53",
+    "sha256": "f64858ae71a9e8f2f37780fa9afd27e7ff65622d09dec0e01bbd33aab262978d",
+    "note": "Official App Store icon for Qonto - Business Finance App."
   },
   "quo": {
     "none": {
@@ -1683,16 +1683,16 @@
     }
   },
   "repliqo": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://docs.repliqo.app/mcp/"
-    }
+    "source": "https://github.com/repliqo.png?size=512",
+    "source_sha256": "62f177274e43c484ceb046cb062f47726b232a122605078cef7b3c0f05a4dabf",
+    "sha256": "cecb777de0e1c31b13310e8a4db812a5d8d4f1b8fd82510f90d6298c1fd51b5c",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "resend": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://resend.com/docs/mcp-server"
-    }
+    "source": "https://github.com/resend.png?size=512",
+    "source_sha256": "07ad787b88e754fefd218e12e2ad6d17c57f9851b94c465ab342a29c3aedbdd2",
+    "sha256": "e03a711a2692e4f1c34f691a801e0fcf6502a34a92ab95378da4dee6e8b91540",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "restream": {
     "none": {
@@ -1707,10 +1707,10 @@
     }
   },
   "revenuecat": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://www.revenuecat.com/docs/tools/mcp/setup"
-    }
+    "source": "https://github.com/RevenueCat.png?size=512",
+    "source_sha256": "114f8b51a4ef8fc816464f3fbb993c72afa578519f0e2fec3fdffd419ac382ee",
+    "sha256": "e9a220d108327a707d160057bd6a963500d98e2712dff90ed78ae2e86b469c3e",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "robinhood": {
     "none": {
@@ -1755,10 +1755,10 @@
     }
   },
   "salesloft": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://help.salesloft.com/s/article/Connect-Salesloft-MCP-Server-in-ChatGPT"
-    }
+    "source": "https://help.salesloft.com/s/sfsites/c/resource/NewCoSalesloftSite/salesloft-signal-mark-full-color.png",
+    "source_sha256": "a09488677a3fdddef58359b270b9c8cf967249d5a408100400e57ea4fd6398aa",
+    "sha256": "561f06e1c652d82da97b76d8c14752a06b0e9c18c675f490d41b2569806a708c",
+    "note": "Icon linked from the service website."
   },
   "sanity": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -1785,10 +1785,10 @@
     }
   },
   "semgrep": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.semgrep.dev/mcp/authentication"
-    }
+    "source": "https://github.com/semgrep.png?size=512",
+    "source_sha256": "01f522d51079d9c01607e607bc500b8174f6348984173e488f44ed0885a6a714",
+    "sha256": "5c9378ba58fdb16f13deee8f808cc16ce84d2d349d991aebb2ba201fe5c46282",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "semrush": {
     "none": {
@@ -1821,10 +1821,10 @@
     }
   },
   "shipstatic": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://docs.shipstatic.com/mcp"
-    }
+    "source": "https://github.com/shipstatic.png?size=512",
+    "source_sha256": "3f03bb4f0502b79a34f27f91778f2b3403f1e3215eddde983dfa69dc5c93e397",
+    "sha256": "f18884dfd6b4a26ac045bb480b36e8b0b195018d55fb548d29338b172f162711",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "shop": {
     "none": {
@@ -1886,10 +1886,10 @@
     }
   },
   "spottercode": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://developers.thoughtspot.com/docs/integrate-SpotterCode"
-    }
+    "source": "https://developers.thoughtspot.com/docs/icons/icon-512x512.png?v=9881abbc204e7b36414a7621edcb1d6a",
+    "source_sha256": "2cf1463280699fce253c653f66a99b5645fc11dbfb30a83e7d9918e582ac4824",
+    "sha256": "67e12170ec2d15ff196173de77f63e42054998af9e867e8c0eadb6db2cc156b3",
+    "note": "Icon linked from the service website."
   },
   "sprites": {
     "none": {
