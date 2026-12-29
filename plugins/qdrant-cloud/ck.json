@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.qdrant-cloud/v1",
+      "tag": "plugin:cortexkit.qdrant_cloud/v1",
       "guide": "skills/qdrant-cloud-guide/SKILL.md"
     }
   }

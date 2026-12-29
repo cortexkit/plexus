@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.openai-docs/v1",
+      "tag": "plugin:cortexkit.openai_docs/v1",
       "guide": "skills/openai-docs-guide/SKILL.md"
     }
   }

@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.claude-platform-docs/v1",
+      "tag": "plugin:cortexkit.claude_platform_docs/v1",
       "guide": "skills/claude-platform-docs-guide/SKILL.md"
     }
   }

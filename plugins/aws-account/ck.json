@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.aws-account/v1",
+      "tag": "plugin:cortexkit.aws_account/v1",
       "guide": "skills/aws-account-guide/SKILL.md"
     }
   }

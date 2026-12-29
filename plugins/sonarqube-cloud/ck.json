@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.sonarqube-cloud/v1",
+      "tag": "plugin:cortexkit.sonarqube_cloud/v1",
       "guide": "skills/sonarqube-cloud-guide/SKILL.md"
     }
   }

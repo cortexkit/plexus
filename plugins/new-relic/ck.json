@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.new-relic/v1",
+      "tag": "plugin:cortexkit.new_relic/v1",
       "guide": "skills/new-relic-guide/SKILL.md"
     }
   }

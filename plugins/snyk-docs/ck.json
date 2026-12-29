@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.snyk-docs/v1",
+      "tag": "plugin:cortexkit.snyk_docs/v1",
       "guide": "skills/snyk-docs-guide/SKILL.md"
     }
   }

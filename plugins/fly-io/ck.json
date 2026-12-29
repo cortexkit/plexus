@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.fly-io/v1",
+      "tag": "plugin:cortexkit.fly_io/v1",
       "guide": "skills/fly-io-guide/SKILL.md"
     }
   }

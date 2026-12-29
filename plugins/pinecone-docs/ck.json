@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.pinecone-docs/v1",
+      "tag": "plugin:cortexkit.pinecone_docs/v1",
       "guide": "skills/pinecone-docs-guide/SKILL.md"
     }
   }

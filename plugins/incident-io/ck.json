@@ -32,7 +32,7 @@
     "skills": [],
     "flows": [],
     "capability": {
-      "tag": "plugin:cortexkit.incident-io/v1",
+      "tag": "plugin:cortexkit.incident_io/v1",
       "guide": "skills/incident-io-guide/SKILL.md"
     }
   }
