@@ -131,6 +131,89 @@ async fn next_vendor_packages_pass_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn hermes_vendor_packages_pass_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        ("adwave", "Adwave", "https://waverunner.adwave.com/api/mcp"),
+        ("apify", "Apify", "https://mcp.apify.com"),
+        ("chatway", "Chatway", "https://mcp.chatway.app/mcp"),
+        ("creem", "Creem", "https://mcp.creem.io/mcp"),
+        (
+            "elevenlabs",
+            "ElevenLabs",
+            "https://api.elevenlabs.io/v1/mcp",
+        ),
+        (
+            "firecrawl",
+            "Firecrawl",
+            "https://mcp.firecrawl.dev/v2/mcp-oauth",
+        ),
+        ("fish-audio", "Fish Audio", "https://api.fish.audio/mcp"),
+        (
+            "listen-notes",
+            "Listen Notes",
+            "https://mcp.listennotes.com/mcp/",
+        ),
+        ("maven-bio", "Maven Bio", "https://mcp.mavenbio.com"),
+        ("meshy", "Meshy", "https://mcp.meshy.ai/mcp"),
+        ("postonce", "PostOnce", "https://postonce.to/mcp"),
+        ("postsider", "PostSider", "https://mcp.postsider.com/mcp"),
+        (
+            "rollstack",
+            "Rollstack",
+            "https://api.rollstack.com/public/v1/mcp",
+        ),
+        ("seltz", "Seltz", "https://mcp.seltz.ai/mcp"),
+        ("snyk-evo", "Snyk Evo (US1)", "https://evo.snyk.io/mcp"),
+        ("superlist", "Superlist", "https://app.superlist.com/mcp"),
+        ("tavily", "Tavily", "https://mcp.tavily.com/mcp/"),
+        ("testmu-ai", "TestMu AI", "https://mcp.lambdatest.com/mcp"),
+        (
+            "timelinesai-whatsapp",
+            "TimelinesAI for WhatsApp",
+            "https://mcp.services.timelines.ai/mcp",
+        ),
+        ("tinyfish", "TinyFish", "https://agent.tinyfish.ai/mcp"),
+        (
+            "tolstoy",
+            "Tolstoy",
+            "https://apilb.gotolstoy.com/mcp/v1/mcp",
+        ),
+        (
+            "transcribe-so",
+            "Transcribe.so",
+            "https://transcribe.so/mcp",
+        ),
+        ("tripo", "Tripo Studio", "https://msapi.tripo3d.ai/mcp"),
+    ] {
+        check_package(plugin, title, url).await;
+    }
+    for (plugin, title, url, prefix) in [
+        (
+            "edamam",
+            "Edamam Food",
+            "https://mcp.edamam.com/mcp/food",
+            "Bearer ",
+        ),
+        (
+            "langfuse",
+            "Langfuse (EU)",
+            "https://cloud.langfuse.com/api/public/mcp",
+            "Bearer ",
+        ),
+        ("mayar", "Mayar", "https://mcp.mayar.id/mcp", ""),
+    ] {
+        check_package_with_needs(plugin, title, url, json!([{"provider": plugin}])).await;
+        let path = plugin_dir(plugin).join("mcp.json");
+        let mcp: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        assert_eq!(
+            mcp["mcpServers"][plugin]["extensions"]["io.cortexkit"]["auth"],
+            json!({"method": "api_key", "key_provider": plugin, "header": "Authorization", "prefix": prefix}),
+            "{plugin}",
+        );
+    }
+}
+
+#[tokio::test]
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
         (
@@ -255,7 +338,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 40);
+    assert_eq!(count, 66);
 }
 
 #[test]

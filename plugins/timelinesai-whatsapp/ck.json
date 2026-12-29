@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-timelinesai-whatsapp",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "TimelinesAI for WhatsApp",
+  "summary": "Find, organize, and reply to WhatsApp chats in TimelinesAI.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "338859b1e364bdbb35d4c03d8fd3a4a2a14707e259595e84794fc57051998198",
+      "bytes": 385
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "818ebd288356b9cd7abe5a17834bd336828225a8877de2f57de200ce97679210",
+      "bytes": 279
+    },
+    {
+      "path": "skills/timelinesai-whatsapp-guide/SKILL.md",
+      "sha256": "dd1f031a1eadfb885ece3b82c993c238918d0bbe2a0ecf16c9f7e1ceb0684102",
+      "bytes": 454
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.timelinesai-whatsapp/v1",
+      "guide": "skills/timelinesai-whatsapp-guide/SKILL.md"
+    }
+  }
+}

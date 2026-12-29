@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-seltz",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Seltz",
+  "summary": "Search the web and fetch pages with Seltz.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "d588582ca4e19fc06d5a0b68f68ea9a7a9f99689510b5a7c0f544662988c3c86",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "971003fa75b1ffcd6182ac35637085d8790feafc2edf42663ef9fe83d4ff9aee",
+      "bytes": 228
+    },
+    {
+      "path": "skills/seltz-guide/SKILL.md",
+      "sha256": "c17ffc9f243e1860d21779b1245a64395a15e7667a22180e939fbeb540c2e3f2",
+      "bytes": 350
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.seltz/v1",
+      "guide": "skills/seltz-guide/SKILL.md"
+    }
+  }
+}

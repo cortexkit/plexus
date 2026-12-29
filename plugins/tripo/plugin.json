@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "tripo",
+  "displayName": "Tripo Studio",
+  "description": "Generate, texture, rig, and export 3D models in Tripo Studio.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

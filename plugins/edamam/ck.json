@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-edamam",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Edamam Food",
+  "summary": "Look up foods and estimate nutrition with Edamam.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "306bab910e63db3bf746fcd3bc9bb5af80b9ae1a8d3a963128269a110a3d6e17",
+      "bytes": 441
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "892e2f18430fcdc139a51f85163ab4f8071e82878ee11b506aee1e7b609c13a4",
+      "bytes": 242
+    },
+    {
+      "path": "skills/edamam-guide/SKILL.md",
+      "sha256": "3a8a0267398ba88226b3e342cd93d044b3889ee4b64c813fbabbbc5861d83664",
+      "bytes": 409
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.edamam/v1",
+      "guide": "skills/edamam-guide/SKILL.md"
+    }
+  }
+}

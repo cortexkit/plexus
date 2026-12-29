@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "chatway",
+  "displayName": "Chatway",
+  "description": "Find and manage Chatway support conversations and help articles.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

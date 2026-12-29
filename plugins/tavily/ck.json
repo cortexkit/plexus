@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tavily",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Tavily",
+  "summary": "Search, extract, and research web content with Tavily.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "fcb0d3f1c9ed5f1b5b9df3409452d96e118d5de71d893debfee4d73a6a16f5ce",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1ddaa2971080fa25dabb5b7bac13ad9f809996c85f778ad2b8466af300e38461",
+      "bytes": 242
+    },
+    {
+      "path": "skills/tavily-guide/SKILL.md",
+      "sha256": "e95eccba4aec5f9f82fef32ee5451bbd65b838c1cb21d35c55ca39131dc9b2dc",
+      "bytes": 366
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tavily/v1",
+      "guide": "skills/tavily-guide/SKILL.md"
+    }
+  }
+}

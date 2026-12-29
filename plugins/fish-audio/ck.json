@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fish-audio",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Fish Audio",
+  "summary": "Make speech and audiobooks or transcribe recordings with Fish Audio.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "ed09efa781400dc1728088c1eb1393b739c1e0857956606d1433ded794ac6049",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f76e829629b018d5a38ee46ad96b385aee213a2ec624cf756f0517025ab3cf33",
+      "bytes": 264
+    },
+    {
+      "path": "skills/fish-audio-guide/SKILL.md",
+      "sha256": "8c52ac5efea685fed4f78707d88d6a07bfc61048587447d154b6aeee6949891d",
+      "bytes": 410
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fish-audio/v1",
+      "guide": "skills/fish-audio-guide/SKILL.md"
+    }
+  }
+}
