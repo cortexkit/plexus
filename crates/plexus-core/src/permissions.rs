@@ -64,10 +64,10 @@ pub use history::{email_rule_row, email_rule_scope_label};
 pub use row_kind::{LocalRule, RowKind};
 pub(crate) use shared::{account_name, plugin_titles_on_conn, subject_names_on_conn};
 pub use shared::{
-    list_shared_denies, list_shared_email, signed_row, SharedDenyRow, SharedEmailRow, SignedRow,
-    LIFT_REQUIRED, LIFT_REQUIRED_MESSAGE,
+    list_shared_denies, list_shared_email, signed_row, ConnectionPlugins, SharedDenyRow,
+    SharedEmailRow, SignedRow, LIFT_REQUIRED, LIFT_REQUIRED_MESSAGE,
 };
-use shared::{HeldBack, SharedRule};
+use shared::{name_plugin, HeldBack, SharedRule};
 pub use words::limit_list_words;
 use words::without_words_if;
 pub(crate) use words::write_row_words;
@@ -92,6 +92,8 @@ pub(crate) const RULE_OWNER: &str = "direct";
 const CREATE_ISSUE: &str = "create_issue";
 const CREATE_PULL_REQUEST: &str = "create_pull_request";
 const PLUGIN_ACCESS_SCOPE: &str = "plugin_access";
+/// Names the service on a row that isn't about a plugin, so that an app can show its logo.
+const GITHUB_SERVICE: &str = "github";
 
 /// One of the three rows a bot connection can have for an agent.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -364,6 +366,7 @@ impl PluginAccessRow {
             .into(),
             problem,
         );
+        name_plugin(&mut wire, &self.package, &self.title);
         wire
     }
 }
@@ -502,6 +505,7 @@ impl ListedRow {
                     "holder": {"kind": "module", "module_id": "basal"},
                     "module": MODULE,
                     "scope": GITHUB_BOT_DEFAULT_SCOPE,
+                    "service": GITHUB_SERVICE,
                     "granted_at_ms": row.created_at_ms,
                 });
                 write_row_words(
@@ -626,6 +630,7 @@ impl PermissionRow {
             "holder": {"kind": "agent", "agent_id": self.agent_id},
             "module": MODULE,
             "scope": self.capability.scope(),
+            "service": GITHUB_SERVICE,
             "granted_at_ms": self.granted_at_ms,
         });
         if let Some(expires_at_ms) = self.expires_at_ms {
@@ -2313,6 +2318,7 @@ mod plugin_tests {
             json!({
                 "id": A_ROW, "agent_id": "A", "holder": {"kind":"agent", "agent_id":"A"},
                 "module": "plexus", "subject_label": "Alpha connector", "scope": "plugin_access",
+                "plugin": {"id": PACKAGE, "name": "Alpha connector"},
                 "scope_label": "Can use Alpha connector.", "granted_at_ms": 4, "expires_at_ms": 60,
                 "words": {
                     "subject_label":"as_written",
@@ -2324,7 +2330,7 @@ mod plugin_tests {
             {
                 "id": "plx_13415c20d20f005a9ad8106e", "agent_id": "Legacy",
                 "holder": {"kind":"agent", "agent_id":"Legacy"}, "module": "plexus",
-                "subject_label": "Create issues as an unknown GitHub bot", "scope": "github_bot_open_issues",
+                "subject_label": "Create issues as an unknown GitHub bot", "scope": "github_bot_open_issues", "service": "github",
                 "scope_label": "an unknown GitHub bot can open new issues. It has no repository at the moment.",
                 "granted_at_ms": 5,
             },
@@ -2348,6 +2354,7 @@ mod plugin_tests {
         let after = list_wire(&store, None, 10);
         let mut updated = before[0].clone();
         updated["subject_label"] = json!("Alpha tools");
+        updated["plugin"]["name"] = json!("Alpha tools");
         updated["scope_label"] = json!("Can use Alpha tools.");
         updated["words"]["scope_label"]["values"]["plugin"]["name"] = json!("Alpha tools");
         assert_eq!(after[0], updated);

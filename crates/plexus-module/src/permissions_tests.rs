@@ -514,6 +514,7 @@ async fn grants_fold_into_three_rows_for_a_full_bot_and_one_for_a_speak_only_bot
             "module": "plexus",
             "subject_label": "Speak as all-bot[bot] on cortexkit/magic-context",
             "scope": "github_bot_speak",
+            "service": "github",
             "scope_label": "all-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests on cortexkit/magic-context.",
             "granted_at_ms": 9_000,
             "words": {
@@ -602,7 +603,7 @@ async fn permissions_lists_and_revokes_one_github_default_per_bot() {
         bots[0],
         &json!({
             "id": id, "holder": {"kind":"module","module_id":"basal"},
-            "module":"plexus", "subject_label":"all-bot[bot]", "scope":"github_bot_default",
+            "module":"plexus", "subject_label":"all-bot[bot]", "scope":"github_bot_default", "service":"github",
             "scope_label":"Can read issues and comments, and add reactions, as all-bot[bot]", "granted_at_ms":5000,
             "words": {
                 "subject_label":"as_written",
@@ -1178,6 +1179,7 @@ async fn list_replies_have_the_vector_shape() {
     );
     let (mut fields, agent_holder) = vector_row_fields();
     fields.insert("words".into(), "object");
+    fields.insert("service".into(), "string");
     let required = [
         "id",
         "agent_id",

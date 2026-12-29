@@ -37,6 +37,10 @@
           },
           "id": "plx_387a6c0d4f98124cfd13d66e",
           "module": "plexus",
+          "plugin": {
+            "id": "@cortexkit/plugin-notion",
+            "name": "Notion workspace"
+          },
           "scope": "plugin_access",
           "scope_label": "Can use Notion workspace.",
           "subject_label": "Notion workspace",
@@ -69,6 +73,10 @@
           },
           "id": "plx_387a6c0d4f98124cfd13d66e",
           "module": "plexus",
+          "plugin": {
+            "id": "@cortexkit/plugin-notion",
+            "name": "Notion display"
+          },
           "scope": "plugin_access",
           "scope_label": "Can use Notion display.",
           "subject_label": "Notion display",

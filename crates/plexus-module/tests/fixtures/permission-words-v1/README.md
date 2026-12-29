@@ -13,6 +13,10 @@ if present. `as_written` means to use the name already on the row. If any entry
 can't be read, use the whole row in English. Words do not change what a permission
 allows or how it is removed.
 
+`plugin` names the plugin from the Catalog that a row is about, for its logo.
+`service` does so for a row that is about GitHub and not about a plugin. A row
+never has both, and one about a server that somebody added by hand has neither.
+
 A release can share this folder as `plexus-permission-words-v1-pretag`. To
 record it again, run:
 

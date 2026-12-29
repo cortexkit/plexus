@@ -56,16 +56,26 @@ pub(crate) fn snapshot<T>(read: impl FnOnce() -> rusqlite::Result<T>) -> Option<
     }
 }
 
+/// A listed row as the history gets it. `plugin` and `service` only choose a logo on the
+/// Permissions page, and the history shows none.
+pub(crate) fn as_reported(mut row: Value) -> Value {
+    if let Some(row) = row.as_object_mut() {
+        row.remove("plugin");
+        row.remove("service");
+    }
+    row
+}
+
 fn report_body(
     id: &str,
     now: i64,
     press: &str,
     place: PressPlace,
     shared: bool,
-    mut rows: Vec<Value>,
+    rows: Vec<Value>,
 ) -> Value {
     let more = rows.len().saturating_sub(MAX_ROWS);
-    rows.truncate(MAX_ROWS);
+    let rows: Vec<Value> = rows.into_iter().take(MAX_ROWS).map(as_reported).collect();
     // This queued message keeps the English and words as they were at removal.
     // Neither text is written back to the permission store.
     let mut body = json!({

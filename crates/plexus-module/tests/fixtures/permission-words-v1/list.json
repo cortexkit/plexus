@@ -2522,6 +2522,7 @@
         "module": "plexus",
         "scope": "github_bot_default",
         "scope_label": "Can read issues and comments, and add reactions, as speak-bot[bot]",
+        "service": "github",
         "subject_label": "speak-bot[bot]",
         "words": {
           "scope_label": {
@@ -2543,6 +2544,10 @@
         },
         "id": "plx_sample_65",
         "module": "plexus",
+        "plugin": {
+          "id": "@example/plugin-files",
+          "name": "Files"
+        },
         "scope": "plugin_access",
         "scope_label": "Can use Files.",
         "subject_label": "Files",
@@ -2552,7 +2557,7 @@
             "module": "plexus",
             "values": {
               "plugin": {
-                "id": "files",
+                "id": "@example/plugin-files",
                 "name": "Files"
               }
             }
@@ -2568,7 +2573,7 @@
           ],
           "grant_id": "00000000000000000000000000000001",
           "record_digest": "0000000000000000000000000000000000000000000000000000000000000000",
-          "row_key": "agent:agent-cedar|package:files|*"
+          "row_key": "agent:agent-cedar|package:@example/plugin-files|*"
         },
         "granted_at_ms": 1000,
         "holder": {
@@ -2577,6 +2582,10 @@
         },
         "id": "plx_sample_66",
         "module": "plexus",
+        "plugin": {
+          "id": "@example/plugin-files",
+          "name": "Files"
+        },
         "problem": {
           "reason": "catching_up",
           "text": "Doesn't count yet: this computer is still catching up with your other computers. Until then, you're asked."
@@ -2594,7 +2603,7 @@
             "module": "plexus",
             "values": {
               "plugin": {
-                "id": "files",
+                "id": "@example/plugin-files",
                 "name": "Files"
               }
             }
@@ -2610,7 +2619,7 @@
           ],
           "grant_id": "00000000000000000000000000000001",
           "record_digest": "0000000000000000000000000000000000000000000000000000000000000000",
-          "row_key": "agent:agent-cedar|package:files|*"
+          "row_key": "agent:agent-cedar|package:@example/plugin-files|*"
         },
         "granted_at_ms": 1000,
         "holder": {
@@ -2619,6 +2628,10 @@
         },
         "id": "plx_sample_67",
         "module": "plexus",
+        "plugin": {
+          "id": "@example/plugin-files",
+          "name": "Files"
+        },
         "scope": "plugin_access",
         "scope_label": "Can use Files.",
         "subject_label": "Files",
@@ -2631,7 +2644,7 @@
             "module": "plexus",
             "values": {
               "plugin": {
-                "id": "files",
+                "id": "@example/plugin-files",
                 "name": "Files"
               }
             }
@@ -2650,6 +2663,7 @@
         "module": "plexus",
         "scope": "github_bot_speak",
         "scope_label": "speak-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests. It has no repository at the moment.",
+        "service": "github",
         "subject_label": "Speak as speak-bot[bot]",
         "words": {
           "scope_label": {
@@ -2679,6 +2693,7 @@
         "module": "plexus",
         "scope": "github_bot_speak",
         "scope_label": "speak-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests on cedar/files.",
+        "service": "github",
         "subject_label": "Speak as speak-bot[bot] on cedar/files",
         "words": {
           "scope_label": {
@@ -2720,6 +2735,7 @@
         "module": "plexus",
         "scope": "github_bot_speak",
         "scope_label": "speak-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests on cedar/files and birch/mail.",
+        "service": "github",
         "subject_label": "Speak as speak-bot[bot] on cedar/files and birch/mail",
         "words": {
           "scope_label": {
@@ -2763,6 +2779,7 @@
         "module": "plexus",
         "scope": "github_bot_open_issues",
         "scope_label": "speak-bot[bot] can open new issues. It has no repository at the moment.",
+        "service": "github",
         "subject_label": "Create issues as speak-bot[bot]",
         "words": {
           "scope_label": {
@@ -2792,6 +2809,7 @@
         "module": "plexus",
         "scope": "github_bot_open_issues",
         "scope_label": "speak-bot[bot] can open new issues on cedar/files.",
+        "service": "github",
         "subject_label": "Create issues as speak-bot[bot]",
         "words": {
           "scope_label": {
@@ -2827,6 +2845,7 @@
         "module": "plexus",
         "scope": "github_bot_open_issues",
         "scope_label": "speak-bot[bot] can open new issues on cedar/files and birch/mail.",
+        "service": "github",
         "subject_label": "Create issues as speak-bot[bot]",
         "words": {
           "scope_label": {
@@ -2863,6 +2882,7 @@
         "module": "plexus",
         "scope": "github_bot_open_pull_requests",
         "scope_label": "speak-bot[bot] can open new pull requests. It has no repository at the moment.",
+        "service": "github",
         "subject_label": "Create pull requests as speak-bot[bot]",
         "words": {
           "scope_label": {
@@ -2892,6 +2912,7 @@
         "module": "plexus",
         "scope": "github_bot_open_pull_requests",
         "scope_label": "speak-bot[bot] can open new pull requests on cedar/files.",
+        "service": "github",
         "subject_label": "Create pull requests as speak-bot[bot]",
         "words": {
           "scope_label": {
@@ -2927,6 +2948,7 @@
         "module": "plexus",
         "scope": "github_bot_open_pull_requests",
         "scope_label": "speak-bot[bot] can open new pull requests on cedar/files and birch/mail.",
+        "service": "github",
         "subject_label": "Create pull requests as speak-bot[bot]",
         "words": {
           "scope_label": {
@@ -2963,6 +2985,7 @@
         "module": "plexus",
         "scope": "github_bot_speak",
         "scope_label": "an unknown GitHub bot can comment, review, react, edit, close and reopen issues and pull requests. It has no repository at the moment.",
+        "service": "github",
         "subject_label": "Speak as an unknown GitHub bot"
       },
       {
@@ -2976,6 +2999,7 @@
         "module": "plexus",
         "scope": "github_bot_speak",
         "scope_label": "speak-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests on cedar/repo-0, cedar/repo-1, cedar/repo-2, cedar/repo-3, cedar/repo-4, cedar/repo-5, cedar/repo-6, cedar/repo-7, cedar/repo-8, cedar/repo-9, cedar/repo-10, cedar/repo-11, cedar/repo-12, cedar/repo-13, cedar/repo-14, cedar/repo-15, cedar/repo-16, cedar/repo-17, cedar/repo-18, cedar/repo-19 and cedar/repo-20.",
+        "service": "github",
         "subject_label": "Speak as speak-bot[bot] on cedar/repo-0, cedar/repo-1, cedar/repo-2, cedar/repo-3, cedar/repo-4, cedar/repo-5, cedar/repo-6, cedar/repo-7, cedar/repo-8, cedar/repo-9, cedar/repo-10, cedar/repo-11, cedar/repo-12, cedar/repo-13, cedar/repo-14, cedar/repo-15, cedar/repo-16, cedar/repo-17, cedar/repo-18, cedar/repo-19 and cedar/repo-20"
       },
       {

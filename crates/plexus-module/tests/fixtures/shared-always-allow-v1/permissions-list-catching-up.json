@@ -20,6 +20,10 @@
           },
           "id": "plx_a7a2b16c783955ddfeadcd42",
           "module": "plexus",
+          "plugin": {
+            "id": "@example/plugin-mail",
+            "name": "Mail"
+          },
           "problem": {
             "reason": "catching_up",
             "text": "Doesn't count yet: this computer is still catching up with your other computers. Until then, you're asked."
@@ -64,6 +68,10 @@
           },
           "id": "fleet-allow:00000000000000000000000000000001:f2da86d789a9ae49",
           "module": "plexus",
+          "plugin": {
+            "id": "@example/plugin-mail",
+            "name": "Mail"
+          },
           "problem": {
             "reason": "catching_up",
             "text": "Doesn't count yet: this computer is still catching up with your other computers. Until then, you're asked."
@@ -123,6 +131,10 @@
           },
           "id": "fleet-allow:00000000000000000000000000000002:1634b9888668e1b5",
           "module": "plexus",
+          "plugin": {
+            "id": "@example/plugin-mail",
+            "name": "Mail"
+          },
           "problem": {
             "reason": "catching_up",
             "text": "Doesn't count yet: this computer is still catching up with your other computers. Until then, you're asked."
@@ -168,6 +180,10 @@
           },
           "id": "fleet-deny:00000000000000000000000000000004:4ed573f2aeba4e50",
           "module": "plexus",
+          "plugin": {
+            "id": "@example/plugin-mail",
+            "name": "Mail"
+          },
           "scope": "action_rule",
           "scope_label": "Birch may not use save_note with Mail",
           "subject_label": "Mail: Use save_note"

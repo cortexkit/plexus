@@ -13,6 +13,7 @@
         "module": "plexus",
         "scope": "github_bot_speak",
         "scope_label": "all-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests on cortexkit/magic-context.",
+        "service": "github",
         "subject_label": "Speak as all-bot[bot] on cortexkit/magic-context",
         "words": {
           "scope_label": {
@@ -54,6 +55,7 @@
         "module": "plexus",
         "scope": "github_bot_open_issues",
         "scope_label": "all-bot[bot] can open new issues on cortexkit/magic-context.",
+        "service": "github",
         "subject_label": "Create issues as all-bot[bot]",
         "words": {
           "scope_label": {
@@ -89,6 +91,7 @@
         "module": "plexus",
         "scope": "github_bot_open_pull_requests",
         "scope_label": "all-bot[bot] can open new pull requests on cortexkit/magic-context.",
+        "service": "github",
         "subject_label": "Create pull requests as all-bot[bot]",
         "words": {
           "scope_label": {
@@ -124,6 +127,7 @@
         "module": "plexus",
         "scope": "github_bot_speak",
         "scope_label": "speak-bot[bot] can comment, review, react, edit, close and reopen issues and pull requests on o/a and o/b.",
+        "service": "github",
         "subject_label": "Speak as speak-bot[bot] on o/a and o/b",
         "words": {
           "scope_label": {
@@ -211,6 +215,7 @@
         "module": "plexus",
         "scope": "github_bot_default",
         "scope_label": "Can read issues and comments, and add reactions, as all-bot[bot]",
+        "service": "github",
         "subject_label": "all-bot[bot]",
         "words": {
           "scope_label": {
@@ -233,6 +238,7 @@
         "module": "plexus",
         "scope": "github_bot_default",
         "scope_label": "Can read issues and comments, and add reactions, as speak-bot[bot]",
+        "service": "github",
         "subject_label": "speak-bot[bot]",
         "words": {
           "scope_label": {

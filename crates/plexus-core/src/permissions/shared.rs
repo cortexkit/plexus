@@ -23,7 +23,9 @@ use crate::card_words::{Phrase, Say};
 use crate::fleet_guard::unasked::What;
 use crate::fleet_guard::SignedGrant;
 use crate::manifest::TargetKind;
-use crate::storage::catalog_plugins::{installed_manifest, installs_on_conn, is_local_plugin};
+use crate::storage::catalog_plugins::{
+    installed_manifest, installs_on_conn, is_local_plugin, Install,
+};
 use crate::storage::fleet_allows::{self, SharedAllow};
 use crate::storage::fleet_denies::{self, SharedDeny};
 use crate::storage::fleet_guard::catching_up::{catching_up_on_conn, waiting_on_conn};
@@ -174,6 +176,9 @@ impl SharedDenyRow {
         }
         if let Some(signed_at_ms) = self.signed_at_ms {
             wire["granted_at_ms"] = json!(signed_at_ms);
+        }
+        if row.subject().kind == SubjectKind::Package {
+            name_plugin(&mut wire, &row.subject().id, &self.subject);
         }
         wire
     }
@@ -428,6 +433,7 @@ impl SharedEmailRow {
             self.scope(fleet_label),
             problem,
         );
+        name_plugin(&mut row, &self.allow.unasked.package, &self.subject);
         row
     }
 }
@@ -505,7 +511,16 @@ pub(crate) fn subject_names_on_conn(
 pub(crate) fn plugin_titles_on_conn(
     conn: &Connection,
 ) -> rusqlite::Result<BTreeMap<String, String>> {
-    let mut titles = BTreeMap::new();
+    let plugins = catalog_plugins_on_conn(conn)?;
+    Ok(plugins
+        .into_iter()
+        .map(|(install, title)| (install.package, title))
+        .collect())
+}
+
+/// The plugins from the Catalog that are installed, each with its name for a person.
+fn catalog_plugins_on_conn(conn: &Connection) -> rusqlite::Result<Vec<(Install, String)>> {
+    let mut plugins = Vec::new();
     for install in installs_on_conn(conn)? {
         if is_local_plugin(&install.package) {
             continue;
@@ -516,9 +531,40 @@ pub(crate) fn plugin_titles_on_conn(
                 .ok()
                 .map(|manifest| manifest.name),
         };
-        titles.extend(title.map(|title| (install.package, title)));
+        plugins.extend(title.map(|title| (install, title)));
     }
-    Ok(titles)
+    Ok(plugins)
+}
+
+/// Say which plugin a row is about, so that an app can show its logo. `package` is the full name
+/// from the Catalog: another publisher's plugin may be called the same, and must not come with a
+/// known service's logo. A server that somebody added by hand has no logo in the Catalog.
+pub(super) fn name_plugin(row: &mut Value, package: &str, name: &str) {
+    if !is_local_plugin(package) {
+        row["plugin"] = json!({"id": package, "name": name});
+    }
+}
+
+/// The plugin behind each connection, for the rows of this computer's rules.
+pub struct ConnectionPlugins(BTreeMap<String, (String, String)>);
+
+impl ConnectionPlugins {
+    pub fn read(store: &PlexusStore) -> Result<Self, StoreError> {
+        store.read_permission_rows(|conn| {
+            let plugins = catalog_plugins_on_conn(conn)?.into_iter();
+            Ok(Self(
+                plugins
+                    .map(|(install, name)| (install.connection_id, (install.package, name)))
+                    .collect(),
+            ))
+        })
+    }
+
+    pub fn name_on(&self, row: &mut Value, connection_id: &str) {
+        if let Some((package, name)) = self.0.get(connection_id) {
+            name_plugin(row, package, name);
+        }
+    }
 }
 
 /// The signed record behind a shared row, with names for the plugins and accounts in it.

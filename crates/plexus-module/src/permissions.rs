@@ -454,14 +454,23 @@ pub(super) async fn list_reply(
         let email = store.list_email_rules("direct", agent_id)?;
         let shared_email = core_permissions::list_shared_email(store, agent_id, now)?;
         let stopped_email = store.stopped_email_rules("direct")?;
+        let plugins = core_permissions::ConnectionPlugins::read(store)?;
         let mut denies = core_permissions::list_shared_denies(store, agent_id, None, now)?;
         // An older Approvals would offer to remove such a row, and nothing here can.
         if !denies.is_empty() && !approvals_can_sign(state) {
             denies.clear();
         }
-        Ok((grants, rules, email, shared_email, stopped_email, denies))
+        Ok((
+            grants,
+            rules,
+            email,
+            shared_email,
+            stopped_email,
+            denies,
+            plugins,
+        ))
     });
-    let (mut grants, rules, email, shared_email, stopped_email, denies) = match rows {
+    let (mut grants, rules, email, shared_email, stopped_email, denies, plugins) = match rows {
         Ok(rows) => rows,
         Err(core_permissions::ListError::LivenessUnavailable) => {
             return json!({"error": {
@@ -508,7 +517,9 @@ pub(super) async fn list_reply(
         let peer = row
             .pairing_key()
             .and_then(|(fingerprint, pairing)| pairings.get(&(fingerprint.into(), pairing.into())));
-        row.to_wire(agent.map(String::as_str), peer.map(String::as_str))
+        let mut wire = row.to_wire(agent.map(String::as_str), peer.map(String::as_str));
+        plugins.name_on(&mut wire, &row.rule().connection_id);
+        wire
     }));
     grants.extend(email.iter().map(|row| {
         let label = agents.get(&row.agent_id).map(String::as_str);
@@ -516,6 +527,7 @@ pub(super) async fn list_reply(
         if let Some(id) = stopped_email.get(&row.rule_id) {
             wire["stopped_by"] = json!(id);
         }
+        plugins.name_on(&mut wire, &row.connection_id);
         wire
     }));
     grants.extend(shared_email.iter().map(|row| {

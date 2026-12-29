@@ -9,7 +9,7 @@ const CONNECTION: &str = "plugin-ck__alpha";
 
 #[test]
 fn removal_history_switch_reports_only_the_selected_fonso() {
-    use crate::storage::removal_reports::PressPlace;
+    use crate::storage::removal_reports::{as_reported, PressPlace};
     let f = Fixture::new();
     f.apply_reviewed(
         "install",
@@ -22,7 +22,7 @@ fn removal_history_switch_reports_only_the_selected_fonso() {
         .unwrap();
     let pending = f.store.first_removal_report(now_ms()).unwrap().unwrap();
     let report: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
-    assert_eq!(report["rows"], json!([expected]));
+    assert_eq!(report["rows"], json!([as_reported(expected)]));
     assert_eq!(report["scope"], "this_computer");
     assert_eq!(report["pressed"], "plugin_off");
     assert_eq!(report["by"], json!({"place":"paired_computer"}));
@@ -85,6 +85,7 @@ fn removal_history_report_rolls_back_with_a_failed_switch() {
 
 #[test]
 fn removal_history_command_reports_only_when_a_grant_row_ends() {
+    use crate::storage::removal_reports::as_reported;
     let f = Fixture::new();
     f.apply_reviewed(
         "install",
@@ -132,7 +133,7 @@ fn removal_history_command_reports_only_when_a_grant_row_ends() {
     let pending = f.store.first_removal_report(now_ms()).unwrap().unwrap();
     let body: serde_json::Value = serde_json::from_str(&pending.body).unwrap();
     assert_eq!(body["pressed"], "command_line");
-    assert_eq!(body["rows"], json!([expected]));
+    assert_eq!(body["rows"], json!([as_reported(expected)]));
 }
 
 struct Fixture {

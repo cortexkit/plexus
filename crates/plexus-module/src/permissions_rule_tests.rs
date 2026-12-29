@@ -267,6 +267,51 @@ async fn agent_filter_keeps_only_the_requested_agent_and_any_alfonso() {
     );
 }
 
+/// The page takes a plugin's logo from its full name in the Catalog. A connection that somebody
+/// made by hand has none.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_row_about_a_plugin_names_it() {
+    use crate::fleet_guard::tests::{install_version, plugin_at, PACKAGE};
+    let f = fixture();
+    seed_mail(&f.store, "direct");
+    let by_hand = exact_allow(&f.store, "direct");
+    let plugin = plugin_at("1.0.0", "https://notes.example.com/mcp");
+    let digest = plugin.manifest_sha256.clone();
+    install_version(&f.store, plugin);
+    f.store
+        .grant_catalog_plugin_access("agent-a", PACKAGE, &digest, "direct")
+        .unwrap();
+    let install = f.store.catalog_plugin_installs().unwrap().remove(0);
+    let AddRuleOutcome::Applied(deny) = f
+        .store
+        .add_target_rule(
+            "direct",
+            &install.connection_id,
+            &NewTargetRule {
+                holder: RuleHolder::Agent("agent-a".into()),
+                action: "*".into(),
+                target: RuleTarget::Action,
+                effect: RuleEffect::Deny,
+                made_by: RuleOrigin::App,
+            },
+        )
+        .unwrap()
+    else {
+        panic!("expected a new rule")
+    };
+    let listed = list(&f.state, json!({"agent_id":"agent-a"})).await;
+    let rows = listed.as_array().unwrap();
+    let row = |id: &str| rows.iter().find(|row| row["id"] == id).unwrap();
+    let access = rows
+        .iter()
+        .find(|row| row["scope"] == "plugin_access")
+        .unwrap();
+    assert_eq!(access["plugin"]["id"], PACKAGE);
+    assert_eq!(access["plugin"]["name"], access["subject_label"]);
+    assert_eq!(row(&deny)["plugin"], access["plugin"]);
+    assert!(row(&by_hand).get("plugin").is_none());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rule_revoke_is_idempotent_and_audits_the_calling_route() {
     let f = fixture();

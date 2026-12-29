@@ -187,7 +187,7 @@ fn grant_rows() -> Vec<Value> {
             ListedRow::PluginAccess(PluginAccessRow {
                 id: "plx_plugin_sample".into(),
                 agent_id: CEDAR.into(),
-                package: "files".into(),
+                package: "@example/plugin-files".into(),
                 connection_id: "files".into(),
                 title: "Files".into(),
                 granted_at_ms: WHEN,
@@ -196,7 +196,7 @@ fn grant_rows() -> Vec<Value> {
                 fleet: held_back.map(|_| FleetRow {
                     grant_id: "00000000000000000000000000000001".into(),
                     record_digest: "0".repeat(64),
-                    row_key: "agent:agent-cedar|package:files|*".into(),
+                    row_key: "agent:agent-cedar|package:@example/plugin-files|*".into(),
                     computers: vec![PEER.into()],
                 }),
                 held_back,
