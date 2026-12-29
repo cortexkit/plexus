@@ -1233,12 +1233,6 @@ impl RuleRow {
         self.shared.is_some()
     }
 
-    pub fn catching_up(&self) -> bool {
-        self.shared
-            .as_ref()
-            .is_some_and(|shared| matches!(shared.held_back, Some(HeldBack::CatchingUp)))
-    }
-
     pub fn agent_id(&self) -> Option<&str> {
         match &self.rule.rule.holder {
             RuleHolder::Agent(id) => Some(id),

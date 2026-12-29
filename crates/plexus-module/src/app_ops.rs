@@ -1518,9 +1518,6 @@ fn policy_rule_row(
     if row.is_shared() {
         value["shared"] = json!(true);
     }
-    if row.catching_up() {
-        value["problem"] = row.to_wire(fleet_label, peer_name)["problem"].take();
-    }
     value
 }
 
