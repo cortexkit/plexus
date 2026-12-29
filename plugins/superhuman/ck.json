@@ -14,8 +14,8 @@
   "files": [
     {
       "path": "assets/icon.png",
-      "sha256": "8ca7671cd8f497338f6731737c25989fa9521852a402ffafcee55e822ee53037",
-      "bytes": 47188
+      "sha256": "caf2232ee2fbce32800a8c867b69bcfc9b80708840865bed894d22ee500dcc70",
+      "bytes": 46912
     },
     {
       "path": "mcp.json",

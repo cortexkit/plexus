@@ -1159,7 +1159,7 @@
   },
   "magicpath": {
     "none": {
-      "reason": "No logo in the initial package.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://www.magicpath.ai/documentation/features/external-agents"
     }
   },
@@ -1200,10 +1200,10 @@
     "note": "Official GitHub organization avatar linked from the service website."
   },
   "massive": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://massive.com/docs/ai-tools/quickstart"
-    }
+    "source": "https://github.com/massive-com.png?size=512",
+    "source_sha256": "daecfb9219f3952ce760a46beb3e17a9b89a2eb2260d619f829a35a415c07a41",
+    "sha256": "31a7026fe00d815c1c17c5210a410eadd626d747152239c208b03f5fcd106309",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "maven-bio": {
     "source": "https://mavenbio.com/android-chrome-512x512.png",
@@ -1213,7 +1213,7 @@
   },
   "mayar": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://mcp.mayar.id"
     }
   },
@@ -1243,7 +1243,7 @@
   },
   "meshy": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://docs.meshy.ai/en/api/remote-mcp"
     }
   },
@@ -1254,10 +1254,10 @@
     "note": "Official App Store icon for Metricool."
   },
   "microsoft-learn": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://learn.microsoft.com/en-us/training/support/mcp"
-    }
+    "source": "https://github.com/MicrosoftDocs.png?size=512",
+    "source_sha256": "da6356b043c92dc591f7e52bbbca34c3e28bdd1d52644a18ea3729494b75562f",
+    "sha256": "bf9df8eb6d1b128ce92606c0461e659dea1837c185e74aae03113097f75ae2b1",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "mintlify": {
     "source": "https://github.com/mintlify.png?size=512",
@@ -1366,20 +1366,20 @@
     "note": "Official GitHub organization avatar linked from the service website."
   },
   "omneky": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://www.omneky.com/mcp"
-    }
+    "source": "https://www.omneky.com/apple-icon.png?d8a84d4718fb7002",
+    "source_sha256": "ed199c5ccea843ed37aea698169357449bc854c4123d0f582416d2667aca6891",
+    "sha256": "2f673b6ddafb62bdc6e8523af8d7beb10136eae062ec4eb48d05908ba1e0b0e1",
+    "note": "Icon linked from the service website."
   },
   "omni-analytics": {
     "none": {
-      "reason": "No logo in the initial package.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://docs.omni.co/ai/mcp/claude-code"
     }
   },
   "omnisend": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://api-docs.omnisend.com/reference/mcp-server"
     }
   },
@@ -1402,10 +1402,10 @@
     "note": "Icon linked from the service website."
   },
   "openart": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://openart.ai/mcp/"
-    }
+    "source": "https://github.com/OpenArt-AI.png?size=512",
+    "source_sha256": "73097689937fd7bad8ed2a269d9cbe94a375c63590ec88766eea5db8fc6aee39",
+    "sha256": "f6a7e00fb72b15701de3778923089a6f176dd6a300c02dc9b70dd25334949387",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "opsera": {
     "source": "https://docs.agents.opsera.ai/~gitbook/image?url=https%3A%2F%2F962082859-files.gitbook.io%2F%7E%2Ffiles%2Fv0%2Fb%2Fgitbook-x-prod.appspot.com%2Fo%2Forganizations%252FxAKF3SnUM9mmjVhb3C0l%252Fsites%252Fsite_otbN7%252Ficon%252FWBPs2fmoJGhdloNyvCJO%252FHummingBird%2520Logo.png%3Falt%3Dmedia%26token%3D0ddff258-1548-4762-8a7b-aa219312e6cd&width=180&height=180&sign=93a59bc2763c97d28cfdbebb13db0aac&sv=3",
@@ -1468,13 +1468,13 @@
   },
   "peakflo-spaces": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://spaces.peakflo.ai/docs/mcp/"
     }
   },
   "pennylane": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://pennylane-mcp.readme.io/docs/getting-started"
     }
   },
@@ -1503,10 +1503,10 @@
     "note": "Official App Store icon for Picsart AI Photo Editor, Video."
   },
   "pinecone-docs": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.pinecone.io/mcp"
-    }
+    "source": "https://github.com/pinecone-io.png?size=512",
+    "source_sha256": "4f0f4fc86a618739795ab11a8fdaa61f691330044c99deb32324b9602c96672b",
+    "sha256": "d87d07576c039119a1a7975dc171038767fd56e83905595315ca372925e866f5",
+    "note": "Official GitHub organization avatar."
   },
   "pipedrive": {
     "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/fd/5c/d6/fd5cd688-27c9-efd4-1fa5-f7922792f378/AppIcon-0-0-1x_U007epad-0-1-sRGB-85-220.png/512x512bb.jpg",
@@ -1557,10 +1557,10 @@
     "note": "Icon linked from the service website."
   },
   "postman": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://learning.postman.com/docs/reference/postman-api/postman-mcp-server/postman-mcp-remote-server"
-    }
+    "source": "https://github.com/postmanlabs.png?size=512",
+    "source_sha256": "0530b84dbc38496ae24757bf3590ee0ac4d646ed2106f9b569106e959d78f86e",
+    "sha256": "a9cd95db0bb2b33baf0617b973e18ed70376819dc2fc0e35b917dbdf62393468",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "postonce": {
     "source": "https://docs.postonce.to/mintlify-assets/_mintlify/favicons/postonce-87a0d366/LQL07TSWdk7PF3mo/_generated/favicon/apple-touch-icon.png",
@@ -1570,7 +1570,7 @@
   },
   "postsider": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://postsider.com"
     }
   },
@@ -1587,16 +1587,16 @@
     "note": "Icon linked from the service website."
   },
   "public": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://public.com/api/docs/templates/hosted-mcp"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/11/b5/fc/11b5fc21-2112-d44a-88a6-d8ecd6cca457/AppIconProd-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "132f90c37149735b23e409ac639e24b21e0fe819f985f22c7ac7ad30e3739f4f",
+    "sha256": "6ee8e99eede69dab7b00324a965daedeec9c2aed88119d796387de8ab8b10124",
+    "note": "Official App Store icon for Public: Invest & Trade."
   },
   "pulumi": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://www.pulumi.com/docs/ai/guides/set-up-mcp-server/"
-    }
+    "source": "https://github.com/pulumi.png?size=512",
+    "source_sha256": "a2f527ec821c7dd0f5f6a5ae05b8401bfb13cc2e18e8e93ebe81db7aecd95333",
+    "sha256": "7d0836ec1532f08a7331cc1aedd59267b38956297a05891db7eb8721061a8fef",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "pylon": {
     "source": "https://cdn.prod.website-files.com/6a2c6d7ab6674379553c0824/6a2c722c63cfe1af0f3302b7_webclip.png",
@@ -1624,7 +1624,7 @@
   },
   "quo": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://www.quo.com/docs/mcp/connect"
     }
   },
@@ -1635,10 +1635,10 @@
     "note": "Cropped to the tile, without the source's empty margin."
   },
   "raindrop": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://help.raindrop.io/integrations/mcp"
-    }
+    "source": "https://github.com/raindropio.png?size=512",
+    "source_sha256": "0e4fbceace2c0533e226769c8291dd047482fe40257381ff5a156176871ae184",
+    "sha256": "33ca176312bede929aa832ab03031fb904e5f99d7327a203ca5a82883f357b4c",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "raygun": {
     "source": "https://raygun.com/documentation/apple-touch-icon.png",
@@ -1653,10 +1653,10 @@
     "note": "Icon linked from the service website."
   },
   "readme": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.readme.com/main/docs/readme-mcp"
-    }
+    "source": "https://github.com/readmeio.png?size=512",
+    "source_sha256": "e75e89941c5bd966ab6f552ef49a8ab26bc0042f97b07770b4acef563cc17f95",
+    "sha256": "9d367ca27b977ac981b9fe20b4198638f0d1ab311eb115ab480dff89208e781d",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "readwise": {
     "source": "https://docs.readwise.io/favicon.ico",
@@ -1677,10 +1677,10 @@
     "note": "Icon linked from the service website."
   },
   "render": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://render.com/docs/mcp-server"
-    }
+    "source": "https://github.com/renderinc.png?size=512",
+    "source_sha256": "0a46faa1db86aba976ffcab2330d7487958d6ea5a06111eaef002a06ba415889",
+    "sha256": "e226b615b71ca8bb3804e3d958553c65f7ca4a2576643087ff09d53bbd16b799",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "repliqo": {
     "source": "https://github.com/repliqo.png?size=512",
@@ -1696,7 +1696,7 @@
   },
   "restream": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://restream.io/mcp/docs"
     }
   },
@@ -1744,13 +1744,13 @@
   },
   "runway": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://help.runwayml.com/hc/en-us/articles/51931843164691-Connecting-to-Runway-MCP"
     }
   },
   "ryze": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://help.get-ryze.ai/claude/connect"
     }
   },
@@ -1810,7 +1810,7 @@
   },
   "seranking": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://seranking.com/api/integrations/mcp/"
     }
   },
@@ -1827,10 +1827,10 @@
     "note": "Official GitHub organization avatar linked from the service website."
   },
   "shop": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://shopify.dev/docs/agents/shop-mcp"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/66/8d/82/668d8208-4547-f94d-de07-6f62199c36a3/AppIconProduction-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "88a09bc2230280093a91f8f0d3bd02e493cfefb5842af273d1f790f98111a6e0",
+    "sha256": "4ef614d23c041257da227de6618faa2191e7294aadb9d06f9331eca6423bca48",
+    "note": "Official Shop App Store icon, color-quantized to fit the package size limit."
   },
   "slack": {
     "sha256": "7735633d19e01d5b3d59c55fb341ad894a2b84b351709b4f5720599c30a1ebc7",
@@ -1845,7 +1845,7 @@
   },
   "snaptrade": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://docs.snaptrade.com/docs/mcp-server"
     }
   },
@@ -1863,27 +1863,27 @@
   },
   "sonarqube-cloud": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://docs.sonarsource.com/sonarqube-mcp-server/setup/sonarqube-cloud-hosted"
     }
   },
   "sp-global": {
     "none": {
-      "reason": "No logo in the initial package.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://docs.kensho.com/llmreadyapi/mcp/custom/oauth-authorization-code"
     }
   },
   "spacefast": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://api.spacefast.com/setup.md"
     }
   },
   "speko": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.speko.ai/quickstart/mcp"
-    }
+    "source": "https://github.com/spekoAI.png?size=512",
+    "source_sha256": "a588a9b96606f45ba1974ae6ba3dad94d4dcd13aa17c3a83e71687d4d18cfc37",
+    "sha256": "1b129cff693661f95737514c8048d1b7e4286c7650d8d7e6aa51505e82318284",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "spottercode": {
     "source": "https://developers.thoughtspot.com/docs/icons/icon-512x512.png?v=9881abbc204e7b36414a7621edcb1d6a",
@@ -1893,13 +1893,13 @@
   },
   "sprites": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://sprites.ai/mcp"
     }
   },
   "squarespace-domains": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://developers.squarespace.com/mcp/tools/domains"
     }
   },
@@ -1935,14 +1935,14 @@
   "superhuman": {
     "source": "https://superhumanstatic.com/super-funnel/main/public/images/v4/favicons/superhuman-apple-touch-icon.png",
     "source_sha256": "424ece9611512e6b6aaa536f64f186bdb5f92d96f8126d1eda137176dbce1122",
-    "sha256": "8ca7671cd8f497338f6731737c25989fa9521852a402ffafcee55e822ee53037",
-    "note": "Icon linked from the service website."
+    "sha256": "caf2232ee2fbce32800a8c867b69bcfc9b80708840865bed894d22ee500dcc70",
+    "note": "Icon linked from the service website, placed on white to make its transparent mark visible."
   },
   "superlist": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://help.superlist.com/en/articles/658028-superlist-mcp-server"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/8a/76/61/8a766129-5207-2049-9216-ba0000d23095/AppIcon-0-0-1x_U007epad-0-1-0-P3-85-220.png/512x512bb.jpg",
+    "source_sha256": "16b7da91840778d450dcb490c027a4ea8c2355bb88bc199fac2880c1e6174214",
+    "sha256": "e0610ff2c44c33b340e030823d2a613d77258f7a43ec2e8d779e1227fad4e6ff",
+    "note": "Official App Store icon for Superlist: To Do List & Notes."
   },
   "superme": {
     "source": "https://www.superme.ai/apple-touch-icon.png",
@@ -1993,10 +1993,10 @@
     "note": "Icon linked from the service website."
   },
   "taskade": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://www.taskade.com/docs/mcp/hosted-mcp"
-    }
+    "source": "https://www.taskade.com/static_images/brand/taskade-app-icon-2026-12-04-192.png",
+    "source_sha256": "1abe2d5790a2bc579f3077d2748618b01456798c2d1e865e334418b978470ba9",
+    "sha256": "40b5c0bd0f1526598a710092306a67d99f56a79531e2f62c4795d333a4877cde",
+    "note": "Icon linked from the service website."
   },
   "taskaid": {
     "source": "https://taskaid.ai/icon2",
@@ -2005,16 +2005,16 @@
     "note": "Icon linked from the service website."
   },
   "taskrabbit": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://claude.com/marketplace/plugins/taskrabbit"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/36/ba/37/36ba37ce-ba2a-c336-d3a8-2a6fc0a19ee3/client-ios-icon-0-0-1x_U007epad-0-1-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "38a6fc7d5aada9851d2cfc9250017a745ee477eb5bc9ed3ed3fbc8ea7cf03d44",
+    "sha256": "5421a2d6b71459aa4f5e1ba0b40beab6309094d9e721424253b876379ec31ad5",
+    "note": "Official App Store icon for Taskrabbit - Handyman & more."
   },
   "tavily": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.tavily.com/documentation/integrations/claude-code"
-    }
+    "source": "https://github.com/tavily-ai.png?size=512",
+    "source_sha256": "ccb1bdfd32a4ef042da4ec03a2d5a183b5cd34dd1daeb34ff023daa6a913cc04",
+    "sha256": "76cccb9535fc745609edcba284097829844d51a6376ef8b55fe17e4e4f41fb58",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "temporal": {
     "source": "https://temporal.io/apple-touch-icon.png",
@@ -2024,15 +2024,15 @@
   },
   "terraform": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://developer.hashicorp.com/terraform/mcp-server/deploy/remote-mcp"
     }
   },
   "tessie": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://developer.tessie.com/reference/mcp"
-    }
+    "source": "https://github.com/tessietech.png?size=512",
+    "source_sha256": "a3b03bea9fe8399075c01da2d4167ff528a229e86abc3c8000e71e0d109d78af",
+    "sha256": "fd69d61757153ca8af2f8f6ba4df1fbfb2665acc263df4a5a00059ae5b07b504",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "testmu-ai": {
     "source": "https://www.testmuai.com/apple-touch-icon.png",
@@ -2059,22 +2059,22 @@
     "note": "Icon linked from the service website."
   },
   "tiger-data-pg-aiguide": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://github.com/timescale/pg-aiguide"
-    }
+    "source": "https://github.com/timescale.png?size=512",
+    "source_sha256": "d837171f1cb4d734b7202a9aebc96f078d53ebfe09e1c72beae6b38e22f215c9",
+    "sha256": "849d0b70c6ee639cbd608ded814a3ced108d0b8a4289f3f592a8a47ea029fbf0",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "timelinesai-whatsapp": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://timelines.ai/whatsapp-mcp/docs"
     }
   },
   "tinybird": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://www.tinybird.co/docs/forward/analytics-agents/mcp"
-    }
+    "source": "https://github.com/tinybirdco.png?size=512",
+    "source_sha256": "2022f66d444c76d3492b55ce2c59ecd7a20b9171b90563f031ce25e9206e2b35",
+    "sha256": "f433718cc4e8fb5388d703764a059aa5808816ed2f6f280aa07c8bb57fce5306",
+    "note": "Official GitHub organization avatar."
   },
   "tinyfish": {
     "source": "https://docs.tinyfish.ai/mintlify-assets/_mintlify/favicons/tinyfish/05k5zsm6ySkMI6wO/_generated/favicon/apple-touch-icon.png",
@@ -2089,7 +2089,7 @@
   },
   "tolstoy": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://developers.gotolstoy.com/agents/connect"
     }
   },
@@ -2112,10 +2112,10 @@
     "note": "Icon linked from the service website."
   },
   "transcribe-so": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://transcribe.so/developers/docs"
-    }
+    "source": "https://transcribe.so/icons/apple-touch-icon.png?v=mustang-2026-05",
+    "source_sha256": "d7d25f628c554330909f3bbfb68a904332a39bda8fe30327bb2903408aee8b6f",
+    "sha256": "4b66f50c76801befa25297e80407349219a2cd3e45906950a43bb61349ed143e",
+    "note": "Icon linked from the service website."
   },
   "transcriptapi": {
     "source": "https://transcriptapi.com/brand/android-chrome-512x512.png",
@@ -2124,16 +2124,16 @@
     "note": "Icon linked from the service website."
   },
   "trello": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://support.atlassian.com/trello/docs/connect-trello-to-ai-assistants-with-trello-mcp/"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/99/d5/07/99d5072f-914d-74ee-df82-fc203b986608/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "7d611b489e601ffbfce9531036df0ca81594cbe4da28c049b01fa1475e67d3f2",
+    "sha256": "776d94a2788f098dd379a80cbc12bc6198102df9e328360a2b48036a6d15276d",
+    "note": "Official App Store icon for Trello: Daily Task Tracker."
   },
   "tripo": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://www.tripo3d.ai/help/mcp/getting-started-with-tripo-studio-mcp"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/0e/3e/7a/0e3e7a82-f8ff-7a5f-e6e6-a58b75af7851/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "31fafae8886b255387e186fe6889b961dc842193fc871f168f7a74bfaa75844b",
+    "sha256": "e1a24f2fed410a3f2c5265352fbd7705c5eac7a884b28d344dbe8614f6f659f1",
+    "note": "Official App Store icon for Tripo AI: 3D Model Generator."
   },
   "truthifi": {
     "source": "https://framerusercontent.com/images/u37AxMviOa9x9r67PQkR35LJQ.png",
@@ -2173,15 +2173,15 @@
   },
   "ubersuggest": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://ubersuggest-mcp.neilpatelapi.com/docs"
     }
   },
   "udemy-business": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://business.udemy.com/spotlight/ai-enabled-learning/"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/90/44/84/904484fc-453a-f0d1-fcef-ac73a8dfe1ed/UFBIcon-0-0-1x_U007emarketing-0-0-0-8-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "14a6d6f1ec6c94a9753f569831df422640d519bf7f3674cb3ec6bb2757d29cf7",
+    "sha256": "6eeeaa956ec1e2002e426a117cebfb2d8f49058470a46dc1f313b7e933047cc7",
+    "note": "Official App Store icon for Udemy Business."
   },
   "upload-post": {
     "source": "https://github.com/Upload-Post.png?size=512",
@@ -2196,10 +2196,10 @@
     "note": "Official GitHub organization avatar linked from the service website."
   },
   "upwork": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://support.upwork.com/hc/en-us/articles/55446516654611-How-to-use-Upwork-with-AI-agents-through-MCP"
-    }
+    "source": "https://github.com/upwork.png?size=512",
+    "source_sha256": "951a66d45f16b91c84b0f243df783317731325a017906381e26a41ff9384f9a6",
+    "sha256": "798d58a51346142c5580485cfbba13d0c6ae61051636f8e0d474b552cd50a427",
+    "note": "Official GitHub organization avatar."
   },
   "val-town": {
     "source": "https://github.com/val-town.png?size=512",
@@ -2214,10 +2214,10 @@
     "source_sha256": "b6b2a5a1d17838a1b706ce3022176ff89bf4306b7c6e1fed9808edee6b78d501"
   },
   "viator": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.viator.com/partner-api/mcp/"
-    }
+    "source": "https://github.com/viatorinc.png?size=512",
+    "source_sha256": "7e448d5ea96cf5415b2ef5c74c765692f0dfdb769a7271c4268a16d94a6a4c0a",
+    "sha256": "fe731bda7e939af6b24132ac881d48e4bf0c6e3ee0e7119c8ac7606cfd8197ea",
+    "note": "Official GitHub organization avatar."
   },
   "videogen": {
     "source": "https://videogen.io/apple-touch-icon.png",
@@ -2226,10 +2226,10 @@
     "note": "Icon linked from the service website."
   },
   "vidiq": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://support.vidiq.com/en/articles/15082430-vidiq-mcp"
-    }
+    "source": "https://vidiq.com/favicons/apple-icon-120x120.png",
+    "source_sha256": "d30d579ede4c00e216623bad9a2daab4efad0a0890ce3e11d9796bfeb81e88d3",
+    "sha256": "f4aa4ff8118a61af487ebf7cee219f69c1741aadff0a8b30abca3d154f0bf78b",
+    "note": "Icon linked from the service website."
   },
   "webflow": {
     "sha256": "f502e7852c6902a0897c73a73fefde071ff559ad279929866c8328de235c69e7",
@@ -2237,10 +2237,10 @@
     "source_sha256": "1d0a4b22e94c0c82503a44e2a94e4b993e12ced6c39f482ec04047acbdbd6091"
   },
   "webull": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://developer.webull.com/apis/docs/AI-friendly-Resources/mcp/"
-    }
+    "source": "https://developer.webull.com/apis/img/webull.ico",
+    "source_sha256": "66a5931fcef5590e53c75753aa5ab8ab51135cd517df1865e09d3ebc551584e6",
+    "sha256": "f082ce5b68a93f061873d3417083b0bd978c3f19e15b69347cd1b71a310b7c55",
+    "note": "Icon linked from the service website."
   },
   "wellnessproject": {
     "source": "https://wellnessproject.ai/icon-512.png",
@@ -2249,22 +2249,22 @@
     "note": "Icon linked from the service website."
   },
   "whop": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.whop.com/developer/guides/ai_and_mcp"
-    }
+    "source": "https://docs.whop.com/mintlify-assets/_mintlify/favicons/whop/irI5vADi4GSULhGo/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "ba2554c87806e4f4419a77134aaf6b79f7fb630653318a3b9cf9b0f4b0faf203",
+    "sha256": "33a2a7bbe8bea4d4a5aae7b0a94700ae6fd20836509e271a4be5bc741aeb8b2b",
+    "note": "Icon linked from the service website."
   },
   "windsor": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://windsor.ai/documentation/mcp/any-ai-client/"
-    }
+    "source": "https://windsor.ai/documentation/apple-touch-icon.png",
+    "source_sha256": "0fd54d0fe1df834bbf86e1f738d7bdf1a26a89da9fc4e7d3b7c61e2ab2d81c57",
+    "sha256": "efbdb1a384b15722b40355001f124ea9726674db02c98fef493cbe244f44a07d",
+    "note": "Icon linked from the service website."
   },
   "withings": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://static.withings.com/content/v2/app/mcp/en/index.html"
-    }
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/3f/50/01/3f5001d9-d516-66d6-c715-f17f8fb5bc65/AppIcon-Release-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "0c1a2a555dd96babe2bdd8b465d1448bec17254b84b67b479961cbd4a7276243",
+    "sha256": "229cbeb8eb6a5a0487a7af566ab8a8f794da112b6502e095198d3f050bccb0df",
+    "note": "Official App Store icon for Withings."
   },
   "wix": {
     "note": "Wix's own tiled Website Builder app icon. Wix publishes its stylized name as its mark; no separate product glyph was found.",
@@ -2273,16 +2273,16 @@
     "source_sha256": "5a39c1c35a0813ab8925248990100c7d6578d39f3f5de228f9a6e046c9db8251"
   },
   "wordpress": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://developer.wordpress.com/docs/mcp/"
-    }
+    "source": "https://s1.wp.com/i/favicons/apple-touch-icon-120x120.png",
+    "source_sha256": "2378a95aea1482b03a5e6af5d3405624e3255f8f31a033b05ee07aff1fb35dd6",
+    "sha256": "206738217bac8db08eae2357d53a7ca50c5cb012221da709de3348fda70a8d85",
+    "note": "Icon linked from the service website."
   },
   "workable": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://help.workable.com/hc/en-us/articles/39415735712407-Using-the-Workable-MCP-server-to-connect-to-AI-assistant"
-    }
+    "source": "https://www.workable.com/static/apple-touch-icon.png",
+    "source_sha256": "59545c504d545dbc7e0bc7e788bbd9dc0e92b5d0f5d26be2d313ad0b42ac7794",
+    "sha256": "f0ade215f92fa50bb4dbd46049ed62dffea44e96ff3256dbf266bb06273d693d",
+    "note": "Icon linked from the service website."
   },
   "workos": {
     "source": "https://github.com/workos.png?size=512",
@@ -2291,10 +2291,10 @@
     "note": "Official GitHub organization avatar linked from the service website."
   },
   "wpvibe": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://wpvibe.ai/docs/ai-client-setup/"
-    }
+    "source": "https://wpvibe.ai/wp-content/uploads/2026/06/cropped-favicon-transparent-192x192.png",
+    "source_sha256": "2d3100bc2477dbb7bfff4ccf43318e86c6375ce4898d15ed2a5564ae06a90094",
+    "sha256": "26369c7b8ee46f9ad3ddee8453478e53f78b543190123a203a53a12e2a80177f",
+    "note": "Icon linked from the service website."
   },
   "xpost": {
     "source": "https://xpost.to/icon-512.png",
@@ -2303,20 +2303,20 @@
     "note": "Icon linked from the service website."
   },
   "you": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://you.com/docs/agents/mcp-server"
-    }
+    "source": "https://you.com/apple-icon.png?apple-icon.04pft1wem7rx8.png",
+    "source_sha256": "bb5bebdba5718e33604a7d182335ce28cc9db0bed8407dde9804507bace58b15",
+    "sha256": "21602ef44b32827a7f4671d0e13fb7e8e508198c97a3f2f31211bfa0dc5ca0ae",
+    "note": "Icon linked from the service website."
   },
   "zapier": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.zapier.com/mcp/get-started/connect/other"
-    }
+    "source": "https://docs.zapier.com/mintlify-assets/_mintlify/favicons/zapier-82f0e938/YBlPOOl2M7kSqqiA/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "c8df1af966bef38b6c7fd36365791178108cc5a87f0f94412d11195b0933a241",
+    "sha256": "e5aabbc4786cb86d65994710fce191559033f7c861e1476559d0ef1f1aae0f7a",
+    "note": "Icon linked from the service website."
   },
   "zoominfo": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "No suitable service-specific icon was verified during this research.",
       "link": "https://docs.zoominfo.com/docs/connect-to-zoominfo-mcp"
     }
   }
