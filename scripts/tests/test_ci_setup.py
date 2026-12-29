@@ -17,8 +17,9 @@ class NatsInstallerTests(Scratch):
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         tools = self.tmp / 'bin'
         calls = self.tmp / 'installation'
-        system, machine = ('Linux', 'x86_64') if platform == 'linux-amd64' else ('Darwin', 'arm64')
-        write_executable(tools / 'uname', f'#!/bin/sh\ncase "$1" in -s) echo {system};; -m) echo {machine};; esac\n')
+        system, architecture = platform.split('-')
+        machine = {'amd64': 'x86_64'}.get(architecture, architecture)
+        write_executable(tools / 'uname', f'#!/bin/sh\ncase "$1" in -s) echo {system.capitalize()};; -m) echo {machine};; esac\n')
         write_executable(tools / 'curl', '''#!/bin/sh
 while [ "$#" -gt 0 ]; do
   if [ "$1" = --output ]; then cp "$NATS_FIXTURE" "$2"; exit 0; fi
@@ -29,7 +30,7 @@ exit 99
         write_executable(tools / 'sudo', '#!/bin/sh\nprintf "%s\\n" "$*" > "$NATS_CALLS"\n')
         write_executable(tools / 'nats-server', '#!/bin/sh\necho "nats-server: v2.15.0"\n')
         write_executable(tools / 'shasum', '#!/bin/sh\nprintf "%s  %s\\n" "$NATS_FIXTURE_DIGEST" "$3"\n')
-        digest_variable = 'NATS_SERVER_LINUX_AMD64_SHA256' if platform == 'linux-amd64' else 'NATS_SERVER_DARWIN_ARM64_SHA256'
+        digest_variable = f"NATS_SERVER_{platform.replace('-', '_').upper()}_SHA256"
         env = {'PATH': f'{tools}:{SYSTEM_PATH}', 'NATS_SERVER_VERSION': '2.15.0',
                digest_variable: digest, 'NATS_FIXTURE': str(archive), 'NATS_FIXTURE_DIGEST': digest,
                'NATS_CALLS': str(calls), 'TMPDIR': str(self.tmp)}
@@ -46,16 +47,19 @@ exit 99
         self.assertIn('checksum verification failed', invalid.stderr)
         self.assertFalse(calls.exists(), 'checksum refusal must precede sudo install')
 
-    def test_macos_arm64_uses_its_own_pinned_archive_and_checksum(self):
-        env, calls, payload = self.installer_fixture('darwin-arm64')
-        env['NATS_SERVER_INSTALL_DIR'] = str(self.tmp / 'macos tools')
-        valid = run(['bash', SCRIPTS / 'install-nats-server.sh'], env=env)
-        self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
-        self.assertEqual((self.tmp / 'macos tools/nats-server').read_bytes(), payload)
-        invalid = run(['bash', SCRIPTS / 'install-nats-server.sh'],
-                      env={**env, 'NATS_SERVER_DARWIN_ARM64_SHA256': '0' * 64})
-        self.assertNotEqual(invalid.returncode, 0)
-        self.assertIn('darwin-arm64.tar.gz', invalid.stderr)
+    def test_each_mac_uses_its_own_pinned_archive_and_checksum(self):
+        for platform in ('darwin-arm64', 'darwin-amd64'):
+            with self.subTest(platform):
+                env, _calls, payload = self.installer_fixture(platform)
+                folder = self.tmp / f'{platform} tools'
+                env['NATS_SERVER_INSTALL_DIR'] = str(folder)
+                valid = run(['bash', SCRIPTS / 'install-nats-server.sh'], env=env)
+                self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+                self.assertEqual((folder / 'nats-server').read_bytes(), payload)
+                pin = f"NATS_SERVER_{platform.replace('-', '_').upper()}_SHA256"
+                invalid = run(['bash', SCRIPTS / 'install-nats-server.sh'], env={**env, pin: '0' * 64})
+                self.assertNotEqual(invalid.returncode, 0)
+                self.assertIn(f'{platform}.tar.gz', invalid.stderr)
 
     def test_private_install_directory_needs_no_sudo_and_preserves_checksum_guard(self):
         env, calls, payload = self.installer_fixture()

@@ -15,7 +15,7 @@ from test_scripts import SCRIPTS, SYSTEM_PATH, Scratch, git, run, write_executab
 
 ASSETS = SCRIPTS / "release" / "assets.py"
 BINARIES = ("ck-plexus", "ck-plexus-admin")
-TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
+TARGETS = ("darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
 NOTICES = "THIRD-PARTY-NOTICES.md"
 NOTICE_BYTES = b"# Fixture notices\n\nExample library\r\n"
 MACOS_APP = "Service Connections.app"
@@ -148,7 +148,7 @@ class ReleaseAssetsTests(Scratch):
         output = self.tmp / "assets"
         for target in TARGETS:
             for binary in BINARIES:
-                if target == "darwin-arm64" and binary == "ck-plexus":
+                if target.startswith("darwin-") and binary == "ck-plexus":
                     continue
                 with self.subTest(target=target, binary=binary):
                     member = binary + (".exe" if target.startswith("windows-") else "")
@@ -212,7 +212,7 @@ class ReleaseAssetsTests(Scratch):
                     program = f"#!/bin/sh\ntest \"$1\" = --causes || exit 2\nprintf '%s' '{causes_bytes.decode()}'\n"
                 executable = write_executable(self.tmp / member, program)
                 path = built / f"{binary}-{target}.zip"
-                if target == "darwin-arm64" and binary == "ck-plexus":
+                if target.startswith("darwin-") and binary == "ck-plexus":
                     self.write_app_zip(path)
                 else:
                     with ZipFile(path, "w") as archive:
@@ -222,7 +222,7 @@ class ReleaseAssetsTests(Scratch):
                 path.with_suffix(".zip.sha256").write_text(f"{digest}  {path.name}\n")
 
         cases = [
-            ("publish", (), "1.2.3", ("darwin-arm64", "linux-x64", "linux-arm64")),
+            ("publish", (), "1.2.3", ("darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64")),
             ("publish-windows", ("--publish-windows",), "1.2.3", TARGETS),
         ]
         for name, flags, floor, targets in cases:
@@ -289,7 +289,7 @@ class ReleaseAssetsTests(Scratch):
         for target in TARGETS:
             for binary in BINARIES:
                 path = built / f"{binary}-{target}.zip"
-                if target == "darwin-arm64" and binary == "ck-plexus":
+                if target.startswith("darwin-") and binary == "ck-plexus":
                     # Sidecar matches the ZIP bytes, but a bare binary beside the app is not allowed.
                     self.write_app_zip(path, add={"ck-plexus": b"bare copy"})
                 else:
@@ -397,6 +397,28 @@ Version needs section '.gnu.version_r' contains 1 entry:
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn("ck-plexus-admin: requires GLIBC_2.38", result.stdout)
         self.assertIn("glibc requirement exceeds GLIBC_2.28: ck-plexus-admin", result.stderr)
+
+    def test_a_mac_program_needs_only_libraries_of_macos(self):
+        otool = write_executable(self.tmp / "otool", """
+            #!/bin/sh
+            test "$1" = -L && cat "$2"
+        """)
+        system = "\t/usr/lib/libSystem.B.dylib (compatibility version 1.0.0, current version 1356.0.0)\n"
+        framework = "\t/System/Library/Frameworks/Security.framework/Versions/A/Security (compatibility version 1.0.0)\n"
+        for libraries, foreign in (
+            (system + framework, None),
+            (system + "\t/usr/local/opt/openssl@3/lib/libssl.3.dylib (compatibility version 3.0.0)\n",
+             "ck-plexus needs /usr/local/opt/openssl@3/lib/libssl.3.dylib"),
+            ("\t@rpath/libonnxruntime.dylib (compatibility version 0.0.0)\n", "ck-plexus needs @rpath/libonnxruntime.dylib"),
+            ("", "otool names no library"),
+        ):
+            with self.subTest(foreign=foreign):
+                (self.tmp / "ck-plexus").write_text(f"ck-plexus:\n{libraries}")
+                result = run([sys.executable, ASSETS, "check-macos-libraries", "ck-plexus"], cwd=self.tmp,
+                             env={"PATH": f"{otool.parent}:{SYSTEM_PATH}"})
+                self.assertEqual(result.returncode, 0 if foreign is None else 1, result.stderr)
+                if foreign:
+                    self.assertIn(foreign, result.stderr)
 
     def check_windows_crt(self, image):
         path = self.tmp / "fixture.zip"

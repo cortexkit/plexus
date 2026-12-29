@@ -15,7 +15,12 @@ case "$(uname -s)-$(uname -m)" in
     digest="${NATS_SERVER_DARWIN_ARM64_SHA256:?NATS_SERVER_DARWIN_ARM64_SHA256 is required}"
     checksum=shasum
     ;;
-  *) echo "install-nats-server: requires Linux x86_64 or macOS arm64" >&2; exit 2 ;;
+  Darwin-x86_64)
+    platform=darwin-amd64
+    digest="${NATS_SERVER_DARWIN_AMD64_SHA256:?NATS_SERVER_DARWIN_AMD64_SHA256 is required}"
+    checksum=shasum
+    ;;
+  *) echo "install-nats-server: requires Linux x86_64 or macOS" >&2; exit 2 ;;
 esac
 install_dir="$(mktemp -d)"
 cleanup_install() {

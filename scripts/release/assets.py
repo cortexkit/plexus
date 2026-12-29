@@ -17,7 +17,7 @@ from windows_imports import verify_windows_archive
 
 
 BINARIES = ("ck-plexus", "ck-plexus-admin")
-TARGETS = ("darwin-arm64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
+TARGETS = ("darwin-arm64", "darwin-x64", "linux-x64", "linux-arm64", "windows-x64", "windows-arm64")
 CATALOG = "ck-plexus-catalog"
 NOTICES = "THIRD-PARTY-NOTICES.md"
 # The documentation site takes each module's page from its newest release.
@@ -182,6 +182,25 @@ def check_glibc(args):
             incompatible.append(str(binary))
     if incompatible:
         raise ValueError(f"glibc requirement exceeds GLIBC_{floor}: {', '.join(incompatible)}")
+
+
+def check_macos_libraries(args):
+    """Refuse a program that needs a library which macOS itself doesn't have.
+
+    A build computer has Homebrew, so the program would start there all the same.
+    """
+    foreign = []
+    for binary in args.binaries:
+        listing = subprocess.check_output(["otool", "-L", str(binary)], text=True)
+        # The first line names the program; each following one starts with a library.
+        libraries = [line.split()[0] for line in listing.splitlines()[1:]]
+        if not libraries:
+            raise ValueError(f"{binary}: otool names no library")
+        print(f"{binary}: {len(libraries)} libraries")
+        foreign += [f"{binary} needs {name}" for name in libraries
+                    if not name.startswith(("/usr/lib/", "/System/Library/"))]
+    if foreign:
+        raise ValueError(f"not part of macOS: {', '.join(foreign)}")
 
 
 def check_build_folders(executable):
@@ -414,6 +433,8 @@ def main():
     commands.add_parser("check-floor")
     glibc = commands.add_parser("check-glibc")
     glibc.add_argument("binaries", type=Path, nargs="+")
+    macos_libraries = commands.add_parser("check-macos-libraries")
+    macos_libraries.add_argument("binaries", type=Path, nargs="+")
     windows_crt = commands.add_parser("check-windows-crt")
     windows_crt.add_argument("archives", type=Path, nargs="+")
     args = parser.parse_args()
@@ -428,6 +449,8 @@ def main():
             print(f"requires_core: {core_floor()}")
         elif args.command == "check-glibc":
             check_glibc(args)
+        elif args.command == "check-macos-libraries":
+            check_macos_libraries(args)
         elif args.command == "check-windows-crt":
             for archive in args.archives:
                 verify_windows_archive(archive)

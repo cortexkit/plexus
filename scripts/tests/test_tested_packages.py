@@ -141,6 +141,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
         build = self.step("assemble", "assets.py assemble")
         self.assertEqual(build["if"], "needs.verify.outputs.packages == ''")
 
+    def test_packages_wait_for_the_tests_on_an_intel_mac(self):
+        tests = self.jobs["intel-mac"]
+        self.assertEqual(tests["if"], self.jobs["build"]["if"])
+        self.assertTrue(tests["runs-on"].endswith("-intel"))
+        self.assertIn("intel-mac", self.jobs["assemble"]["needs"])
+        self.assertIn("needs.intel-mac.result == needs.build.result", self.jobs["assemble"]["if"])
+        ci = load_gates_module().parse_workflow(str(WORKFLOW.with_name("ci.yml")))
+        self.assertEqual(tests["env"]["NATS_SERVER_VERSION"], ci["env"]["NATS_SERVER_VERSION"])
+        self.assertCountEqual(tests["strategy"]["matrix"]["shard"],
+                              [entry["shard"] for entry in ci["jobs"]["macos"]["strategy"]["matrix"]["include"]])
+
     def test_publishing_waits_for_every_check_of_tested_packages(self):
         publish = self.jobs["publish"]
         for condition in (
