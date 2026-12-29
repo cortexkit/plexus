@@ -169,6 +169,98 @@ fn restore_engram_catalog_supports_every_portable_entry() {
     assert!(catalog(&entries).is_ok());
 }
 
+fn waiting_removal(number: u64) -> String {
+    use cortexkit_fleet_guard::cortexkit_fleet_records::{Cancel, Computers, Record, Revoke};
+
+    let id = format!("{number:032x}");
+    let record = Record::Revoke(Revoke {
+        id: id.clone(),
+        fleet_id: "fleet-example".into(),
+        issuer: "plexus".into(),
+        computers: Computers::Fleet,
+        cancels: vec![Cancel::Grant {
+            grant_id: format!("{:032x}", 100),
+            row_key: None,
+            action_id: None,
+        }],
+        issued_at_ms: 10,
+    });
+    let record: Value = serde_json::from_slice(&record.canonical_bytes().unwrap()).unwrap();
+    format!("{}\n", json!({"removal_id":id,"record":record,"at_ms":10}))
+}
+
+#[test]
+fn restore_refuses_to_drop_waiting_shared_removals_and_undo_keeps_them() {
+    let f = Fixture::new();
+    fs::create_dir(&f.data).unwrap();
+    let live = f.data.join("store.db");
+    fs::copy(&f.source, &live).unwrap();
+    let live_bytes = fs::read(&live).unwrap();
+    let journal = f.data.join("shared-removals.jsonl");
+    let before = waiting_removal(1);
+    fs::write(&journal, &before).unwrap();
+
+    let refuse = |reply: Answer| {
+        assert_eq!(reply.result, AnswerResult::Refused);
+        assert_eq!(reply.code, "undelivered");
+        assert_eq!(reply.extra["values"], json!({"module":{"id":"callosum"}}));
+        assert_eq!(reply.sentence, SHARED_REMOVALS_UNDELIVERED);
+        assert_eq!(fs::read(&live).unwrap(), live_bytes);
+        assert_eq!(fs::read_to_string(&journal).unwrap(), before);
+        assert!(!f.data.join("restore-ready").exists());
+        assert!(!f.data.join(format!("before-restore-{RUN}")).exists());
+        assert!(fs::read_dir(&f.undo).unwrap().next().is_none());
+    };
+    refuse(f.call(&["<folder>", "--check"], &f.backup));
+    refuse(f.call(&["<folder>", "--replace"], &f.backup));
+
+    let here = Call::parse(["--here", "--run", "rr_test"]).unwrap();
+    let here_for = |own| {
+        let service = f.run_stub_for("here", &"0".repeat(64), own, Some("old-computer"));
+        execute(&f.data, &here, &service, Work::new(|| {}), Instant::now).unwrap()
+    };
+    refuse(here_for(false));
+    assert_eq!(here_for(true).code, "nothing");
+    assert_eq!(f.call(&["--here"], &f.backup).code, "nothing");
+
+    f.own_backup();
+    assert_eq!(
+        f.call(&["<folder>", "--check"], &f.backup).code,
+        "would_place"
+    );
+    let placed = f.call(&["<folder>"], &f.backup);
+    assert_eq!(placed.code, "placed");
+    assert_eq!(fs::read_to_string(&journal).unwrap(), before);
+
+    let after = before + &waiting_removal(2);
+    fs::write(&journal, &after).unwrap();
+    let undone = f.call(&["--undo", "<folder>"], &placed.undo.unwrap());
+    assert_eq!(undone.code, "undone");
+    assert_eq!(fs::read_to_string(&journal).unwrap(), after);
+    assert_eq!(fs::read(&live).unwrap(), live_bytes);
+}
+
+#[test]
+fn restore_reports_an_unreadable_shared_removal_journal_before_replacing_it() {
+    let f = Fixture::new();
+    fs::create_dir(&f.data).unwrap();
+    let journal = f.data.join("shared-removals.jsonl");
+    fs::write(&journal, b"{}\n").unwrap();
+    for args in [&["--here"][..], &["<folder>", "--check"][..]] {
+        let answer = f.call(args, &f.backup);
+        assert_eq!(answer.here_now, [HereNow::unreadable_store()]);
+    }
+    assert_eq!(f.call(&["<folder>"], &f.backup).code, "here_unreadable");
+    assert_eq!(fs::read(&journal).unwrap(), b"{}\n");
+    let replaced = f.call(&["<folder>", "--replace"], &f.backup);
+    assert_eq!(replaced.code, "placed");
+    assert!(fs::read(&journal).unwrap().is_empty());
+    assert_eq!(
+        fs::read(replaced.undo.unwrap().join("shared-removals.jsonl")).unwrap(),
+        b"{}\n"
+    );
+}
+
 #[test]
 fn restore_run_rejects_mismatched_phase_folder_and_document() {
     let f = Fixture::new();

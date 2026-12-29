@@ -52,6 +52,8 @@ pub(super) use moving::count_new_local_tools;
 mod sharing;
 pub use sharing::PlaceForDenies;
 pub(super) use sharing::SharedRows;
+#[path = "fleet_guard/unsent.rs"]
+pub(in crate::storage) mod unsent;
 
 /// The most grants that one removal record can name.
 const MAX_CANCELS: usize = 64;
@@ -80,13 +82,17 @@ struct Steps {
     /// is: a new one would hide that the store is older.
     compared: bool,
     written: Option<Mark>,
+    removals: unsent::Journal,
 }
 
 impl MarkFile {
-    pub(super) fn beside(journal: Option<&Path>) -> Self {
+    pub(super) fn beside(journal: Option<&Path>, removals: unsent::Journal) -> Self {
         Self {
             path: journal.map(|journal| journal.with_file_name(MARK_FILE)),
-            steps: Mutex::default(),
+            steps: Mutex::new(Steps {
+                removals,
+                ..Steps::default()
+            }),
         }
     }
 
@@ -638,7 +644,7 @@ impl PlexusStore {
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
         let mut steps = self.fleet_mark.steps.lock().expect("fleet guard lock");
-        self.fleet_write_locked(&mut steps, false, work)
+        self.fleet_write_locked(&mut steps, false, |conn, _, _| work(conn))
     }
 
     /// The same for a write that installs plugins, which the connections overview shows.
@@ -647,21 +653,28 @@ impl PlexusStore {
         work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
         let mut steps = self.fleet_mark.steps.lock().expect("fleet guard lock");
-        self.fleet_write_locked(&mut steps, true, work)
+        self.fleet_write_locked(&mut steps, true, |conn, _, _| work(conn))
     }
 
     fn fleet_write_locked<T>(
         &self,
         steps: &mut Steps,
         changes_overview: bool,
-        work: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+        work: impl FnOnce(&Connection, &unsent::Waiting, &mut BTreeSet<String>) -> rusqlite::Result<T>,
     ) -> Result<T, StoreError> {
-        let (value, mark) = self.plugin_write(changes_overview, |conn| {
-            let value = work(conn)?;
+        let (value, mark, removals) = self.plugin_write(changes_overview, |conn| {
+            let mut ended = BTreeSet::new();
+            let value = work(conn, steps.removals.waiting(), &mut ended)?;
             // A document that can't be read hasn't been changed either.
-            let mark = Document::read(conn).ok().and_then(|doc| doc.state.mark());
-            Ok((value, mark))
+            let Ok(document) = Document::read(conn) else {
+                return Ok((value, None, None));
+            };
+            // Some removals are made while finishing a different step. Look at the final
+            // document, and sync its journal before the transaction can commit.
+            let removals = steps.removals.follow(&document, &ended)?;
+            Ok((value, document.state.mark(), removals))
         })?;
+        steps.removals.committed(removals);
         if let Some(mark) =
             mark.filter(|mark| steps.compared && steps.written.as_ref() != Some(mark))
         {
@@ -705,7 +718,7 @@ impl PlexusStore {
             }
             _ => None,
         };
-        self.fleet_write_locked(&mut steps, false, |conn| {
+        self.fleet_write_locked(&mut steps, false, |conn, waiting, ended| {
             let mut document = match Document::read(conn) {
                 Ok(document) => document,
                 Err(error) if matches!(call, FleetCall::Opened { .. }) && is_unreadable(&error) => {
@@ -761,8 +774,21 @@ impl PlexusStore {
                 self.settle_keep_on_conn(conn, &mut document, delivered.as_deref(), moment)?;
             }
             let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+            let opened = matches!(call, FleetCall::Opened { .. });
+            let mut replayed_ends = BTreeSet::new();
+            let mut save_replay = false;
+            if works_out && !opened {
+                if let Some(replayed) =
+                    waiting.replay(&document, &guard, moment, &mut replayed_ends)?
+                {
+                    if let Some(state) = replayed.state {
+                        document.state = state;
+                        save_replay = true;
+                    }
+                }
+            }
             let env = document.env(moment);
-            let step = match &call {
+            let mut step = match &call {
                 FleetCall::Opened { .. } => {
                     guard.opened(&document.state, mark.as_ref(), &env, &mut random)
                 }
@@ -787,6 +813,22 @@ impl PlexusStore {
                 FleetCall::Answered { answer } => guard.answered(&document.state, answer),
                 FleetCall::Signed { record_id } => guard.signed(&document.state, record_id),
             };
+            if opened {
+                // Compare the mark before replay changes it, but only save what counts after
+                // both steps. Unlike delivery, opening has no incoming record to answer.
+                if let Some(state) = step.state.take() {
+                    document.state = state;
+                    save_replay = true;
+                }
+                if let Some(replayed) =
+                    waiting.replay(&document, &guard, moment, &mut replayed_ends)?
+                {
+                    step.state = replayed.state;
+                    step.in_effect = replayed.in_effect;
+                    step.answers = replayed.answers;
+                }
+            }
+            ended.extend(replayed_ends);
             let identity_changed = fleet_changed || known.1 != document.machine_id;
             document.group_changed = fleet_changed;
             if fleet_changed && known.0.is_some() && document.fleet_id.is_some() {
@@ -797,7 +839,7 @@ impl PlexusStore {
                 &mut document,
                 guard.rules(),
                 step,
-                identity_changed,
+                identity_changed || save_replay,
                 moment,
             )?;
             if let (Some(mut place), FleetCall::KeyBook { .. } | FleetCall::CaughtUp { .. }) =

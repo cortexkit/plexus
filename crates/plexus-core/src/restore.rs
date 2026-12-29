@@ -40,6 +40,7 @@ pub enum Error {
     /// another computer replaces the whole database, so it would take from them
     /// what the bots did here. Agents and Projects refuses such a restore, too.
     FonsoNotMadeHere(Vec<String>),
+    SharedRemovalsUndelivered,
     RunUnknown,
     UndoMissing,
     /// The store here can't be read, and the person hasn't agreed to replace it.
@@ -306,8 +307,10 @@ pub fn apply(
     if !backup.sources.contains_key(&files.database) {
         return Ok(Outcome::Nothing);
     }
+    let journal_unreadable = !backup.this_computer && shared_removals_unreadable(&data, true)?;
     let live_db = data.join(&files.database);
-    let here = restore_data::inspect_existing(&live_db, !check, &work);
+    let mut here = restore_data::inspect_existing(&live_db, !check, &work);
+    here.unreadable |= journal_unreadable;
     if !backup.this_computer && !here.arrived.is_empty() {
         return Err(Error::FonsoNotMadeHere(here.arrived));
     }
@@ -364,10 +367,37 @@ fn manual_undo_folder(
 }
 
 /// Count the current state without creating a data folder or taking its lease.
-pub fn here(storage: &StorageDescriptor, files: &Files, work: Work) -> Result<Outcome, Error> {
+/// By hand there is no plan, so unreadable data is reported but pending removals do not refuse.
+pub fn here(
+    storage: &StorageDescriptor,
+    files: &Files,
+    this_computer: Option<bool>,
+    work: Work,
+) -> Result<Outcome, Error> {
     let data = data_dir(storage, files)?;
     let inspected = restore_data::inspect_existing(&data.join(&files.database), false, &work);
-    Ok(Outcome::Here(inspected.counts, inspected.unreadable))
+    let journal_unreadable = this_computer != Some(true)
+        && shared_removals_unreadable(data, this_computer == Some(false))?;
+    Ok(Outcome::Here(
+        inspected.counts,
+        inspected.unreadable || journal_unreadable,
+    ))
+}
+
+fn shared_removals_unreadable(data: &Path, refuse_pending: bool) -> Result<bool, Error> {
+    use crate::shared_removal_journal as journal;
+    let path = data.join(journal::NAME);
+    match file_exists(&path) {
+        Ok(false) => Ok(false),
+        Err(_) => Ok(true),
+        Ok(true) => match journal::read(&path) {
+            Ok(waiting) if refuse_pending && !waiting.is_empty() => {
+                Err(Error::SharedRemovalsUndelivered)
+            }
+            Ok(_) => Ok(false),
+            Err(_) => Ok(true),
+        },
+    }
 }
 
 pub fn undo(

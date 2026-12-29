@@ -8,14 +8,16 @@ use std::process::ExitCode;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use cortexkit_restore::answer::{codes, Answer, AnswerResult, Clock, CountRow, HereNow, Progress};
+use cortexkit_restore::answer::{
+    codes, Answer, AnswerResult, Clock, CountRow, HereNow, Progress, WaitsFor,
+};
 use cortexkit_restore::call::{Call, CallKind};
 use cortexkit_restore::folder::{FolderError, Handoff};
 use cortexkit_restore::plan::Plan;
 use cortexkit_restore::run::{Phase, Step};
 use cortexkit_restore::What;
 use cortexkit_store::StorageDescriptor;
-use plexus_core::causes::{Names, Why};
+use plexus_core::causes::{Names, Why, SHARED_REMOVALS_UNDELIVERED};
 use plexus_core::restore::{self, Backup, Counts, Error, Files, Outcome, Summary, Work};
 
 use crate::engram_catalog::{portable_entries, PortableEntry};
@@ -255,7 +257,12 @@ fn restore_at(
         return Err(Error::RunUnknown.into());
     }
     if phase == Phase::Here {
-        return Ok(restore::here(&storage, &files, work)?);
+        return Ok(restore::here(
+            &storage,
+            &files,
+            plan.map(|plan| plan.this_computer),
+            work,
+        )?);
     }
     if phase == Phase::Undo {
         let folder = step
@@ -474,6 +481,12 @@ fn refused(error: Error) -> Answer {
                 .expect("damaged backup needs no cause values");
             return Answer::refused("damaged_backup", "The backup can't be read.")
                 .with_causes(&cause.into());
+        }
+        Error::SharedRemovalsUndelivered => {
+            return Answer::undelivered(
+                SHARED_REMOVALS_UNDELIVERED,
+                Some(WaitsFor::Module { id: "callosum".into() }),
+            );
         }
         Error::InUse => (
             codes::IN_USE,

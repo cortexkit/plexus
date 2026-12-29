@@ -57,7 +57,7 @@ pub struct JournalIssue {
 pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
     use crate::{
         federated_journal, grant_journal, label_journal, paired_deny_journal, restriction_journal,
-        rule_journal, shared_deny_journal,
+        rule_journal, shared_deny_journal, shared_removal_journal,
     };
 
     fn check<T>(
@@ -106,6 +106,11 @@ pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
             directory,
             paired_deny_journal::NAME,
             paired_deny_journal::parse,
+        ),
+        check(
+            directory,
+            shared_removal_journal::NAME,
+            shared_removal_journal::parse,
         ),
     ]
     .into_iter()
@@ -577,6 +582,15 @@ impl PlexusStore {
             .transpose()
             .map_err(StoreError::Backend)?
             .unwrap_or_default();
+        let shared_removal_journal = grant_journal
+            .as_ref()
+            .map(|path| path.with_file_name(crate::shared_removal_journal::NAME));
+        let shared_removals = shared_removal_journal
+            .as_deref()
+            .map(crate::shared_removal_journal::read)
+            .transpose()
+            .map_err(StoreError::Backend)?
+            .unwrap_or_default();
         let store = open()?;
         #[cfg(any(test, feature = "test-support"))]
         if crate::test_scratch::opening_test_store() {
@@ -604,6 +618,9 @@ impl PlexusStore {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         if let Some(path) = &paired_deny_journal {
+            crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
+        }
+        if let Some(path) = &shared_removal_journal {
             crate::grant_journal::ensure(path).map_err(|e| StoreError::Backend(e.to_string()))?;
         }
         // Migration 63 copies every legacy prefrontal grant to the renamed
@@ -777,10 +794,12 @@ impl PlexusStore {
             )));
         }
         fleet_watches::repair_local_watch_suspensions(&store)?;
+        let removals =
+            fleet_guard::unsent::Journal::restore(&store, shared_removal_journal, shared_removals)?;
         store.watch_committed_changes()?;
         Ok(Self {
             inner: store,
-            fleet_mark: fleet_guard::MarkFile::beside(grant_journal.as_deref()),
+            fleet_mark: fleet_guard::MarkFile::beside(grant_journal.as_deref(), removals),
             fleet_recheck: tokio::sync::Notify::new(),
             grant_journal,
             plugin_recovery: Default::default(),

@@ -347,6 +347,7 @@ fn doctor_reports_malformed_journal_lines_without_replaying() {
     let restrictions = dir.join("restrictions.jsonl");
     let shared_denies = dir.join("shared-denies.jsonl");
     let paired_denies = dir.join("paired-denies.jsonl");
+    let shared_removals = dir.join("shared-removals.jsonl");
     let grant_content = b"{\"principal\":\"example\",\"grant_id\":\"grant\",\"revoked_at_ms\":1}\n{\"principal\":\"\",\"grant_id\":\"grant\",\"revoked_at_ms\":1}\n";
     fs::write(&grant, grant_content).unwrap();
     fs::write(&rule, b"{\"rule_id\":\"\",\"revoked_at_ms\":1}\n").unwrap();
@@ -359,6 +360,11 @@ fn doctor_reports_malformed_journal_lines_without_replaying() {
     )
     .unwrap();
     fs::write(&paired_denies, b"{}\n").unwrap();
+    fs::write(
+        &shared_removals,
+        b"{\"removal_id\":\"00000000000000000000000000000001\",\"at_ms\":1}\n",
+    )
+    .unwrap();
     // A torn final append is ignored by startup and must not be reported.
     fs::write(label, b"{incomplete").unwrap();
     let output = homes.check(Mode::Quick);
@@ -370,11 +376,12 @@ fn doctor_reports_malformed_journal_lines_without_replaying() {
         (4, &restrictions, 1),
         (5, &shared_denies, 1),
         (6, &paired_denies, 1),
+        (7, &shared_removals, 1),
     ] {
         expect_path(finding, &format!("journal_file_{index}"), path);
         expect_count(finding, &format!("line_{index}"), line);
     }
-    assert_eq!(finding.evidence().len(), 12);
+    assert_eq!(finding.evidence().len(), 14);
     expect_steps(finding, "grant-revocations.jsonl, rule-revocations.jsonl");
     // With one damaged file, its name is in the text itself.
     for path in [
@@ -383,6 +390,7 @@ fn doctor_reports_malformed_journal_lines_without_replaying() {
         &restrictions,
         &shared_denies,
         &paired_denies,
+        &shared_removals,
     ] {
         fs::remove_file(path).unwrap();
     }
