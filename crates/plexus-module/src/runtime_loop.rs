@@ -700,7 +700,7 @@ mod egress_tests {
         for correlation in 1..=2 {
             writer.send(goodbye(correlation)).await.unwrap();
         }
-        // As a call does that is still on its way in another thread.
+        // Stands for a call that is still running in another thread and holds a sender.
         let still_held = writer.clone();
         let end = async {
             egress.finish().await.unwrap();
