@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "close",
+  "displayName": "Close",
+  "description": "Find leads, manage tasks, and work on sales outreach.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

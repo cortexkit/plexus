@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "clerk",
+  "displayName": "Clerk",
+  "description": "Find Clerk documentation and inspect Clerk applications.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

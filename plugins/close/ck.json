@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-close",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Close",
+  "summary": "Find leads, manage tasks, and work on sales outreach.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "e83e8b23e009faa3a23fe750e2943a6dad7ba70ef9fdc4d8eb974a113426eb7e",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "01e265d46207ea96edcb077a2c7ee6969a06db2a86bed29eeb9284f4e027b31c",
+      "bytes": 239
+    },
+    {
+      "path": "skills/close-guide/SKILL.md",
+      "sha256": "2d2a561191e563d9dd9ac431b3918e9d6a3f2c980bd45a52ee8488b42a693eae",
+      "bytes": 235
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.close/v1",
+      "guide": "skills/close-guide/SKILL.md"
+    }
+  }
+}

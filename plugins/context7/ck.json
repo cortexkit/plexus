@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-context7",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Context7",
+  "summary": "Find current library documentation and code examples.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "d77db36917db4cf1ec6c4684864c5685175879837d48f32fa2f2fab22c243c9e",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6fb7649838cba7e627bc0ce1b76461ec0dfcaac6f7b14a7b36e2ead1296da539",
+      "bytes": 245
+    },
+    {
+      "path": "skills/context7-guide/SKILL.md",
+      "sha256": "cd0efd0c2a1dec392d85999447a3380a7c516cd84051fadd08e6994663f70f0a",
+      "bytes": 247
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.context7/v1",
+      "guide": "skills/context7-guide/SKILL.md"
+    }
+  }
+}

@@ -314,6 +314,67 @@ async fn supplied_vendor_batch_1_passes_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn supplied_vendor_batch_2_passes_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        ("bird", "Bird", "https://mcp.bird.com/"),
+        ("blotato", "Blotato", "https://mcp.blotato.com/mcp"),
+        ("brex", "Brex", "https://api.brex.com/mcp"),
+        (
+            "brightdata",
+            "Bright Data",
+            "https://mcp.brightdata.com/mcp",
+        ),
+        (
+            "browserless",
+            "Browserless",
+            "https://mcp.browserless.io/mcp",
+        ),
+        ("buffer", "Buffer", "https://mcp.buffer.com/mcp"),
+        ("buildkite", "Buildkite", "https://mcp.buildkite.com/mcp"),
+        (
+            "bulkpublish",
+            "BulkPublish",
+            "https://mcp.bulkpublish.com/mcp",
+        ),
+        ("cartesia", "Cartesia", "https://mcp.cartesia.ai/mcp"),
+        ("circleback", "Circleback", "https://circleback.ai/api/mcp"),
+        ("clarify", "Clarify", "https://api.clarify.ai/mcp"),
+        ("clerk", "Clerk", "https://mcp.clerk.com/mcp"),
+        (
+            "clickhouse",
+            "ClickHouse Cloud",
+            "https://mcp.clickhouse.cloud/mcp",
+        ),
+        ("close", "Close", "https://mcp.close.com/mcp"),
+        ("cloud66", "Cloud 66", "https://app.cloud66.com/mcp"),
+        (
+            "cloudinary",
+            "Cloudinary",
+            "https://asset-management.mcp.cloudinary.com/mcp",
+        ),
+        ("cobrain", "Cobrain", "https://cobrain.space/mcp"),
+        ("coda", "Coda", "https://coda.io/apis/mcp"),
+        ("context7", "Context7", "https://mcp.context7.com/mcp/oauth"),
+        ("craft", "Craft", "https://mcp.craft.do/my/mcp"),
+        ("crustdata", "Crustdata", "https://mcp.crustdata.com/mcp"),
+        ("customerio", "Customer.io", "https://mcp.customer.io/mcp"),
+        ("dart", "Dart", "https://mcp.dartai.com/mcp"),
+    ] {
+        check_package(plugin, title, url).await;
+    }
+    for (plugin, title, url) in [
+        (
+            "coinmarketcap",
+            "CoinMarketCap",
+            "https://mcp.coinmarketcap.com/mcp",
+        ),
+        ("composio", "Composio", "https://connect.composio.dev/mcp"),
+    ] {
+        check_package_with_needs(plugin, title, url, json!([{"provider": plugin}])).await;
+    }
+}
+
+#[tokio::test]
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
         (
@@ -438,7 +499,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 107);
+    assert_eq!(count, 132);
 }
 
 #[test]

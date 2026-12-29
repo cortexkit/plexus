@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-coinmarketcap",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "CoinMarketCap",
+  "summary": "Look up crypto prices, market activity, and news.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "5fe8b6a2f4b3f8658c6d9bed5cf0964e44e61f1944721d59e66e4f720e8bf6ea",
+      "bytes": 454
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2c966ec67d668a81ed7b48444d85e57e51f4eb5850b9cbd9df44d807549752d5",
+      "bytes": 251
+    },
+    {
+      "path": "skills/coinmarketcap-guide/SKILL.md",
+      "sha256": "e9e0980b8f0fc9d037681fbd423e03f129ddcc345b39c3c8c45535d1b81f8ad7",
+      "bytes": 274
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.coinmarketcap/v1",
+      "guide": "skills/coinmarketcap-guide/SKILL.md"
+    }
+  }
+}

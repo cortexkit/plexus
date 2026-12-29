@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-cartesia",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Cartesia",
+  "summary": "Build and test Cartesia voice agents.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "da231a4ecc1a51c1f07b63004242301186dc348dac4cae12c704b07e574a07d3",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4b4d207ffa2e02353622d775b550413d9527d8ecc627cf0b9c07cbcad71561ce",
+      "bytes": 229
+    },
+    {
+      "path": "skills/cartesia-guide/SKILL.md",
+      "sha256": "f5a58c94fed7edaed39b9c004041bba6990e4a26e12b5a06ede6073c5f342240",
+      "bytes": 257
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.cartesia/v1",
+      "guide": "skills/cartesia-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "blotato",
+  "displayName": "Blotato",
+  "description": "Plan, schedule, and publish social posts.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

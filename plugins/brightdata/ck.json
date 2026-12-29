@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-brightdata",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Bright Data",
+  "summary": "Search the web and collect public page data.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "448b5e58c0aad409fa4dcffc9278915f8aeff63f496ca4e165ef46310f331990",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3af459dd7cd63f212dc02a1585797428ac18eb6454cf4fdf926ba182285ee070",
+      "bytes": 241
+    },
+    {
+      "path": "skills/brightdata-guide/SKILL.md",
+      "sha256": "033b40916e77cb4695eefb94ab6ae2b688ad9e90a7fab8d4c03afbae184f9232",
+      "bytes": 272
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.brightdata/v1",
+      "guide": "skills/brightdata-guide/SKILL.md"
+    }
+  }
+}

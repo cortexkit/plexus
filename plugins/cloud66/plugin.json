@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "cloud66",
+  "displayName": "Cloud 66",
+  "description": "Inspect apps, deployments, and infrastructure in Cloud 66.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

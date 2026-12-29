@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-coda",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Coda",
+  "summary": "Find and edit pages and tables in Coda docs.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "3650ccc6348bab85987c5d0184b7d5913e980a98988e61665ca5e684adda19e3",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "57b888ce0a1a1b54a77478c5ff518fadf3b73b1b20fdfe48dee0469b847079f8",
+      "bytes": 228
+    },
+    {
+      "path": "skills/coda-guide/SKILL.md",
+      "sha256": "71bbbae85c4a46ef27486be18b2784919185dadfed7fe8f2df25d974c9af4e49",
+      "bytes": 231
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.coda/v1",
+      "guide": "skills/coda-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-buildkite",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Buildkite",
+  "summary": "Find Buildkite pipelines, builds, and job logs.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "1cf56ca78222629282204541e367cce88a3e6d436e01e45f29c3cdcc23fc7555",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2612c28657a8168696344b00a636a2c9319107fe7ac2ca025c3ddaa77d7b147c",
+      "bytes": 241
+    },
+    {
+      "path": "skills/buildkite-guide/SKILL.md",
+      "sha256": "7ff449d60cb822a39df8206c28e980c43c8e768eb67643f2d96e683cab5bbfd4",
+      "bytes": 264
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.buildkite/v1",
+      "guide": "skills/buildkite-guide/SKILL.md"
+    }
+  }
+}

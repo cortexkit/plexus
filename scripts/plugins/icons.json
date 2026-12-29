@@ -190,10 +190,58 @@
       "link": "https://betterstack.com/docs/uptime/mcp-server/"
     }
   },
+  "bird": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://bird.com/docs/ai/mcp-server"
+    }
+  },
+  "blotato": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.blotato.com/api/llm"
+    }
+  },
   "brevo": {
     "none": {
       "reason": "This package does not include an icon.",
       "link": "https://developers.brevo.com/docs/integration-guide"
+    }
+  },
+  "brex": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.brex.com/docs/mcp"
+    }
+  },
+  "brightdata": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.brightdata.com/products/mcp-server/remote/oauth"
+    }
+  },
+  "browserless": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.browserless.io/mcp/browserless-mcp-server/setup"
+    }
+  },
+  "buffer": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.buffer.com/guides/integrations/mcp.html"
+    }
+  },
+  "buildkite": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://buildkite.com/docs/apis/mcp-server.md"
+    }
+  },
+  "bulkpublish": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.bulkpublish.com/integrations/mcp-server/"
     }
   },
   "cal-com": {
@@ -214,10 +262,52 @@
     "source": "https://raw.githubusercontent.com/canva-sdks/canva-skills/ffc3ebd735436f53bd6c5bf2e4cb2dc188b613cf/plugins/canva/assets/logo-canva.svg",
     "source_sha256": "49512b474d4df654125019c73231f171215ff6e4a3ae86e6fa47ce73d0e2b4b1"
   },
+  "cartesia": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.cartesia.ai/tools/ai/mcp"
+    }
+  },
+  "circleback": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://circleback.ai/integrations/mcp"
+    }
+  },
+  "clarify": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.clarify.ai/install.md"
+    }
+  },
+  "clerk": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://clerk.com/docs/mcp"
+    }
+  },
+  "clickhouse": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://clickhouse.com/docs/products/cloud/features/ai-ml/remote-mcp"
+    }
+  },
   "clickup": {
     "sha256": "5f3d063a98c63f25edd776e316f27e902bbcd5b453443a06a259f83b046ffea8",
     "source": "https://raw.githubusercontent.com/clickup/clickup-plugin/e5d5d9bb8d9e3c2e2d6aa95ca0174fdba8184e95/assets/logo.svg",
     "source_sha256": "a8b08e70df4a7d7c949a423b4f3caa04671e209617c8b73bc24cff846ae2e017"
+  },
+  "close": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.close.com/integrations/close-mcp-server"
+    }
+  },
+  "cloud66": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.cloud66.com/rails/mcp/connecting-your-ai-agent/"
+    }
   },
   "cloudflare": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -225,10 +315,40 @@
     "source": "https://raw.githubusercontent.com/cloudflare/skills/632f781b4a1f889050af7dbf70e83375135ba1ad/icon.png",
     "source_sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290"
   },
+  "cloudinary": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://cloudinary.com/documentation/cloudinary_llm_mcp"
+    }
+  },
+  "cobrain": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://cobrain.space/guides/tools"
+    }
+  },
+  "coda": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.coda.io/hc/en-us/articles/44722661982989-Connect-to-the-Coda-MCP"
+    }
+  },
   "coingecko": {
     "none": {
       "reason": "This package does not include an icon.",
       "link": "https://docs.coingecko.com/ai-integration/mcp-server"
+    }
+  },
+  "coinmarketcap": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://coinmarketcap.com/api/mcp/"
+    }
+  },
+  "composio": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.composio.dev/docs/composio-connect"
     }
   },
   "constant-contact": {
@@ -237,10 +357,40 @@
       "link": "https://developer.constantcontact.com/mcp_server"
     }
   },
+  "context7": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://context7.com/docs/howto/oauth"
+    }
+  },
   "copilot-money": {
     "none": {
       "reason": "This package does not include an icon.",
       "link": "https://www.copilot.money/connector"
+    }
+  },
+  "craft": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://support.craft.do/en/integrate/mcp/setup-guides"
+    }
+  },
+  "crustdata": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://mcp.crustdata.com/mcp"
+    }
+  },
+  "customerio": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://customer.io/docs/mcp/"
+    }
+  },
+  "dart": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.dartai.com/en/articles/10733406-dart-mcp"
     }
   },
   "datadog": {
