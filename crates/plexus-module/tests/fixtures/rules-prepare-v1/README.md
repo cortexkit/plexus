@@ -6,7 +6,7 @@ their computers. `rules.prepare` draws up what they sign and stores nothing. `ru
 back signed. The form follows `plugin_access.prepare` and `plugin_access.grant`; the
 folder `../shared-permissions-writing-v1` has samples of those.
 
-**Plexus takes signatures since 0.1.20.** Before that, `rules.prepare` always answers with an empty
+**Plexus takes signatures since 0.1.21.** Before that, `rules.prepare` always answers with an empty
 `records`, and `container_b64url` is an unknown field of `rules.add`.
 
 Each file holds `{request, reply}`.

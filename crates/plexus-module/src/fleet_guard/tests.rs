@@ -607,9 +607,12 @@ fn a_recorded_hold_stands_as_long_as_its_group() {
     let hold = "3".repeat(32);
     let held = (Some(group.as_str()), Some(hold.as_str()));
     let cases = recorded["cases"].as_array().unwrap();
-    for (case, (fleet, hold)) in cases.iter().zip([
-        // Without `fleet_id` nobody knows the group yet, so the last known one stays.
+    // Without `fleet_id` nobody knows the group right now, so the last known one stays, with its
+    // hold. The fifth reply is the first one once more, now that there is a hold.
+    let order = [0, 1, 2, 3, 0, 4, 5].map(|index| &cases[index]);
+    for (case, (fleet, hold)) in order.into_iter().zip([
         (Some(FLEET), None),
+        held,
         held,
         held,
         held,
