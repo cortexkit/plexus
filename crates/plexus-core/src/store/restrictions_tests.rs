@@ -802,7 +802,8 @@ fn the_previous_program_can_read_every_journal_it_knows() {
             crate::storage::limits_journal::NAME,
             crate::paired_deny_journal::NAME,
             journal::NAME,
-            crate::shared_deny_journal::NAME
+            crate::shared_deny_journal::NAME,
+            crate::shared_removal_journal::NAME
         ]
     );
 }

@@ -769,6 +769,17 @@ async fn rules_prepare_samples_are_recorded() {
     let name = "prepare-only-this-computer.json";
     record(name, "rules.prepare", &note, &reply);
 
+    // Two apps sign the same permission, and the reply names the record that the pages list.
+    let page = Page::new("page-samples-two").await;
+    let (one, other) = (page.sign(&note).await, page.sign(&note).await);
+    assert_ne!(one, other);
+    let first = page.add(&note, &one).await;
+    let reply = page.add(&note, &other).await;
+    assert_eq!(reply["outcome"], "unchanged");
+    assert_eq!(reply["rule_id"], first["rule_id"]);
+    let sent = with_container(&note, &other);
+    record("add-tool-other-record.json", "rules.add", &sent, &reply);
+
     let page = Page::new("page-samples-removal").await;
     remove_notes_ahead(&page.rig);
     record(

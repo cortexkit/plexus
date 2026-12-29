@@ -19,6 +19,7 @@ Each file holds `{request, reply}`.
 | `prepare-only-this-computer.json` | No other computer is known, so nothing has to be said about computers |
 | `add-tool.json` | The signed permission for the tool counts at once |
 | `add-tool-again.json` | The same container once more, because the first answer got lost |
+| `add-tool-other-record.json` | A second record of the same permission, for example from another phone. `rule_id` then names the first one: with several records of one permission the pages list the one with the smallest id. So don't compare the id with the record that you sent; `outcome` and `shared` say that it was taken |
 | `add-tool-taken-away.json` | The same container after the person took the permission away: it doesn't come back |
 | `permissions-list.json` | The Permissions page while it counts. `rule_id` in the reply of `rules.add` is the `id` of its row |
 | `add-grant-changed.json` | The service changed the tool after `rules.prepare` |
