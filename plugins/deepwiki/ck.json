@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-deepwiki",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "DeepWiki",
+  "summary": "Search documentation for public software repositories.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "e69e0e703c53a8daeccbf8e5d8c261ffabb2a2f1f5cc802d9c7d65b936bee11a",
+      "bytes": 327
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f9e9daacbad876d8bd32b575a5c430b38095f84f02b9ec4d0b09e077540316c4",
+      "bytes": 246
+    },
+    {
+      "path": "skills/deepwiki-guide/SKILL.md",
+      "sha256": "d0ffb613c61d58cba6c679a23111b145e3e08e56d8aa506a655de99bc85f9f82",
+      "bytes": 267
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.deepwiki/v1",
+      "guide": "skills/deepwiki-guide/SKILL.md"
+    }
+  }
+}

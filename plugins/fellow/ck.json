@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fellow",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Fellow",
+  "summary": "Find meeting summaries, transcripts, and action items.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "648dc615c0d8c8acff1a5cd22ee6f2eea349f8db7c558eb104ce3239db9feaa9",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c8ec1351c9386eaf22c136977745c19ee87ac105d2bdad402c5b2374a989c88e",
+      "bytes": 242
+    },
+    {
+      "path": "skills/fellow-guide/SKILL.md",
+      "sha256": "27f00fdc095c4f704d4931037adfdd74754868b401b2bf2ae616160b1b10d0ed",
+      "bytes": 279
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fellow/v1",
+      "guide": "skills/fellow-guide/SKILL.md"
+    }
+  }
+}

@@ -375,6 +375,57 @@ async fn supplied_vendor_batch_2_passes_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn supplied_vendor_batch_3_passes_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        (
+            "dataforseo",
+            "DataForSEO",
+            "https://mcp.dataforseo.com/v3/mcp",
+        ),
+        ("dealroom", "Dealroom", "https://mcp.dealroom.co/mcp"),
+        ("deepledger", "DeepLedger", "https://mcp.deepledger.ai/mcp"),
+        ("dida365", "Dida365", "https://mcp.dida365.com/"),
+        (
+            "digitalocean",
+            "DigitalOcean",
+            "https://mcp.digitalocean.com/mcp",
+        ),
+        ("eden", "Eden", "https://mcp.eden.so/mcp"),
+        (
+            "elevenlabs",
+            "ElevenLabs",
+            "https://api.elevenlabs.io/v1/mcp",
+        ),
+        ("era", "Era Context", "https://context.era.app/mcp"),
+        ("etoro", "eToro", "https://mcp.public-api.etoro.com/"),
+        ("exa", "Exa", "https://mcp.exa.ai/mcp?login"),
+        ("fal", "fal", "https://mcp.fal.ai/mcp-relay"),
+        ("fastmail", "Fastmail", "https://api.fastmail.com/mcp"),
+        ("feishu", "Feishu", "https://mcp.feishu.cn/mcp"),
+        ("fellow", "Fellow", "https://fellow.app/mcp"),
+        (
+            "firecrawl",
+            "Firecrawl",
+            "https://mcp.firecrawl.dev/v2/mcp-oauth",
+        ),
+        ("floot", "Floot", "https://mcp.floot.com/mcp"),
+        ("folk", "folk", "https://mcp.folk.app/mcp"),
+        ("freee", "freee", "https://mcp.freee.co.jp/mcp"),
+        ("futu", "Futu", "https://mcp.futunn.com/mcp"),
+        ("gitbook", "GitBook", "https://mcp.gitbook.com/mcp"),
+        ("gojiberry", "Gojiberry", "https://mcp.gojiberry.ai/mcp"),
+        ("grafana", "Grafana Cloud", "https://mcp.grafana.com/mcp"),
+        ("guru", "Guru", "https://mcp.api.getguru.com/mcp"),
+        ("harmonic", "Harmonic", "https://mcp.api.harmonic.ai/"),
+    ] {
+        check_package(plugin, title, url).await;
+    }
+    for (plugin, title, url) in [("deepwiki", "DeepWiki", "https://mcp.deepwiki.com/mcp")] {
+        check_package_with_needs(plugin, title, url, Value::Null).await;
+    }
+}
+
+#[tokio::test]
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
         (
@@ -499,7 +550,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 132);
+    assert_eq!(count, 157);
 }
 
 #[test]

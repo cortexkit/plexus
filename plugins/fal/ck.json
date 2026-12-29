@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fal",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "fal",
+  "summary": "Find media models and run image or video jobs.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "93efd2d1b69854c2df1ae5381bed875969f71b47ec443f88a5c208199c3fa77c",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "faa6a1eebdd70779bfcf6758cf44a1427e4d15abafe7bd6f9372b7f2d8a4c978",
+      "bytes": 228
+    },
+    {
+      "path": "skills/fal-guide/SKILL.md",
+      "sha256": "07d4a67bf054e4664027dc8be2cf1423cae356082fd85fd5077500e45c0dd583",
+      "bytes": 263
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fal/v1",
+      "guide": "skills/fal-guide/SKILL.md"
+    }
+  }
+}

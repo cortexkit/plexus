@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-dealroom",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Dealroom",
+  "summary": "Research startups, investors, and funding rounds.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "f6ee6e2bbaa68c066c5fb22755c9f2440d16f7c4ad258d768748cca4595fdfba",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f1fda2837fa821a37cbdde9ad7912e3d798a81b9a2a39aed26547a265952c85f",
+      "bytes": 241
+    },
+    {
+      "path": "skills/dealroom-guide/SKILL.md",
+      "sha256": "2db715019cd902387bca8dc07ddcb72039ce8775bd39fe815e9f50f843afe6dc",
+      "bytes": 252
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.dealroom/v1",
+      "guide": "skills/dealroom-guide/SKILL.md"
+    }
+  }
+}

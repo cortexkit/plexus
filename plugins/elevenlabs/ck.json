@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-elevenlabs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ElevenLabs",
+  "summary": "Work with voice, audio, and voice agents in ElevenLabs.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0bde894c3aa573054020ae6f3ba07f95ea9fe4f614c9648d3cad9f63208b4b61",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2a8b906483322b62b8c1950fc81c6c661c7b98391561d83540213fc3b52d3508",
+      "bytes": 251
+    },
+    {
+      "path": "skills/elevenlabs-guide/SKILL.md",
+      "sha256": "c0914d291b4acfdb059cf94ee04a74b9be000f5b69f79544476964444f60c3d2",
+      "bytes": 288
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.elevenlabs/v1",
+      "guide": "skills/elevenlabs-guide/SKILL.md"
+    }
+  }
+}

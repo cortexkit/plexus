@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-firecrawl",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Firecrawl",
+  "summary": "Search and read web pages with Firecrawl.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0a4cd8d9d6b5acc333aff56fdd62471fccd4551459bb7b714dfa2c1780a4d2bc",
+      "bytes": 375
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c02f747447229055f4ff5290900168119ccef0f851a9ae6a405fbb8de6d85f81",
+      "bytes": 235
+    },
+    {
+      "path": "skills/firecrawl-guide/SKILL.md",
+      "sha256": "3c4ac890b6d4c438e4c68dc13bf128e2fd7f126a2841a67c0ad22e7eb7e470a0",
+      "bytes": 263
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.firecrawl/v1",
+      "guide": "skills/firecrawl-guide/SKILL.md"
+    }
+  }
+}

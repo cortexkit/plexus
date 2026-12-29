@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-era",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Era Context",
+  "summary": "Review spending and organize financial records in Era.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "7aa1880c505c9c59e23b6c2de5cb29b4d11cf0be5f48c9ed1f8d6276162fe8ff",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "570472a05035ea6fa5aeac6eaea117d58e011a788eaecff8bd33d1b786f090a5",
+      "bytes": 244
+    },
+    {
+      "path": "skills/era-guide/SKILL.md",
+      "sha256": "fffab47496a18886dbb74b766396a1a44983922fe77452c15872ec983a079329",
+      "bytes": 250
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.era/v1",
+      "guide": "skills/era-guide/SKILL.md"
+    }
+  }
+}

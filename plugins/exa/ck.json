@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-exa",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Exa",
+  "summary": "Search the web and retrieve useful sources.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "b13d8be36cf14e1e701400c3d503c49b0c05b518f3a4a1392075fef3f53d7e8d",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f355bd8a07b9064df3da0b4d124c6b2037d2edc62edf838b0cd3a804d84cab8b",
+      "bytes": 225
+    },
+    {
+      "path": "skills/exa-guide/SKILL.md",
+      "sha256": "c995d1903df0a524c46330e7a1daa02ba876f304ab67c630af138bcd9e0ae6c4",
+      "bytes": 253
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.exa/v1",
+      "guide": "skills/exa-guide/SKILL.md"
+    }
+  }
+}

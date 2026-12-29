@@ -398,10 +398,88 @@
     "source": "https://play-lh.googleusercontent.com/Q5ICznddz5-D3K2Cp_QgoSAbdAnqqWGQw2GYajAF4BrBE3ev_7qW3eb7y5LwpQak1dyYg_ovn5YSkGKeg5aX=w512-h512",
     "source_sha256": "fb4a81e22f45af8deb6150401f2668364c063d33b2795a5e219660f03de7586b"
   },
+  "dataforseo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://dataforseo.com/model-context-protocol"
+    }
+  },
+  "dealroom": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://mcp.dealroom.co/mcp"
+    }
+  },
+  "deepledger": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://deepledger.ai/connect-quickbooks-to-ai"
+    }
+  },
+  "deepwiki": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.devin.ai/work-with-devin/deepwiki-mcp"
+    }
+  },
+  "dida365": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.dida365.com/articles/7438132116019216384"
+    }
+  },
+  "digitalocean": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.digitalocean.com/reference/mcp/configure-mcp/"
+    }
+  },
+  "eden": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://eden.so/help/eden-mcp/connecting-ai-assistants/"
+    }
+  },
+  "elevenlabs": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://elevenlabs.io/docs/eleven-api/resources/mcp-server"
+    }
+  },
+  "era": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://era.app/help/mcp-server-era-context/"
+    }
+  },
+  "etoro": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://mcp.public-api.etoro.com/skill"
+    }
+  },
   "evernote": {
     "none": {
       "reason": "This package does not include an icon.",
       "link": "https://help.evernote.com/hc/en-us/articles/51596325640339-Evernote-MCP-Model-Context-Protocol"
+    }
+  },
+  "exa": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://exa.ai/mcp"
+    }
+  },
+  "fal": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://fal.ai/docs/documentation/setting-up/mcp/other-clients"
+    }
+  },
+  "fastmail": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.fastmail.com/dev/mcp/"
     }
   },
   "fathom": {
@@ -416,11 +494,29 @@
       "link": "https://www.fathomhq.com/features/mcp-server"
     }
   },
+  "feishu": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://open.feishu.cn/document/mcp_open_tools/end-user-use-remote-mcp-server"
+    }
+  },
+  "fellow": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.fellow.ai/reference/mcp-server"
+    }
+  },
   "figma": {
     "note": "Archive member: Figma Brand Assets/Figma Icon (Full-color)/Figma Icon (Full-color).svg.",
     "sha256": "63a05aa562ac70965f24c2c973cfafad14255b87836b47c3564f0369792de248",
     "source": "https://static.figma.com/uploads/4fbf4d754dbbc027ba1530205f8747cd97d532e5",
     "source_sha256": "79615c11b3a407d978753ce79359a7f1f765cd3332066a61f49ea637031298a0"
+  },
+  "firecrawl": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.firecrawl.dev/mcp-server"
+    }
   },
   "fireflies": {
     "none": {
@@ -428,10 +524,46 @@
       "link": "https://docs.fireflies.ai/getting-started/mcp-configuration"
     }
   },
+  "floot": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://floot.com/docs/integrations/other-mcp-clients"
+    }
+  },
+  "folk": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.folk.app/mcp/connect"
+    }
+  },
+  "freee": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.freee.co.jp/ai/mcp/"
+    }
+  },
+  "futu": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://open.futunn.com/mcp-docs/overview"
+    }
+  },
+  "gitbook": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://gitbook.com/docs/docs-as-code/gitbook-mcp"
+    }
+  },
   "gitlab": {
     "sha256": "40993c812004f7c1d4fdc5f3b6cf8b038aa3955ad1a5e0d4a03aad8f81c71959",
     "source": "https://raw.githubusercontent.com/gitlabhq/gitlabhq/d7b9a6176ab4e279465ba3ee09922cde2b74de47/app/assets/images/logo.svg",
     "source_sha256": "911de323fa0def29aaf817fca33916653fc92f3ff31647ac41d2c39bbe243edb"
+  },
+  "gojiberry": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://dev.gojiberry.ai/mcp-server.md"
+    }
   },
   "google-calendar": {
     "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
@@ -499,10 +631,28 @@
       "link": "https://docs.gorgias.com/en-US/connect-your-ai-assistant-to-the-gorgias-mcp-6310546"
     }
   },
+  "grafana": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://grafana.com/docs/grafana-cloud/ai-tools/mcp-servers/cloud-mcp/"
+    }
+  },
   "granola": {
     "sha256": "ef50c7f9ff3e3bfec672094999a51b4eb63600aa23414483618ff5675061fbf3",
     "source": "https://www.granola.ai/favicon/favicon.svg",
     "source_sha256": "c42653671d2257bd9605d1794456734012bcfc1632a344fed638116839c8e7a9"
+  },
+  "guru": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.getguru.com/docs/authentication-connection-setup"
+    }
+  },
+  "harmonic": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://support.harmonic.ai/en/articles/12785899-harmonic-mcp-server-getting-started-guide"
+    }
   },
   "help-scout": {
     "none": {

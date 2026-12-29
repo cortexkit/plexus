@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-digitalocean",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "DigitalOcean",
+  "summary": "Find and manage DigitalOcean cloud resources.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "e2cc9ee76b069fc9a2b92cf942a8c2ea96f5b727b4e655c84d663abd8d8ef11a",
+      "bytes": 372
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2e24e483efe0b08772beef556084e5ec564e340197a5dcf1ed33fef852dffa12",
+      "bytes": 245
+    },
+    {
+      "path": "skills/digitalocean-guide/SKILL.md",
+      "sha256": "4cdc24353d3e395b9b05fbafca44f9b8ff7d6bceffcd735e17222d88fb2cef8d",
+      "bytes": 266
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.digitalocean/v1",
+      "guide": "skills/digitalocean-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-grafana",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Grafana Cloud",
+  "summary": "Look up metrics, logs, and dashboards in Grafana Cloud.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "af80b13eee0c5bb883df6e8d8e318a745e98dcb257d0e44eea65914ad1522233",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "59fe8e644ecaa721ba1ee1f5aab5263e5373bccee7a88a8a9c9673243544d936",
+      "bytes": 251
+    },
+    {
+      "path": "skills/grafana-guide/SKILL.md",
+      "sha256": "b05acec40a23be99c6c0b76d5de449a425e5533239c905ae0a8fac1d46fcb35d",
+      "bytes": 250
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.grafana/v1",
+      "guide": "skills/grafana-guide/SKILL.md"
+    }
+  }
+}
