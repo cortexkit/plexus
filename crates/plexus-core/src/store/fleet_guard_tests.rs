@@ -9,6 +9,9 @@ use crate::test_scratch::Scratch;
 use cortexkit_fleet_guard::cortexkit_fleet_records::{Computers, Revoke};
 use serde_json::json;
 
+#[path = "fleet_guard/unsent_tests.rs"]
+mod unsent;
+
 const PACKAGE: &str = "@example/plugin-notes";
 const CONNECTION: &str = "plugin-example__notes";
 const A: &str = "agent_a";
