@@ -39,11 +39,28 @@ impl ReportKind {
     }
 }
 
+/// The fingerprint of a paired device. It comes from the route's stamp, never
+/// from what the caller sends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PressDevice(u128);
+
+impl PressDevice {
+    /// Takes 32 lowercase hexadecimal characters.
+    pub fn parse(fingerprint: &str) -> Option<Self> {
+        let written = fingerprint
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        (fingerprint.len() == 32 && written)
+            .then(|| u128::from_str_radix(fingerprint, 16).ok().map(Self))
+            .flatten()
+    }
+}
+
 #[derive(Clone, Copy)]
 pub enum PressPlace {
     ThisComputer,
-    PairedComputer,
-    Phone,
+    PairedComputer(Option<PressDevice>),
+    Phone(Option<PressDevice>),
 }
 
 #[derive(Clone, Copy)]
@@ -137,18 +154,22 @@ fn report_body(
     let rows: Vec<Value> = rows.into_iter().take(MAX_ROWS).map(as_reported).collect();
     // This queued message keeps the English and words as they were at the press.
     // Neither text is written back to the permission store.
+    let (place, device) = match place {
+        PressPlace::ThisComputer => ("this_computer", None),
+        PressPlace::PairedComputer(device) => ("paired_computer", device),
+        PressPlace::Phone(device) => ("phone", device),
+    };
     let mut body = json!({
         "id": id,
         press.kind().time(): now,
         "scope": if shared { "all_computers" } else { "this_computer" },
         "pressed": press.word(),
-        "by": {"place": match place {
-            PressPlace::ThisComputer => "this_computer",
-            PressPlace::PairedComputer => "paired_computer",
-            PressPlace::Phone => "phone",
-        }},
+        "by": {"place": place},
         "rows": rows,
     });
+    if let Some(PressDevice(fingerprint)) = device {
+        body["by"]["device"] = json!(format!("{fingerprint:032x}"));
+    }
     if more > 0 {
         body["more"] = json!(more);
     }

@@ -19,7 +19,7 @@ fn removal_history_switch_reports_only_the_selected_fonso() {
     );
     let expected = crate::permissions::list(&f.store, Some("A"), now_ms()).unwrap()[0].to_wire();
     f.store
-        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::PairedComputer)
+        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::PairedComputer(None))
         .unwrap();
     let pending = f
         .store
@@ -36,7 +36,7 @@ fn removal_history_switch_reports_only_the_selected_fonso() {
         .finish_history_report(ReportKind::Removed, &pending.id)
         .unwrap();
     f.store
-        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::PairedComputer)
+        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::PairedComputer(None))
         .unwrap();
     assert!(f
         .store
@@ -68,13 +68,13 @@ fn history_hears_each_time_a_person_gives_a_fonso_more_of_a_plugin() {
         let rows = crate::permissions::list(&f.store, Some("A"), now_ms()).unwrap();
         json!([as_reported(rows[0].to_wire())])
     };
-    let report = press("first", Some(PressPlace::Phone)).unwrap();
+    let report = press("first", Some(PressPlace::Phone(None))).unwrap();
     assert_eq!(report["rows"], row());
     assert_eq!(report["scope"], "this_computer");
     assert_eq!(report["pressed"], "plugin_on");
     assert_eq!(report["by"], json!({"place":"phone"}));
     assert!(report["given_at_ms"].is_i64());
-    assert_eq!(press("again", Some(PressPlace::Phone)), None);
+    assert_eq!(press("again", Some(PressPlace::Phone(None))), None);
 
     // The older grant covers less, so it is replaced in the press.
     f.store.sql_for_test(|conn| {

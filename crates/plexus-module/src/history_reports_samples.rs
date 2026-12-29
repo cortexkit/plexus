@@ -8,7 +8,7 @@ use plexus_core::storage::catalog_plugins::{
     AddMcpOutcome, AddedMcpManifest, InstallPicks, McpAuth, PagePicks,
 };
 use plexus_core::storage::fleet_guard::PlaceForDenies;
-use plexus_core::storage::history_reports::{PressPlace, ReportKind, RuleNames};
+use plexus_core::storage::history_reports::{PressDevice, PressPlace, ReportKind, RuleNames};
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
@@ -167,7 +167,11 @@ fn remove_server() -> Value {
     );
     let target = store.added_mcp_target(&connection).unwrap().unwrap();
     store
-        .remove_mcp_with_history(&target, OWNER, Some((PressPlace::PairedComputer, &names())))
+        .remove_mcp_with_history(
+            &target,
+            OWNER,
+            Some((PressPlace::PairedComputer(None), &names())),
+        )
         .unwrap()
         .unwrap();
     recorded(&store)
@@ -255,7 +259,8 @@ fn switched_on() -> Value {
     let store = open_memory_store("history sample: switched on");
     install_plugin_with_access(&store);
     let digest = &store.catalog_plugin_installs().unwrap()[0].manifest_sha256;
-    let place = Some(PressPlace::Phone);
+    let device = PressDevice::parse("5eb94746bbabfdb0835f9ea91fe36f6c");
+    let place = Some(PressPlace::Phone(device));
     store
         .switch_on_catalog_plugin_access(BIRCH, PACKAGE, digest, None, "press", place)
         .unwrap();
@@ -269,7 +274,9 @@ fn server_with_two_fonsos() -> Value {
             review_id: "history-sample-review".into(),
             agent_ids: [CEDAR, BIRCH].map(String::from).into(),
         },
-        place: Some(PressPlace::PairedComputer),
+        place: Some(PressPlace::PairedComputer(PressDevice::parse(
+            "f05fcd1fe8d7be51f79bf91c6b7cf285",
+        ))),
     };
     add_server(&store, "Docs", "docs", picks);
     recorded_as(&store, ReportKind::Given)

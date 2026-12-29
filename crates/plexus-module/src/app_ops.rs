@@ -279,6 +279,15 @@ impl Request {
         }
     }
 
+    /// `None` also when the route is gone, and then nothing gets written.
+    pub(super) fn press_place(&self) -> Option<PressPlace> {
+        let binding = self
+            .bindings
+            .binding(self.route.channel, self.route.epoch)
+            .ok()??;
+        binding.press_place()
+    }
+
     pub(super) async fn reply(
         &self,
         frame: &Frame,
@@ -617,11 +626,7 @@ impl Request {
             agents: names,
             ..RuleNames::default()
         };
-        let from = match self.route_kind {
-            PHONE_ROUTE => PressPlace::Phone,
-            OPERATOR_ROUTE => PressPlace::ThisComputer,
-            _ => PressPlace::PairedComputer,
-        };
+        let from = self.press_place();
         self.write(state.store(), Method::AddRule, move |store, actor| {
             let connection = operator_connection(store, &connection, true)?;
             if reviewed_manifest_for(store, &connection, true)? != manifest {
@@ -638,7 +643,7 @@ impl Request {
                     &rule,
                     actor,
                     place,
-                    Some((from, &names)),
+                    from.map(|from| (from, &names)),
                 )
                 .map_err(|error| {
                     store_failure_at(
@@ -1249,14 +1254,11 @@ fn add_rule_phrase(
     }
 }
 
-const PHONE_ROUTE: &str = "fed-phone";
-const OPERATOR_ROUTE: &str = "operator_app";
-
 fn route_kind(principal: &Principal, phone: bool) -> &'static str {
     if phone {
-        PHONE_ROUTE
+        "fed-phone"
     } else if *principal == Principal::Direct {
-        OPERATOR_ROUTE
+        "operator_app"
     } else {
         "fed-app"
     }

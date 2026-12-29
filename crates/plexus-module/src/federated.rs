@@ -1,5 +1,6 @@
 //! Federated admission is separate from first-party module authority.
 
+use plexus_core::storage::history_reports::PressDevice;
 use plexus_core::storage::{CatalogAction, PlexusStore};
 use serde_json::{json, Map, Value};
 use subc_protocol::{
@@ -18,13 +19,16 @@ pub(super) fn is_app_harness(harness: &str) -> bool {
     has_peer_harness(harness, APP_HARNESS_PREFIX)
 }
 
+/// The phone or computer behind a phone's or a paired app's route.
+pub(super) fn press_device(harness: &str) -> Option<PressDevice> {
+    let id = harness
+        .strip_prefix(PHONE_HARNESS_PREFIX)
+        .or_else(|| harness.strip_prefix(APP_HARNESS_PREFIX))?;
+    PressDevice::parse(id)
+}
+
 fn has_peer_harness(harness: &str, prefix: &str) -> bool {
-    harness.strip_prefix(prefix).is_some_and(|id| {
-        id.len() == 32
-            && id
-                .bytes()
-                .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
-    })
+    harness.starts_with(prefix) && press_device(harness).is_some()
 }
 
 /// Whether a route with this principal, stamp and harness may be opened at all.

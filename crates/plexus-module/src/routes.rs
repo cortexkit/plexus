@@ -1,6 +1,7 @@
 //! Route bindings, admission and daemon-stamped scope and relay-origin handling.
 
 use super::*;
+use plexus_core::storage::history_reports::{PressDevice, PressPlace};
 
 /// One accepted route bind: the principal the daemon stamped, and the daemon
 /// scope the route was opened under when the bind carried one.
@@ -24,12 +25,30 @@ pub(super) struct RouteBinding {
     pub(super) budget_attribution: Option<plexus_core::web_search::budget::Attribution>,
     pub(super) federated_caller: Option<plexus_core::federated::FederatedCaller>,
     pub(super) phone_route: bool,
+    /// The paired phone or computer whose app opened this route.
+    device: Option<PressDevice>,
     pub(super) peer_build: Option<String>,
     pub(super) connections_app: bool,
     pub(super) agent_data: bool,
     /// Connected Devices' own route for signed permission records. It serves
     /// those three operations and nothing else.
     pub(super) fleet_guard: bool,
+}
+
+impl RouteBinding {
+    /// Where a person presses who uses this route, for the history of their permissions.
+    /// `None` for the services: their call doesn't show a person's press.
+    pub(super) fn press_place(&self) -> Option<PressPlace> {
+        if self.phone_route {
+            Some(PressPlace::Phone(self.device))
+        } else if self.principal == Principal::Direct {
+            Some(PressPlace::ThisComputer)
+        } else if self.connections_app && federated::is_callosum(Some(&self.principal)) {
+            Some(PressPlace::PairedComputer(self.device))
+        } else {
+            None
+        }
+    }
 }
 
 // Held approval calls live for up to 110 seconds and share this budget with
@@ -164,6 +183,7 @@ impl RouteBindings {
                 held_reply_v1,
                 federated_caller,
                 phone_route,
+                device: None,
                 peer_build,
                 connections_app,
                 agent_data: false,
@@ -185,6 +205,23 @@ impl RouteBindings {
         }
         *last = Some(now);
         true
+    }
+
+    fn mark_device(
+        &self,
+        channel: u16,
+        epoch: u32,
+        device: PressDevice,
+    ) -> Result<(), ModuleError> {
+        let mut routes = self
+            .inner
+            .write()
+            .map_err(|_| ModuleError::Message("route binding state was poisoned".into()))?;
+        let binding = routes
+            .get_mut(&(channel, epoch))
+            .ok_or_else(|| ModuleError::Message("a paired device's route bind was lost".into()))?;
+        binding.device = Some(device);
+        Ok(())
     }
 
     fn mark_agent_data(&self, channel: u16, epoch: u32) -> Result<(), ModuleError> {
@@ -431,6 +468,8 @@ pub(super) async fn handle_control_request(
                 && federated::is_phone_harness(&identity.harness);
             let federated_app = federated::is_callosum(Some(&accepted))
                 && federated::is_app_harness(&identity.harness);
+            let device =
+                federated::press_device(&identity.harness).filter(|_| phone_route || federated_app);
             let peer =
                 serde_json::from_slice::<subc_protocol::peer::RouteBindPeer>(&frame.body).ok();
             let local_app = accepted == Principal::Direct
@@ -500,6 +539,9 @@ pub(super) async fn handle_control_request(
                 local_app || federated_app,
             ) {
                 Ok(()) => {
+                    if let Some(device) = device {
+                        route_bindings.mark_device(route_channel, epoch, device)?;
+                    }
                     if agent_service {
                         route_bindings.mark_agent_data(route_channel, epoch)?;
                     }

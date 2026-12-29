@@ -9,7 +9,6 @@ use plexus_core::storage::catalog_plugins::{
     mcp_remote_key_label, AcceptLocalChange, AddLocalMcpOutcome, AddMcpOutcome,
     AddedLocalMcpManifest, AddedMcpManifest, InstallPicks, LocalServer, McpAuth, PagePicks,
 };
-use plexus_core::storage::history_reports::PressPlace;
 use plexus_core::{LocalServerEntry, LocalServerSettings};
 
 #[derive(Deserialize)]
@@ -225,16 +224,6 @@ fn add_summary(manifest: &AddedMcpManifest, labels: &[String]) -> String {
 }
 
 impl Request {
-    fn press_place(&self) -> Option<PressPlace> {
-        match &self.principal {
-            Principal::Direct => Some(PressPlace::ThisComputer),
-            principal if crate::federated::is_callosum(Some(principal)) => {
-                Some(PressPlace::PairedComputer)
-            }
-            _ => None,
-        }
-    }
-
     fn removal_names(
         &self,
         state: &ModuleState,

@@ -1009,7 +1009,7 @@ mod tests {
                     review_id: format!("review-{name}"),
                     agent_ids: picks.iter().map(|id| (*id).into()).collect(),
                 },
-                place: Some(PressPlace::PairedComputer),
+                place: Some(PressPlace::PairedComputer(None)),
             };
             let manifest = AddedMcpManifest::new(name, &url, McpAuth::None).unwrap();
             let tag = |package: &str| {

@@ -223,7 +223,7 @@ pub(super) async fn run(
         Ok(target) => target,
         Err(reply) => return Ok(reply),
     };
-    let place = press_place(binding, REVOKE);
+    let place = binding.press_place();
     if place.is_some() {
         let title =
             match blocking_section(|| state.store().catalog_plugin_revoke_title(agent_id, package))
@@ -309,24 +309,6 @@ pub(super) fn prefrontal_service(binding: &RouteBinding) -> bool {
             .scope
             .as_ref()
             .is_some_and(|scope| scope.flow_id.is_some() || scope.acting_agent().is_some())
-}
-
-/// Where a person pressed the switch, for the history.
-fn press_place(
-    binding: &RouteBinding,
-    method: &'static str,
-) -> Option<plexus_core::storage::history_reports::PressPlace> {
-    use plexus_core::storage::history_reports::PressPlace;
-    if binding.phone_route {
-        phone_serves(binding, Some(method)).then_some(PressPlace::Phone)
-    } else if matches!(binding.principal, Principal::Direct) {
-        Some(PressPlace::ThisComputer)
-    } else if paired_app_serves(binding, Some(method)) {
-        Some(PressPlace::PairedComputer)
-    } else {
-        // A service may remove access on its own; its call does not show a person's press.
-        None
-    }
 }
 
 fn revoke(
@@ -675,7 +657,7 @@ pub(super) async fn grant(
             operator_confirmation::app_check_cause(&refusal, reply)
         }));
     };
-    let place = press_place(&binding, GRANT);
+    let place = binding.press_place();
     Ok(blocking_section(|| {
         // The settings can change while the person answers.
         if let Err(refusal) = check_local_grant(state, package, server_digest) {

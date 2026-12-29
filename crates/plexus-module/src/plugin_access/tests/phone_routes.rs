@@ -18,14 +18,14 @@ async fn bind_sample(state: &Arc<ModuleState>, mut bind: Value) -> (Arc<RouteBin
     (routes, reply)
 }
 
-/// Where the oldest waiting history report says that the person pressed.
-fn reported_place(state: &ModuleState, kind: ReportKind) -> Value {
+/// Where the oldest waiting history report says that the person pressed, and on which device.
+fn reported_press(state: &ModuleState, kind: ReportKind) -> Value {
     let pending = state
         .store()
         .first_history_report(kind, plexus_core::storage::now_ms())
         .unwrap()
         .expect("the press is reported");
-    serde_json::from_str::<Value>(&pending.body).unwrap()["by"]["place"].take()
+    serde_json::from_str::<Value>(&pending.body).unwrap()["by"].take()
 }
 
 #[tokio::test]
@@ -104,7 +104,10 @@ async fn sampled_phone_routes_keep_the_plugin_switch_limits() {
             );
             grant.answer(prompt, None);
             assert_eq!(grant.reply().await, json!({"result":{"state":"granted"}}));
-            assert_eq!(reported_place(&state, ReportKind::Given), "phone");
+            assert_eq!(
+                reported_press(&state, ReportKind::Given),
+                json!({"place": "phone", "device": "5eb94746bbabfdb0835f9ea91fe36f6c"})
+            );
             // The phone revokes through Cingulate's permissions.revoke under
             // the shared permission model, so its own revoke is refused and
             // changes nothing; the Prefrontal service route still revokes.
@@ -183,8 +186,8 @@ async fn paired_app_can_list_grant_and_revoke() {
     grant.answer(prompt, None);
     let granted = grant.reply().await;
     assert_eq!(granted, json!({"result":{"state":"granted"}}));
-    let place = reported_place(&state, ReportKind::Given);
-    assert_eq!(place, "paired_computer");
+    let paired = json!({"place": "paired_computer", "device": "f05fcd1fe8d7be51f79bf91c6b7cf285"});
+    assert_eq!(reported_press(&state, ReportKind::Given), paired);
     assert_eq!(
         call(list_request.clone()).reply().await["result"]["plugins"][0]["state"],
         "granted"
@@ -202,8 +205,7 @@ async fn paired_app_can_list_grant_and_revoke() {
     revoke.answer(prompt, None);
     let revoked = revoke.reply().await;
     assert_eq!(revoked, json!({"result":{"state":"none"}}));
-    let place = reported_place(&state, ReportKind::Removed);
-    assert_eq!(place, "paired_computer");
+    assert_eq!(reported_press(&state, ReportKind::Removed), paired);
     assert_eq!(revoked_by(&path, A), ["reserved:callosum"]);
     assert_eq!(call(list_request).reply().await, listed);
     assert_eq!(call(revoke_request.clone()).reply().await, revoked);

@@ -15,6 +15,10 @@ nothing new isn't reported. Nothing is reported for a permission signed for
 several computers, because Approvals publishes it itself, and nothing for what an
 approval card gave.
 
+`by.device` in the first two is the fingerprint out of the route that Connected
+Devices opened for the phone or the paired computer. It is left out where the
+route names none.
+
 The agents, servers and signed records are fixtures. The generator substitutes
 only nondeterministic ids and timestamps.
 
