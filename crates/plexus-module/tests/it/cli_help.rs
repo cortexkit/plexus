@@ -313,3 +313,22 @@ fn invalid_options_are_named_before_startup() {
         assert!(stderr.contains("--help"), "{stderr}");
     }
 }
+
+#[test]
+fn a_value_without_its_option_is_refused_with_the_options_of_the_command() {
+    for (arguments, expected) in [
+        (
+            ["remove-policy", "policy-1"].as_slice(),
+            "unexpected argument 'policy-1'; remove-policy takes --policy",
+        ),
+        (
+            &["list-connections", "exa"],
+            "unexpected argument 'exa'; list-connections takes no options",
+        ),
+    ] {
+        let output = admin(arguments);
+        assert_eq!(output.status.code(), Some(64));
+        let text = String::from_utf8(output.stderr).unwrap();
+        assert!(text.contains(expected), "{text}");
+    }
+}
