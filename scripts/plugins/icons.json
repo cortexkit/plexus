@@ -108,10 +108,10 @@
     }
   },
   "alltrails": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://support.alltrails.com/hc/en-us/articles/47343827423764-AllTrails-integrations-with-AI-assistants"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "6c617d4ee8ed1e06e937f076abea92a098a6a8e0093fee24c6fbf0277266321a",
+    "source": "https://github.com/alltrails.png?size=512",
+    "source_sha256": "2053bf6736fa8b18252956a6561a9810f100e5b68b2ae139b08649e49da85386"
   },
   "alphavantage": {
     "none": {
@@ -161,10 +161,10 @@
     "source_sha256": "cf4ac86879ba0965b88c926a0521b5382ba736f2dd629ae79dfdbd943ab94cab"
   },
   "ashby": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://docs.ashbyhq.com/ashby-mcp-server-beta"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "8e57bf9c7e64cc12cebaf970e3ad335e094c3902f99fe31de8dd0e3d860ce2ce",
+    "source": "https://github.com/ashbyhq.png?size=512",
+    "source_sha256": "f466a02dd5cdd8d4bc59dca80a44985badbd25337f1ec7afe6eb7d6dc3f76893"
   },
   "astro-docs": {
     "none": {
@@ -173,10 +173,10 @@
     }
   },
   "atlan": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://atlan.com/mcp"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "3d2b327e8e6074c6aad51ef725767bce97bf53995201456366c33bffc2af29a6",
+    "source": "https://atlan.com/favicon.svg",
+    "source_sha256": "ea90d1603cba2d5c816801630f6d6ddc6bbe26fe4dbf2e038e47c12957ad2350"
   },
   "atlassian": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -233,10 +233,10 @@
     "source_sha256": "645e9c53b0367bb458b5d0144292e912c4a646a66593712c3c4e3440120414e1"
   },
   "beehiiv": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://www.beehiiv.com/support/article/39255979546263-getting-started-with-the-beehiiv-mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c05fa3818498e76cae39505d8d85b8631b1e837d315b30d26562e57f142a0191",
+    "source": "https://github.com/beehiiv.png?size=512",
+    "source_sha256": "98be2a681a6f9f509167c9286f0fc4c51c70d25a161998fb2921bae7ebcc47cc"
   },
   "better-stack": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -412,10 +412,10 @@
     "source_sha256": "a8b08e70df4a7d7c949a423b4f3caa04671e209617c8b73bc24cff846ae2e017"
   },
   "close": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://help.close.com/integrations/close-mcp-server"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "469e3942554e443846ad2dbadb72e7b126030e95d73b9eba6b97a60ee7e9c8d9",
+    "source": "https://cdn.prod.website-files.com/61717799a852418a278cfa9b/68793d8479790aec5ed95512_close-logo-color-atom.svg",
+    "source_sha256": "5524b4e4d3fd456106c148bc76d2ec304496fb9019eec43b757c0043db03e0f4"
   },
   "cloud66": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -544,10 +544,10 @@
     "source_sha256": "4f57a6fc72a8511389d0c15730dce65f8729fa6dfac174b689e029a7549aa087"
   },
   "creem": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://docs.creem.io/ai/for-agents/hosted-mcp"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "c71f6f48e947ef3f590fc017e35885a2171cf59e213eaa55aed01105c1fc9cd8",
+    "source": "https://docs.creem.io/favicon.svg",
+    "source_sha256": "f27e6589faf39e1de6e2233ea2fba18a6a5276ef2dc59b181078cde95a4105d8"
   },
   "crustdata": {
     "none": {
@@ -663,10 +663,10 @@
     "source_sha256": "abf1bd0d67dba058962c3955fbac526d054ee85e7ee9b4b8e99f262e31ccf7ad"
   },
   "etoro": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://mcp.public-api.etoro.com/skill"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "70f75a21efd4e1a7f7a854e1160c23a911a3e019562fbc980f1004aa57df6402",
+    "source": "https://github.com/eToro.png?size=512",
+    "source_sha256": "2b9b9ac1bbea386ccc0180a8fdc5ccd8c46fc55fc665871c0f49c533cb4e9dbd"
   },
   "evernote": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -729,10 +729,10 @@
     "source_sha256": "79615c11b3a407d978753ce79359a7f1f765cd3332066a61f49ea637031298a0"
   },
   "firecrawl": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://docs.firecrawl.dev/mcp-server"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "4382734bf5eac8c96ec4b607bb345ad4b0fa38a81f382bdd0043d8451d43fa03",
+    "source": "https://github.com/firecrawl.png?size=512",
+    "source_sha256": "f78c230213f635999601c562611ee0385ba224e0e68d756f49f2e0da88667383"
   },
   "fireflies": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -901,10 +901,10 @@
     "source_sha256": "fa056790e238e6211171ac334ee3dc8db865a90836eb5a1725874940822fa0d6"
   },
   "harmonic": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://support.harmonic.ai/en/articles/12785899-harmonic-mcp-server-getting-started-guide"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "e88971f5f393e76c6a964bab43986dde4032b28b1a0a2d19d2de1056c97eaa47",
+    "source": "https://support.harmonic.ai/assets/favicon",
+    "source_sha256": "c93039d723ea4a5c0727a7902a059163bf5d390fdeeb597dba3afdbedc88d34e"
   },
   "help-scout": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -961,10 +961,10 @@
     "source_sha256": "0a2da001d9c602220f39fed25cc0068d662f6301a8244bac5b000aa6597c0a0b"
   },
   "hospitable": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://help.hospitable.com/en/articles/14424057-connect-an-ai-agent-to-hospitable-using-mcp"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "2248e21a8b9819b243eceecf2e653fd5346f3690d77ea8daad0a3cdb2b682137",
+    "source": "https://help.hospitable.com/assets/favicon",
+    "source_sha256": "a8693100f7f4fe29a3c5f4cd3826b39fee78b8ca43841b38a240dc6ec5991c7b"
   },
   "hostinger": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -996,10 +996,10 @@
     "source_sha256": "1482fcb7f32a5776e6d80fd0c7f9af6ba6f6268c5a5135387d5d4b933736d146"
   },
   "instantly": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developer.instantly.ai/mcp/quickstart"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "8ea4835b1848264d844dacbccd3173b5b842f54b101890ab854e0797f59956f1",
+    "source": "https://mintcdn.com/instantly/aoSGQvl9yr_5YX7k/logo/light.svg?fit=max&auto=format&n=aoSGQvl9yr_5YX7k&q=85&s=a9f93adc358108dac81b506c4a3b4f22",
+    "source_sha256": "ed2dc9afc16f1c0a9e055b78ba2e30707a7b6c785369aa59d4fd236962222c4a"
   },
   "intercom": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -1044,10 +1044,10 @@
     "source_sha256": "57f5e082851f0d83be0ebfc20f2df91532ffd32b340cf356aba77be583a7c851"
   },
   "keiki": {
-    "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://onkeiki.com/docs/mcp"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "2ad03884d991880eeb792ea2d950f8cd4fe8bb0b2782891d6aa7ba001d9ef0b4",
+    "source": "https://onkeiki.com/favicon.svg",
+    "source_sha256": "ab4e5ff1434a17ce8c553bfea072072f2ae0d9eef8bfad1a2cbee2c7b6a5d707"
   },
   "kit": {
     "none": {
