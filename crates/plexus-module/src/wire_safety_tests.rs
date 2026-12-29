@@ -277,7 +277,7 @@ fn optional_ceremony_strings_and_policy_filter_are_not_silently_defaulted() {
     for field in ["grantee_principal", "authority_kind", "risk_ceiling"] {
         let mut request = json!({"connection_id":"conn"});
         request[field] = json!(false);
-        let reply = ceremony::grant(&state, "direct", &request);
+        let reply = ceremony::grant(&state, "direct", &request, false);
         assert_eq!(
             reply["error"]["code"], "invalid_request",
             "optional grant strings must be validated"

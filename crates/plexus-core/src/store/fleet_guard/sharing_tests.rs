@@ -800,7 +800,7 @@ fn a_lifted_no_does_not_come_back_when_the_group_is_gone() {
 /// Catches a history that misses a rule a person made, says it twice, or names the wrong computers.
 #[test]
 fn the_history_hears_about_each_new_rule_with_its_row() {
-    use crate::storage::history_reports::{PressPlace, ReportKind, RuleNames};
+    use crate::storage::history_reports::{PressBy, ReportKind, RuleNames};
     let rig = Rig::new();
     let names = RuleNames {
         agents: BTreeMap::from([("agent_a".into(), "Cedar".into())]),
@@ -808,7 +808,7 @@ fn the_history_hears_about_each_new_rule_with_its_row() {
     };
     let press = |rule: &NewTargetRule, place| {
         let actor = super::super::super::target_rules::owner_rule_actor(OWNER);
-        let history = Some((PressPlace::ThisComputer, &names));
+        let history = Some((PressBy::command(false), &names));
         let outcome = rig
             .store()
             .add_target_rule_with_history(OWNER, CONNECTION, rule, actor, place, history)

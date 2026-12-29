@@ -1184,8 +1184,9 @@ impl PlexusStore {
         connection_id: &str,
         confirmed: Option<&ConnectionEnding>,
         names: &super::history_reports::RuleNames,
+        by: super::history_reports::PressBy,
     ) -> Result<LooseningWrite<DeleteConnectionOutcome, ConnectionEnding>, StoreError> {
-        use super::history_reports::{self, Press, PressPlace};
+        use super::history_reports::{self, Press};
         let now = now_ms();
         let (outcome, reported) = self.inner.with_overview_write(|conn| {
             let delete =
@@ -1214,7 +1215,7 @@ impl PlexusStore {
                 conn,
                 now,
                 Press::CommandTook,
-                PressPlace::ThisComputer,
+                by,
                 false,
                 rows.unwrap_or_default(),
             )?;

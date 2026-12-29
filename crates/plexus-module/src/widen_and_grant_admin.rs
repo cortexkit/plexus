@@ -81,7 +81,7 @@ pub(crate) async fn widen_and_grant(
             method: manifest::ADMIN_WIDEN_AND_GRANT_OP,
         },
         || plan(state, principal, params),
-        |plan| apply(state, principal, plan),
+        |plan, _| apply(state, principal, plan),
     )
     .await
 }

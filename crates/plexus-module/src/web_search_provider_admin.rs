@@ -126,7 +126,7 @@ pub(crate) async fn add(
             method: manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP,
         },
         || plan(state, principal_key, params),
-        |plan| apply(state, principal_key, plan),
+        |plan, verified| apply(state, principal_key, plan, verified),
     )
     .await
 }
@@ -680,7 +680,8 @@ fn step_failure(
 
 /// Run the consented plan through the paths the manual commands use: the
 /// ticket ceremony, the facade connect (with its discovery), then the grants.
-fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
+fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan, verified: bool) -> Value {
+    use plexus_core::storage::history_reports::PressBy;
     let provider = plan.provider;
     let connection_id = plan.connection_id.as_str();
     let discovery = match plan.step {
@@ -747,9 +748,9 @@ fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
         Vec::new()
     } else {
         // The audit row is the one `grant` writes for each grant it mints.
-        match state
-            .store()
-            .mint_grants_bounded_audited(&requests, &|minted| {
+        match state.store().mint_grants_bounded_audited(
+            &requests,
+            &|minted| {
                 AuditRecord::ceremony(
                     principal,
                     None,
@@ -758,7 +759,9 @@ fn apply(state: &Arc<ModuleState>, principal: &str, plan: &Plan) -> Value {
                     &minted.risk_ceiling,
                     None,
                 )
-            }) {
+            },
+            PressBy::command(verified),
+        ) {
             Ok(Ok(minted)) => minted,
             Ok(Err(refused)) => {
                 return step_failure(
@@ -808,7 +811,7 @@ pub(crate) fn auto_plan_and_apply(
     // search grants, with no second confirmation. Only this vault-key path
     // skips confirm_operator; manual enrollment and every other widening
     // still use composite_admin::run.
-    let result = apply(state, principal, &plan);
+    let result = apply(state, principal, &plan, false);
     if result.pointer("/result/applied") == Some(&Value::Bool(true)) {
         // If this fails, the key isn't marked as handled, so the next pass over
         // the stored keys tries it again.

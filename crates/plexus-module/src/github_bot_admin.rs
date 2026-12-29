@@ -115,7 +115,7 @@ pub(crate) async fn onboard(
             method: manifest::ADMIN_ONBOARD_GITHUB_BOT_OP,
         },
         || crate::blocking_section(|| plan(state, principal, params)),
-        |plan| apply(state, principal, plan),
+        |plan, _| apply(state, principal, plan),
     )
     .await
 }

@@ -3,7 +3,7 @@ use crate::label_journal::Narrowing;
 use crate::manifest::{ingest_added_local_value, ingest_value, transport_url_is_acceptable};
 use crate::mcp_route::{LocalServerEntry, LocalServerSettings};
 use crate::storage::catalog_store::release_tools_of_returned_program;
-use crate::storage::history_reports::{self, Press, PressPlace, RuleNames};
+use crate::storage::history_reports::{self, Press, PressBy, RuleNames};
 use serde_json::json;
 
 pub fn is_local_plugin(package: &str) -> bool {
@@ -477,16 +477,16 @@ fn choose_key(
     Err(rusqlite::Error::InvalidQuery)
 }
 
-/// Who may use a server from the start. With a place, a person picked them on a
-/// page there, and the history hears about it.
+/// Who may use a server from the start. With `by`, a person picked them on a
+/// page, and the history hears about it.
 pub struct PagePicks {
     pub picks: InstallPicks,
-    pub place: Option<PressPlace>,
+    pub by: Option<PressBy>,
 }
 
 impl From<InstallPicks> for PagePicks {
     fn from(picks: InstallPicks) -> Self {
-        Self { picks, place: None }
+        Self { picks, by: None }
     }
 }
 
@@ -495,14 +495,14 @@ fn report_picks_on_conn(
     conn: &Connection,
     package: &str,
     pairs: &PairInstances,
-    place: PressPlace,
+    by: PressBy,
     now: i64,
 ) -> rusqlite::Result<bool> {
     let Some(install) = install_for_package(conn, package)? else {
         return Ok(false);
     };
     let agents = pairs.keys().map(|(_, agent)| agent.as_str());
-    report_access_on_conn(conn, &install, agents, Press::ServerAdded, place, now)
+    report_access_on_conn(conn, &install, agents, Press::ServerAdded, by, now)
 }
 
 impl PlexusStore {
@@ -677,7 +677,7 @@ impl PlexusStore {
             ));
         }
         let audited = AuditedIds::read(self, &local_key_stem(manifest.server()))?;
-        let PagePicks { picks, place } = picks.into();
+        let PagePicks { picks, by } = picks.into();
         let mut reported = false;
         let outcome = self.plugin_write(true, |conn| {
             if entry.server_digest != reviewed_digest {
@@ -732,8 +732,8 @@ impl PlexusStore {
             append_audit_on_conn(conn, &AuditRecord::ceremony(OWNER, Some(key), Some(&id),
                 "add_mcp", "read", None), None, None, None, None)?;
             let after = current_pairs(conn, [&local.package], now)?;
-            if let Some(place) = place {
-                reported = report_picks_on_conn(conn, &local.package, &after, place, now)?;
+            if let Some(by) = by {
+                reported = report_picks_on_conn(conn, &local.package, &after, by, now)?;
             }
             let names = labels_on_conn(conn, [&local.package])?;
             Ok(AddLocalMcpOutcome::Added(CatalogPluginApply {
@@ -763,7 +763,7 @@ impl PlexusStore {
             .transpose()
             .map_err(StoreError::Backend)?;
         let audited = AuditedIds::read(self, &format!("added__{}", stem(manifest.name())))?;
-        let PagePicks { picks, place } = picks.into();
+        let PagePicks { picks, by } = picks.into();
         let mut reported = false;
         let outcome = self.plugin_write(true, |conn| {
             if let Some(id) = duplicate_on_conn(conn, manifest.url())? {
@@ -815,8 +815,8 @@ impl PlexusStore {
             append_audit_on_conn(conn, &AuditRecord::ceremony(OWNER, Some(&key), Some(&id),
                 "add_mcp", "read", None), None, None, None, None)?;
             let after = current_pairs(conn, [&local.package], now)?;
-            if let Some(place) = place {
-                reported = report_picks_on_conn(conn, &local.package, &after, place, now)?;
+            if let Some(by) = by {
+                reported = report_picks_on_conn(conn, &local.package, &after, by, now)?;
             }
             let names = labels_on_conn(conn, [&local.package])?;
             Ok(AddMcpOutcome::Added(CatalogPluginApply {
@@ -857,7 +857,7 @@ impl PlexusStore {
         &self,
         target: &AddedMcpTarget,
         actor: &str,
-        history: Option<(PressPlace, &RuleNames)>,
+        history: Option<(PressBy, &RuleNames)>,
     ) -> Result<Option<CatalogPluginApply>, StoreError> {
         let (applied, reported) = self.plugin_write(true, |conn| {
             let expected = &target.install;
@@ -874,7 +874,7 @@ impl PlexusStore {
             }
             let created_at_ms = created_at_on_conn(conn, &current.connection_id)?;
             let mut reported = false;
-            if let Some((place, names)) = history {
+            if let Some((by, names)) = history {
                 let now = now_ms();
                 if let Some(rows) = history_reports::snapshot(|| {
                     crate::permissions::connection_removal_rows(
@@ -887,14 +887,8 @@ impl PlexusStore {
                         None,
                     )
                 }) {
-                    reported = history_reports::enqueue(
-                        conn,
-                        now,
-                        Press::ServerRemoved,
-                        place,
-                        false,
-                        rows,
-                    )?;
+                    reported =
+                        history_reports::enqueue(conn, now, Press::ServerRemoved, by, false, rows)?;
                 }
             }
             let applied = self.remove_added_on_conn(conn, &current, actor)?;
@@ -1009,7 +1003,10 @@ mod tests {
                     review_id: format!("review-{name}"),
                     agent_ids: picks.iter().map(|id| (*id).into()).collect(),
                 },
-                place: Some(PressPlace::PairedComputer(None)),
+                by: Some(PressBy::new(
+                    crate::storage::history_reports::PressPlace::PairedComputer(None),
+                    false,
+                )),
             };
             let manifest = AddedMcpManifest::new(name, &url, McpAuth::None).unwrap();
             let tag = |package: &str| {
@@ -1136,7 +1133,7 @@ mod tests {
 
     #[test]
     fn removal_history_server_removal_keeps_its_access_and_denial_rows() {
-        use crate::storage::history_reports::{PressPlace, RuleNames};
+        use crate::storage::history_reports::RuleNames;
         use crate::storage::target_rules::{
             NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
         };
@@ -1165,7 +1162,7 @@ mod tests {
         names.agents.insert("ada".into(), "Ada".into());
         let target = store.added_mcp_target(ID).unwrap().unwrap();
         store
-            .remove_mcp_with_history(&target, OWNER, Some((PressPlace::ThisComputer, &names)))
+            .remove_mcp_with_history(&target, OWNER, Some((PressBy::command(false), &names)))
             .unwrap()
             .unwrap();
         let pending = store
@@ -1218,7 +1215,13 @@ mod tests {
             .unwrap()
             .is_none());
         store
-            .delete_connection_checked(OWNER, ID, Some(&ending), &RuleNames::default())
+            .delete_connection_checked(
+                OWNER,
+                ID,
+                Some(&ending),
+                &RuleNames::default(),
+                PressBy::command(false),
+            )
             .unwrap();
         let pending = store
             .first_history_report(ReportKind::Removed, now_ms())

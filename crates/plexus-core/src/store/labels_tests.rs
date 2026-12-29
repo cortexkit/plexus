@@ -39,7 +39,13 @@ fn change(id: &str, kind: &str, expiry: Option<i64>) -> LabelChange {
 
 fn apply(store: &PlexusStore, owner: &str, change: &LabelChange) -> Option<String> {
     let plan = store.plan_label_change(owner, change).unwrap().unwrap();
-    store.apply_label_change(&plan).unwrap().unwrap()
+    store
+        .apply_label_change(
+            &plan,
+            crate::storage::history_reports::PressBy::command(false),
+        )
+        .unwrap()
+        .unwrap()
 }
 
 fn selected(
@@ -356,6 +362,7 @@ fn the_history_hears_what_a_command_gave_and_that_it_lasts_longer() {
                     expires_at,
                 },
                 &|_| AuditRecord::ceremony(OWNER, None, Some("exa"), "grant", "read", None),
+                crate::storage::history_reports::PressBy::command(false),
             )
             .unwrap()
             .unwrap();

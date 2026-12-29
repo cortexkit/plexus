@@ -467,6 +467,7 @@ impl PlexusStore {
     pub fn apply_label_change(
         &self,
         plan: &LabelPlan,
+        by: history_reports::PressBy,
     ) -> Result<Result<Option<String>, LabelRefusal>, StoreError> {
         let (applied, reported) = self.inner.with_conn_fenced(|conn| {
             let owner = &plan.principal;
@@ -508,7 +509,7 @@ impl PlexusStore {
             audit.args_redaction_summary = Some(encode(&serde_json::json!({"change": change,
                 "added_labels": plan.added_labels, "ceilings":plan.ceiling_plans, "grant_id": grant_id}))?);
             append_audit_on_conn(conn, &audit, None, None, None, None)?;
-            let reported = history_reports::enqueue_given_by_command(self, conn, before, now)?;
+            let reported = history_reports::enqueue_given_by_command(self, conn, before, now, by)?;
             Ok((Ok(grant_id), reported))
         })?;
         self.wake_history_reports(reported);
@@ -595,8 +596,9 @@ impl PlexusStore {
         owner: &str,
         id: &str,
         audit: &AuditRecord,
+        by: history_reports::PressBy,
     ) -> Result<bool, StoreError> {
-        use super::history_reports::{Press, PressPlace};
+        use super::history_reports::Press;
         let (applied, reported) = self.inner.with_conn_fenced(|conn| {
             let now = now_ms();
             let rows = history_reports::snapshot(|| {
@@ -608,7 +610,7 @@ impl PlexusStore {
                     conn,
                     now,
                     Press::CommandTook,
-                    PressPlace::ThisComputer,
+                    by,
                     false,
                     rows.unwrap_or_default(),
                 )?

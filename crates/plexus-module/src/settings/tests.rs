@@ -98,7 +98,8 @@ fn only_ask_first_writes_declares_all_four_safety_levels() {
     let mark = schema
         .pointer("/properties/approvals/properties/ask_first_writes/x-ck-safety")
         .expect("ask_first_writes must declare the safety presets");
-    let ask = json!({"value": "ask", "line": "Fonsos ask you before they change something at a service"});
+    let ask =
+        json!({"value": "ask", "line": "Fonsos ask you before they change something at a service"});
     assert_eq!(
         mark,
         &json!({

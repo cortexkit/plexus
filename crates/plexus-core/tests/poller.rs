@@ -375,7 +375,10 @@ fn label_grant_poll_survives_degraded_connection_recovery() {
         .unwrap()
         .unwrap();
     store
-        .apply_label_change(&label_plan)
+        .apply_label_change(
+            &label_plan,
+            plexus_core::storage::history_reports::PressBy::command(false),
+        )
         .unwrap()
         .unwrap()
         .unwrap();

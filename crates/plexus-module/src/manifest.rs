@@ -45,6 +45,14 @@ pub const CODE_SEARCH_TOOL: &str = plexus_core::code_search::TOOL_NAME;
 /// public GitHub code search, matching by capability rather than module or tool name.
 /// Plexus publishes it in the tool-provider role's tool.catalog metadata reply.
 pub const CODE_SEARCH_CAPABILITY: &str = "plexus:code.search/v1";
+
+pub(crate) const SILENT_CONFIRM_OPERATIONS: &[&str] = &[
+    ADMIN_ADD_WEB_SEARCH_PROVIDER_OP,
+    crate::plugin_access::REVOKE,
+    plexus_core::permissions::REVOKE_METHOD,
+    ADMIN_REVOKE_GRANT_OP,
+    crate::app_ops::REMOVE_MCP,
+];
 /// The tool-provider role's request for withdrawing a held call by its
 /// `call_key`. It is served on the tool route but is not a model tool, so it
 /// is deliberately absent from the advertised tool list: a carrier sends it,
@@ -295,11 +303,7 @@ pub fn build_with_launch_nonce_source(
         // The daemon can acknowledge these operations silently for the trusted
         // desktop app. They still send operator.confirm; other direct callers
         // must pass the computer's presence check.
-        .confirm_operations(Some(
-            [ADMIN_ADD_WEB_SEARCH_PROVIDER_OP, crate::plugin_access::REVOKE,
-             plexus_core::permissions::REVOKE_METHOD, ADMIN_REVOKE_GRANT_OP, crate::app_ops::REMOVE_MCP]
-                .into_iter().map(str::to_owned).collect()
-        ))
+        .confirm_operations(Some(SILENT_CONFIRM_OPERATIONS.iter().map(|op| (*op).to_owned()).collect()))
         // The same facts the binary already embeds for deploy verification
         // (health `buildCommit`/`lockDigest`), now
         // declared on the wire so the supervisor's declared-vs-observed

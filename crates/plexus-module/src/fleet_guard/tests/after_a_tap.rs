@@ -588,6 +588,12 @@ async fn samples_of_permissions_after_a_tap_are_recorded() {
     set(&switch, TAP);
     let granted = send(request.clone()).await;
     record("switch-grant-tap.json", &request, &granted);
+    assert_eq!(granted["result"]["state"], "granted");
+    assert!(crate::history_reports::take_test_report(
+        switch.state.store(),
+        plexus_core::storage::history_reports::ReportKind::Given,
+    )
+    .is_none());
 
     let rig = rig("tap-samples-page", CHECK);
     deliver_both(&rig);

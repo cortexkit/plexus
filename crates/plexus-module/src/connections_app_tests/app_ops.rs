@@ -265,6 +265,13 @@ async fn every_allow_checks_the_canonical_rule_before_writing() {
     let added = body(&answer_check(&mut rig, id, &check, None).await);
     assert_eq!(added["outcome"], "added");
     assert!(added["rule_id"].as_str().unwrap().starts_with("plxr_"));
+    let report = crate::history_reports::take_test_report(
+        rig.state.store(),
+        plexus_core::storage::history_reports::ReportKind::Given,
+    )
+    .expect("the allow rule was reported");
+    assert_eq!(report["pressed"], "rule_added");
+    assert_eq!(report["by"]["verified"], true);
     let rules = rig.state.store().list_target_rules(owner, None).unwrap();
     assert_eq!(rules.len(), 1);
     assert_eq!(rules[0].rule.effect, RuleEffect::Allow);
@@ -322,6 +329,13 @@ async fn deny_rule_saves_without_sending_operator_confirmation() {
         (FrameType::Response, 17, id)
     );
     assert_eq!(body(&first)["outcome"], "added");
+    let report = crate::history_reports::take_test_report(
+        rig.state.store(),
+        plexus_core::storage::history_reports::ReportKind::Given,
+    )
+    .expect("the deny rule was reported");
+    assert_eq!(report["pressed"], "rule_added");
+    assert!(report["by"].get("verified").is_none());
     let rules = rig
         .state
         .store()

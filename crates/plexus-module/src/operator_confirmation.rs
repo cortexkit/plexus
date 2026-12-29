@@ -14,6 +14,12 @@ use crate::{manifest, scope_reader::PendingControlReplies, RouteBindings, RouteF
 
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(290);
 
+/// Call only after a successful confirmation. The daemon answers the same way
+/// for a silent confirmation as it does when it asked the person.
+pub(crate) fn verified_after_confirmation(operation: &str) -> bool {
+    !manifest::SILENT_CONFIRM_OPERATIONS.contains(&operation)
+}
+
 pub(crate) fn should_prompt(state: &crate::ModuleState, repeats_choice: bool) -> bool {
     !repeats_choice
         || !state

@@ -209,7 +209,7 @@ fn audit_failure_scenario(operation: &str) {
             "issue_ticket" => ticket_params(),
             "grant" => grant_params(),
             "revoke_grant" => {
-                let response = grant(&fixture.state, "direct", &grant_params());
+                let response = grant(&fixture.state, "direct", &grant_params(), false);
                 json!({"grant_id": response["result"]["grant"]["grant_id"]})
             }
             "set_policy" => {
@@ -237,8 +237,10 @@ fn audit_failure_scenario(operation: &str) {
         }
         let response = match operation {
             "issue_ticket" => issue_ticket(&fixture.state, "direct", &params),
-            "grant" => grant(&fixture.state, "direct", &params),
-            "revoke_grant" => revoke_grant(&fixture.state, "direct", &params),
+            "grant" => grant(&fixture.state, "direct", &params, false),
+            "revoke_grant" => {
+                revoke_grant(&fixture.state, "direct", &params, PressBy::command(false))
+            }
             "set_policy" => set_policy(&fixture.state, "direct", &params),
             "remove_policy" => remove_policy(&fixture.state, "direct", &params),
             "repin_action" => repin_action(&fixture.state, "direct", &params),
@@ -278,7 +280,8 @@ fn audit_failure_scenario(operation: &str) {
             "revoke_grant" => {
                 assert_eq!(response["result"]["revoked"], true);
                 assert_eq!(
-                    revoke_grant(&fixture.state, "direct", &params)["result"]["revoked"],
+                    revoke_grant(&fixture.state, "direct", &params, PressBy::command(false))
+                        ["result"]["revoked"],
                     false
                 );
             }
@@ -445,7 +448,7 @@ fn assert_selector_refusal(value: Value, message: &str, ticket: bool) {
     let response = if ticket {
         issue_ticket(&fixture.state, "direct", &params)
     } else {
-        grant(&fixture.state, "direct", &params)
+        grant(&fixture.state, "direct", &params, false)
     };
     assert_eq!(
         fixture.ticket_count(),
@@ -545,7 +548,7 @@ fn assert_selector_success(absent: bool) {
                 expected
             );
         } else {
-            let response = grant(&fixture.state, "direct", &params);
+            let response = grant(&fixture.state, "direct", &params, false);
             assert_eq!(
                 response["result"]["grant"]["action_selectors"],
                 json!(expected)
@@ -576,7 +579,7 @@ fn grant_refuses_a_string_expiry_without_minting_authority() {
     let mut params = grant_params();
     params["expires_at"] = json!("1800000000000");
 
-    let response = grant(&state, "direct", &params);
+    let response = grant(&state, "direct", &params, false);
 
     assert_eq!(response["error"]["code"], "invalid_request");
     assert_eq!(
@@ -595,7 +598,7 @@ fn regression_past_and_seconds_unit_expiries_are_refused() {
     for expiry in [-1, 0, 1_792_246_701, plexus_core::now_ms() - 1] {
         let mut params = grant_params();
         params["expires_at"] = json!(expiry);
-        let reply = grant(&state, "direct", &params);
+        let reply = grant(&state, "direct", &params, false);
         assert_eq!(reply["error"]["code"], "invalid_request", "{reply}");
         assert!(reply["error"]["message"]
             .as_str()
@@ -659,7 +662,7 @@ fn grant_with_integer_expiry_mints_with_that_expiry() {
     let mut params = grant_params();
     params["expires_at"] = json!(expiry);
 
-    let response = grant(&state, "direct", &params);
+    let response = grant(&state, "direct", &params, false);
 
     assert_eq!(response["result"]["grant"]["expires_at"], expiry);
     let grants = store
@@ -673,7 +676,7 @@ fn grant_with_integer_expiry_mints_with_that_expiry() {
 fn grant_without_expiry_mints_until_revoked_authority() {
     let (state, store) = grant_test_state("grant-absent-expiry");
 
-    let response = grant(&state, "direct", &grant_params());
+    let response = grant(&state, "direct", &grant_params(), false);
 
     assert!(response["result"]["grant"]["expires_at"].is_null());
     let grants = store
@@ -690,7 +693,7 @@ fn null_grant_expiry_behaves_as_absent() {
     let mut params = grant_params();
     params["expires_at"] = Value::Null;
 
-    let response = grant(&state, "direct", &params);
+    let response = grant(&state, "direct", &params, false);
 
     assert!(response["result"]["grant"]["expires_at"].is_null());
     let grants = store

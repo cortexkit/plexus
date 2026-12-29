@@ -10,7 +10,7 @@ use plexus_core::permissions::{
     self as core_permissions, action_short_title, action_verb_phrase, rule_short_title,
     rule_verb_phrase, RuleRow, SharedDenyRow,
 };
-use plexus_core::storage::history_reports::{PressPlace, RuleNames};
+use plexus_core::storage::history_reports::{PressBy, RuleNames};
 use plexus_core::storage::target_rules::{
     AddRuleOutcome, CoveringDeny, NewTargetRule, RuleEffect, RuleHolder, RuleOrigin, RuleTarget,
 };
@@ -280,12 +280,14 @@ impl Request {
     }
 
     /// `None` also when the route is gone, and then nothing gets written.
-    pub(super) fn press_place(&self) -> Option<PressPlace> {
+    pub(super) fn press_by(&self, verified: bool) -> Option<PressBy> {
         let binding = self
             .bindings
             .binding(self.route.channel, self.route.epoch)
             .ok()??;
-        binding.press_place()
+        binding
+            .press_place()
+            .map(|place| PressBy::new(place, verified))
     }
 
     pub(super) async fn reply(
@@ -608,7 +610,7 @@ impl Request {
         );
         // Both the question and the history name the Fonso.
         let names = holder_names(&rule.holder, &fleet).await;
-        if let Some(phrase) = phrase {
+        let verified = if let Some(phrase) = phrase {
             let holder = rule_check_holder(&rule.holder, &names);
             let summary = format!("Let {holder} {phrase} without asking");
             if !self
@@ -617,7 +619,10 @@ impl Request {
             {
                 return Ok(json!({"outcome":"declined"}));
             }
-        }
+            operator_confirmation::verified_after_confirmation(Method::AddRule.name())
+        } else {
+            false
+        };
         let place = match rule.effect {
             RuleEffect::Deny => crate::fleet_guard::writing::place_for_denies(state),
             RuleEffect::Allow => None,
@@ -626,7 +631,7 @@ impl Request {
             agents: names,
             ..RuleNames::default()
         };
-        let from = self.press_place();
+        let from = self.press_by(verified);
         self.write(state.store(), Method::AddRule, move |store, actor| {
             let connection = operator_connection(store, &connection, true)?;
             if reviewed_manifest_for(store, &connection, true)? != manifest {

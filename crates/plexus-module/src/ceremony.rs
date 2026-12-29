@@ -38,6 +38,7 @@ use plexus_core::{
 use serde_json::{json, Value};
 
 use crate::{blocking_section, manifest, operator_confirmation, ModuleError};
+use plexus_core::storage::history_reports::PressBy;
 
 fn invalid_optional_strings(params: &Value, fields: &[&str]) -> Option<Value> {
     fields
@@ -474,7 +475,12 @@ pub(crate) fn widen_ceiling(state: &Arc<ModuleState>, principal: &str, params: &
 }
 
 /// Mint a grant, bounded by the connection's ceiling (link 3).
-pub(crate) fn grant(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -> Value {
+pub(crate) fn grant(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+    verified: bool,
+) -> Value {
     if let Some(error) = invalid_optional_strings(
         params,
         &["grantee_principal", "authority_kind", "risk_ceiling"],
@@ -546,6 +552,7 @@ pub(crate) fn grant(state: &Arc<ModuleState>, principal_key: &str, params: &Valu
                 None,
             )
         },
+        PressBy::command(verified),
     ) {
         Ok(Ok(minted)) => {
             json!({"result": {"grant": {
@@ -749,14 +756,23 @@ pub(crate) async fn confirm_revoke_grant(
     {
         return Ok(refusal);
     }
-    Ok(blocking_section(|| revoke_grant(state, owner, params)))
+    let verified =
+        operator_confirmation::verified_after_confirmation(manifest::ADMIN_REVOKE_GRANT_OP);
+    Ok(blocking_section(|| {
+        revoke_grant(state, owner, params, PressBy::command(verified))
+    }))
 }
 
 fn invalid_revoke_grant() -> Value {
     json!({"error": {"code": "invalid_request", "message": "revoke_grant requires grant_id"}})
 }
 
-fn revoke_grant(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -> Value {
+fn revoke_grant(
+    state: &Arc<ModuleState>,
+    principal_key: &str,
+    params: &Value,
+    by: PressBy,
+) -> Value {
     let Some(grant_id) = params.get("grant_id").and_then(Value::as_str) else {
         return invalid_revoke_grant();
     };
@@ -765,10 +781,12 @@ fn revoke_grant(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -
             AuditRecord::ceremony(principal_key, None, None, "revoke_label_grant", "", None);
         audit.risk = None;
         audit.args_redaction_summary = Some(format!("label grant {grant_id} revoked"));
-        return match state
-            .store()
-            .revoke_label_grant_for_command(principal_key, grant_id, &audit)
-        {
+        return match state.store().revoke_label_grant_for_command(
+            principal_key,
+            grant_id,
+            &audit,
+            by,
+        ) {
             Ok(removed) => json!({"result":{"revoked":removed}}),
             Err(error) => crate::wire::store_failure(
                 "label grant revoked",
@@ -800,12 +818,13 @@ fn revoke_grant(state: &Arc<ModuleState>, principal_key: &str, params: &Value) -
             principal_key,
             grant_id,
             principal_key,
+            by,
             &audit,
         )? {
             crate::plugin_access::publish_changes(state, &changes);
             return Ok(true);
         }
-        store.revoke_grant_audited(principal_key, grant_id, principal_key, &audit)
+        store.revoke_grant_audited(principal_key, grant_id, principal_key, &audit, by)
     });
     match result {
         Ok(removed) => json!({"result": {"revoked": removed}}),
@@ -1316,6 +1335,12 @@ pub(crate) async fn delete_connection(
                 connection_id,
                 confirmed.as_ref(),
                 &names,
+                PressBy::command(
+                    confirmed.is_some()
+                        && operator_confirmation::verified_after_confirmation(
+                            manifest::ADMIN_DELETE_CONNECTION_OP,
+                        ),
+                ),
             ),
             |outcome| delete_outcome_response(state, connection_id, outcome),
             failed,

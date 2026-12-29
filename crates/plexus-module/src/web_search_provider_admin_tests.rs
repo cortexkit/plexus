@@ -32,7 +32,7 @@ pub(super) fn install(store: &PlexusStore, app: &str) {
 /// A state whose discovery is sent to `endpoint` instead of the vendor. Every
 /// test that can reach MCP discovery passes a local endpoint, so no test can
 /// contact Z.AI.
-pub(super) fn state_with_endpoint(
+pub(crate) fn state_with_endpoint(
     store: &Arc<PlexusStore>,
     endpoint: Option<&str>,
 ) -> Arc<ModuleState> {
@@ -200,17 +200,17 @@ fn answer(frame: &Frame, decision: Result<(), &str>) -> Frame {
     .unwrap()
 }
 
-pub(super) struct Outcome {
-    pub(super) reply: Value,
+pub(crate) struct Outcome {
+    pub(crate) reply: Value,
     /// The summary of every operator confirmation the request asked for.
-    pub(super) prompts: Vec<String>,
+    pub(crate) prompts: Vec<String>,
 }
 
 /// Serve one request as the daemon would, answering every operator
 /// confirmation with `decision` through a fake presence peer, never a real confirmation prompt.
 /// At each prompt the store must still be exactly as it was before the
 /// request: nothing is written before confirmation.
-pub(super) async fn request(
+pub(crate) async fn request(
     state: &Arc<ModuleState>,
     path: &Path,
     body: Value,

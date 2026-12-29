@@ -10,7 +10,7 @@ const CONNECTION: &str = "plugin-ck__alpha";
 
 #[test]
 fn removal_history_switch_reports_only_the_selected_fonso() {
-    use crate::storage::history_reports::{as_reported, PressPlace};
+    use crate::storage::history_reports::{as_reported, PressBy, PressPlace};
     let f = Fixture::new();
     f.apply_reviewed(
         "install",
@@ -19,7 +19,12 @@ fn removal_history_switch_reports_only_the_selected_fonso() {
     );
     let expected = crate::permissions::list(&f.store, Some("A"), now_ms()).unwrap()[0].to_wire();
     f.store
-        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::PairedComputer(None))
+        .switch_off_catalog_plugin_access(
+            "A",
+            PACKAGE,
+            OWNER,
+            PressBy::new(PressPlace::PairedComputer(None), false),
+        )
         .unwrap();
     let pending = f
         .store
@@ -36,7 +41,12 @@ fn removal_history_switch_reports_only_the_selected_fonso() {
         .finish_history_report(ReportKind::Removed, &pending.id)
         .unwrap();
     f.store
-        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::PairedComputer(None))
+        .switch_off_catalog_plugin_access(
+            "A",
+            PACKAGE,
+            OWNER,
+            PressBy::new(PressPlace::PairedComputer(None), false),
+        )
         .unwrap();
     assert!(f
         .store
@@ -47,7 +57,7 @@ fn removal_history_switch_reports_only_the_selected_fonso() {
 
 #[test]
 fn history_hears_each_time_a_person_gives_a_fonso_more_of_a_plugin() {
-    use crate::storage::history_reports::{as_reported, PressPlace};
+    use crate::storage::history_reports::{as_reported, PressBy, PressPlace};
     let f = Fixture::new();
     f.apply_reviewed(
         "install",
@@ -68,13 +78,16 @@ fn history_hears_each_time_a_person_gives_a_fonso_more_of_a_plugin() {
         let rows = crate::permissions::list(&f.store, Some("A"), now_ms()).unwrap();
         json!([as_reported(rows[0].to_wire())])
     };
-    let report = press("first", Some(PressPlace::Phone(None))).unwrap();
+    let report = press("first", Some(PressBy::new(PressPlace::Phone(None), false))).unwrap();
     assert_eq!(report["rows"], row());
     assert_eq!(report["scope"], "this_computer");
     assert_eq!(report["pressed"], "plugin_on");
     assert_eq!(report["by"], json!({"place":"phone"}));
     assert!(report["given_at_ms"].is_i64());
-    assert_eq!(press("again", Some(PressPlace::Phone(None))), None);
+    assert_eq!(
+        press("again", Some(PressBy::new(PressPlace::Phone(None), false))),
+        None
+    );
 
     // The older grant covers less, so it is replaced in the press.
     f.store.sql_for_test(|conn| {
@@ -83,7 +96,7 @@ fn history_hears_each_time_a_person_gives_a_fonso_more_of_a_plugin() {
             [],
         )
     });
-    let report = press("more", Some(PressPlace::ThisComputer)).unwrap();
+    let report = press("more", Some(PressBy::command(false))).unwrap();
     assert_eq!(report["rows"], row());
 
     f.store
@@ -126,7 +139,7 @@ fn removal_history_never_reports_approvals_revokes() {
 
 #[test]
 fn removal_history_report_rolls_back_with_a_failed_switch() {
-    use crate::storage::history_reports::PressPlace;
+    use crate::storage::history_reports::PressBy;
     let f = Fixture::new();
     f.apply_reviewed(
         "install",
@@ -141,7 +154,7 @@ fn removal_history_report_rolls_back_with_a_failed_switch() {
     });
     assert!(f
         .store
-        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressPlace::ThisComputer)
+        .switch_off_catalog_plugin_access("A", PACKAGE, OWNER, PressBy::command(false))
         .is_err());
     assert!(f
         .store
@@ -179,16 +192,22 @@ fn removal_history_command_reports_only_when_a_grant_row_ends() {
         .id;
     let revoke = |id| {
         f.store
-            .revoke_catalog_plugin_grant_audited(OWNER, id, OWNER, &|_| {
-                crate::storage::AuditRecord::ceremony(
-                    OWNER,
-                    None,
-                    Some(CONNECTION),
-                    "revoke_grant",
-                    "write",
-                    None,
-                )
-            })
+            .revoke_catalog_plugin_grant_audited(
+                OWNER,
+                id,
+                OWNER,
+                crate::storage::history_reports::PressBy::command(false),
+                &|_| {
+                    crate::storage::AuditRecord::ceremony(
+                        OWNER,
+                        None,
+                        Some(CONNECTION),
+                        "revoke_grant",
+                        "write",
+                        None,
+                    )
+                },
+            )
             .unwrap()
             .unwrap()
     };
@@ -1114,9 +1133,22 @@ fn grant_instance_changes_when_either_grant_row_changes() {
     let instance = || f.store.catalog_plugin_grant_instance("A", PACKAGE).unwrap();
     let revoke = |id| {
         f.store
-            .revoke_catalog_plugin_grant_audited(OWNER, id, "operator", &|_| {
-                AuditRecord::ceremony(OWNER, None, Some(CONNECTION), "revoke_grant", "write", None)
-            })
+            .revoke_catalog_plugin_grant_audited(
+                OWNER,
+                id,
+                "operator",
+                crate::storage::history_reports::PressBy::command(false),
+                &|_| {
+                    AuditRecord::ceremony(
+                        OWNER,
+                        None,
+                        Some(CONNECTION),
+                        "revoke_grant",
+                        "write",
+                        None,
+                    )
+                },
+            )
             .unwrap()
             .unwrap()
     };
@@ -1159,16 +1191,22 @@ fn journaled_module_blocks_a_replayed_pick_but_not_a_request_with_the_same_sourc
     assert_eq!(
         without_instances(
             f.store
-                .revoke_catalog_plugin_grant_audited(OWNER, module_id, "operator", &|_| {
-                    AuditRecord::ceremony(
-                        OWNER,
-                        None,
-                        Some(CONNECTION),
-                        "revoke_grant",
-                        "write",
-                        None,
-                    )
-                })
+                .revoke_catalog_plugin_grant_audited(
+                    OWNER,
+                    module_id,
+                    "operator",
+                    crate::storage::history_reports::PressBy::command(false),
+                    &|_| {
+                        AuditRecord::ceremony(
+                            OWNER,
+                            None,
+                            Some(CONNECTION),
+                            "revoke_grant",
+                            "write",
+                            None,
+                        )
+                    }
+                )
                 .unwrap()
                 .unwrap()
         ),
@@ -1720,9 +1758,22 @@ fn every_write_that_moves_a_granted_pair_wakes_overview_watchers() {
         .id;
     let (changes, woke) = wakes_watchers(&f, || {
         f.store
-            .revoke_catalog_plugin_grant_audited(OWNER, &c_grant, "operator", &|_| {
-                AuditRecord::ceremony(OWNER, None, Some(CONNECTION), "revoke_grant", "write", None)
-            })
+            .revoke_catalog_plugin_grant_audited(
+                OWNER,
+                &c_grant,
+                "operator",
+                crate::storage::history_reports::PressBy::command(false),
+                &|_| {
+                    AuditRecord::ceremony(
+                        OWNER,
+                        None,
+                        Some(CONNECTION),
+                        "revoke_grant",
+                        "write",
+                        None,
+                    )
+                },
+            )
             .unwrap()
             .unwrap()
     });

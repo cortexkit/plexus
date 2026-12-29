@@ -467,7 +467,13 @@ fn a_fonso_that_loses_the_plugin_leaves_the_open_request() {
                 )
             };
             store
-                .revoke_catalog_plugin_grant_audited(OWNER, &grant, "test", &audit)
+                .revoke_catalog_plugin_grant_audited(
+                    OWNER,
+                    &grant,
+                    "test",
+                    crate::storage::history_reports::PressBy::command(false),
+                    &audit,
+                )
                 .unwrap()
                 .unwrap();
         }),

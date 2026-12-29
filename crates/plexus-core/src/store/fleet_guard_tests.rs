@@ -717,13 +717,13 @@ fn a_removal_of_access_that_only_this_computer_gave_leaves_no_record() {
 
 #[test]
 fn removal_history_switch_includes_a_signed_permission_for_another_version() {
-    use crate::storage::history_reports::PressPlace;
+    use crate::storage::history_reports::PressBy;
     let rig = Rig::new();
     rig.install(plugin("2", &["notes.delete"]), &[]);
     rig.deliver(&grant_for(1, A).sign());
     assert!(rig.row(A).is_none());
     rig.store()
-        .switch_off_catalog_plugin_access(A, PACKAGE, "direct", PressPlace::ThisComputer)
+        .switch_off_catalog_plugin_access(A, PACKAGE, "direct", PressBy::command(false))
         .unwrap();
     let pending = rig
         .store()
@@ -938,16 +938,22 @@ fn revoking_a_single_grant_as_an_operator_isnt_undone_by_the_record() {
         };
         let changes = rig
             .store()
-            .revoke_catalog_plugin_grant_audited("direct", &grant, "direct", &|grant| {
-                AuditRecord::ceremony(
-                    "direct",
-                    None,
-                    None,
-                    "revoke_grant",
-                    &grant.risk_ceiling,
-                    None,
-                )
-            })
+            .revoke_catalog_plugin_grant_audited(
+                "direct",
+                &grant,
+                "direct",
+                crate::storage::history_reports::PressBy::command(false),
+                &|grant| {
+                    AuditRecord::ceremony(
+                        "direct",
+                        None,
+                        None,
+                        "revoke_grant",
+                        &grant.risk_ceiling,
+                        None,
+                    )
+                },
+            )
             .unwrap()
             .unwrap();
         assert_eq!(changes.len(), 1);

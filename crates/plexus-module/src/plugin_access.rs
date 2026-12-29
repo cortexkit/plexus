@@ -16,6 +16,7 @@ use plexus_core::storage::catalog_plugins::{
     PluginPairChangeCause,
 };
 use plexus_core::storage::fleet_guard::GrantRefused;
+use plexus_core::storage::history_reports::PressBy;
 
 pub(crate) const GET: &str = "plugin_access.get";
 pub(crate) const LIST: &str = "plugin_access.list";
@@ -241,8 +242,14 @@ pub(super) async fn run(
             return Ok(refusal);
         }
     }
+    let by = place.map(|place| {
+        PressBy::new(
+            place,
+            operator_confirmation::verified_after_confirmation(REVOKE),
+        )
+    });
     Ok(blocking_section(|| {
-        revoke(state, binding, agent_id, package, place)
+        revoke(state, binding, agent_id, package, by)
     }))
 }
 
@@ -319,11 +326,11 @@ fn revoke(
     binding: &RouteBinding,
     agent_id: &str,
     package: &str,
-    place: Option<plexus_core::storage::history_reports::PressPlace>,
+    by: Option<PressBy>,
 ) -> Value {
     let actor = principal::principal_key(&binding.principal);
-    match run_write(state, |store| match place {
-        Some(place) => store.switch_off_catalog_plugin_access(agent_id, package, &actor, place),
+    match run_write(state, |store| match by {
+        Some(by) => store.switch_off_catalog_plugin_access(agent_id, package, &actor, by),
         None => store.revoke_catalog_plugin_access(agent_id, package, &actor),
     }) {
         Ok(changes) => {
@@ -666,7 +673,12 @@ pub(super) async fn grant(
             operator_confirmation::app_check_cause(&refusal, reply)
         }));
     };
-    let place = binding.press_place();
+    let by = binding.press_place().map(|place| {
+        PressBy::new(
+            place,
+            operator_confirmation::verified_after_confirmation(GRANT),
+        )
+    });
     Ok(blocking_section(|| {
         // The settings can change while the person answers.
         if let Err(refusal) = check_local_grant(state, package, server_digest) {
@@ -679,7 +691,7 @@ pub(super) async fn grant(
                 &install.manifest_sha256,
                 server_digest,
                 &fresh_request_id(),
-                place,
+                by,
             )
         }) {
             Ok(PluginGrantOutcome::NotInstalled) => {
@@ -1368,6 +1380,33 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn switch_history_distinguishes_confirmed_grant_from_potentially_silent_revoke() {
+        use crate::history_reports::take_test_report;
+        use plexus_core::storage::history_reports::ReportKind;
+        let store = Arc::new(test_support::open_memory_store("plugin switch history"));
+        install(&store, "v1", true);
+        let (state, _, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
+        let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+        approve(&state, &direct, A, "Let Ada use Notion workspace").await;
+        let given = take_test_report(&store, ReportKind::Given).unwrap();
+        assert_eq!(given["pressed"], "plugin_on");
+        assert_eq!(
+            given["by"],
+            json!({"place":"this_computer","verified":true})
+        );
+
+        let mut revoke = Call::start(&state, &direct, request(REVOKE, A));
+        let prompt = revoke
+            .prompt(REVOKE, "Stop Ada using Notion workspace")
+            .await;
+        revoke.answer(prompt, None);
+        assert_eq!(revoke.reply().await, json!({"result":{"state":"none"}}));
+        let removed = take_test_report(&store, ReportKind::Removed).unwrap();
+        assert_eq!(removed["pressed"], "plugin_off");
+        assert_eq!(removed["by"], json!({"place":"this_computer"}));
+    }
+
+    #[tokio::test]
     async fn switch_round_trip_pins_replies_and_committed_notices() {
         let store = Arc::new(test_support::open_memory_store("plugin-switch"));
         install(&store, "v1", true);
@@ -1838,6 +1877,13 @@ pub(crate) mod tests {
         revoke.answer(prompt, None);
         let revoke = revoke.reply().await;
         assert_eq!(revoke, json!({"result":{"revoked":true}}));
+        let report = crate::history_reports::take_test_report(
+            &store,
+            plexus_core::storage::history_reports::ReportKind::Removed,
+        )
+        .expect("the plugin grant removal was reported");
+        assert_eq!(report["pressed"], "command_line");
+        assert!(report["by"].get("verified").is_none());
         let mut losses = take(&notices);
         assert_eq!(losses, [notice(A, "none", &a), notice(B, "none", &b)]);
         let list = Call::start(&state, &direct, json!({"method":"permissions.list"}))
