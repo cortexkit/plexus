@@ -3,18 +3,40 @@
 
 use super::bounded;
 use cortexkit_test_support::ckdev_binary;
-use std::process::{Command, Output, Stdio};
+use std::io::Read;
+use std::process::{Command, ExitStatus, Stdio};
+use std::time::{Duration, Instant};
 
-/// Run a command whose reader is gone before the first byte.
-fn without_reader(binary: &str, argument: &'static str) -> Output {
-    let mut command = Command::new(ckdev_binary(binary));
+/// Run a command whose reader is gone before the first byte. Returns what it said on stderr, too.
+fn without_reader(binary: &str, argument: &str) -> (ExitStatus, String) {
     let (reader, writer) = std::io::pipe().unwrap();
     drop(reader);
-    command.arg(argument).stdout(writer).stderr(Stdio::piped());
-    bounded::Task::spawn(move || command.output())
-        .join()
+    let mut child = Command::new(ckdev_binary(binary))
+        .arg(argument)
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    // At most a few lines come on stderr, so they fit into its pipe until the command has ended.
+    let deadline = Instant::now() + bounded::HANG_GUARD;
+    let status = loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            break status;
+        }
+        if Instant::now() > deadline {
+            let _ = bounded::kill_and_wait_within(&mut child, bounded::HANG_GUARD, argument);
+            panic!("{argument} didn't end");
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    let mut said = String::new();
+    child
+        .stderr
+        .take()
         .unwrap()
-        .unwrap()
+        .read_to_string(&mut said)
+        .unwrap();
+    (status, said)
 }
 
 #[test]
@@ -25,9 +47,9 @@ fn a_report_ends_quietly_without_its_reader() {
         (env!("CARGO_BIN_EXE_ck-plexus"), "--help"),
         (env!("CARGO_BIN_EXE_ck-plexus"), "--version"),
     ] {
-        let output = without_reader(binary, argument);
-        assert!(output.status.success(), "{argument}: {output:?}");
-        assert!(output.stderr.is_empty(), "{argument}: {output:?}");
+        let (status, said) = without_reader(binary, argument);
+        assert!(status.success(), "{argument}: {status}: {said}");
+        assert_eq!(said, "", "{argument}");
     }
 }
 
@@ -35,9 +57,8 @@ fn a_report_ends_quietly_without_its_reader() {
 #[test]
 fn a_document_without_its_reader_is_an_error_in_words() {
     for argument in ["--manifest", "--causes"] {
-        let output = without_reader(env!("CARGO_BIN_EXE_ck-plexus"), argument);
-        assert_eq!(output.status.code(), Some(1), "{argument}: {output:?}");
-        let said = String::from_utf8_lossy(&output.stderr);
+        let (status, said) = without_reader(env!("CARGO_BIN_EXE_ck-plexus"), argument);
+        assert_eq!(status.code(), Some(1), "{argument}: {said}");
         assert!(said.contains("could not be written"), "{argument}: {said}");
         assert!(!said.contains("panicked"), "{argument}: {said}");
     }
