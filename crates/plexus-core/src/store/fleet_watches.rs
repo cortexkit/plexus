@@ -338,25 +338,26 @@ impl PlexusStore {
                 return Ok((false, 0));
             }
             conn.execute("DELETE FROM hub_event_progress", [])?;
-            reset_hub_revisions(conn, now)
+            Ok((true, reset_hub_revisions(conn, now)?))
         })
     }
 
-    /// A bucket with the same hub id can itself have been restored. Revisions
-    /// are decimal strings so that SQLite can store the full sequence range.
-    pub fn reset_rewound_watch_bucket(&self, last: u64, now: i64) -> Result<bool, StoreError> {
-        let changed = self.with_local_only_change(|conn| {
-            let last = last.to_string();
-            let rewound = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM fleet_watch_seen
-                 WHERE length(revision)>length(?1) OR (length(revision)=length(?1) AND revision>?1))",
-                [last],
-                |row| row.get::<_, bool>(0),
-            )?;
-            if !rewound {
-                return Ok((false, 0));
-            }
-            let result = reset_hub_revisions(conn, now)?;
+    /// The hub's revision of each key, as far as this computer knows it.
+    pub fn fleet_watch_revisions(&self) -> Result<BTreeMap<String, u64>, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.prepare("SELECT key,revision FROM fleet_watch_seen")?
+                .query_map([], |row| {
+                    Ok((row.get(0)?, revision(Some(&row.get::<_, String>(1)?))))
+                })?
+                .collect()
+        })
+    }
+
+    /// Start over with a hub that has the same id but lost some of its newest
+    /// writes, because it was restored or its computer lost power.
+    pub fn start_over_with_set_back_hub(&self, now: i64) -> Result<(), StoreError> {
+        self.with_local_only_change(|conn| {
+            let cleared = reset_hub_revisions(conn, now)?;
             // Write the last local relay positions only if the bucket has no
             // position of its own. The cursor compare-and-set enforces that rule.
             conn.execute(
@@ -364,17 +365,15 @@ impl PlexusStore {
                  SELECT key,'0',body FROM fleet_watch_relay_records",
                 [],
             )?;
-            Ok(result)
+            Ok(((), cleared))
         })?;
-        if changed {
-            self.inner.fleet_work.notify_one();
-            self.hub_events_ready.notify_one();
-        }
-        Ok(changed)
+        self.inner.fleet_work.notify_one();
+        self.hub_events_ready.notify_one();
+        Ok(())
     }
 }
 
-fn reset_hub_revisions(conn: &Connection, now: i64) -> rusqlite::Result<(bool, isize)> {
+fn reset_hub_revisions(conn: &Connection, now: i64) -> rusqlite::Result<isize> {
     // A change made here that the old hub didn't get yet goes out as it
     // is, also when it ended a watch.
     conn.execute(
@@ -402,7 +401,7 @@ fn reset_hub_revisions(conn: &Connection, now: i64) -> rusqlite::Result<(bool, i
                    AND EXISTS (SELECT 1 FROM trigger_events e WHERE e.event_id=event_outbox.event_id)",
                 [now.saturating_sub(SENT_AGAIN_FOR_MS)],
             )?;
-    Ok((true, -isize::try_from(cleared).unwrap_or(isize::MAX)))
+    Ok(-isize::try_from(cleared).unwrap_or(isize::MAX))
 }
 
 impl PlexusStore {

@@ -62,7 +62,7 @@ async fn standby_creation_cursor_handover_and_stale_cas_with_real_nats() {
         .pop()
         .unwrap();
     let key = format!("s.{}", watch.subscription_id);
-    drain(&bucket, &b.store, &standby).await.unwrap();
+    drain(&bucket, &b.store, &standby, || {}).await.unwrap();
     let old = bucket.entry(&key).await.unwrap().unwrap();
     let _a_mirror = tokio::time::timeout(LIMIT, mirror(&js, &box_id(11), &a.store))
         .await
@@ -91,14 +91,14 @@ async fn standby_creation_cursor_handover_and_stale_cas_with_real_nats() {
         matches!(out[0].cycle, PollCycle::Completed { inserted: 1, .. }),
         "{out:?}"
     );
-    drain(&bucket, &a.store, &holder).await.unwrap();
+    drain(&bucket, &a.store, &holder, || {}).await.unwrap();
     assert_eq!(
         bucket.entry(&key).await.unwrap().unwrap().revision,
         old.revision,
         "the cursor must wait for the hub event"
     );
     assert_eq!(publish_pending(&js, &a.store).await.unwrap(), 1);
-    drain(&bucket, &a.store, &holder).await.unwrap();
+    drain(&bucket, &a.store, &holder, || {}).await.unwrap();
     let advanced = bucket.entry(&key).await.unwrap().unwrap();
     assert!(advanced.revision > old.revision);
     assert!(put(
@@ -205,7 +205,7 @@ async fn watching_goes_on_after_the_bucket_was_recreated(hub_id: &str) {
             .unwrap()
     };
     let key = format!("s.{}", watch().subscription_id);
-    drain(&old_bucket, &a.store, &holder).await.unwrap();
+    drain(&old_bucket, &a.store, &holder, || {}).await.unwrap();
     let changed = |after_ms: i64| {
         let issue = json!({"number":7,"created_at":iso_time(start - DAY),
             "updated_at":iso_time(start + after_ms)});
@@ -232,7 +232,7 @@ async fn watching_goes_on_after_the_bucket_was_recreated(hub_id: &str) {
     };
     polled(start);
     assert_eq!(publish_pending(&js, &a.store).await.unwrap(), 1);
-    drain(&old_bucket, &a.store, &holder).await.unwrap();
+    drain(&old_bucket, &a.store, &holder, || {}).await.unwrap();
     let left = old_bucket.entry(&key).await.unwrap().unwrap();
     assert!(left.revision > 20);
     let checkpoint = watch().cursor_state;
@@ -253,13 +253,13 @@ async fn watching_goes_on_after_the_bucket_was_recreated(hub_id: &str) {
     event_stream(&js).await;
     enter_hub(&a.store, hub_id).await.unwrap();
     let _mirror = mirror(&js, &box_id(51), &a.store).await.unwrap();
-    drain(&new_bucket, &a.store, &holder).await.unwrap();
+    drain(&new_bucket, &a.store, &holder, || {}).await.unwrap();
     let moved = new_bucket.entry(&key).await.unwrap().unwrap();
     assert!(moved.revision < left.revision);
     assert_eq!(watch().cursor_state, checkpoint);
     if hub_id == OLD {
         drop(mirror(&js, &box_id(54), &b.store).await.unwrap());
-        drain(&new_bucket, &b.store, &holder).await.unwrap();
+        drain(&new_bucket, &b.store, &holder, || {}).await.unwrap();
         assert_eq!(
             new_bucket.entry(&key).await.unwrap().unwrap().revision,
             moved.revision
@@ -294,10 +294,131 @@ async fn watching_goes_on_after_the_bucket_was_recreated(hub_id: &str) {
     polled(next);
     let position = watch().cursor_state;
     publish_pending(&js, &a.store).await.unwrap();
-    drain(&new_bucket, &a.store, &holder).await.unwrap();
+    drain(&new_bucket, &a.store, &holder, || {}).await.unwrap();
     assert_eq!(watch().cursor_state, position);
     assert!(new_bucket.entry(&key).await.unwrap().unwrap().revision > moved.revision);
     assert!(run_polls(&a, true, plexus_core::now_ms() + 1_000).is_empty());
+}
+
+/// NATS confirms a write before it is safe on the disk. When the computer with the hub lost power,
+/// the hub gives the lost numbers out again, for other keys. `restarted` says whether this
+/// computer connects anew afterwards, or goes on with its connection.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_watch_goes_on_after_the_hub_lost_its_newest_position() {
+    let _serial = LIVE.lock().await;
+    for restarted in [true, false] {
+        let scratch = Scratch::directory("fleet-lost-write-nats");
+        let rig = BusFixture::start(scratch.join("nats")).await;
+        let js = rig.admin.clone();
+        let old_bucket = bucket(&js).await;
+        event_stream(&js).await;
+        let holder = RoleLease::test_admitted();
+        let (a, b) = (Fixture::new(), Fixture::new());
+        let start = plexus_core::now_ms();
+        for (computer, repo, flow) in [
+            (&a, "outside/repo", "flow"),
+            (&b, "outside/other", "flow-b"),
+        ] {
+            let reply = computer
+                .watch(ensure(repo, 7, start + 9 * DAY), flow, Some("Cedar"))
+                .await;
+            assert_eq!(reply["result"]["watch"], "outside", "{reply}");
+        }
+        let watch = || {
+            a.store
+                .list_subscriptions(OWNER, None, None)
+                .unwrap()
+                .into_iter()
+                .find(|watch| watch.fixed_args["repo"] == "repo")
+                .unwrap()
+        };
+        let key = format!("s.{}", watch().subscription_id);
+        let poll = |at: i64, changed_after_ms: i64| {
+            let issue = json!({"number":7,"created_at":iso_time(start - DAY),
+                "updated_at":iso_time(start + changed_after_ms)});
+            a.mock.set_response_for_method(
+                "list_issues",
+                "",
+                MockResponse::Success(json!({"issues":[issue]})),
+            );
+            let polled = run_polls(&a, true, at);
+            let completed =
+                |out: &plexus_core::PassOutcome| matches!(out.cycle, PollCycle::Completed { .. });
+            assert!(
+                !polled.is_empty() && polled.iter().all(completed),
+                "{polled:?}"
+            );
+        };
+        drain(&old_bucket, &a.store, &holder, || {}).await.unwrap();
+        let mut kept = Vec::new();
+        let mut keys = old_bucket.keys().await.unwrap();
+        while let Some(key) = keys.next().await {
+            let key = key.unwrap();
+            let value = old_bucket.get(&key).await.unwrap().unwrap();
+            kept.push((key, value));
+        }
+        poll(start, 1_000);
+        publish_pending(&js, &a.store).await.unwrap();
+        drain(&old_bucket, &a.store, &holder, || {}).await.unwrap();
+        let known = a.store.fleet_watch_revisions().unwrap()[&key];
+
+        // The hub as it comes up again: without the last position, and with its number given to
+        // a watch of another computer.
+        js.delete_key_value(BUCKET).await.unwrap();
+        let bucket = bucket(&js).await;
+        for (key, value) in kept {
+            bucket.put(&key, value).await.unwrap();
+        }
+        assert!(bucket.entry(&key).await.unwrap().unwrap().revision < known);
+        while drain(&bucket, &b.store, &holder, || {}).await.unwrap() {}
+        let last = bucket.stream.get_info().await.unwrap().state.last_sequence;
+        assert!(last >= known, "{last} {known}");
+
+        let (ready, mut readiness) = tokio::sync::watch::channel(false);
+        let id = box_id(21);
+        if !restarted {
+            // It reads the bucket as if nothing had happened, and hears of the loss from the
+            // refusal of its next write.
+            let forgotten = a.store.fleet_watch_revisions().unwrap();
+            assert_eq!(forgotten[&key], known);
+            a.store.sql_for_test(|conn| {
+                conn.execute(
+                    "UPDATE fleet_watch_seen SET revision='0' WHERE key=?1",
+                    [&key],
+                )
+            });
+        }
+        let mut warned = false;
+        let sync = sync_once(&js, &id, &a.store, &holder, &ready, &mut warned);
+        let check = async {
+            readiness.wait_for(|ready| *ready).await.unwrap();
+            if !restarted {
+                a.store.sql_for_test(|conn| {
+                    conn.execute(
+                        "UPDATE fleet_watch_seen SET revision=?2 WHERE key=?1",
+                        (&key, known.to_string()),
+                    )
+                });
+            }
+            for step in 1..=3 {
+                poll(start + step * 901_000, 2_000);
+                publish_pending(&js, &a.store).await.unwrap();
+                for _ in 0..20 {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    let in_hub = bucket.entry(&key).await.unwrap().unwrap();
+                    let body: serde_json::Value = serde_json::from_slice(&in_hub.value).unwrap();
+                    if in_hub.revision > last && body["cursor_state"] == watch().cursor_state {
+                        return;
+                    }
+                }
+            }
+            panic!("the hub's position of the watch stays behind, restarted: {restarted}");
+        };
+        tokio::select! {
+            ended = sync => panic!("{ended:?}"),
+            () = check => {}
+        }
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -318,8 +439,8 @@ async fn concurrent_outside_attachments_converge_without_overwriting_either() {
         assert_eq!(reply["result"]["watch"], "outside", "{reply}");
     }
     let (a_result, b_result) = tokio::join!(
-        drain(&bucket, &a.store, &holder),
-        drain(&bucket, &b.store, &standby)
+        drain(&bucket, &a.store, &holder, || {}),
+        drain(&bucket, &b.store, &standby, || {})
     );
     a_result.unwrap();
     b_result.unwrap();
@@ -379,17 +500,17 @@ async fn only_the_first_holder_seeds_legacy_watches() {
         let db = rusqlite::Connection::open(computer.scratch.as_ref() as &std::path::Path).unwrap();
         db.execute("DELETE FROM fleet_watch_edits", []).unwrap();
     }
-    drain(&bucket, &b.store, &standby).await.unwrap();
+    drain(&bucket, &b.store, &standby, || {}).await.unwrap();
     assert!(bucket.entry(&keys[1]).await.unwrap().is_none());
     a.store.seed_fleet_watches(true).unwrap();
-    drain(&bucket, &a.store, &holder).await.unwrap();
+    drain(&bucket, &a.store, &holder, || {}).await.unwrap();
     let seeded = bucket.entry(&keys[0]).await.unwrap().unwrap();
     let _b_mirror = tokio::time::timeout(LIMIT, mirror(&rig.admin, &box_id(32), &b.store))
         .await
         .unwrap()
         .unwrap();
     b.store.seed_fleet_watches(true).unwrap();
-    drain(&bucket, &b.store, &holder).await.unwrap();
+    drain(&bucket, &b.store, &holder, || {}).await.unwrap();
     assert_eq!(
         bucket.entry(&keys[0]).await.unwrap().unwrap().revision,
         seeded.revision
@@ -454,7 +575,7 @@ async fn relay_checkpoint_must_reach_nats_before_ack() {
     let started = std::time::Instant::now();
     let (ack, drained) = tokio::join!(
         crate::relay::await_github_checkpoint_for_test(&computer.store, "relay-stream", 1, &holder),
-        drain(&bucket, &computer.store, &holder),
+        drain(&bucket, &computer.store, &holder, || {}),
     );
     drained.unwrap();
     assert!(ack);
@@ -491,7 +612,9 @@ async fn relay_checkpoint_must_reach_nats_before_ack() {
         .store
         .commit_relay_event("github", "relay-stream", &second)
         .unwrap();
-    drain(&bucket, &computer.store, &holder).await.unwrap();
+    drain(&bucket, &computer.store, &holder, || {})
+        .await
+        .unwrap();
     assert_eq!(computer.store.fleet_watch_local_only_count(), 1);
     assert!(!computer
         .store
@@ -517,7 +640,9 @@ async fn relay_checkpoint_must_reach_nats_before_ack() {
         .store
         .commit_relay_event("github", "relay-stream", &second)
         .unwrap();
-    drain(&bucket, &computer.store, &holder).await.unwrap();
+    drain(&bucket, &computer.store, &holder, || {})
+        .await
+        .unwrap();
     assert_eq!(computer.store.fleet_watch_local_only_count(), 0);
     assert!(computer
         .store
@@ -561,7 +686,7 @@ async fn ci_poll_uses_watch_github_and_retries_a_durable_subscription_edit() {
         .unwrap()
         .unwrap();
     assert_eq!(watch.cursor_kind, "ci_runs");
-    assert!(drain(&disconnected, &computer.store, &standby)
+    assert!(drain(&disconnected, &computer.store, &standby, || {})
         .await
         .is_err());
     let reader = rusqlite::Connection::open(computer.scratch.as_ref() as &std::path::Path).unwrap();
@@ -585,7 +710,9 @@ async fn ci_poll_uses_watch_github_and_retries_a_durable_subscription_edit() {
         })
         .await
         .unwrap();
-    drain(&too_small, &computer.store, &standby).await.unwrap();
+    drain(&too_small, &computer.store, &standby, || {})
+        .await
+        .unwrap();
     assert_eq!(persisted(&key), 0);
     assert_eq!(computer.store.fleet_watch_local_only_count(), 1);
     assert!(too_small.entry(&key).await.unwrap().is_none());
@@ -595,7 +722,9 @@ async fn ci_poll_uses_watch_github_and_retries_a_durable_subscription_edit() {
         .store
         .set_subscription_deliver_to(OWNER, &watch.subscription_id, Some("fleet-agent"))
         .unwrap();
-    drain(&bucket, &computer.store, &standby).await.unwrap();
+    drain(&bucket, &computer.store, &standby, || {})
+        .await
+        .unwrap();
     assert_eq!(persisted(&key), 0);
     assert_eq!(computer.store.fleet_watch_local_only_count(), 0);
     assert!(bucket.entry(&key).await.unwrap().is_some());
@@ -770,7 +899,10 @@ async fn a_change_lost_on_its_way_ends_the_mirror() {
             )
             .unwrap()
             .unwrap();
-        while drain(&bucket, &writer.store, &standby).await.unwrap() {}
+        while drain(&bucket, &writer.store, &standby, || {})
+            .await
+            .unwrap()
+        {}
     };
     let known = || {
         reader

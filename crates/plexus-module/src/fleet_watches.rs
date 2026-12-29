@@ -1,6 +1,6 @@
 //! Replicate GitHub watch definitions and compare-and-set their checkpoints.
 
-use std::{error::Error, sync::Arc, time::Duration};
+use std::{collections::BTreeMap, error::Error, sync::Arc, time::Duration};
 
 use async_nats::jetstream::{self, consumer, context::PublishError, context::PublishErrorKind, kv};
 use cortexkit_bus_naming::federation::{module_deliver_prefix, BoxId};
@@ -16,6 +16,8 @@ const BATCH: u32 = 16;
 const MAX_VALUE: usize = 64 * 1024;
 const RETRY: Duration = Duration::from_secs(30);
 const DELIVERY_CHECK: Duration = Duration::from_secs(60);
+/// The least time between two readings of the whole bucket after refused writes.
+const READ_AGAIN_AFTER: Duration = Duration::from_secs(if cfg!(test) { 1 } else { 30 });
 
 fn definition(edit: &WatchEdit) -> Result<(String, Option<usize>), &'static str> {
     let mut next: Value = serde_json::from_str(&edit.body).map_err(|_| "encode_watch")?;
@@ -94,10 +96,13 @@ pub(super) async fn put(
     }
 }
 
+/// Sends the queued changes. Returns whether more are waiting. The hub refuses a
+/// change to a watch that isn't at the revision known here, and `refused` hears so.
 pub(super) async fn drain(
     bucket: &kv::Store,
     store: &Arc<PlexusStore>,
     watcher: &RoleLease,
+    refused: impl Fn(),
 ) -> Result<bool, &'static str> {
     let db = store.clone();
     let edits = tokio::task::spawn_blocking(move || db.pending_fleet_watch_edits(BATCH))
@@ -117,7 +122,10 @@ pub(super) async fn drain(
                     local_cursor_size.map(|size| (size, "cursor_only")),
                 ),
                 // The mirror wakes the drain when it observes the winning revision.
-                Ok(None) => continue,
+                Ok(None) => {
+                    refused();
+                    continue;
+                }
                 Err(WriteError::Transient(code)) => return Err(code),
                 Err(WriteError::Permanent(code)) => {
                     (None, Some((local_cursor_size.unwrap_or(body.len()), code)))
@@ -167,6 +175,9 @@ pub(super) async fn drain(
             }
             None => put(bucket, &edit.key, &edit.body, edit.revision).await,
         };
+        if matches!(result, Ok(None)) {
+            refused();
+        }
         let db = store.clone();
         tokio::task::spawn_blocking(move || match result {
             Ok(revision) => db
@@ -219,8 +230,7 @@ pub(super) struct Mirror {
 const CHANGE_LOST: &str = "watch_update_lost";
 
 impl Mirror {
-    /// Applies the next change and returns how many are waiting behind it.
-    async fn apply_next(&mut self, store: &Arc<PlexusStore>) -> Result<u64, &'static str> {
+    async fn apply_next(&mut self, store: &Arc<PlexusStore>) -> Result<Change, &'static str> {
         let message = self.messages.next().await;
         apply(store, message, &mut self.arrived).await
     }
@@ -269,24 +279,40 @@ pub(super) async fn mirror(
         .get_stream(STREAM)
         .await
         .map_err(|_| "open_watch_stream")?;
+    let mut suspected = false;
     loop {
-        let mirror = watch_snapshot(&stream, box_id, store).await?;
-        let last = stream
-            .get_info()
-            .await
-            .map_err(|_| "watch_stream_info")?
-            .state
-            .last_sequence;
         let db = store.clone();
-        let reset = tokio::task::spawn_blocking(move || {
-            db.reset_rewound_watch_bucket(last, plexus_core::now_ms())
-        })
-        .await
-        .map_err(|_| "watch_revision_check_join")?
-        .map_err(|_| "watch_revision_check")?;
-        if reset {
-            // The first pass may have ignored older revisions. Read them
-            // again before publishing any seeds, so the bucket wins.
+        let known = tokio::task::spawn_blocking(move || db.fleet_watch_revisions())
+            .await
+            .map_err(|_| "watch_revisions_join")?
+            .map_err(|_| "watch_revisions")?;
+        let (mirror, revisions) = watch_snapshot(&stream, box_id, store).await?;
+        // The bucket keeps the newest record of each key and never removes one.
+        // So it is newer than what was known before, or the hub lost writes that
+        // it had confirmed: it was restored, or its computer lost power. Its
+        // newest number says nothing, because it gives the lost ones out again.
+        let set_back = known
+            .iter()
+            .any(|(key, known)| revisions.get(key).is_none_or(|now| now < known));
+        if set_back && !suspected {
+            // A key that changes during the reading can be missing from it.
+            suspected = true;
+            continue;
+        }
+        if set_back {
+            tracing::warn!(
+                target: "bus",
+                "the hub lost changes to the shared GitHub watches; sending this computer's again"
+            );
+            let db = store.clone();
+            tokio::task::spawn_blocking(move || {
+                db.start_over_with_set_back_hub(plexus_core::now_ms())
+            })
+            .await
+            .map_err(|_| "watch_start_over_join")?
+            .map_err(|_| "watch_start_over")?;
+            // The first pass ignored the older revisions. Read them again
+            // before publishing any seeds, so the bucket wins.
             continue;
         }
         if !mirror.was_empty {
@@ -300,11 +326,12 @@ pub(super) async fn mirror(
     }
 }
 
+/// Reads the newest record of every key, with the revision that each one has.
 async fn watch_snapshot(
     stream: &jetstream::stream::Stream,
     box_id: &BoxId,
     store: &Arc<PlexusStore>,
-) -> Result<Mirror, &'static str> {
+) -> Result<(Mirror, BTreeMap<String, u64>), &'static str> {
     let prefix = module_deliver_prefix(box_id, "plexus").map_err(|_| "watch_delivery_subject")?;
     let nonce = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -350,17 +377,31 @@ async fn watch_snapshot(
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    let mut revisions = BTreeMap::new();
     if !was_empty {
-        while mirror.apply_next(store).await? != 0 {}
+        loop {
+            let change = mirror.apply_next(store).await?;
+            revisions.insert(change.key, change.revision);
+            if change.pending == 0 {
+                break;
+            }
+        }
     }
-    Ok(mirror)
+    Ok((mirror, revisions))
+}
+
+struct Change {
+    key: String,
+    revision: u64,
+    /// How many more are waiting behind it.
+    pending: u64,
 }
 
 async fn apply(
     store: &Arc<PlexusStore>,
     message: Option<Result<jetstream::Message, consumer::push::MessagesError>>,
     arrived: &mut u64,
-) -> Result<u64, &'static str> {
+) -> Result<Change, &'static str> {
     let message = message
         .ok_or("watch_subscription_closed")?
         .map_err(|_| "receive_watch_update")?;
@@ -377,11 +418,16 @@ async fn apply(
     *arrived = info.consumer_sequence;
     let body = String::from_utf8(message.payload.to_vec()).map_err(|_| "decode_watch_update")?;
     let db = store.clone();
-    tokio::task::spawn_blocking(move || db.observe_fleet_watch(&key, revision, &body))
+    let name = key.clone();
+    tokio::task::spawn_blocking(move || db.observe_fleet_watch(&name, revision, &body))
         .await
         .map_err(|_| "watch_mirror_join")?
         .map_err(|_| "watch_mirror")?;
-    Ok(pending)
+    Ok(Change {
+        key,
+        revision,
+        pending,
+    })
 }
 
 pub(super) async fn run(js: &jetstream::Context, box_id: &BoxId, state: &ModuleState) {
@@ -439,22 +485,32 @@ pub(super) async fn sync_once(
     };
     let mut mirror = snapshot().await?;
     let empty = std::sync::atomic::AtomicBool::new(mirror.was_empty);
+    let refused = tokio::sync::Notify::new();
     let consume = async {
         loop {
-            let ended = mirror
-                .follow(store, DELIVERY_CHECK, || {
+            let read_at = tokio::time::Instant::now();
+            let ended = tokio::select! {
+                ended = mirror.follow(store, DELIVERY_CHECK, || {
                     empty.store(false, std::sync::atomic::Ordering::Relaxed)
-                })
-                .await;
-            if ended != CHANGE_LOST {
-                return Err(ended);
+                }) => Some(ended),
+                // Normally another computer changed the same watch, and that
+                // change arrives by itself. None does if the hub lost what this
+                // computer knows, and only a new snapshot can tell.
+                () = async {
+                    refused.notified().await;
+                    tokio::time::sleep_until(read_at + READ_AGAIN_AFTER).await;
+                } => None,
+            };
+            match ended {
+                // The link works, so this computer stays ready to watch GitHub
+                // while it reads the watches again.
+                Some(CHANGE_LOST) => tracing::warn!(
+                    target: "bus",
+                    "a change to the shared GitHub watches was lost on its way; reading them all again"
+                ),
+                Some(ended) => return Err(ended),
+                None => {}
             }
-            // The link works, so this computer stays ready to watch GitHub
-            // while it reads the watches again.
-            tracing::warn!(
-                target: "bus",
-                "a change to the shared GitHub watches was lost on its way; reading them all again"
-            );
             mirror = snapshot().await?;
         }
     };
@@ -471,7 +527,7 @@ pub(super) async fn sync_once(
                     .map_err(|_| "watch_seed")?;
                 seeded = true;
             }
-            match drain(&bucket, store, watcher).await {
+            match drain(&bucket, store, watcher, || refused.notify_one()).await {
                 Ok(more) => {
                     *warned = false;
                     ready.send_if_modified(|value| {
