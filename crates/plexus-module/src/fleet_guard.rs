@@ -172,7 +172,6 @@ pub(crate) struct Shared {
     /// that the other computers were told. No step may accept a permission by it.
     last_tap: Mutex<Tap>,
     waits_for_setting: AtomicBool,
-    writes: writing::Switch,
     group: Mutex<Option<writing::Group>>,
     answers: Mutex<BTreeMap<String, Unheard>>,
     /// The "Don't allow" that Connected Devices said it can never have signed. They count on

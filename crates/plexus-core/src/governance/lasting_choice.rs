@@ -28,8 +28,7 @@ pub struct OtherComputers {
 
 /// What the module knows about the person's group of computers.
 pub trait PersonsComputers: Send + Sync {
-    /// `None` while permissions for several computers are switched off, and for a person with
-    /// this computer only.
+    /// `None` for a person with this computer only.
     fn others(&self, store: &PlexusStore) -> Option<OtherComputers>;
     /// The keys that a signature is checked with, and the group, if Connected Devices has given
     /// them.

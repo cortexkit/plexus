@@ -117,12 +117,10 @@ struct GrantParams<'a> {
 }
 
 /// `signed` tells whether a signed permission may come with the call.
-fn parse_grant(params: &Value, signed: bool) -> Result<GrantParams<'_>, Value> {
+fn parse_grant(params: &Value) -> Result<GrantParams<'_>, Value> {
     if let Some(fields) = params.as_object() {
-        if let Some(field) = fields.keys().find(|field| match field.as_str() {
-            "agent_id" | "package" | "server_digest" => false,
-            CONTAINER => !signed,
-            _ => true,
+        if let Some(field) = fields.keys().find(|field| {
+            !["agent_id", "package", "server_digest", CONTAINER].contains(&field.as_str())
         }) {
             return Err(invalid(field, "unknown_field"));
         }
@@ -586,13 +584,12 @@ pub(super) async fn grant(
     params: &Value,
     fleet: &impl Fleet,
 ) -> Result<Value, ModuleError> {
-    let signed = state.runtime.fleet_guard.writes();
     let GrantParams {
         agent_id,
         package,
         server_digest,
         container,
-    } = match parse_grant(params, signed) {
+    } = match parse_grant(params) {
         Ok(fields) => fields,
         Err(refusal) => return Ok(refusal),
     };
@@ -1322,7 +1319,7 @@ pub(crate) mod tests {
             invalid("grant_instance", "unknown_field")
         );
         assert_eq!(
-            parse_grant(&params, true).unwrap_err(),
+            parse_grant(&params).unwrap_err(),
             invalid("grant_instance", "unknown_field")
         );
     }

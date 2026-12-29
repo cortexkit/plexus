@@ -306,13 +306,6 @@ impl SharingRig {
         rig
     }
 
-    /// The same with permissions for several computers turned on.
-    pub(crate) fn writing(label: &str, fonsos: Value) -> Self {
-        let rig = Self::new(label, fonsos);
-        rig.state.runtime.fleet_guard.writes.turn_on();
-        rig
-    }
-
     /// Everything that is dated or numbered comes out the same each time.
     pub(crate) fn for_samples(&self) {
         set_time(&self.state, NOW);

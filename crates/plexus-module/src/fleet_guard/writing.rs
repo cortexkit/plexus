@@ -6,7 +6,6 @@
 //! was signed on a page of an app: access to a plugin, or an "Always allow".
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -23,43 +22,9 @@ use serde_json::{json, Value};
 use super::{carrier, run_step, tap, Computers};
 use crate::{blocking_section, ModuleState};
 
-/// Whether Plexus offers permissions for several computers at all, and shares what a person
-/// doesn't allow.
-///
-/// Turn it on only once every program that reads these records runs on people's computers. That
-/// includes a Connected Devices that lets Plexus call `callosum.computers_read`: with an older
-/// one a person would sign for "Unknown computer" instead of a name. From the first shared "Don't
-/// allow" on, a version that can't read one can't read the stored records at all.
-const WRITES_SHARED_PERMISSIONS: bool = false;
-
 /// The most computers that one record can name.
 const MAX_COMPUTERS: usize = 64;
 const NAMES_BOUND: Duration = Duration::from_secs(3);
-
-/// The constant above, where tests can turn it on.
-pub(crate) struct Switch(AtomicBool);
-
-impl Default for Switch {
-    fn default() -> Self {
-        Self(AtomicBool::new(WRITES_SHARED_PERMISSIONS))
-    }
-}
-
-impl Switch {
-    pub(crate) fn is_on(&self) -> bool {
-        self.0.load(Ordering::Relaxed)
-    }
-
-    #[cfg(test)]
-    pub(crate) fn turn_on(&self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-
-    #[cfg(test)]
-    pub(super) fn turn_off(&self) {
-        self.0.store(false, Ordering::Relaxed);
-    }
-}
 
 /// The group that the last key book named, with the computers in it that are paired here.
 #[derive(Clone)]
@@ -86,11 +51,6 @@ impl Group {
 }
 
 impl super::Shared {
-    /// Whether a person's yes can be offered for several computers at all.
-    pub(crate) fn writes(&self) -> bool {
-        self.writes.is_on()
-    }
-
     pub(crate) fn new_record_id(&self) -> String {
         self.record_ids()()
     }
@@ -115,26 +75,18 @@ impl super::Shared {
 }
 
 impl super::Shared {
-    /// The person's other computers and this one, while permissions for several computers are on.
+    /// The person's other computers and this one.
     ///
     /// `None` for this computer alone: a permission names its computers, so one for this computer
     /// would give nothing that a permission stored here doesn't, and would reach no later one.
     fn several_computers(&self) -> Option<Group> {
-        if !self.writes() {
-            return None;
-        }
-        self.group_with_others()
-    }
-
-    fn group_with_others(&self) -> Option<Group> {
         let group = self.group.lock().unwrap().clone()?;
         (group.place.computers.len() > 1).then_some(group)
     }
 
-    /// Whether the person has other computers in the group of this one, also while permissions
-    /// for several computers are off.
+    /// Whether the person has other computers in the group of this one.
     pub(crate) fn has_other_computers(&self) -> bool {
-        self.group_with_others().is_some()
+        self.several_computers().is_some()
     }
 
     /// Where a permission for this group counts that is signed now, if it counts at all.
@@ -180,15 +132,12 @@ pub(crate) enum Standing {
     /// That can't be said now, or this computer has to catch up with its group first. An open
     /// card stays.
     Waits,
-    /// There's no other computer, or permissions for several computers are off.
+    /// There's no other computer.
     Alone,
 }
 
 pub(crate) fn standing(state: &ModuleState) -> Standing {
     let shared = &state.runtime.fleet_guard;
-    if !shared.writes() {
-        return Standing::Alone;
-    }
     let Some(book) = shared.book() else {
         return Standing::Waits;
     };
@@ -246,9 +195,6 @@ impl PersonsComputers for OnCards {
 /// Devices that has it signed. The store also checks the group, and that nothing is paused.
 pub(crate) fn place_for_denies(state: &ModuleState) -> Option<PlaceForDenies> {
     let shared = &state.runtime.fleet_guard;
-    if !shared.writes() {
-        return None;
-    }
     let group = shared.group.lock().unwrap().clone()?;
     let modules = state.runtime.engine.consent_card_client()?;
     blocking_section(|| modules.can_sign_on_the_page() && modules.can_sign_shared_denies()).then(

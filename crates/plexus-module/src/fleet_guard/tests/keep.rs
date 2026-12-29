@@ -265,8 +265,8 @@ struct Rig {
 }
 
 impl Rig {
-    async fn switched_off(label: &str) -> Self {
-        let mut page = Page::switched_off(label).await;
+    async fn new(label: &str) -> Self {
+        let mut page = Page::new(label).await;
         let approvals = page.rig.approvals.clone();
         {
             let desk = &mut approvals.now().desk;
@@ -289,12 +289,6 @@ impl Rig {
             follow: Follow::default(),
             now: NOW,
         }
-    }
-
-    async fn new(label: &str) -> Self {
-        let rig = Self::switched_off(label).await;
-        rig.state().runtime.fleet_guard.writes.turn_on();
-        rig
     }
 
     /// Cedar may use Post and save notes with Mail, and Birch may write to Anna. Both may use
@@ -1115,11 +1109,6 @@ async fn nothing_happens_until_everything_is_there() {
         }
         assert_eq!(rig.page.count("fleet_keep"), 0, "{case}");
     };
-    let mut rig = Rig::switched_off("keep-off").await;
-    rig.allow_three();
-    rig.quiet();
-    nothing(&rig, "switched off");
-
     let mut rig = Rig::with_three("keep-not-yet").await;
     rig.page
         .rig
@@ -1183,9 +1172,6 @@ async fn another_computer_changes_the_card_once() {
     rig.page.rig.key_book(|_| {});
     rig.quiet();
     assert_eq!(rig.card().len(), 3);
-    rig.state().runtime.fleet_guard.writes.turn_off();
-    rig.pass();
-    assert_eq!(rig.card(), Vec::<String>::new());
 }
 
 /// Cedar may use Mail, save notes and write to Anna, all of it by records.
@@ -1208,11 +1194,10 @@ fn share_three(rig: &Rig) {
     assert_eq!(rig.allows(), (2, 0, 0));
 }
 
-/// The move from one group directly to another, also while permissions for several computers
-/// are switched off.
+/// The move from one group directly to another.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_direct_move_keeps_what_counted_on_this_computer() {
-    let mut rig = Rig::switched_off("keep-move").await;
+    let mut rig = Rig::new("keep-move").await;
     share_three(&rig);
     let grants = "SELECT grant_id FROM grants WHERE agent_id='agent_cedar'";
     let before = rig.strings(grants);
@@ -1231,7 +1216,6 @@ async fn a_direct_move_keeps_what_counted_on_this_computer() {
     assert_eq!(rig.allows(), (0, 1, 1));
 
     // Then the card asks about them like about any other.
-    rig.state().runtime.fleet_guard.writes.turn_on();
     rig.catch_up_with(NEW_FLEET);
     rig.quiet();
     assert_eq!(rig.card().len(), 3);

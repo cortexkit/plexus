@@ -23,7 +23,6 @@ fn rig(label: &str) -> SharingRig {
     assert!(store
         .rebind_credential_reference("direct", CONNECTION, connection.generation, CREDENTIAL)
         .unwrap());
-    rig.state.runtime.fleet_guard.writes.turn_on();
     rig
 }
 
@@ -59,10 +58,7 @@ fn earlier_no_email(rig: &SharingRig) {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_no_stays_here_until_everybody_it_needs_is_there() {
     type Change = fn(&SharingRig);
-    let missing: [(&str, Change); 5] = [
-        ("switch", |rig| {
-            rig.state.runtime.fleet_guard.writes.turn_off()
-        }),
+    let missing: [(&str, Change); 4] = [
         ("approvals", |rig| rig.approvals.now().lifts_denies = false),
         ("devices", |rig| rig.approvals.now().signs_denies = false),
         ("group", |rig| {
@@ -92,7 +88,6 @@ async fn a_no_stays_here_until_everybody_it_needs_is_there() {
             .is_empty());
 
         // Once everybody is there, the next key book takes both.
-        rig.state.runtime.fleet_guard.writes.turn_on();
         rig.approvals.now().lifts_denies = true;
         rig.approvals.now().signs_denies = true;
         rig.key_book(|_| {});

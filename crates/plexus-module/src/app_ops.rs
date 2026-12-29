@@ -329,7 +329,7 @@ impl Request {
         match method {
             Method::AddRule => {
                 let mut params = envelope.params;
-                let signed = all_computers::take_container(state, &mut params)?;
+                let signed = all_computers::take_container(&mut params)?;
                 self.add_rule(state, decode(params)?, signed).await
             }
             Method::PrepareRule => self.prepare_rule(state, envelope.params).await,

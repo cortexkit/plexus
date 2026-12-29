@@ -47,7 +47,7 @@ pub(super) struct Page {
 }
 
 impl Page {
-    pub(super) async fn switched_off(label: &str) -> Self {
+    pub(super) async fn new(label: &str) -> Self {
         let mut rig = mail_rig(label);
         install_post(&rig);
         list_tools(&rig);
@@ -82,12 +82,6 @@ impl Page {
                 .rebind_credential_reference("direct", connection, generation, credential)
                 .unwrap());
         }
-        page
-    }
-
-    pub(super) async fn new(label: &str) -> Self {
-        let page = Self::switched_off(label).await;
-        page.rig.state.runtime.fleet_guard.writes.turn_on();
         page
     }
 
@@ -291,20 +285,6 @@ fn save_from_page() -> PageAllow {
         connection: CONNECTION.into(),
         tool: "save_note".into(),
     }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_ships_draws_nothing_up_and_takes_no_signature() {
-    let page = Page::switched_off("page-off").await;
-    let params = saving(fonso(CEDAR));
-    assert_eq!(page.prepare(&params).await, nothing("stays_here"));
-    assert_eq!(
-        page.add(&params, b"{}").await,
-        wrong_container("unknown_field")
-    );
-    page.rig
-        .key_book(|book| book["computers"].as_array_mut().unwrap().clear());
-    assert_eq!(page.prepare(&params).await, nothing("this_computer_only"));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

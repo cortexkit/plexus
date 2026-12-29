@@ -512,7 +512,6 @@ async fn without_a_readable_key_book_nothing_new_counts_and_the_rest_stays() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_switch_signs_as_the_setting_says_and_keeps_nothing_when_it_became_stricter() {
     let rig = rig("tap-switch", TAP);
-    rig.state.runtime.fleet_guard.writes.turn_on();
     let routes = app(&rig).await;
     let prepare = || async { ask(&rig.state, &routes, prepare_request()).await };
     let grant = |prepared: Value| {
@@ -573,7 +572,6 @@ async fn samples_of_permissions_after_a_tap_are_recorded() {
         samples.push((name, json!({"request": request, "reply": reply})));
     };
     let switch = rig("tap-samples-switch", TAP);
-    switch.state.runtime.fleet_guard.writes.turn_on();
     let routes = app(&switch).await;
     let send = |request: Value| {
         let (state, routes) = (&switch.state, &routes);

@@ -18,10 +18,7 @@ fn wrong_field(field: &str, reason: &str) -> ErrorBody {
 
 /// Take the signed permission out of the parameters of `rules.add`, which are then those of a
 /// call without one.
-pub(super) fn take_container(
-    state: &ModuleState,
-    params: &mut Value,
-) -> Result<Option<Vec<u8>>, ErrorBody> {
+pub(super) fn take_container(params: &mut Value) -> Result<Option<Vec<u8>>, ErrorBody> {
     let allows = params["effect"] == "allow";
     let Some(container) = params
         .as_object_mut()
@@ -30,7 +27,7 @@ pub(super) fn take_container(
         return Ok(None);
     };
     // Nobody signs a "Don't allow" here.
-    if !state.runtime.fleet_guard.writes() || !allows {
+    if !allows {
         return Err(wrong_field(CONTAINER, "unknown_field"));
     }
     let text = container

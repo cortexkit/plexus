@@ -23,7 +23,7 @@ fn two_fonsos() -> Value {
 }
 
 fn rig(label: &str) -> SharingRig {
-    SharingRig::writing(label, two_fonsos())
+    SharingRig::new(label, two_fonsos())
 }
 
 /// The check that Agents and Projects sends once it and Approvals know these permissions.
@@ -97,19 +97,6 @@ async fn sign_elsewhere(rig: &SharingRig, plugin: &Signed, agents: &[&str]) -> V
 
 const HERE_ONLY: &str =
     "Counts on this computer only. Your other computers have their own switch on the plugin's page.";
-
-/// Until the switch is turned on, nobody can tell that this version could do more. The card lists
-/// the Fonsos of all computers, so it says that a tick doesn't reach the others.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_ships_offers_no_permission_for_several_computers() {
-    let rig = SharingRig::new("shared-off", two_fonsos());
-    assert!(!rig.state.runtime.fleet_guard.writes());
-    let alpha = plugin(ALPHA, "1.0.0");
-    let today = check_as(&rig, &[&alpha], &request(Shared, &[(&alpha, None)])).await;
-    assert!(sections(&today)[0].get("grant").is_none());
-    assert_eq!(sections(&today)[0]["note"], HERE_ONLY);
-    assert_eq!(check(&rig, &[&alpha]).await, today);
-}
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_question_offers_a_signature_only_where_one_can_count() {
@@ -258,7 +245,7 @@ async fn a_signed_answer_counts_from_the_installation_and_only_once() {
 async fn a_full_card_counts_for_every_fonso_and_plugin() {
     let agents: Vec<_> = (0..45).map(|n| format!("agent_{n:016}")).collect();
     let named: Vec<_> = agents.iter().map(|id| (id.as_str(), id.as_str())).collect();
-    let rig = SharingRig::writing("shared-full", listing(&named));
+    let rig = SharingRig::new("shared-full", listing(&named));
     let plugins: Vec<_> = (1..10)
         .map(|n| plugin(&format!("@example/plugin-n{n}"), "1.0.0"))
         .collect();

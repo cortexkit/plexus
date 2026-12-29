@@ -21,7 +21,7 @@ impl Page {
             {"agentId": ADA, "displayName": "Ada"},
             {"agentId": GRACE, "displayName": "Grace"},
         ]});
-        let rig = SharingRig::writing(label, fonsos);
+        let rig = SharingRig::new(label, fonsos);
         install_notes(rig.state.store());
         let routes = bind(&rig.state, Principal::Direct, CallMode::Classic, None).await;
         Self { rig, routes }
@@ -88,19 +88,6 @@ fn granted() -> Value {
 
 fn only_here() -> Value {
     json!({"result": {"records": [], "reason": "this_computer_only"}})
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn what_ships_prepares_nothing_and_takes_no_signature() {
-    let rig = SharingRig::new("switch-off", json!({"agents": []}));
-    install_notes(rig.state.store());
-    let routes = bind(&rig.state, Principal::Direct, CallMode::Classic, None).await;
-    let page = Page { rig, routes };
-    assert_eq!(page.prepare(ADA).await, only_here());
-    assert_eq!(
-        page.grant(ADA, b"{}").await,
-        invalid("container_b64url", "unknown_field")
-    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

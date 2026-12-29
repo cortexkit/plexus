@@ -181,8 +181,7 @@ pub(super) struct CardRig {
 }
 
 impl CardRig {
-    /// Permissions for several computers are switched off.
-    pub(super) fn switched_off(label: &str) -> Self {
+    pub(super) fn new(label: &str) -> Self {
         let mut rig = mail_rig(label);
         list_tools(&rig);
         // Reads and writes that ask are dated by the real clock, and so are records then.
@@ -220,12 +219,6 @@ impl CardRig {
         access.issued_at_ms = now() - 9_000;
         rig.rig.deliver(&access.sign());
         assert!(rig.rig.may_use(CEDAR, MAIL));
-        rig
-    }
-
-    pub(super) fn new(label: &str) -> Self {
-        let rig = Self::switched_off(label);
-        rig.rig.state.runtime.fleet_guard.writes.turn_on();
         rig
     }
 
@@ -341,7 +334,7 @@ fn payload(card: &Value, id: &str) -> Value {
 /// permission stored here doesn't.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_person_with_one_computer_signs_nothing() {
-    let rig = SharingRig::writing("alone", json!({"agents": []}));
+    let rig = SharingRig::new("alone", json!({"agents": []}));
     let place = writing::place(&rig.state).unwrap();
     assert_eq!(place.computers.len(), 2);
     rig.key_book(|book| book["computers"].as_array_mut().unwrap().clear());
@@ -393,9 +386,9 @@ pub(super) async fn samples() -> Vec<(&'static str, Value)> {
     samples
 }
 
-/// Catches a card that changes for people before anything can read what it offers.
+/// Catches a card that speaks of other computers to somebody who has none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_card_stays_the_same_byte_for_byte_while_the_switch_is_off() {
+async fn a_card_for_a_person_with_one_computer_has_no_word_about_others() {
     let cards = |rig: &CardRig| {
         let calls = [rig.save("Milk"), rig.mail(ANNA, "Hello")];
         assert!(calls.iter().all(Result::is_err));
@@ -412,8 +405,11 @@ async fn a_card_stays_the_same_byte_for_byte_while_the_switch_is_off() {
         }
         json!(filed).to_string()
     };
-    let off = CardRig::switched_off("card-off");
-    let mut without = CardRig::switched_off("card-off-without");
+    let alone = CardRig::new("card-alone");
+    alone
+        .rig
+        .key_book(|book| book["computers"].as_array_mut().unwrap().clear());
+    let mut without = CardRig::new("card-alone-without");
     let runtime = &mut Arc::get_mut(&mut without.rig.state).unwrap().runtime;
     struct Nobody;
     impl PersonsComputers for Nobody {
@@ -434,8 +430,8 @@ async fn a_card_stays_the_same_byte_for_byte_while_the_switch_is_off() {
         .engine
         .clone()
         .with_persons_computers(Arc::new(Nobody));
-    assert_eq!(cards(&off), cards(&without));
-    let card = off.desk.card();
+    assert_eq!(cards(&alone), cards(&without));
+    let card = alone.desk.card();
     assert_eq!(
         option(&card, ALWAYS_EXACT),
         &json!({"id": "always_exact", "label": "Always allow Cedar to email anna@example.com",

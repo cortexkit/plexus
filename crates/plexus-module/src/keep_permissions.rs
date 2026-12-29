@@ -9,9 +9,6 @@
 //! (`store/fleet_guard/keeping.rs` in `plexus-core`), so a restart files nothing twice and loses
 //! no answer. In memory are only the times: when a failed call is tried again, and since when the
 //! card would say something else.
-//!
-//! Nothing of it runs while permissions for several computers are switched off. Only a card that
-//! is open then is closed.
 
 use super::*;
 use crate::card_retries::Retries;

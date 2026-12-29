@@ -77,7 +77,7 @@ fn switch() -> Value {
 }
 
 fn signed_switch() -> Value {
-    let rig = SharingRig::writing(
+    let rig = SharingRig::new(
         "history sample: signed switch",
         json!({"agents":[{"agentId":BIRCH,"displayName":"Birch"}]}),
     );
@@ -333,7 +333,7 @@ fn deny_for_one_site() -> Value {
 }
 
 fn deny_on_all_computers() -> Value {
-    let rig = SharingRig::writing(
+    let rig = SharingRig::new(
         "history sample: shared rule on the page",
         json!({"agents":[{"agentId":BIRCH,"displayName":"Birch"}]}),
     );

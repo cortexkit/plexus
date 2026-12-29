@@ -35,11 +35,6 @@ const MAX_NAMED_PLUGINS: usize = 3;
 pub(crate) trait Fleet: Sync {
     fn identity(&self) -> impl Future<Output = Result<Value, Refusal>> + Send;
 
-    /// Whether answers for several computers are offered at all.
-    fn writes_shared(&self) -> bool {
-        false
-    }
-
     /// Whether the person has other computers, also if the answer can't count on them.
     fn has_other_computers(&self) -> bool {
         false
@@ -85,10 +80,6 @@ impl Fleet for ModuleFleet<'_> {
         }
         let connection_file = self.0.runtime.catalog_consumer_connection_file.as_deref();
         EntorhinalFleet(connection_file).identity().await
-    }
-
-    fn writes_shared(&self) -> bool {
-        self.0.runtime.fleet_guard.writes()
     }
 
     fn has_other_computers(&self) -> bool {
@@ -636,17 +627,15 @@ pub(super) async fn offer(
         BTreeSet::new()
     };
     let mut described = BTreeMap::new();
-    if fleet.writes_shared() {
-        for (package, connector, _) in &candidates {
-            let description = PluginDescription::new(
-                &package.name,
-                &plugin_title(&package.name, &connector.capability.title),
-                &connector.manifest.manifest,
-                connector.key_provider.as_deref(),
-                &connector.scopes,
-            );
-            described.extend(description.map(|plugin| (package.name.as_str(), plugin)));
-        }
+    for (package, connector, _) in &candidates {
+        let description = PluginDescription::new(
+            &package.name,
+            &plugin_title(&package.name, &connector.capability.title),
+            &connector.manifest.manifest,
+            connector.key_provider.as_deref(),
+            &connector.scopes,
+        );
+        described.extend(description.map(|plugin| (package.name.as_str(), plugin)));
     }
     // A permission signed on another computer can already speak about exactly
     // this version. It counts as soon as the version is installed here, so the
