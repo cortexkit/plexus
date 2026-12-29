@@ -86,6 +86,19 @@ fn all_pages_make_one_list() {
     );
 }
 
+#[test]
+fn an_account_whose_connection_ended_is_read_from_the_recorded_reply() {
+    let listed = read_with(vec![reply(&sample("ended"))]).0.unwrap();
+    assert!(listed.repositories.is_empty());
+    let [ended] = &listed.ended[..] else {
+        panic!("{:?}", listed.ended)
+    };
+    assert_eq!(ended.installation_id, 73154);
+    assert_eq!(ended.account_login, "acme");
+    assert_eq!(ended.reason, Some(AppDisconnection::AdminLeft));
+    assert_eq!(ended.ended_at_ms, 1_798_390_800_000);
+}
+
 fn page(body: Value) -> String {
     reply(&json!({"status": 200, "body": body.to_string()}))
 }
