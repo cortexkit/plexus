@@ -17,6 +17,7 @@ real handler. All names are synthetic.
 | `no-github-sign-in.json` | it is the Fonso's, but neither a GitHub key nor CortexKit's GitHub app can be used; watching starts by itself once the person connects the app or stores a key |
 | `repository-not-chosen.json` | it is the Fonso's, but only CortexKit's GitHub app is connected and the person didn't choose the repository for it on GitHub; watching starts by itself once they do |
 | `account-disconnected.json` | `github_account_disconnected` replaces `repository_not_chosen` when the relay reports that the app's connection to `account` ended; `disconnected` gives the reason when known |
+| `account-held-elsewhere.json` | `github_account_held_elsewhere`, since 0.1.18: another CortexKit account had connected `account` already when the person connected GitHub. Choosing the repository on GitHub doesn't help; once the account is free there, the person connects GitHub again |
 | `repository-not-readable.json` | GitHub refuses the repository to the sign-in |
 | `not-watched-yet.json` | it is the Fonso's, but no active watch exists at the moment |
 | `refused-projects-unavailable.json` | Agents and Projects didn't answer; the only refusal here that the caller should retry |
@@ -27,8 +28,8 @@ another owner. If CortexKit's GitHub app is connected and its list on this compu
 had the old name before, both names get the same answer. For the old one, the
 result also has `current_name`, the name that the repository has now, in lower
 case. The events that the app brings carry that name, so a filter has to use it.
-`current_name` can also stand beside a `reason`, but not beside `not_your_project`
-or `github_account_disconnected`.
+`current_name` can also stand beside a `reason`, but not beside `not_your_project`,
+`github_account_disconnected` or `github_account_held_elsewhere`.
 Without it, no other name is known.
 
 Older versions gave the reason `several_projects` when more than one project had a

@@ -65,6 +65,14 @@ pub struct EndedInstallation {
     pub ended_at_ms: i64,
 }
 
+/// An organization that the person wanted to connect, but another CortexKit
+/// account already had it. The relay says how it was at the person's last try.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HeldInstallation {
+    pub installation_id: i64,
+    pub account_login: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct EndedAccount {
     /// Written as on GitHub, because apps show it.
@@ -142,6 +150,13 @@ pub(super) struct AppOverview {
     counts: Option<AppCounts>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     ended: Vec<EndedAccountOverview>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    held: Vec<HeldAccountOverview>,
+}
+
+#[derive(Debug, serde::Serialize)]
+struct HeldAccountOverview {
+    account: String,
 }
 
 #[derive(Debug, serde::Serialize)]
@@ -223,6 +238,13 @@ fn read_ended(conn: &Connection) -> rusqlite::Result<BTreeMap<i64, EndedAccount>
     .collect()
 }
 
+/// The accounts that another CortexKit account holds, by installation.
+fn read_held(conn: &Connection) -> rusqlite::Result<BTreeMap<i64, String>> {
+    conn.prepare("SELECT installation_id,account FROM github_app_held")?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect()
+}
+
 fn read_watches(
     conn: &Connection,
     condition: &str,
@@ -301,6 +323,10 @@ pub(super) fn overview(
             watched: state.watched,
         }),
         ended,
+        held: read_held(conn)?
+            .into_values()
+            .map(|account| HeldAccountOverview { account })
+            .collect(),
     }))
 }
 
@@ -351,21 +377,46 @@ fn former_names(conn: &Connection) -> rusqlite::Result<FormerNames> {
     .map(FormerNames)
 }
 
+/// The accounts, in lower case, of which the app may see something.
+fn connected_accounts(listed: &BTreeMap<i64, &AppRepository>) -> BTreeSet<String> {
+    listed
+        .values()
+        .filter_map(|row| repository_owner(&row.full_name))
+        .map(str::to_ascii_lowercase)
+        .collect()
+}
+
+fn replace_held(
+    conn: &Connection,
+    connected: &BTreeSet<String>,
+    held: &[HeldInstallation],
+) -> rusqlite::Result<bool> {
+    let new: BTreeMap<_, _> = held
+        .iter()
+        .filter(|row| !connected.contains(&row.account_login.to_ascii_lowercase()))
+        .map(|row| (row.installation_id, row.account_login.clone()))
+        .collect();
+    if new == read_held(conn)? {
+        return Ok(false);
+    }
+    conn.execute("DELETE FROM github_app_held", [])?;
+    let mut insert = conn.prepare("INSERT INTO github_app_held VALUES (?1,?2)")?;
+    for row in new {
+        insert.execute(row)?;
+    }
+    Ok(true)
+}
+
 fn replace_ended(
     conn: &Connection,
     before: &[AppRepository],
-    listed: &BTreeMap<i64, &AppRepository>,
+    connected: &BTreeSet<String>,
     ended: &[EndedInstallation],
 ) -> rusqlite::Result<bool> {
     let old = read_ended(conn)?;
     if old.is_empty() && ended.is_empty() {
         return Ok(false);
     }
-    let connected: BTreeSet<_> = listed
-        .values()
-        .filter_map(|row| repository_owner(&row.full_name))
-        .map(str::to_ascii_lowercase)
-        .collect();
     let aliases = former_names(conn)?;
     let mut new = BTreeMap::new();
     for row in ended {
@@ -453,6 +504,7 @@ pub(super) struct AppReach {
     listed: BTreeMap<String, Vec<String>>,
     pub(super) former: FormerNames,
     ended: Vec<EndedAccount>,
+    held: Vec<String>,
 }
 
 impl AppReach {
@@ -477,6 +529,14 @@ impl AppReach {
                     .find(|row| row.former_names.iter().any(|name| name == repository))
             })?;
         Some((&account.account, account.reason))
+    }
+
+    /// The repository's account, if another CortexKit account holds it.
+    pub(super) fn held(&self, repository: &str) -> Option<&str> {
+        let owner = repository_owner(repository)?;
+        let mut held = self.held.iter();
+        held.find(|account| account.eq_ignore_ascii_case(owner))
+            .map(String::as_str)
     }
 
     /// The projects of the repository's watch. None without a watch.
@@ -514,6 +574,7 @@ pub(super) fn reach(
         listed,
         former: former_names(conn)?,
         ended: read_ended(conn)?.into_values().collect(),
+        held: read_held(conn)?.into_values().collect(),
     }))
 }
 
@@ -728,10 +789,11 @@ impl PlexusStore {
     /// installation is disconnected there. One with another name keeps its
     /// watch, and its former name is remembered. Returns whether the list
     /// changed.
-    pub fn replace_github_app_repositories(
+    pub fn replace_github_app_list(
         &self,
         listed: &[AppRepository],
         ended: &[EndedInstallation],
+        held: &[HeldInstallation],
         now: i64,
     ) -> Result<bool, StoreError> {
         let listed: std::collections::BTreeMap<i64, &AppRepository> = listed
@@ -741,7 +803,9 @@ impl PlexusStore {
         self.inner.with_overview_write_if(|conn| {
             let first = list_state(conn)?.read_at_ms.is_none();
             let before = read_repositories(conn)?;
-            let ended_changed = replace_ended(conn, &before, &listed, ended)?;
+            let connected = connected_accounts(&listed);
+            let accounts_changed = replace_ended(conn, &before, &connected, ended)?
+                | replace_held(conn, &connected, held)?;
             let changed = !before.iter().eq(listed.values().copied());
             if changed {
                 for known in &before {
@@ -780,8 +844,19 @@ impl PlexusStore {
                     error_code=NULL,error_at_ms=NULL",
                 [now],
             )?;
-            Ok((changed, changed || first || ended_changed))
+            Ok((changed, changed || first || accounts_changed))
         })
+    }
+
+    /// The same for a list without a held account.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn replace_github_app_repositories(
+        &self,
+        listed: &[AppRepository],
+        ended: &[EndedInstallation],
+        now: i64,
+    ) -> Result<bool, StoreError> {
+        self.replace_github_app_list(listed, ended, &[], now)
     }
 
     /// A reading failed. The list stays as it was.
@@ -806,6 +881,7 @@ impl PlexusStore {
                 "SELECT NOT EXISTS(SELECT 1 FROM github_app_state)
                     AND NOT EXISTS(SELECT 1 FROM github_app_repositories)
                     AND NOT EXISTS(SELECT 1 FROM github_app_ended)
+                    AND NOT EXISTS(SELECT 1 FROM github_app_held)
                     AND NOT EXISTS(SELECT 1 FROM github_app_watches)",
                 [],
                 |row| row.get::<_, bool>(0),
@@ -823,6 +899,7 @@ impl PlexusStore {
             }
             conn.execute("DELETE FROM github_app_repositories", [])?;
             conn.execute("DELETE FROM github_app_ended", [])?;
+            conn.execute("DELETE FROM github_app_held", [])?;
             conn.execute("DELETE FROM github_app_state", [])?;
             Ok(())
         })

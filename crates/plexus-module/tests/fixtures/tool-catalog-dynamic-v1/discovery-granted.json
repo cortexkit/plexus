@@ -4,8 +4,8 @@
       "call_key": true,
       "late_results": true
     },
-    "catalog_digest": "sha256:23e39a4e570dee42e5967105757697072015e0303c8f3ef190220f7dfda1c479",
-    "generation": "sha256:41637cb565400e8c02f00f8f9e1a9cc548d2c15019966fb1cc5438975a669811",
+    "catalog_digest": "sha256:a07f0b4b87ef13be3ec26b907c2308054af809570d1b2bd526c6364176f7fd90",
+    "generation": "sha256:8522cec7b4a09f3c6bb7f4507339c873cc4f8d7ef422de753fd7f36f55c45440",
     "presets": [
       "head",
       "worker",

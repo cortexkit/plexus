@@ -1057,6 +1057,26 @@ async fn capture_github_app() -> Value {
     overview
 }
 
+async fn capture_held_github_accounts() -> Value {
+    use plexus_core::storage::github_app::HeldInstallation;
+    let mut rig = Rig::new();
+    let store = rig.state.store().clone();
+    rig.bind(Some("alfonso-desktop")).await;
+    let held = HeldInstallation {
+        installation_id: 73155,
+        account_login: "first-org".into(),
+    };
+    store
+        .replace_github_app_list(&[], &[], &[held], 10)
+        .unwrap();
+    let overview = body(&rig.call(OVERVIEW, json!({})).await);
+    assert_eq!(
+        overview["github_app"],
+        json!({"status":"connected","repositories":0,"watched":0,"held":[{"account":"first-org"}]})
+    );
+    overview
+}
+
 async fn capture_ended_github_accounts() -> Value {
     use plexus_core::storage::github_app::{AppDisconnection, EndedInstallation};
     let mut rig = Rig::new();
@@ -1426,6 +1446,10 @@ async fn connections_app_samples() {
         (
             "overview-github-app-ended.json",
             capture_ended_github_accounts().await,
+        ),
+        (
+            "overview-github-app-held.json",
+            capture_held_github_accounts().await,
         ),
         (
             "overview-github-purposes.json",

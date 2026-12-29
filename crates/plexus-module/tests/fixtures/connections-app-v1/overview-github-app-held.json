@@ -1,0 +1,16 @@
+{
+  "bots": [],
+  "connections": [],
+  "digest": "sha256:47851e0c231e77fc8b351e08c7337fe72436c122547b92c5e85779b1f657c6d2",
+  "github_app": {
+    "held": [
+      {
+        "account": "first-org"
+      }
+    ],
+    "repositories": 0,
+    "status": "connected",
+    "watched": 0
+  },
+  "search": []
+}

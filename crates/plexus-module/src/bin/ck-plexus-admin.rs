@@ -513,7 +513,7 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
     ) {
         Flags::parse_positionals(&flag_arguments, true)?
     } else {
-        Flags::parse(&flag_arguments)?
+        Flags::parse(&flag_arguments).map_err(|failure| name_the_options(failure, spec))?
     };
     flags.refuse_unknown(spec.flags, repeatable_flags(command))?;
     if command == "issue-ticket" {
@@ -1125,6 +1125,18 @@ fn repeatable_flags(command: &str) -> &'static [&'static str] {
         "add-web-search-provider" | "add-write-connection" | "widen-and-grant" => &["--grantee"],
         "add-poll-connection" => &["--consumer"],
         _ => &[],
+    }
+}
+
+/// A value without its option is easy to type, as in `remove-policy <id>`.
+fn name_the_options(failure: Failure, spec: &CommandSpec) -> Failure {
+    let options = match spec.flags {
+        [] => "no options".to_owned(),
+        flags => flags.join(", "),
+    };
+    Failure {
+        message: format!("{}; {} takes {options}", failure.message, spec.name),
+        ..failure
     }
 }
 

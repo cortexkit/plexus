@@ -3,7 +3,9 @@
 
 use crate::http_support::{client_builder, connect_problem, read_body_bounded, response_throttle};
 use crate::poller::iso8601::parse_to_millis;
-use crate::storage::github_app::{AppDisconnection, AppRepository, EndedInstallation};
+use crate::storage::github_app::{
+    AppDisconnection, AppRepository, EndedInstallation, HeldInstallation,
+};
 use crate::storage::relay::is_repository_name;
 use reqwest::header::{HeaderValue, AUTHORIZATION};
 use serde::Deserialize;
@@ -21,12 +23,14 @@ const MAX_BODY: usize = 1024 * 1024;
 /// A page has up to 100 repositories. More pages than this mean that the
 /// cursor goes round in circles.
 const MAX_PAGES: usize = 500;
-const MAX_ENDED: usize = 50;
+/// How many ended installations the relay names, and how many held ones.
+const MAX_NAMED: usize = 50;
 
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct AppRepositoryList {
     pub repositories: Vec<AppRepository>,
     pub ended: Vec<EndedInstallation>,
+    pub held: Vec<HeldInstallation>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -44,6 +48,7 @@ struct Page {
     repositories: Vec<Row>,
     cursor: Option<String>,
     ended: Option<Value>,
+    held: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -68,12 +73,23 @@ fn is_github_login(login: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
-fn ended_installation(row: &Value) -> Option<EndedInstallation> {
+fn held_installation(row: &Value) -> Option<HeldInstallation> {
     let installation_id = row.get("installation_id")?.as_i64().filter(|id| *id > 0)?;
     let login = row
         .get("account_login")?
         .as_str()
         .filter(|login| is_github_login(login))?;
+    Some(HeldInstallation {
+        installation_id,
+        account_login: login.to_owned(),
+    })
+}
+
+fn ended_installation(row: &Value) -> Option<EndedInstallation> {
+    let HeldInstallation {
+        installation_id,
+        account_login,
+    } = held_installation(row)?;
     let ended_at_ms = parse_to_millis(row.get("at")?.as_str()?)?;
     let reason = row
         .get("reason")
@@ -81,15 +97,27 @@ fn ended_installation(row: &Value) -> Option<EndedInstallation> {
         .and_then(AppDisconnection::from_code);
     Some(EndedInstallation {
         installation_id,
-        account_login: login.to_owned(),
+        account_login,
         reason,
         ended_at_ms,
     })
 }
 
+/// The rows of one of the relay's lists of installations. One that can't be read
+/// is left out and spoils nothing else.
+fn installations<T>(rows: Option<Value>, read: fn(&Value) -> Option<T>) -> Vec<T> {
+    let rows = rows.as_ref().and_then(Value::as_array);
+    rows.into_iter()
+        .flatten()
+        .filter_map(read)
+        .take(MAX_NAMED)
+        .collect()
+}
+
 /// The complete repository list, or nothing: a part of it would look like
-/// repositories that were taken away. Only the last page reports ended
-/// installations. It blocks, so don't call it on an async worker.
+/// repositories that were taken away. Only the last page names installations
+/// that ended or that another account holds. It blocks, so don't call it on an
+/// async worker.
 pub fn read(url: &str, credential: &[u8]) -> Result<AppRepositoryList, AppListError> {
     let mut bearer = Zeroizing::new(b"Bearer ".to_vec());
     bearer.extend_from_slice(credential);
@@ -152,18 +180,10 @@ pub fn read(url: &str, credential: &[u8]) -> Result<AppRepositoryList, AppListEr
         }
         match page.cursor {
             None => {
-                let ended = page
-                    .ended
-                    .as_ref()
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(ended_installation)
-                    .take(MAX_ENDED)
-                    .collect();
                 return Ok(AppRepositoryList {
                     repositories,
-                    ended,
+                    ended: installations(page.ended, ended_installation),
+                    held: installations(page.held, held_installation),
                 });
             }
             Some(next) if cursor.as_ref() == Some(&next) => break,

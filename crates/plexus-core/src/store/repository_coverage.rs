@@ -29,6 +29,8 @@ pub enum Unwatched {
         account: String,
         reason: Option<github_app::AppDisconnection>,
     },
+    /// Another CortexKit account has connected this account to the GitHub app.
+    HeldElsewhere { account: String },
     /// GitHub refuses the repository to the sign-in, as health reports it.
     NotReadable,
     /// No active watch exists now, for example because the project's folder was
@@ -42,6 +44,7 @@ impl Unwatched {
             Self::NoSignIn => "no_github_sign_in",
             Self::NotChosen => "repository_not_chosen",
             Self::AccountDisconnected { .. } => "github_account_disconnected",
+            Self::HeldElsewhere { .. } => "github_account_held_elsewhere",
             Self::NotReadable => "repository_not_readable",
             Self::NotYet => "not_watched_yet",
         }
@@ -158,16 +161,10 @@ impl GithubWatching {
         let chosen = app.map(|app| app.chosen(repository));
         if !another_signs_in {
             if !self.signed_in {
-                return Err(match chosen {
+                return Err(match app {
                     None => Unwatched::NoSignIn,
-                    Some(false) => app.and_then(|app| app.disconnected(repository)).map_or(
-                        Unwatched::NotChosen,
-                        |(account, reason)| Unwatched::AccountDisconnected {
-                            account: account.to_owned(),
-                            reason,
-                        },
-                    ),
-                    Some(true) => Unwatched::NotYet,
+                    Some(app) if app.chosen(repository) => Unwatched::NotYet,
+                    Some(app) => not_chosen(app, repository),
                 });
             }
             if self.refused.contains(repository) {
@@ -183,6 +180,23 @@ impl GithubWatching {
             return Err(Unwatched::NotYet);
         }
         Ok(projects)
+    }
+}
+
+/// Why the app doesn't see the repository. A held account comes first: the person
+/// tried to connect it after an earlier connection had ended.
+fn not_chosen(app: &github_app::AppReach, repository: &str) -> Unwatched {
+    if let Some(account) = app.held(repository) {
+        return Unwatched::HeldElsewhere {
+            account: account.to_owned(),
+        };
+    }
+    match app.disconnected(repository) {
+        Some((account, reason)) => Unwatched::AccountDisconnected {
+            account: account.to_owned(),
+            reason,
+        },
+        None => Unwatched::NotChosen,
     }
 }
 

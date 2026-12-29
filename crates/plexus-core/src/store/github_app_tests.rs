@@ -78,6 +78,54 @@ fn the_next_list_without_ended_accounts_replaces_them() {
 }
 
 #[test]
+fn a_held_account_is_named_until_the_relay_no_longer_does_or_it_is_connected_here() {
+    use repository_coverage::Unwatched;
+    let store = store();
+    let held = [HeldInstallation {
+        installation_id: 42,
+        account_login: "Org".into(),
+    }];
+    let replace = |listed: &[AppRepository], held: &[HeldInstallation], now| {
+        store
+            .replace_github_app_list(listed, &[ended("Org")], held, now)
+            .unwrap();
+    };
+    let changes = store.subscribe_connections_overview();
+    // The person tried to connect it again after his own connection had ended.
+    replace(&[], &held, 11);
+    assert!(changes.has_changed().unwrap());
+    for name in ["org/repo", "org/another"] {
+        assert_eq!(
+            check_coverage(&store, name),
+            Err(Unwatched::HeldElsewhere {
+                account: "Org".into(),
+            })
+        );
+    }
+    assert_eq!(
+        check_coverage(&store, "other/repo"),
+        Err(Unwatched::NotChosen)
+    );
+    replace(&[], &[], 12);
+    assert!(matches!(
+        check_coverage(&store, "org/repo"),
+        Err(Unwatched::AccountDisconnected { .. })
+    ));
+    replace(&[listed(REPO, "org/repo")], &held, 13);
+    assert_eq!(
+        check_coverage(&store, "org/another"),
+        Err(Unwatched::NotChosen)
+    );
+    replace(&[], &held, 14);
+    store.clear_github_app().unwrap();
+    replace(&[], &[], 15);
+    assert!(!matches!(
+        check_coverage(&store, "org/repo"),
+        Err(Unwatched::HeldElsewhere { .. })
+    ));
+}
+
+#[test]
 fn a_reconnected_account_is_not_ended_even_if_the_relay_still_reports_it() {
     use repository_coverage::Unwatched;
     let store = store();

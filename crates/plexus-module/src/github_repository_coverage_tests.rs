@@ -240,6 +240,16 @@ impl Fixture {
             .unwrap();
     }
 
+    fn another_account_holds_the_organization(&self) {
+        use plexus_core::storage::github_app::HeldInstallation;
+        let held = HeldInstallation {
+            installation_id: 1,
+            account_login: "example-org".into(),
+        };
+        let store = self.state.store();
+        store.replace_github_app_list(&[], &[], &[held], 1).unwrap();
+    }
+
     /// Another computer holds `watch.github`; this one has no GitHub key.
     fn watch_elsewhere(&mut self) {
         struct Elsewhere;
@@ -1042,6 +1052,9 @@ async fn app_samples_match_the_handlers_replies() {
     disconnected.run("DELETE FROM connections");
     disconnected.claim("project-1", "another-org", "beta");
     disconnected.end_app_installation(Some(AppDisconnection::AdminLeft));
+    let held = Fixture::new();
+    held.run("DELETE FROM connections");
+    held.another_account_holds_the_organization();
     let renamed = Fixture::new();
     renamed.run("DELETE FROM connections");
     renamed.rename_alpha(Some("project-1"));
@@ -1087,6 +1100,12 @@ async fn app_samples_match_the_handlers_replies() {
             &disconnected,
             &[ALPHA, "another-org/beta"],
             &["github_account_disconnected", "repository_not_chosen"],
+        ),
+        (
+            "account-held-elsewhere.json",
+            &held,
+            &[ALPHA],
+            &["github_account_held_elsewhere"],
         ),
         (
             "repository-not-chosen.json",
@@ -1148,6 +1167,9 @@ async fn samples_match_the_handlers_replies() {
     let disconnected = Fixture::new();
     disconnected.run("DELETE FROM connections");
     disconnected.end_app_installation(Some(AppDisconnection::AdminLeft));
+    let held = Fixture::new();
+    held.run("DELETE FROM connections");
+    held.another_account_holds_the_organization();
     let shared = Fixture::new();
     shared.claim("project-2", "example-org", "alpha");
     shared.project_2_joins();
@@ -1165,6 +1187,13 @@ async fn samples_match_the_handlers_replies() {
             Some("ada"),
             ALPHA,
             "github_account_disconnected",
+        ),
+        (
+            "account-held-elsewhere",
+            &held,
+            Some("ada"),
+            ALPHA,
+            "github_account_held_elsewhere",
         ),
         ("covered", &watched, Some("ada"), ALPHA, "true"),
         (

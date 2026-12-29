@@ -394,10 +394,11 @@ impl Schedule {
             Ok(github_app_list::AppRepositoryList {
                 repositories: listed,
                 ended,
+                held,
             }) => {
                 self.read_delay = None;
                 self.next_read = now.saturating_add(HOUR_MS + self.spread_ms);
-                match store.replace_github_app_repositories(&listed, &ended, now) {
+                match store.replace_github_app_list(&listed, &ended, &held, now) {
                     Ok(changed) => {
                         self.listed_since = takeovers;
                         if changed {
