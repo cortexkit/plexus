@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-trypost",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "TryPost",
+  "summary": "Draft, schedule and publish social posts with TryPost.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "f7401d22cd1711b86f29afe1138bbeced1356cea9705421a4675e1b5b584682c",
+      "bytes": 369
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3d712cea40a480c2abfe3178ed7825a1fb5fd0f8759e7fdfdd5aa90fba3d9f8f",
+      "bytes": 244
+    },
+    {
+      "path": "skills/trypost-guide/SKILL.md",
+      "sha256": "52cbfb3793445e2025c84f8e73dd12daecaea09a5265f7a7271772ecb05741cc",
+      "bytes": 315
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.trypost/v1",
+      "guide": "skills/trypost-guide/SKILL.md"
+    }
+  }
+}

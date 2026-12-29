@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tinyfish",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "TinyFish",
+  "summary": "Search and browse websites with TinyFish.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "8f65fb59b06f99db5d30f006ee3e920e2a17d6560388a51a67ea819538c558ac",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5936928a86e47cdc9183fcd7c1c040f617e29fea0933b4d1829787052a2ef6ec",
+      "bytes": 233
+    },
+    {
+      "path": "skills/tinyfish-guide/SKILL.md",
+      "sha256": "6fa5d47862b7bf9e75b0d52d1f0145fcde77ed74ddac0995073fb75b0cc588b6",
+      "bytes": 280
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tinyfish/v1",
+      "guide": "skills/tinyfish-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "whop",
+  "displayName": "Whop",
+  "description": "Work with products and memberships in Whop.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

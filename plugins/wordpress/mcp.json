@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "wordpress": {
+      "type": "streamable-http",
+      "url": "https://public-api.wordpress.com/wpcom/v2/mcp/v1",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "mcp"
+          }
+        }
+      }
+    }
+  }
+}

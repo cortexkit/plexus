@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-zoominfo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ZoomInfo",
+  "summary": "Look up companies and business contacts in ZoomInfo.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "2b5402ecfa4a05e58a4e90b7e062e57a1f7d392097639cbb9627507eae992228",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cd27e900159ed45649a6649a45da98091e04a2bb56601eac1dcd2b1ecf721abf",
+      "bytes": 244
+    },
+    {
+      "path": "skills/zoominfo-guide/SKILL.md",
+      "sha256": "969c52e353fabede44034ab30015d9506d55fa2920e350fa2133c99189ae30a9",
+      "bytes": 303
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.zoominfo/v1",
+      "guide": "skills/zoominfo-guide/SKILL.md"
+    }
+  }
+}

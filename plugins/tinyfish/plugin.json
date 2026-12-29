@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "tinyfish",
+  "displayName": "TinyFish",
+  "description": "Search and browse websites with TinyFish.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

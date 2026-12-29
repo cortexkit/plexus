@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-withings",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Withings",
+  "summary": "Explore your measurements from Withings devices.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "2339df23f31582ae72ed9e889fa6ddafc69e0aba9599f46b1762b634bc4af66d",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cc517a5720b772afc6b03eb8dc7c94d59394b1972ae2b81248ea4f96367ff7db",
+      "bytes": 240
+    },
+    {
+      "path": "skills/withings-guide/SKILL.md",
+      "sha256": "1ab1e036d0841250d79a3080425827d9b188ab0e4e48b5be0445760556448764",
+      "bytes": 340
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.withings/v1",
+      "guide": "skills/withings-guide/SKILL.md"
+    }
+  }
+}

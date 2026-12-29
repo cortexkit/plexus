@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-videogen",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "VideoGen",
+  "summary": "Make and edit videos with VideoGen.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "152cb453cf721a9ff06f5498748748e1b69d17ede5ffd4d62e024dd73236ff86",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "900c229b4708cf2f2836c5ac1e8934fda1114cbae0ec66ebdfb78e5e02623d4f",
+      "bytes": 227
+    },
+    {
+      "path": "skills/videogen-guide/SKILL.md",
+      "sha256": "9e8f0978a0d8436e2f26838f8b1eff9be1bfbcc09ec552b626cf363bdd4b493b",
+      "bytes": 259
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.videogen/v1",
+      "guide": "skills/videogen-guide/SKILL.md"
+    }
+  }
+}

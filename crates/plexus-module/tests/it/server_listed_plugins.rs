@@ -855,6 +855,147 @@ async fn developer_packages_pass_catalog_consumer_check() {
             "https://mcp.svelte.dev/mcp",
             SignIn::Public,
         ),
+        (
+            "syncro",
+            "Syncro",
+            "https://mcp.services.syncromsp.com/mcp/stream",
+            SignIn::OAuth,
+        ),
+        (
+            "tableau",
+            "Tableau Cloud",
+            "https://mcp.tableau.com",
+            SignIn::OAuth,
+        ),
+        (
+            "tessie",
+            "Tessie",
+            "https://mcp.tessie.com",
+            SignIn::Key("tessie"),
+        ),
+        (
+            "ticktick",
+            "TickTick",
+            "https://mcp.ticktick.com",
+            SignIn::OAuth,
+        ),
+        (
+            "tinyfish",
+            "TinyFish",
+            "https://agent.tinyfish.ai/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "tradingview",
+            "TradingView",
+            "https://mcp.tradingview.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "transcriptapi",
+            "TranscriptAPI",
+            "https://transcriptapi.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "trello",
+            "Trello",
+            "https://mcp.trello.com/v1",
+            SignIn::OAuth,
+        ),
+        (
+            "truthifi",
+            "Truthifi",
+            "https://api.truthifi.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "trypost",
+            "TryPost",
+            "https://app.trypost.it/mcp/trypost",
+            SignIn::OAuth,
+        ),
+        (
+            "twilio-docs",
+            "Twilio Docs",
+            "https://mcp.twilio.com/docs",
+            SignIn::Public,
+        ),
+        (
+            "typeform",
+            "Typeform",
+            "https://api.typeform.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "typefully",
+            "Typefully",
+            "https://mcp.typefully.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "ubersuggest",
+            "Ubersuggest",
+            "https://ubersuggest-mcp.neilpatelapi.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "upwork",
+            "Upwork",
+            "https://mcp.upwork.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "videogen",
+            "VideoGen",
+            "https://mcp.videogen.io/mcp",
+            SignIn::OAuth,
+        ),
+        ("vidiq", "vidIQ", "https://mcp.vidiq.com/mcp", SignIn::OAuth),
+        (
+            "wellnessproject",
+            "Wellness Project",
+            "https://wellnessproject.ai/api/mcp",
+            SignIn::OAuth,
+        ),
+        ("whop", "Whop", "https://mcp.whop.com/mcp", SignIn::OAuth),
+        (
+            "windsor",
+            "Windsor.ai",
+            "https://mcp.windsor.ai/",
+            SignIn::OAuth,
+        ),
+        (
+            "withings",
+            "Withings",
+            "https://mcp.withings.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "wordpress",
+            "WordPress.com",
+            "https://public-api.wordpress.com/wpcom/v2/mcp/v1",
+            SignIn::OAuth,
+        ),
+        (
+            "workable",
+            "Workable",
+            "https://mcp.workable.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "wpvibe",
+            "WPVibe",
+            "https://mcp.wpvibe.ai/mcp",
+            SignIn::OAuth,
+        ),
+        ("you", "You.com", "https://api.you.com/mcp", SignIn::OAuth),
+        (
+            "zoominfo",
+            "ZoomInfo",
+            "https://mcp.zoominfo.com/mcp",
+            SignIn::OAuth,
+        ),
     ] {
         match auth {
             SignIn::Public => check_package_with_needs(plugin, title, url, Value::Null).await,
@@ -991,7 +1132,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 176);
+    assert_eq!(count, 202);
 }
 
 #[test]

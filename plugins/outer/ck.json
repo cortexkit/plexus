@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "kind": "plugin",
   "title": "Outer",
-  "summary": "Connect your assistant to your Outer account.",
+  "summary": "Build and share web apps with Outer.",
   "license": "MIT",
   "source": "https://github.com/cortexkit/plexus",
   "requires": {
@@ -19,13 +19,13 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "295757131eace739ce002383b66484d396041f33ceaef1fb0539458023f2db4f",
-      "bytes": 231
+      "sha256": "4e9b374f3d639eb8cf70c0f1be4423535eec64ce327a1858151b767fb811c27d",
+      "bytes": 222
     },
     {
       "path": "skills/outer-guide/SKILL.md",
-      "sha256": "0eb7c62f3b41e19b91a89fe6ba910c3bcd83bce1f64efc10244997e6b22e88cb",
-      "bytes": 285
+      "sha256": "a1ccca58b80730fb756a5b26a0e3d1b6f77e5ce08881ed63ead5aa04c979fbd1",
+      "bytes": 277
     }
   ],
   "body": {
