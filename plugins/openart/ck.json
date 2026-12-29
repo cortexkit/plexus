@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-openart",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "OpenArt",
+  "summary": "Create images and video with OpenArt.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "99b816aab39a4a4872bb7ba884b690d51084bbaf939443990833a9d9f13bc72f",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "21bd600bcebf337ef9cf149cc4de075aa155debb309811f6246cc7be97b13e1e",
+      "bytes": 227
+    },
+    {
+      "path": "skills/openart-guide/SKILL.md",
+      "sha256": "3b56609e9d66672e07bdb72a3c87d6ecbc1ce117603de3245cc8c30fe0c7b3c1",
+      "bytes": 238
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.openart/v1",
+      "guide": "skills/openart-guide/SKILL.md"
+    }
+  }
+}

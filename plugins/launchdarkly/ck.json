@@ -14,8 +14,8 @@
   "files": [
     {
       "path": "mcp.json",
-      "sha256": "34fad814ba34e9d9647cb672800a04f3ba97d4428c7934d5b3717d8732fff7d9",
-      "bytes": 454
+      "sha256": "0d4875d72a7c33616517d1adf82bd19a10821ec2ea00d9ef044742415cd62d7a",
+      "bytes": 372
     },
     {
       "path": "plugin.json",
@@ -24,8 +24,8 @@
     },
     {
       "path": "skills/launchdarkly-guide/SKILL.md",
-      "sha256": "b70b2b851df81615b2c5de6a9214b8b93bc1e1ba0e571a2685ca34e9c5c6df7c",
-      "bytes": 343
+      "sha256": "c62c96d610c082657e977d2b5efe6dfa2f0463adcdaae8bbf1281897f4365c6c",
+      "bytes": 376
     }
   ],
   "body": {

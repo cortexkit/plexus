@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-massive",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Massive",
+  "summary": "Look up market data from Massive.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "66e6212ec5a8ceac0d0ff34e6324285cc113985525c51e0c474ea08a5bc4a643",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cf327c71bfad9c9a9809041427b9a2a515e17bd31b711478598117b441d391e3",
+      "bytes": 223
+    },
+    {
+      "path": "skills/massive-guide/SKILL.md",
+      "sha256": "34825735ecb519a817e0b47e84df068fb4753df7b0b1888673ac5ec6936af3f6",
+      "bytes": 283
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.massive/v1",
+      "guide": "skills/massive-guide/SKILL.md"
+    }
+  }
+}

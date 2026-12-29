@@ -311,10 +311,22 @@
       "link": "https://github.com/jina-ai/MCP/"
     }
   },
+  "lark": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://open.larksuite.com/document/mcp_open_tools/end-user-use-remote-mcp-server"
+    }
+  },
   "launchdarkly": {
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://launchdarkly.com/docs/home/getting-started/mcp-hosted"
+    }
+  },
+  "lemlist": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developer.lemlist.com/mcp/setup"
     }
   },
   "linear": {
@@ -323,16 +335,88 @@
     "source": "https://static.linear.app/design-assets/Linear-Brand-Assets.zip?v=3",
     "source_sha256": "94e12fb9c93933e85e2e81cfeb535636ae535a82303fe9ee355e93cd35cc920a"
   },
+  "littlebird": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.littlebird.ai/docs/mcp/"
+    }
+  },
   "logfire": {
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://pydantic.dev/docs/logfire/guides/mcp-server/"
     }
   },
+  "longbridge": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://open.longbridge.com/docs/mcp"
+    }
+  },
+  "lovable": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.lovable.dev/integrations/lovable-mcp-server"
+    }
+  },
+  "lusha": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.lusha.com/mcp/setup"
+    }
+  },
+  "magicpatterns": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.magicpatterns.com/docs/documentation/features/mcp-server/overview"
+    }
+  },
+  "magnific": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.magnific.com/modelcontextprotocol"
+    }
+  },
+  "mailerlite": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://developers.mailerlite.com/mcp"
+    }
+  },
   "make": {
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://developers.make.com/mcp-server/connect-using-oauth"
+    }
+  },
+  "massive": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://massive.com/docs/ai-tools/quickstart"
+    }
+  },
+  "mem": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.mem.ai/mcp/setup"
+    }
+  },
+  "mem0": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.mem0.ai/platform/mem0-mcp"
+    }
+  },
+  "mercury": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.mercury.com/docs/connecting-mercury-mcp"
+    }
+  },
+  "metricool": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.metricool.com/how-to-connect-metricools-mcp-eqp9h"
     }
   },
   "microsoft-learn": {
@@ -359,16 +443,52 @@
       "link": "https://docs.mistral.ai/resources/mcp"
     }
   },
+  "mixpanel": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://github.com/mixpanel/docs/blob/main/docs/mcp.mdx"
+    }
+  },
+  "mobbin": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.mobbin.com/mcp/clients/other"
+    }
+  },
+  "monarch": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://help.monarch.com/hc/en-us/articles/50207234679956-Monarch-MCP-Connector"
+    }
+  },
   "monday": {
     "note": "The mark from monday.com's own plugin repository, on a transparent background. Its app-store icon has a white square behind it.",
     "sha256": "198d4ecc6fcb33bf18e1da84b215d69f902b32ff907ad813b65a1bfa55b7f635",
     "source": "https://raw.githubusercontent.com/mondaycom/mcp/c3034ec0ad1cd5c90f5863535543ad955bacbb2b/assets/logo.svg",
     "source_sha256": "b9f6c653091c78d3ea7f09446f0983799ebd2fdefd6f60780091e1ffc6f2b87a"
   },
+  "monid": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://monid.ai/docs/guide/quickstart-mcp"
+    }
+  },
+  "moomoo": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://open.moomoo.com/mcp-docs/overview"
+    }
+  },
   "motherduck": {
     "none": {
       "reason": "Logo not included in this release.",
       "link": "https://motherduck.com/docs/key-tasks/ai-and-motherduck/mcp-workflows/mcp-setup/"
+    }
+  },
+  "mural": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.mural.co/blog/get-started-with-mural-mcp-server"
     }
   },
   "neon": {
@@ -399,6 +519,12 @@
     "source": "https://www.notion.com/front-static/logo-ios-v2.png",
     "source_sha256": "c5f36638af616579948b2255d14762cbf5d529f160db0710a791943da09d65a6"
   },
+  "omneky": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://www.omneky.com/mcp"
+    }
+  },
   "openai-docs": {
     "none": {
       "reason": "Logo not included in this release.",
@@ -411,10 +537,22 @@
       "link": "https://help.openalex.org/access/connector/"
     }
   },
+  "openart": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://openart.ai/mcp/"
+    }
+  },
   "pagerduty": {
     "sha256": "53a2f7c704c8dea25ecef50a7505ca7adebb23196b18b336fe2d8f97df3706af",
     "source": "https://www.pagerduty.com/favicon/prod/icon.svg",
     "source_sha256": "cd5e1aab481e30ae9b874aa652011560aae097e411b38c76426743caf0518291"
+  },
+  "parallel": {
+    "none": {
+      "reason": "Logo not included in this release.",
+      "link": "https://docs.parallel.ai/integrations/mcp/quickstart"
+    }
   },
   "paypal": {
     "note": "The logo the vendor ships in its own plugin, flattened on white: its last pixel column is transparent.",

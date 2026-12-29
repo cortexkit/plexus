@@ -310,7 +310,7 @@ async fn developer_packages_pass_catalog_consumer_check() {
             "launchdarkly",
             "LaunchDarkly",
             "https://mcp.launchdarkly.com/mcp",
-            SignIn::Key("launchdarkly"),
+            SignIn::OAuth,
         ),
         (
             "logfire",
@@ -489,6 +489,129 @@ async fn developer_packages_pass_catalog_consumer_check() {
             "https://mcp.zapier.com/api/v1/connect",
             SignIn::Key("zapier"),
         ),
+        (
+            "lark",
+            "Lark",
+            "https://mcp.larksuite.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "lemlist",
+            "lemlist",
+            "https://app.lemlist.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "littlebird",
+            "Littlebird",
+            "https://mcp.littlebird.ai/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "longbridge",
+            "Longbridge (Global)",
+            "https://mcp.longbridge.com",
+            SignIn::OAuth,
+        ),
+        (
+            "lovable",
+            "Lovable",
+            "https://mcp.lovable.dev",
+            SignIn::OAuth,
+        ),
+        (
+            "lusha",
+            "Lusha",
+            "https://mcp.lusha.com",
+            SignIn::Key("lusha"),
+        ),
+        (
+            "magicpatterns",
+            "Magic Patterns",
+            "https://mcp.magicpatterns.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "magnific",
+            "Magnific",
+            "https://mcp.magnific.com",
+            SignIn::OAuth,
+        ),
+        (
+            "mailerlite",
+            "MailerLite",
+            "https://mcp.mailerlite.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "massive",
+            "Massive",
+            "https://mcp.massive.com/",
+            SignIn::OAuth,
+        ),
+        ("mem", "Mem", "https://mcp.mem.ai/mcp", SignIn::OAuth),
+        ("mem0", "Mem0", "https://mcp.mem0.ai/mcp", SignIn::OAuth),
+        (
+            "mercury",
+            "Mercury",
+            "https://mcp.mercury.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "metricool",
+            "Metricool",
+            "https://ai.metricool.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "mixpanel",
+            "Mixpanel (US)",
+            "https://mcp.mixpanel.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "mobbin",
+            "Mobbin",
+            "https://api.mobbin.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "monarch",
+            "Monarch Money",
+            "https://api.monarch.com/mcp",
+            SignIn::OAuth,
+        ),
+        ("monid", "Monid", "https://mcp.monid.ai/v1", SignIn::OAuth),
+        (
+            "moomoo",
+            "moomoo",
+            "https://mcp.moomoo.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "mural",
+            "Mural",
+            "https://mcp-canvas.mural.co/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "omneky",
+            "Omneky",
+            "https://mcp.omneky.com/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "openart",
+            "OpenArt",
+            "https://mcp.openart.ai/mcp",
+            SignIn::OAuth,
+        ),
+        (
+            "parallel",
+            "Parallel",
+            "https://mcp.parallel.ai/mcp?login",
+            SignIn::OAuth,
+        ),
     ] {
         match auth {
             SignIn::Public => check_package_with_needs(plugin, title, url, json!([])).await,
@@ -625,7 +748,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 105);
+    assert_eq!(count, 128);
 }
 
 #[test]

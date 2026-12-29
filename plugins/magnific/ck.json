@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-magnific",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Magnific",
+  "summary": "Create and improve images with Magnific.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "fb2f3d52fd2c891a1f569684f79192caff21b6c03912c76355ab12441f5fbe78",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "10bed5d02419db0583db8d2cbc54363fcad3d8ff7a9fd950183692c08366a3de",
+      "bytes": 232
+    },
+    {
+      "path": "skills/magnific-guide/SKILL.md",
+      "sha256": "4873ccdebdbd53deb5bf00baadf4600bb756e58c3b7de30d8f7312099fb74c11",
+      "bytes": 276
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.magnific/v1",
+      "guide": "skills/magnific-guide/SKILL.md"
+    }
+  }
+}

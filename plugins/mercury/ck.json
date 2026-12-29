@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mercury",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mercury",
+  "summary": "Review Mercury accounts, transactions and payment requests.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "d5d7a385d7001626390536c1f64c23431edb2dfee293a16498f3c06d3eddc89b",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2cd921a3e19c39eea27cc1ca38071c136ef9e4432df5741ad11382e8b27fd2ae",
+      "bytes": 249
+    },
+    {
+      "path": "skills/mercury-guide/SKILL.md",
+      "sha256": "a38643639e6406e7caa57a338b9c966c689a2d43eee1424de3f0ef8db513a7b2",
+      "bytes": 342
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mercury/v1",
+      "guide": "skills/mercury-guide/SKILL.md"
+    }
+  }
+}

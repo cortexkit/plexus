@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mailerlite",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "MailerLite",
+  "summary": "Work with MailerLite campaigns and subscribers.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "818b0adeaa75bfe11626c0484226ea04532bab73992c2eca0725a467ca2c6636",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6cdf044a730ea75b686f79ee768253a11004da3b9674e0e59d76a59fa4d8fc6b",
+      "bytes": 243
+    },
+    {
+      "path": "skills/mailerlite-guide/SKILL.md",
+      "sha256": "ff1bb0c0501bbce518e00a03af2596cc043660ce0955ab2cfb92c7df2112c530",
+      "bytes": 264
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mailerlite/v1",
+      "guide": "skills/mailerlite-guide/SKILL.md"
+    }
+  }
+}
