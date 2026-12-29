@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tally",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Tally",
+  "summary": "Create forms and review submissions in Tally.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "418dd91553d6efde356ec57010259e963f3de1dd19862ee5870d8f27221e7fb9",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6f38607ff45752a467c365dd542282c555b8a82c6b747b5676b8d4a3a0c95be9",
+      "bytes": 231
+    },
+    {
+      "path": "skills/tally-guide/SKILL.md",
+      "sha256": "a9021103e16b171e7f7afba18e7a5a2ee2fde8a7627ac2db2a02de439e8a88ba",
+      "bytes": 282
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tally/v1",
+      "guide": "skills/tally-guide/SKILL.md"
+    }
+  }
+}

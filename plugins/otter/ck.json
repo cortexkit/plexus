@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-otter",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Otter.ai",
+  "summary": "Search meeting notes and transcripts in Otter.ai.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "6a530bb10218936d13cceb65965223ea8858125f53569a88e500af35b624bec2",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "38770185bb8c54ffc95a897ecae3ea0bd5800d5c056aa50430cec164838a3e42",
+      "bytes": 238
+    },
+    {
+      "path": "skills/otter-guide/SKILL.md",
+      "sha256": "94fa4096a38aadf1c621ce8405b2d041d6186fa8fe20c984e959f84d7260cd0d",
+      "bytes": 279
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.otter/v1",
+      "guide": "skills/otter-guide/SKILL.md"
+    }
+  }
+}

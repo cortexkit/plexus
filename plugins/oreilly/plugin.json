@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "oreilly",
+  "displayName": "O’Reilly Learning",
+  "description": "Find books, videos, and courses in O’Reilly Learning.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

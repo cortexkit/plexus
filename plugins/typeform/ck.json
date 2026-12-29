@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-typeform",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Typeform",
+  "summary": "Build forms and review responses in Typeform.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "4af56128dac818647bfae41b47d421594c89859f14e7f9c602770574dd564cfd",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4b0a459c24f03b0f9741e125e74a19f37c0172077dcac599c4de68d5ccb71600",
+      "bytes": 237
+    },
+    {
+      "path": "skills/typeform-guide/SKILL.md",
+      "sha256": "1c7615351a376d5573c67aee7984a97e5631ecd38c8f7d5e5546bca143e5063c",
+      "bytes": 358
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.typeform/v1",
+      "guide": "skills/typeform-guide/SKILL.md"
+    }
+  }
+}

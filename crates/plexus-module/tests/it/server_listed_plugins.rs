@@ -131,6 +131,132 @@ async fn next_vendor_packages_pass_catalog_consumer_check() {
 }
 
 #[tokio::test]
+async fn everyday_oauth_packages_pass_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        (
+            "adobe-brand-intelligence",
+            "Adobe Brand Intelligence",
+            "https://abi-mcp.adobe.io/mcp",
+        ),
+        ("basecamp", "Basecamp", "https://mcp.basecamp.com/mcp"),
+        ("cal-com", "Cal.com", "https://mcp.cal.com/mcp"),
+        ("calendly", "Calendly", "https://mcp.calendly.com/"),
+        (
+            "constant-contact",
+            "Constant Contact",
+            "https://mcp.apps.constantcontact.com/cc_public_api/mcp",
+        ),
+        (
+            "copilot-money",
+            "Copilot Money",
+            "https://mcp.copilot.money/mcp",
+        ),
+        ("evernote", "Evernote", "https://mcp.evernote.com/mcp"),
+        ("fathom", "Fathom", "https://api.fathom.ai/mcp"),
+        (
+            "fathom-finance",
+            "Fathom Reporting",
+            "https://api.fathom.dev/mcp",
+        ),
+        ("fireflies", "Fireflies.ai", "https://api.fireflies.ai/mcp"),
+        ("gorgias", "Gorgias", "https://mcp.gorgias.com/mcp"),
+        ("help-scout", "Help Scout", "https://mcp.helpscout.net/mcp"),
+        ("jotform", "Jotform", "https://mcp.jotform.com/"),
+        ("kit", "Kit", "https://app.kit.com/mcp"),
+        ("klaviyo", "Klaviyo", "https://mcp.klaviyo.com/mcp"),
+        ("mailchimp", "Mailchimp", "https://mcp.mailchimp.com/mcp"),
+        ("mapbox", "Mapbox", "https://mcp.mapbox.com/mcp"),
+        (
+            "oreilly",
+            "O’Reilly Learning",
+            "https://api.oreilly.com/api/search/v1/mcp",
+        ),
+        ("otter", "Otter.ai", "https://mcp.otter.ai/mcp"),
+        ("read-ai", "Read AI", "https://api.read.ai/mcp"),
+        ("readwise", "Readwise", "https://mcp2.readwise.io/mcp"),
+        (
+            "robinhood",
+            "Robinhood",
+            "https://agent.robinhood.com/mcp/trading",
+        ),
+        (
+            "superhuman-mail",
+            "Superhuman Mail",
+            "https://mcp.mail.superhuman.com/mcp",
+        ),
+        (
+            "surveymonkey",
+            "SurveyMonkey",
+            "https://mcp.surveymonkey.com/mcp",
+        ),
+        ("tally", "Tally", "https://api.tally.so/mcp"),
+        ("tidycal", "TidyCal", "https://tidycal.com/mcp"),
+        ("tomtom", "TomTom Maps", "https://mcp.tomtom.com/maps"),
+        ("typeform", "Typeform", "https://api.typeform.com/mcp"),
+        (
+            "udemy-business",
+            "Udemy Business",
+            "https://api.udemy.com/mcp",
+        ),
+    ] {
+        check_package(plugin, title, url).await;
+    }
+}
+
+#[tokio::test]
+async fn everyday_anonymous_packages_pass_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        ("alltrails", "AllTrails", "https://www.alltrails.com/mcp"),
+        (
+            "coingecko",
+            "CoinGecko",
+            "https://mcp.api.coingecko.com/mcp",
+        ),
+        ("kiwi-com", "Kiwi.com", "https://mcp.kiwi.com/"),
+        ("shop", "Shop", "https://mcp.shop.com/"),
+        (
+            "squarespace-domains",
+            "Squarespace Domains",
+            "https://mcp.squarespace.com/mcp",
+        ),
+        ("taskrabbit", "Taskrabbit", "https://mcp.taskrabbit.com/mcp"),
+        (
+            "tomorrow-weather",
+            "Tomorrow.io Weather",
+            "https://api.tomorrow.io/v4/weather-intelligence/mcp",
+        ),
+        (
+            "tripadvisor",
+            "Tripadvisor",
+            "https://production.ai-mcp-extensibility-prd.tamg.cloud/ogMvjY4De1G7CiHanMOAgddl/mcp",
+        ),
+        (
+            "viator",
+            "Viator",
+            "https://exp-app-mcp.prod.ep.viator.com/mcp",
+        ),
+    ] {
+        check_package_with_needs(plugin, title, url, Value::Null).await;
+    }
+}
+
+#[tokio::test]
+async fn everyday_api_key_packages_pass_catalog_consumer_check() {
+    for (plugin, title, url) in [
+        ("brevo", "Brevo", "https://mcp.brevo.com/v1/brevo/mcp"),
+        (
+            "google-maps",
+            "Google Maps",
+            "https://mapstools.googleapis.com/mcp",
+        ),
+        ("intercom", "Intercom (US)", "https://mcp.intercom.com/mcp"),
+        ("zapier", "Zapier", "https://mcp.zapier.com/api/v1/connect"),
+    ] {
+        check_package_with_needs(plugin, title, url, json!([{"provider": plugin}])).await;
+    }
+}
+
+#[tokio::test]
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
         (
@@ -255,7 +381,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 40);
+    assert_eq!(count, 82);
 }
 
 #[test]
@@ -400,7 +526,7 @@ async fn check_package_review(
             .any(|line| line == tools_line),
         "{plugin}: {reply}"
     );
-    assert_eq!(result["needs"], needs);
+    assert_eq!(result["needs"], needs, "{plugin}: {reply}");
 
     let member = |path| members.iter().find(|(name, _)| *name == path).unwrap().1;
     let portable: Value = serde_json::from_slice(member("plugin.json")).unwrap();

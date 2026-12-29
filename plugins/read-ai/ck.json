@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-read-ai",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Read AI",
+  "summary": "Find and review meeting reports and transcripts in Read AI.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "9979f2514cca892d8b21608de786ee917f473e9399f7d37c667e2719819e07ce",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3f72f137f0f5797257add0f1397bb5c22fa8abcde7ca60e34d2d5482711679f2",
+      "bytes": 249
+    },
+    {
+      "path": "skills/read-ai-guide/SKILL.md",
+      "sha256": "53e5f969b7c590cd1e476304eab68c399ec1b124cedcc7ecddc4971851655f0a",
+      "bytes": 328
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.read_ai/v1",
+      "guide": "skills/read-ai-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-taskrabbit",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Taskrabbit",
+  "summary": "Check prices and availability for local home services.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c1061c970654a1781a2edefa2ff90a301fe02f40e4e62035fd6e5b57a9ec6bf3",
+      "bytes": 331
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "90ccd803f7d98a2812dc2467a2972078cf0ea0e35a14c0fb93139ee42afed32b",
+      "bytes": 250
+    },
+    {
+      "path": "skills/taskrabbit-guide/SKILL.md",
+      "sha256": "90af0dd4a23a41caefa65621472d45b1ae3216801ba439c3d74d73292baaa3d1",
+      "bytes": 296
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.taskrabbit/v1",
+      "guide": "skills/taskrabbit-guide/SKILL.md"
+    }
+  }
+}

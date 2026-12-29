@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-intercom",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Intercom (US)",
+  "summary": "Find conversations, customers, and help articles in Intercom.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "19ba84ed92f2a1723803f607f7f9f386e9109d46f6eac69f33d2e853828b0a23",
+      "bytes": 442
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3ec051ab0452349aecea9a52ad3ba0a36d81bb6255cb68884ffa902eecade7c5",
+      "bytes": 258
+    },
+    {
+      "path": "skills/intercom-guide/SKILL.md",
+      "sha256": "0e25c779e2e7e32e0f3fc46a474c75c939a1735ad64f2667aeba759978e5facf",
+      "bytes": 365
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.intercom/v1",
+      "guide": "skills/intercom-guide/SKILL.md"
+    }
+  }
+}

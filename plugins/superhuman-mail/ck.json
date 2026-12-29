@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-superhuman-mail",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Superhuman Mail",
+  "summary": "Search your inbox and manage your calendar in Superhuman Mail.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "b9f7fe632c00e06177a7e864f173a68fd7492959eba00dea0ea831f32f9e157e",
+      "bytes": 378
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "136d3062635e973f10946de17515862d81cd91e55b250c95d192e6d6626c88e9",
+      "bytes": 268
+    },
+    {
+      "path": "skills/superhuman-mail-guide/SKILL.md",
+      "sha256": "aff94fd06fc356e7de09ddc1f13ca73c9208f592176380d769b343f7e27aacd2",
+      "bytes": 337
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.superhuman_mail/v1",
+      "guide": "skills/superhuman-mail-guide/SKILL.md"
+    }
+  }
+}

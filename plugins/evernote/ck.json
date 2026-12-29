@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-evernote",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Evernote",
+  "summary": "Find, read, and create notes in Evernote.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "02c0ceeff37cfbfc270ed85b3af70da19a517b50e3c26f831c5c89b097b6d409",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "de8086a780d565f082da1b3cf25cbb5d21e9c3de3abb8e8ad7f9211210172c57",
+      "bytes": 233
+    },
+    {
+      "path": "skills/evernote-guide/SKILL.md",
+      "sha256": "136d5c58e5c59acc3f8af6a853ff9f093899260d8b2e5123228d05e81d065e40",
+      "bytes": 327
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.evernote/v1",
+      "guide": "skills/evernote-guide/SKILL.md"
+    }
+  }
+}

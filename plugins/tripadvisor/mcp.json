@@ -1,0 +1,16 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "tripadvisor": {
+      "type": "streamable-http",
+      "url": "https://production.ai-mcp-extensibility-prd.tamg.cloud/ogMvjY4De1G7CiHanMOAgddl/mcp",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "none"
+          }
+        }
+      }
+    }
+  }
+}

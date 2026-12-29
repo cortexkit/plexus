@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-kiwi-com",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Kiwi.com",
+  "summary": "Find flights and booking links on Kiwi.com.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c08951eb6398b7b119b85580d660bf71e1558a462aa16eb00e611a1247c7bdf3",
+      "bytes": 320
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "010d66f784c5756992f2e66b7aca5eb92f06a5a2ae591f3ed5bfb4d3421604a9",
+      "bytes": 235
+    },
+    {
+      "path": "skills/kiwi-com-guide/SKILL.md",
+      "sha256": "f017f5520eb876473e51fbd86957ac8da9eb143735dc18b96c4d6aa8dc7e0f5a",
+      "bytes": 316
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.kiwi_com/v1",
+      "guide": "skills/kiwi-com-guide/SKILL.md"
+    }
+  }
+}

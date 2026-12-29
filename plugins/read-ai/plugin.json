@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "read-ai",
+  "displayName": "Read AI",
+  "description": "Find and review meeting reports and transcripts in Read AI.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

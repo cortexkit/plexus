@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-zapier",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Zapier",
+  "summary": "Use the apps and actions you connect to Zapier MCP.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c6541486581a143cf313c0e24ff4c2255683ceb648e8bef4779b1c2b0c516664",
+      "bytes": 447
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "fc45870cdb58120a01a2005b7cd4e50e8605d34a2186a96ad1664e9269a2484d",
+      "bytes": 239
+    },
+    {
+      "path": "skills/zapier-guide/SKILL.md",
+      "sha256": "fd96a66be9c6e7d1ba9e8768727469c3d83f44f3f0c0207a7e4e5cb284003fb7",
+      "bytes": 334
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.zapier/v1",
+      "guide": "skills/zapier-guide/SKILL.md"
+    }
+  }
+}

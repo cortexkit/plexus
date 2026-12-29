@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fireflies",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Fireflies.ai",
+  "summary": "Find meeting transcripts and summaries in Fireflies.ai.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "fc37e8854ffd5bcea21a191751d6cfbdea933ec8b3f39346efa47c492e3324bb",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f63d72fc30771b42fe8fb0ffe521b6ae0d8583f9e007a1e2098e26a9da2d17c6",
+      "bytes": 252
+    },
+    {
+      "path": "skills/fireflies-guide/SKILL.md",
+      "sha256": "0da66bffb1e875a45b00e2612006fb191a99490e069057f98f96f29e19504ae8",
+      "bytes": 282
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fireflies/v1",
+      "guide": "skills/fireflies-guide/SKILL.md"
+    }
+  }
+}

@@ -1,9 +1,21 @@
 {
+  "adobe-brand-intelligence": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.adobe.com/adobe-brand-intelligence/guides/mcp-integration/"
+    }
+  },
   "airtable": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "d2509a0d798cbde422f1c89ebf61c80f462b240a1a9f96b871f0d6637422fdc8",
     "source": "https://raw.githubusercontent.com/Airtable/skills/812ee67f1fd3d76fb45ff8df40afaa0448602ba8/plugins/airtable/assets/icon.svg",
     "source_sha256": "1875d18bf33291f53d2c78e9e9485551ab45d998a5cef8ad25c966f518e57d45"
+  },
+  "alltrails": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://support.alltrails.com/hc/en-us/articles/47343827423764-AllTrails-integrations-with-AI-assistants"
+    }
   },
   "amplitude": {
     "sha256": "cf66eaba6c9d11aaa0307a148acb2bdd73bfc523ab47fc31519c96f8cce609fe",
@@ -22,6 +34,30 @@
     "source": "https://a.storyblok.com/f/234930/cc1430be9f/attio-logo-pack.zip",
     "source_sha256": "f2a55cbfd8705514b266aea70580452465f1977962a1f34501443b0d23e8db6d"
   },
+  "basecamp": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://basecamp.com/ai"
+    }
+  },
+  "brevo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.brevo.com/docs/integration-guide"
+    }
+  },
+  "cal-com": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://cal.com/docs/mcp-server"
+    }
+  },
+  "calendly": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.calendly.com/docs/mcp/calendly-mcp-server"
+    }
+  },
   "canva": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "f9b294f13f7706bf3311dda960936d923102929963016e27baed998b6dc06060",
@@ -39,16 +75,58 @@
     "source": "https://raw.githubusercontent.com/cloudflare/skills/632f781b4a1f889050af7dbf70e83375135ba1ad/icon.png",
     "source_sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290"
   },
+  "coingecko": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.coingecko.com/ai-integration/mcp-server"
+    }
+  },
+  "constant-contact": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developer.constantcontact.com/mcp_server"
+    }
+  },
+  "copilot-money": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.copilot.money/connector"
+    }
+  },
   "datadog": {
     "sha256": "675b0e04fac5a0026f38e23e04e43201eaee4f1918a73cf65eb3c36f842267b8",
     "source": "https://play-lh.googleusercontent.com/Q5ICznddz5-D3K2Cp_QgoSAbdAnqqWGQw2GYajAF4BrBE3ev_7qW3eb7y5LwpQak1dyYg_ovn5YSkGKeg5aX=w512-h512",
     "source_sha256": "fb4a81e22f45af8deb6150401f2668364c063d33b2795a5e219660f03de7586b"
+  },
+  "evernote": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.evernote.com/hc/en-us/articles/51596325640339-Evernote-MCP-Model-Context-Protocol"
+    }
+  },
+  "fathom": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.fathom.ai/mcp-docs"
+    }
+  },
+  "fathom-finance": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.fathomhq.com/features/mcp-server"
+    }
   },
   "figma": {
     "note": "Archive member: Figma Brand Assets/Figma Icon (Full-color)/Figma Icon (Full-color).svg.",
     "sha256": "63a05aa562ac70965f24c2c973cfafad14255b87836b47c3564f0369792de248",
     "source": "https://static.figma.com/uploads/4fbf4d754dbbc027ba1530205f8747cd97d532e5",
     "source_sha256": "79615c11b3a407d978753ce79359a7f1f765cd3332066a61f49ea637031298a0"
+  },
+  "fireflies": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.fireflies.ai/getting-started/mcp-configuration"
+    }
   },
   "gitlab": {
     "sha256": "40993c812004f7c1d4fdc5f3b6cf8b038aa3955ad1a5e0d4a03aad8f81c71959",
@@ -91,6 +169,12 @@
     "source": "https://ssl.gstatic.com/images/branding/productlogos/gmail_2026/v1/web-512dp/logo_gmail_2026_color_2x_web_512dp.png",
     "source_sha256": "da5ae5d407f9401a96dbdce773bb9a46192d16e8753321e9c36a5f251b159791"
   },
+  "google-maps": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.google.com/maps/ai/maps-experience-agent-tools"
+    }
+  },
   "google-sheets": {
     "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
     "sha256": "7c2ace2e31dd971f9550094d93f121941bce7b3cafbb1fa4919bee4add75b22d",
@@ -109,21 +193,75 @@
     "source": "https://ssl.gstatic.com/images/branding/productlogos/tasks_2026/v1/web-512dp/logo_tasks_2026_color_2x_web_512dp.png",
     "source_sha256": "96ffc5fadaceabe17a3ee3c879bc5937b9a3743071e9d2dd11f4b3db3df0c7cc"
   },
+  "gorgias": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.gorgias.com/en-US/connect-your-ai-assistant-to-the-gorgias-mcp-6310546"
+    }
+  },
   "granola": {
     "sha256": "ef50c7f9ff3e3bfec672094999a51b4eb63600aa23414483618ff5675061fbf3",
     "source": "https://www.granola.ai/favicon/favicon.svg",
     "source_sha256": "c42653671d2257bd9605d1794456734012bcfc1632a344fed638116839c8e7a9"
+  },
+  "help-scout": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.helpscout.com/article/1779-connect-your-ai-agent-with-help-scout-to-search-conversations-and-pull-reports"
+    }
   },
   "hugging-face": {
     "sha256": "ef371483345601110709b9a1189ecb824567c8dc2364a4a3061e7f752b301c9e",
     "source": "https://huggingface.co/datasets/huggingface/brand-assets/resolve/233827f481bf0f0f413795f1f3cd1b131f77e55a/hf-logo.svg",
     "source_sha256": "942cad1ccda905ac5a659dfd2d78b344fccfb84a8a3ac3721e08f488205638a0"
   },
+  "intercom": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.intercom.com/docs/guides/mcp"
+    }
+  },
+  "jotform": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.jotform.com/developers/mcp/servers/jotform/"
+    }
+  },
+  "kit": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.kit.com/mcp/kit-mcp"
+    }
+  },
+  "kiwi-com": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.kiwi.com/en/pages/mcp/"
+    }
+  },
+  "klaviyo": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.klaviyo.com/en/docs/connect_to_the_klaviyo_mcp_server"
+    }
+  },
   "linear": {
     "note": "Archive member: linear-icon.svg. Official tiled app icon from Linear's brand kit; the untiled black mark is weak on dark backgrounds.",
     "sha256": "a7371ee28161a44e1a8269a440ca120079b60984ff8a4a11ac4e20b45294b4e7",
     "source": "https://static.linear.app/design-assets/Linear-Brand-Assets.zip?v=3",
     "source_sha256": "94e12fb9c93933e85e2e81cfeb535636ae535a82303fe9ee355e93cd35cc920a"
+  },
+  "mailchimp": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://mailchimp.com/developer/mcp/guides/connect"
+    }
+  },
+  "mapbox": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.mapbox.com/api/guides/mcp-server/"
+    }
   },
   "miro": {
     "note": "Miro's official Google Play icon; the pinned plugin bitmap is 192×192.",
@@ -153,6 +291,18 @@
     "source": "https://www.notion.com/front-static/logo-ios-v2.png",
     "source_sha256": "c5f36638af616579948b2255d14762cbf5d529f160db0710a791943da09d65a6"
   },
+  "oreilly": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.oreilly.com/online-learning/support/mcp-guide.html"
+    }
+  },
+  "otter": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.otter.ai/hc/en-us/articles/35287607569687-Otter-MCP-Server"
+    }
+  },
   "pagerduty": {
     "sha256": "53a2f7c704c8dea25ecef50a7505ca7adebb23196b18b336fe2d8f97df3706af",
     "source": "https://www.pagerduty.com/favicon/prod/icon.svg",
@@ -176,6 +326,24 @@
     "source_sha256": "b02d5fa9e12d74e6bebbdb771f100c47f64600da89835a742602c530d5ffd6a6",
     "note": "Cropped to the tile, without the source's empty margin."
   },
+  "read-ai": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://support.read.ai/hc/en-us/articles/49381158409491-MCP-Server"
+    }
+  },
+  "readwise": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.readwise.io/tools/mcp"
+    }
+  },
+  "robinhood": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://robinhood.com/us/en/support/articles/onboarding-an-external-agent/"
+    }
+  },
   "sanity": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "0e97ec12075aa0b86ee7fdcea5f108df3794ce68fa687f2a515f579142cace93",
@@ -188,10 +356,22 @@
     "source": "https://raw.githubusercontent.com/getsentry/plugin-claude/d2388177a1d6b2726d55befcb829908bda149ed8/assets/logo.svg",
     "source_sha256": "e5935afc31e5084860e5ddafae804b0620d38345bd09250c9ef081edae0ef733"
   },
+  "shop": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://shopify.dev/docs/agents/shop-mcp"
+    }
+  },
   "slack": {
     "sha256": "7735633d19e01d5b3d59c55fb341ad894a2b84b351709b4f5720599c30a1ebc7",
     "source": "https://play-lh.googleusercontent.com/C9w-zv2PzpS-Rr9L8PUveRfv36lfYiB2kPKiEy45ucveIYMCoUW1nKQls5VxXSJyUsNxC_s7nFqpIAbqlLbSKA=w512-h512",
     "source_sha256": "1f4326c20819c5856f1e5146ac91a7ffc17717e3eb01b0729d9b142bf4fdde4e"
+  },
+  "squarespace-domains": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.squarespace.com/mcp/tools/domains"
+    }
   },
   "stripe": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -204,16 +384,82 @@
     "source": "https://supabase.com/brand-assets/supabase-icon-green-transparent.svg",
     "source_sha256": "eb9ffcd100ad26228a578100ba7cbfc5b383e4995338d122abdc6a3b4d210ed3"
   },
+  "superhuman-mail": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.superhuman.com/hc/en-us/articles/46005696690317-Superhuman-Mail-MCP-Server"
+    }
+  },
+  "surveymonkey": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://help.surveymonkey.com/en/surveymonkey/integrations/llm-connectors/"
+    }
+  },
+  "tally": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://developers.tally.so/api-reference/mcp"
+    }
+  },
+  "taskrabbit": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://claude.com/marketplace/plugins/taskrabbit"
+    }
+  },
+  "tidycal": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://tidycal.com/mcp-docs"
+    }
+  },
   "todoist": {
     "sha256": "4c4e26a83eb5c78334ae67948764408c62f04d87edacb802b22a1f4a42d45c21",
     "source": "https://raw.githubusercontent.com/todoist/todoist-mcp/ba262902613daae6fa217ffe26ea419fd719cd04/plugins/todoist/.claude-plugin/icon.png",
     "source_sha256": "4c98567d3c74ff2b9d256d97a9dc04284c19d5b5c3894701a0a19b467b2a1830"
+  },
+  "tomorrow-weather": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.tomorrow.io/reference/mcp-app"
+    }
+  },
+  "tomtom": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.tomtom.com/tomtom-maps-mcp/documentation/quick-setup"
+    }
+  },
+  "tripadvisor": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://claude.com/marketplace/plugins/tripadvisor"
+    }
+  },
+  "typeform": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://www.typeform.com/developers/mcp/core-concepts/"
+    }
+  },
+  "udemy-business": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://business.udemy.com/spotlight/ai-enabled-learning/"
+    }
   },
   "vercel": {
     "note": "Vercel's avatar (white triangle on a black tile) drawn at 512 px; the untiled black mark disappears on dark.",
     "sha256": "4379e7fd2b6000bfd3fc10563036d9908aadd16596804a2e242760de884ac6e7",
     "source": "https://avatars.githubusercontent.com/u/14985020?s=460&v=4",
     "source_sha256": "b6b2a5a1d17838a1b706ce3022176ff89bf4306b7c6e1fed9808edee6b78d501"
+  },
+  "viator": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.viator.com/partner-api/mcp/"
+    }
   },
   "webflow": {
     "sha256": "f502e7852c6902a0897c73a73fefde071ff559ad279929866c8328de235c69e7",
@@ -225,5 +471,11 @@
     "sha256": "4a19e750bda808545f3b84d2d62502aca98a101c58b1f413bd9ab75cea2937fd",
     "source": "https://play-lh.googleusercontent.com/5QoCalg4ySzDncF8lhWUVCYy6UzWnUCBjYB0ouRt8k5QARhiYT78IDcecoa6oGFT_S4UmZBWCaVvJS_Pp-HJqXg=w512-h512",
     "source_sha256": "5a39c1c35a0813ab8925248990100c7d6578d39f3f5de228f9a6e046c9db8251"
+  },
+  "zapier": {
+    "none": {
+      "reason": "This package does not include an icon.",
+      "link": "https://docs.zapier.com/mcp/get-started/connect/other"
+    }
   }
 }

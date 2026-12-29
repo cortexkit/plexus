@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "superhuman-mail",
+  "displayName": "Superhuman Mail",
+  "description": "Search your inbox and manage your calendar in Superhuman Mail.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

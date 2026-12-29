@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mailchimp",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mailchimp",
+  "summary": "Review campaigns and work on marketing emails in Mailchimp.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "b0769e5b91bbcfd3ca5e153b21e09a01244215bc9496dcc1193c4c8c817895a5",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4fdcfdd780b4814fcda0f73f74be1870dc6d9d0dae8b6ef698de7bd5f023b4ae",
+      "bytes": 253
+    },
+    {
+      "path": "skills/mailchimp-guide/SKILL.md",
+      "sha256": "06d5268c243c4094ca277d80973a5b0df984da14baad5dc9580579326aacb0a6",
+      "bytes": 371
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mailchimp/v1",
+      "guide": "skills/mailchimp-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-readwise",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Readwise",
+  "summary": "Search your highlights and saved reading in Readwise.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "1938a27d14a15d4d7263bbe78773efd32acc1a3ea866a837a5efb29b2a5e0c5c",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "9de1cdba7e588bc4f6b56506d37e2feb935aae81670100470880e22ff4717e19",
+      "bytes": 245
+    },
+    {
+      "path": "skills/readwise-guide/SKILL.md",
+      "sha256": "2332067fb1ca61abc8562801fc3053537e1824a28cd4afb459dba86666ff0c51",
+      "bytes": 297
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.readwise/v1",
+      "guide": "skills/readwise-guide/SKILL.md"
+    }
+  }
+}

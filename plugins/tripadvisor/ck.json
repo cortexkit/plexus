@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tripadvisor",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Tripadvisor",
+  "summary": "Find hotels and compare reviews on Tripadvisor.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "72d691abeae4b7185f75265e927d8be4ed50b9925db405d325cf4932d6dfa098",
+      "bytes": 385
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "9f0da1e080ccf9484130d8fc98a600ff9679e9835343644754a2ae55868d339d",
+      "bytes": 245
+    },
+    {
+      "path": "skills/tripadvisor-guide/SKILL.md",
+      "sha256": "d92f9795dcaa01ce68332f7b8b1154a24444b08c1cd59fcb37121146586d44a8",
+      "bytes": 316
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tripadvisor/v1",
+      "guide": "skills/tripadvisor-guide/SKILL.md"
+    }
+  }
+}

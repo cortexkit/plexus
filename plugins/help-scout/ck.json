@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-help-scout",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Help Scout",
+  "summary": "Look up customer conversations and reports in Help Scout.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "5ee16edc72d3b9a1ff2ebd70f3ada0d76247f0268807f6f6442a4e2099f17b16",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "793ee79fe46db45c9c5fd0d73fb9acabce36ce475723333c3c3f9385737bf3a2",
+      "bytes": 253
+    },
+    {
+      "path": "skills/help-scout-guide/SKILL.md",
+      "sha256": "e3619cb11673a60763574e167e5ed25628a9236e3922f7b44b6f0fee6e38c994",
+      "bytes": 328
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.help_scout/v1",
+      "guide": "skills/help-scout-guide/SKILL.md"
+    }
+  }
+}
