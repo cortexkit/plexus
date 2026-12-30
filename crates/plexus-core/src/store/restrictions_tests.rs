@@ -800,6 +800,7 @@ fn the_previous_program_can_read_every_journal_it_knows() {
         new,
         [
             crate::storage::limits_journal::NAME,
+            crate::storage::mail_limits::JOURNAL,
             crate::paired_deny_journal::NAME,
             journal::NAME,
             crate::shared_deny_journal::NAME,
