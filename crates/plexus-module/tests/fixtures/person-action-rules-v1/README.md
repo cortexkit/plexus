@@ -93,6 +93,12 @@ reads `allowed` with `approved_by_person`, or `refused` with `consent_denied`,
 entry of its own. Versions before 0.1.23 kept `held` for good and added that
 second entry.
 
+`history-of-calls-that-asked.json` records that with real calls of a code program: two that wait
+(`first_page`), one that wasn't allowed and one that was allowed and ran (`second_page_after_an_answer`),
+then the first page once more, on which a waiting call has got its yes. Its row keeps its `journal_id`
+and its place. `ended_without_an_answer` has a call whose card ran out and one that ended because the
+plugin was turned off for the Fonso. Its request IDs and times are replaced by fixed ones.
+
 The captures normalize generated rule IDs and the audit entries' timestamps.
 All other fields come from the handlers unchanged.
 

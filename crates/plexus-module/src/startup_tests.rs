@@ -1,3 +1,4 @@
+use super::facade::plugin_tests::pinned_in;
 use super::*;
 use plexus_core::{CredentialSource, GovernanceEngine, RestTransport, Transport};
 use std::pin::Pin;
@@ -765,12 +766,14 @@ fn startup_files(path: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
         .collect()
 }
 
-async fn assert_damage_blocks_start(path: &Path, summary: &str, journal: bool) {
+/// Returns what health and a refused call say.
+async fn assert_damage_blocks_start(path: &Path, summary: &str, journal: bool) -> Value {
     let (mut input, mut responses, module, hello) = start_with_database(path).await;
     // Only a module that says it's ready gets the calls that it has to refuse.
     let update = ready_update(&mut responses, &hello).await;
     ready_ack(&mut input, &update).await;
     let deadline = Instant::now() + RESPONSE_DEADLINE;
+    let mut health = Value::Null;
     for corr in 40.. {
         assert!(Instant::now() < deadline, "damage never reported in health");
         write_frame(
@@ -797,11 +800,13 @@ async fn assert_damage_blocks_start(path: &Path, summary: &str, journal: bool) {
                 json!(["grant-revocations.jsonl"])
             );
         } else {
-            assert!(report["causes"].is_null(), "{report}");
+            assert_eq!(report["causes"][0]["code"], "database_damaged");
         }
+        health = report;
         break;
     }
     let after_detection = startup_files(path);
+    let mut refused = Value::Null;
     for request in [
         bind(100),
         frame(
@@ -819,12 +824,24 @@ async fn assert_damage_blocks_start(path: &Path, summary: &str, journal: bool) {
         assert_eq!(refusal.message, summary);
         assert_eq!(
             refusal.detail,
-            Some(json!({"expected_back": false, "retryable": false}))
+            Some(json!({"expected_back": false, "retryable": false, "causes": health["causes"]}))
         );
         assert!(!subc_protocol::error_codes::is_retryable_route_open_refusal(&refusal));
+        refused = serde_json::to_value(&refusal).unwrap();
     }
     stop_test_startup(&mut input, &mut responses, module).await;
     assert_eq!(startup_files(path), after_detection);
+    // Which measurements stand in health differs from run to run.
+    health.as_object_mut().unwrap().remove("metrics");
+    let mut said = json!({"health": health, "refused_call": refused});
+    // The sample names the folder of macOS and Linux.
+    if cfg!(windows) && journal {
+        let folder = json!("~/.local/share/cortexkit/plexus");
+        for causes in ["/health/causes/0", "/refused_call/detail/causes/0"] {
+            said.pointer_mut(causes).unwrap()["values"]["folder"] = folder.clone();
+        }
+    }
+    said
 }
 
 async fn stop_test_startup(
@@ -849,7 +866,8 @@ async fn rubbish_header_reports_damage_without_replacing_database() {
     let path = directory.join("store.db");
     let bytes = b"not an SQLite database";
     std::fs::write(&path, bytes).unwrap();
-    assert_damage_blocks_start(&path, DATABASE_DAMAGE_SUMMARY, false).await;
+    let said = assert_damage_blocks_start(&path, DATABASE_DAMAGE_SUMMARY, false).await;
+    pinned_in("damaged-store-v1", "database.json", &said);
     assert_only_original_database(&path, bytes);
 }
 
@@ -947,11 +965,16 @@ async fn malformed_permission_journal_reports_damage_before_opening_sqlite() {
     // A readable database must not be used when the journal that protects it is damaged.
     drop(rusqlite::Connection::open(&path).unwrap());
     let before = startup_files(&path);
-    assert_damage_blocks_start(
+    let said = assert_damage_blocks_start(
         &path,
         "A list of removed permissions is damaged, so Service Connections can't start. Run `ck doctor`.",
         true,
     ).await;
+    pinned_in(
+        "damaged-store-v1",
+        "list-of-removed-permissions.json",
+        &said,
+    );
     assert_eq!(startup_files(&path), before);
 }
 

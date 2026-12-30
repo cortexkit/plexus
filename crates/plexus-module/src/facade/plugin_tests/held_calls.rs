@@ -3,6 +3,7 @@
 //! and for Approvals.
 
 use super::*;
+use crate::connections_app_tests::AppRoute;
 use crate::late_calls::pass_for_test;
 use cortexkit_role_tool_provider::result::MAX_RESULT_BYTES;
 use cortexkit_role_tool_provider::{HELD_REPLY_V1, TOOL_RESULT_V1_CAPABILITY};
@@ -444,6 +445,100 @@ async fn a_waiting_card_is_recorded_for_approvals() {
     record(WAITING, "filing.json", filing);
     record(WAITING, "detach.json", detach);
     record(WAITING, "refiling.json", refiling);
+}
+
+/// What an app reads in "Done in your name" about calls that asked: one that waits, one that the
+/// person allowed and that ran, and one that they didn't allow. A row keeps its place when its
+/// card is answered between two reads.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_history_of_calls_that_asked_is_recorded_for_the_apps() {
+    let rig = rig();
+    let ran = rig.hold("program-1", "run-1/plan", "Garden plan").await;
+    rig.desk.answer(&ran, "answered", Some(OPTION_APPROVE));
+    let declined = rig.hold("program-1", "run-1/list", "Shopping list").await;
+    rig.desk.answer(&declined, "answered", Some("deny"));
+    pass_for_test(&rig.state).await;
+    rig.hold("program-1", "run-1/notes", "Notes").await;
+    let late = rig.hold("program-1", "run-1/recipes", "Recipes").await;
+
+    let app = AppRoute::desktop(&rig.state).await;
+    let read = async |params: Value| {
+        let (kind, body) = app.call("audit.list", params.clone()).await;
+        assert_eq!(kind, FrameType::Response, "{body}");
+        json!({"request": {"method": "audit.list", "params": params}, "reply": body})
+    };
+    let codes = |sample: &Value| -> Vec<(String, String)> {
+        let rows = sample["reply"]["entries"].as_array().unwrap();
+        rows.iter()
+            .map(|row| {
+                let text = |name: &str| row[name].as_str().unwrap().to_owned();
+                (text("verdict_code"), text("reason_code"))
+            })
+            .collect()
+    };
+    let pair = |verdict: &str, reason: &str| (verdict.to_owned(), reason.to_owned());
+    let waits = || pair("held", "action_request_created");
+    let allowed = || pair("allowed", "approved_by_person");
+
+    let first = read(json!({"limit": 2})).await;
+    assert_eq!(codes(&first), [waits(), waits()]);
+    rig.desk.answer(&late, "answered", Some(OPTION_APPROVE));
+    pass_for_test(&rig.state).await;
+    let cursor = first["reply"]["next_cursor"].clone();
+    let second = read(json!({"limit": 2, "cursor": cursor})).await;
+    assert_eq!(
+        codes(&second),
+        [pair("refused", "consent_denied"), allowed()]
+    );
+    assert_eq!(second["reply"]["next_cursor"], Value::Null);
+    let again = read(json!({"limit": 2})).await;
+    assert_eq!(codes(&again), [allowed(), waits()]);
+    let place = |sample: &Value| sample["reply"]["entries"][0]["journal_id"].clone();
+    assert_eq!(place(&first), place(&again), "the row keeps its place");
+
+    // The card runs out, and the plugin is turned off while a card is open. Nobody said no.
+    let unanswered = rig.hold("program-1", "run-1/books", "Books").await;
+    rig.desk.answer(&unanswered, "expired", None);
+    pass_for_test(&rig.state).await;
+    let store = rig.state.store();
+    store
+        .revoke_catalog_plugin_access(AGENT, SERVER_PACKAGE, "reserved:prefrontal")
+        .unwrap();
+    let without_an_answer = read(json!({"limit": 3})).await;
+    assert_eq!(
+        codes(&without_an_answer),
+        [
+            pair("refused", "approval_expired"),
+            allowed(),
+            pair("refused", "approval_withdrawn"),
+        ]
+    );
+
+    let mut sample = json!({
+        "first_page": first,
+        "second_page_after_an_answer": second,
+        "first_page_again": again,
+        "ended_without_an_answer": without_an_answer,
+    });
+    let mut requests = Vec::new();
+    for page in sample.as_object_mut().unwrap().values_mut() {
+        for row in page["reply"]["entries"].as_array_mut().unwrap() {
+            let id = row["request_id"].as_str().expect("a held call").to_owned();
+            let known = requests.iter().position(|request| *request == id);
+            let number = known.unwrap_or_else(|| {
+                requests.push(id);
+                requests.len() - 1
+            });
+            row["request_id"] = json!(format!("request-{}", number + 1));
+            row["ts"] = json!(1_767_225_600_000_i64);
+        }
+    }
+    assert_eq!(requests.len(), 5);
+    pinned_in(
+        "person-action-rules-v1",
+        "history-of-calls-that-asked.json",
+        &sample,
+    );
 }
 
 /// Automations must see nothing of all this before it is switched on.

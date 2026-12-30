@@ -1,0 +1,39 @@
+{
+  "health": {
+    "causes": [
+      {
+        "code": "database_damaged",
+        "group": "disk",
+        "module": "cortexkit-store",
+        "values": {
+          "module": {
+            "id": "plexus"
+          }
+        }
+      }
+    ],
+    "op": "health.check",
+    "status": "failing",
+    "summary": "Your connections and permissions can't be read, because Service Connections' database is damaged. Run `ck doctor`."
+  },
+  "refused_call": {
+    "code": "store_damaged",
+    "detail": {
+      "causes": [
+        {
+          "code": "database_damaged",
+          "group": "disk",
+          "module": "cortexkit-store",
+          "values": {
+            "module": {
+              "id": "plexus"
+            }
+          }
+        }
+      ],
+      "expected_back": false,
+      "retryable": false
+    },
+    "message": "Your connections and permissions can't be read, because Service Connections' database is damaged. Run `ck doctor`."
+  }
+}

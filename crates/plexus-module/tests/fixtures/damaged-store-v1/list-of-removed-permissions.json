@@ -1,0 +1,45 @@
+{
+  "health": {
+    "causes": [
+      {
+        "code": "list_damaged",
+        "group": "disk",
+        "values": {
+          "files": {
+            "names": [
+              "grant-revocations.jsonl"
+            ],
+            "total": 1
+          },
+          "folder": "~/.local/share/cortexkit/plexus"
+        }
+      }
+    ],
+    "op": "health.check",
+    "status": "failing",
+    "summary": "A list of removed permissions is damaged, so Service Connections can't start. Run `ck doctor`."
+  },
+  "refused_call": {
+    "code": "store_damaged",
+    "detail": {
+      "causes": [
+        {
+          "code": "list_damaged",
+          "group": "disk",
+          "values": {
+            "files": {
+              "names": [
+                "grant-revocations.jsonl"
+              ],
+              "total": 1
+            },
+            "folder": "~/.local/share/cortexkit/plexus"
+          }
+        }
+      ],
+      "expected_back": false,
+      "retryable": false
+    },
+    "message": "A list of removed permissions is damaged, so Service Connections can't start. Run `ck doctor`."
+  }
+}

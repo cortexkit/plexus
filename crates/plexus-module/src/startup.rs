@@ -1,6 +1,7 @@
 //! Synchronous initialization, isolated from the daemon connection reader.
 
 use super::*;
+use cortexkit_causes::{Cause, Causes};
 use plexus_core::storage::OpenError;
 use std::future::Future;
 use std::pin::Pin;
@@ -17,7 +18,7 @@ pub(super) enum Outcome<T> {
 }
 
 pub(super) enum Blocked {
-    Database,
+    Database(Cause),
     Journal(PathBuf),
 }
 
@@ -27,7 +28,9 @@ impl Blocked {
             return None;
         };
         match error.as_ref() {
-            OpenError::Store(error) if error.is_damaged() => Some(Self::Database),
+            OpenError::Store(error) if error.is_damaged() => {
+                Some(Self::Database(error.cause(DEFAULT_MODULE_ID)))
+            }
             OpenError::DamagedJournal { path, .. } => Some(Self::Journal(path.clone())),
             _ => None,
         }
@@ -35,9 +38,21 @@ impl Blocked {
 
     fn summary(&self) -> String {
         match self {
-            Self::Database => "Your connections and permissions can't be read, because Service Connections' database is damaged. Run `ck doctor`.".into(),
+            Self::Database(_) => "Your connections and permissions can't be read, because Service Connections' database is damaged. Run `ck doctor`.".into(),
             Self::Journal(_) => format!("{} Run `ck doctor`.", doctor::DAMAGED_JOURNAL),
         }
+    }
+
+    /// The same for the apps, which say it in the person's language.
+    fn causes(&self) -> Option<Causes> {
+        let cause = match self {
+            Self::Database(cause) => cause.clone(),
+            Self::Journal(path) => {
+                let files = path.file_name().and_then(|name| name.to_str());
+                doctor::damaged_journal_reason(files).cause()?
+            }
+        };
+        Causes::new(vec![cause]).ok()
     }
 }
 
@@ -543,7 +558,13 @@ pub(super) async fn handle_warming_frame(
                     None => "Plexus is initializing; retry shortly".into(),
                 },
                 detail: Some(match blocked {
-                    Some(_) => json!({"expected_back": false, "retryable": false}),
+                    Some(blocked) => {
+                        let mut detail = json!({"expected_back": false, "retryable": false});
+                        if let Some(causes) = blocked.causes() {
+                            detail["causes"] = json!(causes);
+                        }
+                        detail
+                    }
                     None => json!({"reason": "module_initializing"}),
                 }),
             };
@@ -596,19 +617,11 @@ fn blocked_report(
 
     let mut metrics = metrics.unwrap_or_else(|| json!({}));
     metrics["ready"] = json!(true);
-    let summary = blocked.summary();
     let report = HealthReport {
         status: HealthStatus::Failing,
         detail: None,
-        summary: Some(summary.clone()),
+        summary: Some(blocked.summary()),
         metrics: Some(metrics),
     };
-    match blocked {
-        Blocked::Database => HealthAnswer::new(report),
-        Blocked::Journal(path) => {
-            let files = path.file_name().and_then(|name| name.to_str());
-            let finding = health::Finding::degrades(summary, doctor::damaged_journal_reason(files));
-            health::answer(report, &[finding])
-        }
-    }
+    HealthAnswer::new(report).with_causes(blocked.causes())
 }

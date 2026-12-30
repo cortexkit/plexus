@@ -499,6 +499,29 @@ fn an_answered_call_has_one_row() {
     assert_eq!(entries[0].outcome, "completed");
 }
 
+/// Catches a declined call listed twice, as a question and as its end. Without its request only the
+/// end says something, so then it stands there.
+#[test]
+fn a_question_that_ended_without_a_yes_has_one_row() {
+    let (_scratch, store, db) = fixture();
+    db.execute_batch(
+        "INSERT INTO action_requests (principal,request_id,connection_id,action,args_snapshot,schema_hash,requester,status,expires_at,created_at_ms)
+            VALUES ('owner','held','mail','send','{}','hash','owner','denied',10,1);
+         INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,action,decision,reason_code,gate,request_id,held_request_id)
+            VALUES (1,'owner','owner','owner','mail','send','deny','action_request_created','policy','attempt','held'),
+                   (2,'owner','person','owner','mail','send','deny','consent_denied','policy','held',NULL);",
+    )
+    .unwrap();
+    let rows = || {
+        let entries = page(&store, InvokeAuditFilter::default()).entries;
+        let row = |entry: &InvokeAuditEntry| (entry.ts, entry.reason_code.clone());
+        entries.iter().map(row).collect::<Vec<_>>()
+    };
+    assert_eq!(rows(), [(1, "consent_denied".to_owned())]);
+    db.execute("DELETE FROM action_requests", []).unwrap();
+    assert_eq!(rows(), [(2, "consent_denied".to_owned())]);
+}
+
 /// Catches a call that still reads as waiting after its card was answered or ended.
 #[test]
 fn a_held_call_says_how_its_card_ended() {

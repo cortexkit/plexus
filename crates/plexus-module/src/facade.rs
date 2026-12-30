@@ -1907,7 +1907,7 @@ pub(crate) mod plugin_tests {
         pinned_in("plugin-access-v1", name, reply);
     }
 
-    fn pinned_in(version: &str, name: &str, reply: &Value) {
+    pub(crate) fn pinned_in(version: &str, name: &str, reply: &Value) {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures")
             .join(version);

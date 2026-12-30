@@ -195,6 +195,12 @@ fn invoke_audit_sql(one_connection: bool, one_agent: bool) -> String {
            AND NOT (d.decision='allow' AND d.request_id IS NOT NULL AND EXISTS (
                 SELECT 1 FROM action_requests asked INDEXED BY idx_action_requests_claimed_request
                 WHERE asked.principal=d.principal AND asked.claimed_request_id=d.request_id))
+           -- The same for a question that ended without a yes: its end has a row of its own,
+           -- which carries the ID of the question's request.
+           AND NOT (d.reason_code IN ('consent_denied','consent_expired','consent_withdrawn','consent_outdated')
+                AND d.held_request_id IS NULL AND EXISTS (
+                SELECT 1 FROM action_requests ended
+                WHERE ended.principal=d.principal AND ended.request_id=d.request_id))
            -- Without its request nobody knows how a question ended, only that it did.
            AND NOT (d.held_request_id IS NOT NULL AND held.request_id IS NULL AND card.id IS NULL
                 AND d.reason_code IN ('action_request_created','access_pending'))

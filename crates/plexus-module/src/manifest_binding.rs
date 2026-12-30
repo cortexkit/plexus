@@ -396,8 +396,10 @@ mod tests {
             discovered().await;
             assert_eq!(reader.0.load(Ordering::SeqCst), 0);
         }
-        registry.set_bot_residence("test-agent", BotResidence::Local);
+        // A stop doesn't wait for a pass, so one from before can still be running here. The move
+        // has to stand before the Fonso lives here, or that pass would rightly read the bot.
         crate::test_support::stage_arriving_bot(state.store(), "test-agent");
+        registry.set_bot_residence("test-agent", BotResidence::Local);
         discovered().await;
         assert_eq!(reader.0.load(Ordering::SeqCst), 0, "its move isn't over");
         crate::test_support::abort_arriving_bot(state.store(), "test-agent");

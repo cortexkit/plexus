@@ -1,0 +1,253 @@
+{
+  "ended_without_an_answer": {
+    "reply": {
+      "entries": [
+        {
+          "action_label": "edit",
+          "card_ref": null,
+          "connection_label": "Zeta",
+          "holder": {
+            "agent_id": "agent-a",
+            "kind": "agent"
+          },
+          "holder_name": "a Fonso (agent-a)",
+          "journal_id": 12,
+          "outcome": "no outcome recorded",
+          "outcome_code": null,
+          "reason": "The approval expired",
+          "reason_code": "approval_expired",
+          "request_id": "request-1",
+          "rule_id": null,
+          "targets": [],
+          "title": "Edit",
+          "ts": 1767225600000,
+          "verdict": "Refused",
+          "verdict_code": "refused"
+        },
+        {
+          "action_label": "edit",
+          "card_ref": null,
+          "connection_label": "Zeta",
+          "holder": {
+            "agent_id": "agent-a",
+            "kind": "agent"
+          },
+          "holder_name": "a Fonso (agent-a)",
+          "journal_id": 9,
+          "outcome": "completed",
+          "outcome_code": "completed",
+          "reason": "You allowed this call",
+          "reason_code": "approved_by_person",
+          "request_id": "request-2",
+          "rule_id": null,
+          "targets": [],
+          "title": "Edit",
+          "ts": 1767225600000,
+          "verdict": "Allowed",
+          "verdict_code": "allowed"
+        },
+        {
+          "action_label": "edit",
+          "card_ref": null,
+          "connection_label": "Zeta",
+          "holder": {
+            "agent_id": "agent-a",
+            "kind": "agent"
+          },
+          "holder_name": "a Fonso (agent-a)",
+          "journal_id": 8,
+          "outcome": "no outcome recorded",
+          "outcome_code": null,
+          "reason": "The approval was withdrawn",
+          "reason_code": "approval_withdrawn",
+          "request_id": "request-3",
+          "rule_id": null,
+          "targets": [],
+          "title": "Edit",
+          "ts": 1767225600000,
+          "verdict": "Refused",
+          "verdict_code": "refused"
+        }
+      ],
+      "next_cursor": 8
+    },
+    "request": {
+      "method": "audit.list",
+      "params": {
+        "limit": 3
+      }
+    }
+  },
+  "first_page": {
+    "reply": {
+      "entries": [
+        {
+          "action_label": "edit",
+          "card_ref": null,
+          "connection_label": "Zeta",
+          "holder": {
+            "agent_id": "agent-a",
+            "kind": "agent"
+          },
+          "holder_name": "a Fonso (agent-a)",
+          "journal_id": 9,
+          "outcome": "no outcome recorded",
+          "outcome_code": null,
+          "reason": "Approval is required for this call",
+          "reason_code": "action_request_created",
+          "request_id": "request-2",
+          "rule_id": null,
+          "targets": [],
+          "title": "Edit",
+          "ts": 1767225600000,
+          "verdict": "Held for approval",
+          "verdict_code": "held"
+        },
+        {
+          "action_label": "edit",
+          "card_ref": null,
+          "connection_label": "Zeta",
+          "holder": {
+            "agent_id": "agent-a",
+            "kind": "agent"
+          },
+          "holder_name": "a Fonso (agent-a)",
+          "journal_id": 8,
+          "outcome": "no outcome recorded",
+          "outcome_code": null,
+          "reason": "Approval is required for this call",
+          "reason_code": "action_request_created",
+          "request_id": "request-3",
+          "rule_id": null,
+          "targets": [],
+          "title": "Edit",
+          "ts": 1767225600000,
+          "verdict": "Held for approval",
+          "verdict_code": "held"
+        }
+      ],
+      "next_cursor": 8
+    },
+    "request": {
+      "method": "audit.list",
+      "params": {
+        "limit": 2
+      }
+    }
+  },
+  "first_page_again": {
+    "reply": {
+      "entries": [
+        {
+          "action_label": "edit",
+          "card_ref": null,
+          "connection_label": "Zeta",
+          "holder": {
+            "agent_id": "agent-a",
+            "kind": "agent"
+          },
+          "holder_name": "a Fonso (agent-a)",
+          "journal_id": 9,
+          "outcome": "completed",
+          "outcome_code": "completed",
+          "reason": "You allowed this call",
+          "reason_code": "approved_by_person",
+          "request_id": "request-2",
+          "rule_id": null,
+          "targets": [],
+          "title": "Edit",
+          "ts": 1767225600000,
+          "verdict": "Allowed",
+          "verdict_code": "allowed"
+        },
+        {
+          "action_label": "edit",
+          "card_ref": null,
+          "connection_label": "Zeta",
+          "holder": {
+            "agent_id": "agent-a",
+            "kind": "agent"
+          },
+          "holder_name": "a Fonso (agent-a)",
+          "journal_id": 8,
+          "outcome": "no outcome recorded",
+          "outcome_code": null,
+          "reason": "Approval is required for this call",
+          "reason_code": "action_request_created",
+          "request_id": "request-3",
+          "rule_id": null,
+          "targets": [],
+          "title": "Edit",
+          "ts": 1767225600000,
+          "verdict": "Held for approval",
+          "verdict_code": "held"
+        }
+      ],
+      "next_cursor": 8
+    },
+    "request": {
+      "method": "audit.list",
+      "params": {
+        "limit": 2
+      }
+    }
+  },
+  "second_page_after_an_answer": {
+    "reply": {
+      "entries": [
+        {
+          "action_label": "edit",
+          "card_ref": null,
+          "connection_label": "Zeta",
+          "holder": {
+            "agent_id": "agent-a",
+            "kind": "agent"
+          },
+          "holder_name": "a Fonso (agent-a)",
+          "journal_id": 4,
+          "outcome": "no outcome recorded",
+          "outcome_code": null,
+          "reason": "Permission was denied",
+          "reason_code": "consent_denied",
+          "request_id": "request-4",
+          "rule_id": null,
+          "targets": [],
+          "title": "Edit",
+          "ts": 1767225600000,
+          "verdict": "Refused",
+          "verdict_code": "refused"
+        },
+        {
+          "action_label": "edit",
+          "card_ref": null,
+          "connection_label": "Zeta",
+          "holder": {
+            "agent_id": "agent-a",
+            "kind": "agent"
+          },
+          "holder_name": "a Fonso (agent-a)",
+          "journal_id": 3,
+          "outcome": "completed",
+          "outcome_code": "completed",
+          "reason": "You allowed this call",
+          "reason_code": "approved_by_person",
+          "request_id": "request-5",
+          "rule_id": null,
+          "targets": [],
+          "title": "Edit",
+          "ts": 1767225600000,
+          "verdict": "Allowed",
+          "verdict_code": "allowed"
+        }
+      ],
+      "next_cursor": null
+    },
+    "request": {
+      "method": "audit.list",
+      "params": {
+        "cursor": 8,
+        "limit": 2
+      }
+    }
+  }
+}
