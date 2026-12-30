@@ -1420,6 +1420,7 @@ fn tools_for<'a>(
     params: &Map<String, Value>,
     mut tools: Vec<CatalogTool>,
     plugins: &'a PluginSnapshot,
+    visible: &impl Fn(&str) -> bool,
 ) -> Result<SelectedTools<'a>, ErrorBody> {
     if preset.is_some_and(|preset| !serves_preset(preset)) {
         return Err(invalid_request("preset", "unknown plexus catalog preset"));
@@ -1470,6 +1471,7 @@ fn tools_for<'a>(
             tools,
             plugin_tags,
             (preset == Some("head")).then_some(plugins),
+            visible,
         );
     }
     let selected = select_tools_omitting(params, &tools)?;
@@ -1513,6 +1515,7 @@ fn select_with_plugin_tags<'a>(
     mut tools: Vec<CatalogTool>,
     plugin_tags: BTreeSet<&str>,
     plugins: Option<&'a PluginSnapshot>,
+    visible: &impl Fn(&str) -> bool,
 ) -> Result<SelectedTools<'a>, ErrorBody> {
     let facade_count = tools.len();
     // Validate selector names in request order, with placeholders for plugin
@@ -1535,6 +1538,7 @@ fn select_with_plugin_tags<'a>(
     let mut rows: Vec<PluginRow<'a>> = plugins
         .into_iter()
         .flat_map(|plugins| plugins.tools.values())
+        .filter(|tool| visible(&tool.connection))
         .filter_map(|tool| Some((tool.connection.as_str(), tool.program_row()?)))
         .filter(|(_, row)| {
             row.tool
@@ -1612,6 +1616,7 @@ fn append_plugin_rows<'a>(
     plugins: &'a PluginSnapshot,
     rows: &PluginRows<'_>,
     want_removed: bool,
+    visible: &impl Fn(&str) -> bool,
 ) -> BTreeSet<&'a str> {
     let offered = || {
         plugins.tools.values().filter_map(|tool| {
@@ -1630,7 +1635,7 @@ fn append_plugin_rows<'a>(
         )
         .collect::<BTreeSet<_>>()
         .into_iter()
-        .filter(|connection| rows.allows(connection))
+        .filter(|connection| visible(connection) && rows.allows(connection))
         .collect();
     let mut rows: Vec<PluginRow<'a>> = offered()
         .filter(|(connection, _)| usable.contains(connection))
@@ -1836,8 +1841,33 @@ fn catalog_answer(
     store: Option<&PlexusStore>,
 ) -> Result<Value, ErrorBody> {
     let want_removed = check_removed_param(&request.params)? && request.digest_only != Some(true);
+    let mail_limit = match (store, fonso) {
+        (Some(store), Some(fonso)) => store.catalog_mail_limit(fonso).map_err(|_| {
+            ErrorBody::new(
+                "connector_catalog_unavailable",
+                "could not read the connector catalog",
+            )
+        })?,
+        _ => None,
+    };
+    let visible = |connection: &str| {
+        mail_limit
+            .as_ref()
+            .is_none_or(|limit| !limit.hidden.contains(connection))
+    };
     // Generation identifies the full advertised definitions, independent of
-    // tool selection; catalog_digest covers the actual answer.
+    // tool selection. The Fonso's restriction also changes what those
+    // definitions advertise to them. The digest covers the actual answer.
+    let generation = match &mail_limit {
+        Some(limit) => plexus_core::jcs_sha256(&json!([
+            generation,
+            limit.revision,
+            limit.limited,
+            limit.hidden
+        ]))
+        .expect("mail restriction pins are JCS-compatible"),
+        None => generation,
+    };
     let display_discovery = matches!(reader, CatalogReader::Display)
         && request.preset.is_none()
         && request.params.keys().all(|key| key == "removed");
@@ -1884,11 +1914,11 @@ fn catalog_answer(
         } else {
             request.preset.as_deref()
         };
-        tools_for(preset, &request.params, tools, plugins)?
+        tools_for(preset, &request.params, tools, plugins, &visible)?
     };
     let usable = plugin_rows
         .as_ref()
-        .map(|rows| append_plugin_rows(&mut selection, plugins, rows, want_removed));
+        .map(|rows| append_plugin_rows(&mut selection, plugins, rows, want_removed, &visible));
     if !selection.left_out.is_empty() {
         plugins.log_left_out(fonso, &selection.left_out);
     }
@@ -2006,16 +2036,16 @@ fn catalog_answer(
 
 #[cfg(test)]
 pub(crate) fn reply(name: &str, arguments: &Map<String, Value>) -> Result<Value, ErrorBody> {
-    reply_for_snapshot(name, arguments, &PluginSnapshot::default(), None)
+    reply_for_snapshot(name, arguments, &PluginSnapshot::default(), None, None)
 }
 
-/// `fonso` is the Fonso that the route names, if any. Here and in the other
-/// `tool.catalog` replies it is only for the log.
+/// A stamped Fonso's mail restriction can narrow their catalog.
 pub(super) fn reply_for_snapshot(
     name: &str,
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
     fonso: Option<&str>,
+    store: Option<&PlexusStore>,
 ) -> Result<Value, ErrorBody> {
     if name == ops::ROLE_DESCRIBE {
         if let Some(field) = arguments.keys().next() {
@@ -2060,7 +2090,7 @@ pub(super) fn reply_for_snapshot(
     if name == ops::TOOL_VIEWS {
         return crate::tool_display::views_reply(arguments);
     }
-    catalog_reply(arguments, plugins, CatalogReader::Default, fonso, None)
+    catalog_reply(arguments, plugins, CatalogReader::Default, fonso, store)
 }
 
 pub(super) fn display_catalog_reply(

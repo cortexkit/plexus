@@ -182,6 +182,8 @@ where
         .approved_from(request_id.clone());
         if let Some(routing) = routing.as_ref() {
             authorization.resolved_repository = routing["repository"].as_str().map(str::to_owned);
+            authorization.on_behalf_of_agent =
+                routing["on_behalf_of_agent"].as_str().map(str::to_owned);
             authorization.diagnostic_tool = routing["tool"].as_str().unwrap_or("invoke").to_owned();
             authorization.supports_per_call_approval = routing["supports_per_call_approval"]
                 .as_bool()
@@ -480,7 +482,22 @@ where
         // The call may have reused a request the operator already approved;
         // that request needs no card.
         if RequestStatus::of(&request.status) != RequestStatus::Pending {
+            if request.scope_outcome.as_deref() == Some(crate::mail_limit::LIMITED_NOT_RUN) {
+                return Err(Denial::LimitedToAssignedMail);
+            }
             return Ok(());
+        }
+        if let Some(refusal) = self
+            .store
+            .mail_refusal(
+                &connection.principal,
+                &connection.connection_id,
+                &[],
+                Some(request_id),
+            )
+            .map_err(|_| Denial::StoreFailure)?
+        {
+            return Err(refusal.denial());
         }
         let expires_in_ms = request.expires_at.saturating_sub(self.now_ms());
         if request.is_over(self.now_ms()) {

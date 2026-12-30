@@ -97,6 +97,7 @@ pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
             restriction_journal::parse,
         ),
         check(directory, limits_journal::NAME, limits_journal::parse),
+        check(directory, mail_limits::JOURNAL, mail_limits::parse),
         check(
             directory,
             shared_deny_journal::NAME,
@@ -359,6 +360,8 @@ pub(crate) mod web_search_card_wait;
 
 #[path = "store/limits_journal.rs"]
 mod limits_journal;
+#[path = "store/mail_limits.rs"]
+mod mail_limits;
 #[path = "store/web_search_auto.rs"]
 pub mod web_search_auto;
 
@@ -563,6 +566,14 @@ impl PlexusStore {
             .map(limits_journal::LastWords::read)
             .transpose()
             .map_err(StoreError::Backend)?
+            .unwrap_or_default();
+        let mail_journal = grant_journal
+            .as_ref()
+            .map(|path| path.with_file_name(mail_limits::JOURNAL));
+        let mail_limits = mail_journal
+            .as_deref()
+            .map(mail_limits::read_journal)
+            .transpose()?
             .unwrap_or_default();
         let shared_deny_journal = grant_journal
             .as_ref()
@@ -770,6 +781,11 @@ impl PlexusStore {
             restrictions::restore(&store, path, &restrictions)?;
         }
         limits.restore(&store)?;
+        if let Some(path) = &mail_journal {
+            crate::grant_journal::ensure(path)
+                .map_err(|error| StoreError::Backend(error.to_string()))?;
+            mail_limits::restore(&store, path, mail_limits)?;
+        }
         if let Some(path) = &shared_deny_journal {
             fleet_denies::restore(&store, path, &shared_denies)?;
         }

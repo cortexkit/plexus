@@ -345,6 +345,26 @@ where
         }
     }
 
+    pub(super) fn check_mail_for_call(
+        &self,
+        request: &AuthorizationRequest,
+        owner: &str,
+        approval: Option<&str>,
+    ) -> Result<(), Denial> {
+        let agents = crate::mail_limit::agents(
+            request.scope.as_ref(),
+            request.on_behalf_of_agent.as_deref(),
+            request.federated_caller.as_ref(),
+        );
+        if agents.is_empty() && approval.is_none() {
+            return Ok(());
+        }
+        self.store
+            .mail_refusal(owner, &request.connection_id, &agents, approval)
+            .map_err(|_| Denial::StoreFailure)?
+            .map_or(Ok(()), |refusal| Err(refusal.denial()))
+    }
+
     pub(super) fn authorize_inner(
         &self,
         mut request: AuthorizationRequest,
@@ -403,6 +423,23 @@ where
                 .connection(&request.principal, &request.connection_id)
         }
         .map_err(|_| Denial::StoreFailure)?;
+        if let Some(row) = &connection {
+            if let Err(denial) = self.check_mail_for_call(
+                &request,
+                &row.principal,
+                request.approved_request_id.as_deref(),
+            ) {
+                self.audit_denial(
+                    &request,
+                    &hash_args(&request.args)?,
+                    Some(row),
+                    None,
+                    None,
+                    &denial,
+                );
+                return Err(denial);
+            }
+        }
         if request.reject_plugin_connections {
             // Catalog install records also cover revoked plugin connections.
             // The owner alone is not enough: ordinary connectors use it too.
@@ -1293,6 +1330,9 @@ where
             };
             let request_id = match ensured {
                 Ok(EnsuredRequest::Held(request_id)) => request_id,
+                Ok(EnsuredRequest::MailRefused(refusal)) => {
+                    return Err(self.audited_refusal(&request, refusal.denial()));
+                }
                 Ok(EnsuredRequest::KeyTaken(held)) => {
                     let denial = Denial::Policy(if held.status == REQUEST_CANCELLED {
                         PolicyDenial::ApprovalWithdrawn
@@ -1632,6 +1672,9 @@ where
             };
             match ensured.map_err(|_| Denial::StoreFailure)? {
                 EnsuredRequest::Held(id) => id,
+                EnsuredRequest::MailRefused(refusal) => {
+                    return Err(self.audited_refusal(request, refusal.denial()));
+                }
                 EnsuredRequest::KeyTaken(held) => {
                     return Err(Denial::Policy(if held.status == REQUEST_CANCELLED {
                         PolicyDenial::ApprovalWithdrawn

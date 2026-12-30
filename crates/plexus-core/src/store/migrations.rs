@@ -2433,6 +2433,17 @@ CREATE TABLE github_app_held (
 ALTER TABLE fleet_guard ADD COLUMN awaits_book INTEGER NOT NULL DEFAULT 0 CHECK(awaits_book IN (0,1));
 ALTER TABLE fleet_guard ADD COLUMN hold TEXT;",
     },
+    Migration {
+        version: 133,
+        statements: "
+CREATE TABLE mail_limits (
+    agent_id TEXT PRIMARY KEY NOT NULL,
+    restriction_revision TEXT NOT NULL,
+    limited INTEGER NOT NULL CHECK(limited IN (0,1)),
+    since_ms INTEGER NOT NULL
+) WITHOUT ROWID;
+ALTER TABLE action_requests ADD COLUMN mail_scope_recorded INTEGER NOT NULL DEFAULT 0;",
+    },
 ];
 
 /// The steps after which the version before can go on with the store, so that
@@ -2493,7 +2504,8 @@ pub const CHAIN: MarkedChain<'static> = MarkedChain::new(MIGRATIONS, HARMLESS);
 /// The step that a program has to know to use a store of this version. The
 /// release script reads this line for `stores` in the release manifest, and a
 /// test keeps it equal to what `CHAIN` says.
-pub const NEEDED_STEP: u32 = 123;
+// An earlier binary cannot enforce mail restrictions, even though its SQL still works.
+pub const NEEDED_STEP: u32 = 133;
 
 const OPEN_QUESTIONS: &str = include_str!("migrations/open_questions.sql");
 

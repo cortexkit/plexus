@@ -159,6 +159,18 @@ pub(super) fn end_question_on_conn(
     request_id: &str,
     why: &str,
 ) -> rusqlite::Result<()> {
+    let mail_held = if why == crate::mail_limit::LIMITED_NOT_RUN {
+        conn.prepare_cached(
+            "SELECT carrier, call_key FROM held_program_calls
+                             WHERE principal=?1 AND request_id=?2 AND state='waiting'",
+        )?
+        .query_map((principal, request_id), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+    } else {
+        Vec::new()
+    };
     let ended: Option<bool> = conn
         .query_row(
             "UPDATE action_requests SET status='cancelled', scope_outcome=?3
@@ -178,6 +190,18 @@ pub(super) fn end_question_on_conn(
                  SELECT 'held:' || carrier || ':' || call_key FROM held_program_calls
                  WHERE principal=?1 AND request_id=?2 AND state='ended' AND reason='withdrawn')",
             (principal, request_id, OUTDATED),
+        )?;
+    }
+    for (carrier, key) in mail_held {
+        let code = crate::mail_limit::LIMITED_CODE;
+        // The end trigger normally calls a cancellation a withdrawal. These
+        // calls were stopped by the restriction, not withdrawn by the caller.
+        conn.execute("UPDATE held_program_calls SET reason=?3 WHERE carrier=?1 AND call_key=?2 AND state='ended'",
+            (&carrier, &key, code))?;
+        conn.execute(
+            "UPDATE late_results SET reason=?3, outcome=?3
+                      WHERE event_id='held:' || ?1 || ':' || ?2 AND kind='not_started'",
+            (&carrier, &key, code),
         )?;
     }
     close_card_later_on_conn(conn, principal, request_id, approved)
@@ -516,19 +540,30 @@ impl PlexusStore {
         scope: &CallScope,
     ) -> Result<(), StoreError> {
         self.inner.with_conn_fenced(|conn| {
-            conn.execute(
-                "UPDATE action_requests SET elicitation_id=?3, card_scope_owner=?4,
+            let ended_by_mail = conn
+                .query_row(
+                    "UPDATE action_requests SET elicitation_id=?3, card_scope_owner=?4,
                         card_scope_ref=?5, card_scope_epoch=?6, card_caller='waits'
-                 WHERE principal=?1 AND request_id=?2",
-                (
-                    principal,
-                    request_id,
-                    elicitation_id,
-                    &scope.owner,
-                    &scope.scope_ref,
-                    epoch_to_sql(scope.scope_epoch),
-                ),
-            )?;
+                 WHERE principal=?1 AND request_id=?2
+                 RETURNING status='cancelled' AND scope_outcome IS ?7",
+                    (
+                        principal,
+                        request_id,
+                        elicitation_id,
+                        &scope.owner,
+                        &scope.scope_ref,
+                        epoch_to_sql(scope.scope_epoch),
+                        crate::mail_limit::LIMITED_NOT_RUN,
+                    ),
+                    |row| row.get::<_, bool>(0),
+                )
+                .optional()?
+                .unwrap_or(false);
+            // The owner can restrict mail while Approvals is returning a new
+            // card ID. The restriction transaction had no card to close then.
+            if ended_by_mail {
+                close_card_later_on_conn(conn, principal, request_id, false)?;
+            }
             Ok(())
         })
     }

@@ -404,6 +404,7 @@ def assemble(args):
     manifest: dict[str, object] = {
         "binaries": {binary: {"reports": args.revision} for binary in BINARIES},
         "stores": {STORE: store_schema(args.revision)},
+        "formats": {"mail-restriction": 1},
         "requires_core": floor,
         "restore": RESTORE,
     }

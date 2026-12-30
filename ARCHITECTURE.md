@@ -173,6 +173,14 @@ Each received GitHub event and its hub stream sequence are committed together. O
 
 **Words on approval cards.** `card_words.rs` makes each piece of English and its facts from the same phrase. Plexus sends those facts alongside the English only when the receiving module opts in, every visible text is covered, and the result fits. The digest that identifies which agents a person can select for each plugin on an install card excludes the facts used for translation. `ck-plexus --causes` publishes the phrase definitions beside the causes.
 
+### Assigned mail: the Gmail limit
+
+Service Connections recognizes Gmail by the host in the connection's current server address, whether the server came from a plugin or was added by hand. A Fonso limited to assigned mail cannot use the ordinary Gmail tools. Service Connections checks the limit before asking the person for consent and checks it again in the transaction that commits the call for sending. A worker cannot work around the limit for its Fonso, and neither can a program, flow, or previously approved call. The tool catalog and plugin access list leave Gmail out for that Fonso; the catalog changes when their restriction revision changes. The lists are not the enforcement boundary.
+
+A local row records the highest revision from Agents and Projects, whether the limit is active, and when that state began. A missing entry doesn't lift a limit. Only a newer explicit lift in a complete, current list of restrictions from Agents and Projects does. Setting a limit ends that Fonso's open Gmail questions and waiting calls in the same transaction, and the cards close after it commits. An older scoped question that doesn't name its Fonso ends too, because it might have been raised by a worker for that Fonso. On startup, Gmail calls for a Fonso wait for a complete current list unless Agents and Projects has no assignment feature. Startup currently declares that the feature is not available; any restriction already on disk still applies.
+
+Before a restriction can be recorded, `format-floor.json` says that this data requires format `mail-restriction` 1. This keeps undo from restoring a version that ignores the limit. The `mail-limits.jsonl` journal beside the database keeps the revision and state across a database restore, including explicit lifts. No mailbox messages, addresses, or assignments are kept here.
+
 ## Restoring a backup
 
 `ck-plexus restore` brings a backup back while the module is stopped; core calls it when a lost computer

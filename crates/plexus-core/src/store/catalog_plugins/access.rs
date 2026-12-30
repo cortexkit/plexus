@@ -1091,16 +1091,29 @@ impl PlexusStore {
     }
 
     /// One entry per installed plugin, sorted by package, with the state
-    /// `catalog_plugin_access_state` reports for that pair. Every entry is
-    /// read in a single store transaction, never one call per package, so
-    /// the list cannot disagree with a `get` for the same agent.
+    /// `catalog_plugin_access_state` reports for that pair, except Gmail is
+    /// omitted for a Fonso whose mail is restricted. Every entry is
+    /// read in a single store transaction, never one call per package.
     /// Connections that are not catalog plugin installs never appear.
     pub fn catalog_plugin_access_list(
         &self,
         agent_id: &str,
     ) -> Result<Vec<PluginAccessEntry>, StoreError> {
         self.inner.with_read(|conn| {
-            let installs = installs_on_conn(conn)?;
+            let mut installs = installs_on_conn(conn)?;
+            if crate::storage::mail_limits::is_limited_on_conn(conn, agent_id)? {
+                let mut visible = Vec::with_capacity(installs.len());
+                for install in installs {
+                    if !crate::storage::mail_limits::connection_is_gmail_on_conn(
+                        conn,
+                        OWNER,
+                        &install.connection_id,
+                    )? {
+                        visible.push(install);
+                    }
+                }
+                installs = visible;
+            }
             if installs.is_empty() {
                 return Ok(Vec::new());
             }

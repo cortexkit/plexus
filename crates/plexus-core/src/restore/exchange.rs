@@ -32,7 +32,7 @@ pub(super) struct Exchange {
     pub summary: Summary,
 }
 
-pub(super) fn atomic_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
+pub(crate) fn atomic_json(path: &Path, value: &impl Serialize) -> io::Result<()> {
     atomic_write(path, |file| {
         serde_json::to_writer(&mut *file, value)?;
         file.write_all(b"\n")

@@ -73,6 +73,14 @@ const CATALOG_BYTES: &[u8] = br#"{
       "capture": "after_databases"
     },
     {
+      "entry_id": "plexus/mail-limits",
+      "class": "portable",
+      "mechanism": "filetree",
+      "path": "mail-limits.jsonl",
+      "writer_interaction": "none",
+      "capture": "after_databases"
+    },
+    {
       "entry_id": "plexus/shared-denies",
       "class": "portable",
       "mechanism": "filetree",
@@ -282,6 +290,7 @@ mod tests {
                 "plexus/rule-revocations",
                 "plexus/restrictions",
                 "plexus/limits",
+                "plexus/mail-limits",
                 "plexus/shared-denies",
                 "plexus/paired-denies",
                 "plexus/shared-removals",
@@ -340,6 +349,18 @@ mod tests {
             &serde_json::json!({
                 "entry_id": "plexus/limits", "class": "portable", "mechanism": "filetree",
                 "path": "limits.jsonl", "writer_interaction": "none", "capture": "after_databases"
+            })
+        );
+
+        let mail_limits = entries
+            .iter()
+            .find(|entry| entry["entry_id"] == "plexus/mail-limits")
+            .unwrap();
+        assert_eq!(
+            mail_limits,
+            &serde_json::json!({
+                "entry_id": "plexus/mail-limits", "class": "portable", "mechanism": "filetree",
+                "path": "mail-limits.jsonl", "writer_interaction": "none", "capture": "after_databases"
             })
         );
 

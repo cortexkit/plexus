@@ -402,12 +402,15 @@ where
         let outcome = self.authority_lost_before_send(reservation, connection, run_deadline_ms)?;
         let target_denied = matches!(&outcome.outcome,
             TransportOutcome::NotSent { code, .. } if code == TARGET_DENIED_CODE);
+        let mail_limited = matches!(&outcome.outcome,
+            TransportOutcome::NotSent { code, .. } if code == crate::mail_limit::LIMITED_CODE);
         if let Err(error) = self.store.undo_unsent_claim(
             &reservation.principal,
             &reservation.reservation_id,
             &reservation.request_id,
             &reservation.approved_args,
             target_denied,
+            mail_limited,
         ) {
             tracing::error!(
                 target: "governance",
@@ -539,6 +542,11 @@ where
                 .or_else(|| targeted_call.as_ref().map(|call| (call, None))),
             target_rules: reservation.target_rule_check.as_ref(),
             held_call: self.caller.program(),
+            mail_agents: &crate::mail_limit::agents(
+                reservation.scope.as_ref(),
+                reservation.on_behalf_of_agent.as_deref(),
+                reservation.federated_caller.as_ref(),
+            ),
         })
     }
 
@@ -566,6 +574,19 @@ where
                     "consent_denied",
                     "a standing denial forbids this paired call",
                 );
+            }
+            crate::storage::AuthorityLoss::Mail(refusal) => {
+                if refusal == crate::mail_limit::Refusal::Unknown {
+                    self.audit_dispatch_denial(reservation, refusal.code());
+                    return DispatchOutcome::not_sent(
+                        reservation,
+                        refusal.code().into(),
+                        refusal.message().into(),
+                        Retryability::AutoRetryable,
+                    )
+                    .with_read_retryable(true);
+                }
+                return self.refuse_before_transmit(reservation, refusal.code(), refusal.message());
             }
             crate::storage::AuthorityLoss::Stale => {}
         }

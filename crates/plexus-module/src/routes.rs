@@ -16,11 +16,10 @@ pub(super) struct RouteBinding {
     /// Bind-scoped format support, not authority or a per-call option.
     pub(super) reads_tool_result_v1: bool,
     pub(super) held_reply_v1: bool,
-    /// A worker scope's `on_behalf_of_agent` from the bind stamp: the agent
-    /// whose bot serves the worker's GitHub bot reads. Kept beside the scope,
-    /// not in it, so nothing that reads the scope's agent can mistake it for
-    /// one. It chooses a bot, charges its read budget and limits reads to its
-    /// repositories; it grants no write and no authority to act as the agent.
+    /// The Fonso that the daemon says this worker serves. Kept apart from the
+    /// scope's own agent because it grants no authority to act as that Fonso.
+    /// It selects the bot, budget and repositories for GitHub reads and
+    /// carries the Fonso's Gmail restriction onto the worker's calls.
     pub(super) on_behalf_of_agent: Option<String>,
     pub(super) budget_attribution: Option<plexus_core::web_search::budget::Attribution>,
     pub(super) federated_caller: Option<plexus_core::federated::FederatedCaller>,
