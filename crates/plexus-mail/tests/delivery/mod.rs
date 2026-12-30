@@ -574,6 +574,20 @@ fn list_refills_and_does_not_advance_on_provider_failure() {
     assert!(third.next_cursor.is_none());
 }
 
+/// Windows doesn't let anybody read a file whose bytes another handle has locked. That happens for
+/// SQLite's index of the write-ahead log and for the lease, and neither has a row's content.
+fn read_unless_locked(path: &std::path::Path) -> Option<Vec<u8>> {
+    const LOCKED: i32 = 33;
+    match std::fs::read(path) {
+        Err(error) if cfg!(windows) && error.raw_os_error() == Some(LOCKED) => {
+            let name = path.file_name().unwrap().to_string_lossy();
+            assert!(name.ends_with("-shm") || name.ends_with(".lease"), "{name}");
+            None
+        }
+        read => Some(read.unwrap()),
+    }
+}
+
 #[test]
 fn minimal_state_and_debug_never_include_mail_contents() {
     let mut setup = Setup::at(START, history(Rule::all_new()));
@@ -607,8 +621,10 @@ fn minimal_state_and_debug_never_include_mail_contents() {
     for marker in [addr, bcc, subject, preview, "Private body marker"] {
         assert!(!debug.contains(marker), "Debug included a mail field");
         for entry in std::fs::read_dir(setup.scratch.path()).unwrap().flatten() {
-            if entry.path().is_file() {
-                let bytes = std::fs::read(entry.path()).unwrap();
+            if !entry.path().is_file() {
+                continue;
+            }
+            if let Some(bytes) = read_unless_locked(&entry.path()) {
                 assert!(
                     !bytes
                         .windows(marker.len())

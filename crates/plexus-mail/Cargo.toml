@@ -2,7 +2,9 @@
 name = "plexus-mail"
 version = "0.1.23"
 edition = "2024"
+license = "MIT"
 publish = false
+repository = "https://github.com/cortexkit/plexus"
 
 [features]
 test-support = []

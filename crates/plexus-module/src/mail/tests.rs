@@ -913,8 +913,24 @@ async fn prove_private_mail(log_path: &Path) {
     }
 }
 
+/// Windows doesn't let anybody read a file whose bytes another handle has locked. That happens for
+/// SQLite's index of the write-ahead log and for the lease, and neither has a row's content.
+fn read_unless_locked(path: &Path) -> Option<Vec<u8>> {
+    const LOCKED: i32 = 33;
+    match std::fs::read(path) {
+        Err(error) if cfg!(windows) && error.raw_os_error() == Some(LOCKED) => {
+            let name = path.file_name().unwrap().to_string_lossy();
+            assert!(name.ends_with("-shm") || name.ends_with(".lease"), "{name}");
+            None
+        }
+        read => Some(read.unwrap()),
+    }
+}
+
 fn assert_file_omits(path: &Path, marker: &str) {
-    let bytes = std::fs::read(path).unwrap();
+    let Some(bytes) = read_unless_locked(path) else {
+        return;
+    };
     assert!(
         !bytes
             .windows(marker.len())
