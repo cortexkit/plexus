@@ -133,6 +133,7 @@ pub const ADMIN_ADD_POLL_CONNECTION_OP: &str = "plexus.admin.add_poll_connection
 pub const ADMIN_WIDEN_AND_GRANT_OP: &str = "plexus.admin.widen_and_grant";
 pub const ADMIN_GITHUB_WATCH_EXPORT_OP: &str = "plexus.admin.github_watch_export";
 pub const ADMIN_GITHUB_WATCH_PROVISION_OP: &str = "plexus.admin.github_watch_provision";
+pub const ADMIN_MAIL_CHECK_OP: &str = "mail.check";
 /// Import, prove, bind and grant one GitHub App handle under a single
 /// operator confirmation.
 pub const ADMIN_ONBOARD_GITHUB_BOT_OP: &str = "plexus.admin.onboard_github_bot";
@@ -558,6 +559,11 @@ pub fn build_with_launch_nonce_source(
                     name: ADMIN_GITHUB_WATCH_PROVISION_OP.to_string(),
                     kind: ManagementOperationKind::Mutate,
                     description: Some("Preview or provision GitHub watch connections and grants in one transaction after you verify it's you once; Direct only".into()),
+                },
+                ManagementOperation {
+                    name: ADMIN_MAIL_CHECK_OP.to_string(),
+                    kind: ManagementOperationKind::Query,
+                    description: Some("Check the connected Gmail inbox and report counts after you verify it's you; Direct only".into()),
                 },
                 ManagementOperation {
                     name: crate::relay::STATUS_OP.to_string(),

@@ -358,6 +358,8 @@ pub mod web_search_store;
 #[path = "store/web_search_card_wait.rs"]
 pub(crate) mod web_search_card_wait;
 
+#[path = "store/assigned_mail.rs"]
+pub(crate) mod assigned_mail;
 #[path = "store/limits_journal.rs"]
 mod limits_journal;
 #[path = "store/mail_limits.rs"]

@@ -46,6 +46,7 @@ pub(super) async fn handle_management_request(
             | manifest::ADMIN_ONBOARD_GITHUB_BOT_OP
             | manifest::ADMIN_GITHUB_WATCH_EXPORT_OP
             | manifest::ADMIN_GITHUB_WATCH_PROVISION_OP
+            | manifest::ADMIN_MAIL_CHECK_OP
             | manifest::GITHUB_IMPORT_OP
             | manifest::GITHUB_PROBE_OP
             | manifest::GITHUB_GRANT_OP
@@ -156,6 +157,10 @@ pub(super) async fn handle_management_request(
         } else {
             plugin_access::grant(state, route, writer, route_bindings, params, &fleet).await?
         };
+        return send_tool_response(writer, version, channel, epoch, correlation, response).await;
+    }
+    if method == manifest::ADMIN_MAIL_CHECK_OP {
+        let response = mail_check_admin::run(route, params, writer, state, route_bindings).await?;
         return send_tool_response(writer, version, channel, epoch, correlation, response).await;
     }
     let principal_key = principal::principal_key(&principal);

@@ -129,7 +129,8 @@ pub fn may_need_confirmation(method: &str, params: &Value) -> bool {
         | crate::app_ops::ACCEPT_MCP_CHANGE
         | manifest::ADMIN_REMOVE_POLICY_OP
         | manifest::ADMIN_LABEL_REMOVE_OP
-        | manifest::ADMIN_REPIN_ACTION_OP => true,
+        | manifest::ADMIN_REPIN_ACTION_OP
+        | manifest::ADMIN_MAIL_CHECK_OP => true,
         // Asking first can replace a block, and a restriction with an end one
         // that lasts longer.
         manifest::ADMIN_SET_POLICY_OP => {
@@ -163,6 +164,7 @@ pub(crate) fn summary(method: &str, params: &Value) -> Option<String> {
     // the stored ones hold back more, which its handler finds out.
     if !may_need_confirmation(method, params)
         || is_composite(method)
+        || method == manifest::ADMIN_MAIL_CHECK_OP
         || (method == manifest::ADMIN_SET_POLICY_OP && params["effect"] != "allow")
     {
         return None;

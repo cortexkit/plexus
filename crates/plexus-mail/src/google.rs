@@ -7,6 +7,8 @@ use serde_json::{Map, Value};
 
 use crate::{compare::address_eq, rule::bare_address};
 
+pub mod check;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct UnreadableReply;
 
@@ -84,7 +86,18 @@ impl Message {
 /// A wrong response envelope fails the scan; malformed facts inside a message
 /// cannot prove eligibility but do not invalidate other messages in the page.
 pub fn search_page(reply: Value) -> Result<SearchPage, UnreadableReply> {
-    let mut reply = object(reply)?;
+    let (threads, next_token) = search_parts(reply).map_err(|_| UnreadableReply)?;
+    let threads = threads.into_iter().map(thread).collect::<Result<_, _>>()?;
+    Ok(SearchPage {
+        threads,
+        next_token,
+    })
+}
+
+fn search_parts(reply: Value) -> Result<(Vec<Value>, Option<String>), check::Member> {
+    use check::Member;
+
+    let mut reply = object(reply).map_err(|_| Member::Reply)?;
     if !reply.is_empty()
         && ![
             "threads",
@@ -95,28 +108,24 @@ pub fn search_page(reply: Value) -> Result<SearchPage, UnreadableReply> {
         .iter()
         .any(|key| reply.contains_key(*key))
     {
-        return Err(UnreadableReply);
+        return Err(Member::Threads);
     }
     let next_token = match reply.remove("nextPageToken") {
         None => None,
         Some(Value::String(token)) if !token.is_empty() => Some(token),
-        _ => return Err(UnreadableReply),
+        _ => return Err(Member::NextPageToken),
     };
-    if reply.get("omittedContent").is_some_and(|v| !v.is_object())
-        || reply
-            .get("resultCountEstimate")
-            .is_some_and(|v| !v.is_string())
-    {
-        return Err(UnreadableReply);
+    if reply.get("omittedContent").is_some_and(|v| !v.is_object()) {
+        return Err(Member::OmittedContent);
     }
-    let threads = array(reply.remove("threads"))?
-        .into_iter()
-        .map(thread)
-        .collect::<Result<_, _>>()?;
-    Ok(SearchPage {
-        threads,
-        next_token,
-    })
+    if reply
+        .get("resultCountEstimate")
+        .is_some_and(|v| !v.is_string())
+    {
+        return Err(Member::ResultCountEstimate);
+    }
+    let threads = array(reply.remove("threads")).map_err(|_| Member::Threads)?;
+    Ok((threads, next_token))
 }
 
 pub fn get_thread(reply: Value) -> Result<Option<Thread>, UnreadableReply> {
@@ -127,33 +136,42 @@ pub fn get_thread(reply: Value) -> Result<Option<Thread>, UnreadableReply> {
 }
 
 fn thread(reply: Value) -> Result<Thread, UnreadableReply> {
-    let mut reply = object(reply)?;
-    let id = string(&mut reply, "id")
-        .filter(|id| valid_id(id))
-        .ok_or(UnreadableReply)?;
-    let message_count = match reply.get("messageCount") {
-        None => None,
-        Some(count) => {
-            let count = count.as_u64().and_then(|count| usize::try_from(count).ok());
-            Some(count.ok_or(UnreadableReply)?)
-        }
-    };
-    let messages = array(reply.remove("messages"))?
+    let (id, message_count, messages) = thread_parts(reply).map_err(|_| UnreadableReply)?;
+    let messages = messages
         .into_iter()
         .map(|message| {
             // A bad entry counts toward the number returned but cannot be admitted.
-            let fields = object(message).unwrap_or_default();
-            parse_message(fields, false)
+            parse_message(object(message).unwrap_or_default(), false)
         })
-        .collect::<Vec<_>>();
-    if message_count.is_some_and(|count| messages.len() > count) {
-        return Err(UnreadableReply);
-    }
+        .collect();
     Ok(Thread {
         id,
         message_count,
         messages,
     })
+}
+
+type ThreadParts = (String, Option<usize>, Vec<Value>);
+
+fn thread_parts(reply: Value) -> Result<ThreadParts, check::Member> {
+    use check::Member;
+
+    let mut reply = object(reply).map_err(|_| Member::Thread)?;
+    let id = string(&mut reply, "id")
+        .filter(|id| valid_id(id))
+        .ok_or(Member::Id)?;
+    let message_count = match reply.get("messageCount") {
+        None => None,
+        Some(count) => {
+            let count = count.as_u64().and_then(|count| usize::try_from(count).ok());
+            Some(count.ok_or(Member::MessageCount)?)
+        }
+    };
+    let messages = array(reply.remove("messages")).map_err(|_| Member::Messages)?;
+    if message_count.is_some_and(|count| messages.len() > count) {
+        return Err(Member::MessageCount);
+    }
+    Ok((id, message_count, messages))
 }
 
 pub fn get_message(reply: Value, keep_text: bool) -> Result<Option<Message>, UnreadableReply> {

@@ -81,6 +81,7 @@ pub struct ResolvedCredential {
     payload: Zeroizing<Vec<u8>>,
     pub expires_at_ms: Option<i64>,
     pub record_version: u64,
+    account_id: Option<String>,
 }
 
 impl std::fmt::Debug for ResolvedCredential {
@@ -108,6 +109,7 @@ impl ResolvedCredential {
             payload: Zeroizing::new(Vec::new()),
             expires_at_ms: None,
             record_version: 0,
+            account_id: None,
         }
     }
 
@@ -116,11 +118,23 @@ impl ResolvedCredential {
             payload: Zeroizing::new(payload),
             expires_at_ms,
             record_version,
+            account_id: None,
         }
     }
 
     pub fn payload(&self) -> &[u8] {
         self.payload.as_slice()
+    }
+
+    /// The vault's identity for this exact credential, not an earlier list entry.
+    pub fn account_id(&self) -> Option<&str> {
+        self.account_id.as_deref()
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn with_account_id_for_test(mut self, account_id: impl Into<String>) -> Self {
+        self.account_id = Some(account_id.into());
+        self
     }
 }
 
@@ -986,10 +1000,15 @@ impl<P: CkcredRoutePeer> CkcredCredentialSource<P> {
             .and_then(|result| result.get("credential_id"))
             .and_then(serde_json::Value::as_str)
             .map(str::to_owned);
-        let credential = take_credential(&mut response).map_err(|error| {
+        let mut credential = take_credential(&mut response).map_err(|error| {
             let refusal = response["result"].get("error").unwrap_or(&response);
             CredentialFailure::from_vault(error, VaultRefusal::from_error(refusal))
         })?;
+        credential.account_id = response
+            .pointer("/result/account_id")
+            .and_then(serde_json::Value::as_str)
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
         let resolved_id = resolved_id.ok_or_else(|| {
             CredentialFailure::from_vault(
                 CredentialError::Permanent(PermanentCredentialError::Corrupt),

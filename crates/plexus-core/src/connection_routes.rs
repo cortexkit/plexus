@@ -376,6 +376,29 @@ impl Shared {
 }
 
 impl Transport for ConnectionRoutes {
+    fn dispatch_assigned_mail(
+        &self,
+        request: TransportRequest,
+        credential: &ResolvedCredential,
+        before_send: &mut BeforeSend<'_>,
+    ) -> Result<
+        crate::governance::assigned_mail::AssignedMailReply,
+        crate::governance::assigned_mail::AssignedMailRefusal,
+    > {
+        use crate::governance::assigned_mail::AssignedMailRefusal;
+
+        let route = self
+            .lookup_or_load(&request.connection_id)
+            .map_err(|_| AssignedMailRefusal::Temporary)?;
+        if !matches!(route.kind, Kind::McpRemote) {
+            return Err(AssignedMailRefusal::PermissionMissing);
+        }
+        self.mcp
+            .dispatch_assigned_mail(request, credential, &mut || {
+                before_send() && route.current.load(Ordering::Acquire)
+            })
+    }
+
     fn dispatch(
         &self,
         request: TransportRequest,
