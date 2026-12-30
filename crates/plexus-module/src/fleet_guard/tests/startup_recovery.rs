@@ -89,6 +89,14 @@ async fn a_first_book_hold_survives_restart_and_requires_a_new_answer() {
         "no answer before the book names a group"
     );
     follow(&rig.state, &book_with_hold(HOLD));
+    // A version from before holds reads only the state. It has to find there that this computer
+    // hasn't caught up, or it would count the permissions again after an update was undone.
+    let state: String = rusqlite::Connection::open(&*rig.database)
+        .unwrap()
+        .query_row("SELECT state_json FROM fleet_guard", [], |row| row.get(0))
+        .unwrap();
+    let state: Value = serde_json::from_str(&state).unwrap();
+    assert!(state.get("caught_up").is_none(), "{state}");
     *fake.refuses.lock().unwrap() = Some(RESYNC);
     let refused = resync(&rig.state, &fake).await;
     *fake.refuses.lock().unwrap() = None;
