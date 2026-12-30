@@ -44,6 +44,9 @@ pub const COMPONENTS: &[&str] = &[
     "governance",
     // What the module reports about its own liveness, and the probes behind it.
     "health",
+    // The mail that a person assigned to a Fonso, read through Gmail. Never an
+    // address, a sender or a subject.
+    "mail",
     // One poll cycle's execution: actor enrichment and the drop ledger.
     "poller",
     // Hosted webhook connection, sequence gaps, and admission/drop decisions.
