@@ -579,7 +579,7 @@ fn a_computer_removed_from_the_account_has_no_group() {
             (case["name"].as_str().unwrap(), fleet)
         })
         .collect();
-    let group = Some("fixture-fleet".to_owned());
+    let group = Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".to_owned());
     assert_eq!(
         seen,
         [
@@ -614,7 +614,9 @@ async fn moving_to_another_account_in_the_same_group_waits_for_the_records() {
         members.remove("membership");
         for member in ["fleet_id", "membership"] {
             match case["reply"][member].as_str() {
-                Some("fixture-fleet") => members.insert(member.into(), json!(FLEET)),
+                Some("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") => {
+                    members.insert(member.into(), json!(FLEET))
+                }
                 _ => case["reply"]
                     .get(member)
                     .and_then(|value| members.insert(member.into(), value.clone())),

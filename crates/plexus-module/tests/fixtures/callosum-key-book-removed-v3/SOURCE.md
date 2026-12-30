@@ -1,1 +1,1 @@
-Copied from Connected Devices (`cortexkit/callosum`), before its tag, 30 December 2026. Compare it with the tag `key-book-removed-vectors-v3.0` when Connected Devices 0.1.14 is out.
+Copied byte for byte from Connected Devices (`cortexkit/callosum`), `test-vectors/key-book-removed-v3/` at the tag `key-book-removed-vectors-v3.0` (version 0.1.14).
