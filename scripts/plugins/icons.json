@@ -25,7 +25,7 @@
   },
   "adaptlypost": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://adaptlypost.com"
     }
   },
@@ -37,13 +37,13 @@
   },
   "adobe-brand-intelligence": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://developer.adobe.com/adobe-brand-intelligence/guides/mcp-integration/"
     }
   },
   "adspirer": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://adspirer.com/docs/ai-clients/chatgpt"
     }
   },
@@ -91,7 +91,7 @@
   },
   "aleph": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "The available official touch icon was too small for a useful catalog image without enlargement.",
       "link": "https://www.getaleph.com/mcp"
     }
   },
@@ -121,7 +121,7 @@
   },
   "amplemarket": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://knowledge.amplemarket.com/articles/8022685319-connecting-to-the-amplemarket-mcp-server"
     }
   },
@@ -144,8 +144,8 @@
   },
   "apollo": {
     "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.apollo.io/docs/apollo-mcp"
+      "reason": "The vendor terms require prior written permission to use its logos.",
+      "link": "https://www.apollo.io/terms"
     }
   },
   "appsignal": {
@@ -186,7 +186,7 @@
   },
   "atlassian-forge": {
     "none": {
-      "reason": "No logo in the initial package.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://developer.atlassian.com/platform/forge/ai-development-toolkit/forge-mcp/"
     }
   },
@@ -258,7 +258,7 @@
   },
   "blotato": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "The available official touch icon was too small for a useful catalog image without enlargement.",
       "link": "https://help.blotato.com/api/llm"
     }
   },
@@ -354,8 +354,8 @@
   },
   "circle": {
     "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://developers.circle.com/ai/mcp"
+      "reason": "The public logo guidelines specify a 120-pixel minimum width; a suitable smaller icon was not verified.",
+      "link": "https://www.circle.com/pressroom"
     }
   },
   "circleback": {
@@ -384,8 +384,8 @@
   },
   "clay": {
     "none": {
-      "reason": "No logo in the initial package.",
-      "link": "https://university.clay.com/docs/connect-to-clay-mcp"
+      "reason": "The vendor restricts its brand assets to editorial use unless permission is granted.",
+      "link": "https://www.clay.com/press"
     }
   },
   "clerk": {
@@ -402,7 +402,7 @@
   },
   "clickstack": {
     "none": {
-      "reason": "No logo in the initial package.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://clickhouse.com/docs/clickstack/observability/mcp"
     }
   },
@@ -527,13 +527,13 @@
   },
   "costory": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://docs.costory.io/features/mcp"
     }
   },
   "courier-by-autolane": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://docs.goautolane.com/courier/courier-mcp"
     }
   },
@@ -551,7 +551,7 @@
   },
   "crustdata": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://mcp.crustdata.com/mcp"
     }
   },
@@ -580,7 +580,7 @@
   },
   "dealroom": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://mcp.dealroom.co/mcp"
     }
   },
@@ -592,7 +592,7 @@
   },
   "deepwiki": {
     "none": {
-      "reason": "Logo not included in this release.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://docs.devin.ai/work-with-devin/deepwiki-mcp"
     }
   },
@@ -622,7 +622,7 @@
   },
   "edamam": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://developer.edamam.com/mcp-edamam-food"
     }
   },
@@ -754,7 +754,7 @@
   },
   "floot": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://floot.com/docs/integrations/other-mcp-clients"
     }
   },
@@ -784,7 +784,7 @@
   },
   "frihet": {
     "none": {
-      "reason": "This release does not include an icon.",
+      "reason": "The available official touch icon reduces to an indistinct black dot at catalog sizes.",
       "link": "https://docs.frihet.io/en/desarrolladores/ai-agent"
     }
   },
@@ -813,7 +813,7 @@
   },
   "gojiberry": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://dev.gojiberry.ai/mcp-server.md"
     }
   },
@@ -944,7 +944,7 @@
   },
   "hindsight": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://docs.hindsight.ai/cloud/mcp/"
     }
   },
@@ -1027,7 +1027,7 @@
   },
   "jobtread": {
     "none": {
-      "reason": "This package does not include an icon.",
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
       "link": "https://www.jobtread.com/blog/the-jobtread-ai-connector-what-it-is-and-how-it-works"
     }
   },
