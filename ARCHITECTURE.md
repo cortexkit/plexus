@@ -215,6 +215,7 @@ it's refused (`fonso_not_made_here`) while a bot lives here that came from anoth
 | Catalog ingest and discovery | `crates/plexus-core/src/catalog.rs` |
 | Daemon scope identity and rechecks | `crates/plexus-core/src/scope.rs` |
 | Poller and scheduler | `crates/plexus-core/src/poller.rs`, `scheduler.rs` |
+| Assigned Gmail scan and delivery state (not wired) | `crates/plexus-mail/` |
 | Uncertain-write reconciliation | `crates/plexus-core/src/reconciliation.rs` |
 | GitHub bot facade, import, reads | `crates/plexus-core/src/github/` |
 | GitHub handle store | `crates/plexus-core/src/store/github/` |
@@ -226,6 +227,15 @@ it's refused (`fonso_not_made_here`) while a bot lives here that came from anoth
 | Wire daemon, ceremony, health | `crates/plexus-module/src/` |
 | Operator CLI | `crates/plexus-module/src/bin/ck-plexus-admin.rs` |
 | Conformance and drift harness | `crates/plexus-conformance/` |
+
+The assigned Gmail crate does not depend on the daemon or the main store. One scan covers
+the assignments for one Google Workspace account. A scan that fails partway through does
+not admit any messages. Its separate `mail-gmail.db` is outside the backup catalog and holds
+rules, message identifiers, receipt times and delivery progress, not the contents of messages.
+Stored rows are candidates only: the crate checks a fresh Gmail reply against the rule at
+receipt and the current rule before returning a notice count, list item or opened message.
+The transport and the authoritative assignment checks still have to be wired before the
+daemon can offer assigned mail.
 
 ## Rules that bite
 

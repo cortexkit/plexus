@@ -2,6 +2,7 @@
 resolver = "2"
 members = [
     "crates/plexus-core",
+    "crates/plexus-mail",
     "crates/plexus-module",
     "crates/plexus-conformance",
 ]
