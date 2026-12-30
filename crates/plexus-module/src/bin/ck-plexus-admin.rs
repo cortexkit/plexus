@@ -777,7 +777,6 @@ macro_rules! command {
 }
 
 const COMMANDS: &[CommandSpec] = &[
-    command!("mail-check", "Check the connected Gmail inbox and show counts after you verify it's you", []),
     command!(
         "label-add",
         "add a label to a connection after you verify it's you (or --dry-run)",
@@ -980,6 +979,11 @@ const COMMANDS: &[CommandSpec] = &[
             "export" => "print a versioned plan for mirrored GitHub watches, without secrets",
             "provision" => "preview local watch provisioning from the file --plan names; --apply verifies it's you once"
         ]
+    ),
+    command!(
+        "mail-check",
+        "check the connected Gmail inbox and show counts after you verify it's you",
+        []
     ),
 ];
 
