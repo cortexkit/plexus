@@ -382,13 +382,24 @@ fn model_delivery(setup: &mut Setup, start: i64, seed: u64) {
         },
     };
     if seed % 4 >= 2 {
-        setup.clock.advance(30 * DAY);
+        setup.clock.advance(30 * DAY - MINUTE);
+        setup.put("waiting-after-expiry");
+        setup.scan();
         assert_eq!(
             draw(setup, "2", None, Some(settle)),
             BatchResult::PositionReset,
             "expired proof in seed {seed}"
         );
-        assert_eq!(draw(setup, "2", None, Some(settle)), nothing);
+        assert_eq!(
+            draw(setup, "2", None, Some(settle)),
+            BatchResult::SettlementRefused
+        );
+        let current = draw(setup, "2", None, None);
+        let BatchResult::Batch(new) = current else {
+            panic!("lost newer mail in seed {seed}");
+        };
+        assert_eq!(new.count, 1);
+        assert_ne!(new.position, old.position);
     } else {
         assert_eq!(
             draw(setup, "2", None, None),

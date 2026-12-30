@@ -26,7 +26,7 @@ impl Owner for SubcPrefrontalRoutePeer {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Feature {
     Advertised,
-    NoFeature,
+    Absent,
     Unread,
 }
 
@@ -145,7 +145,7 @@ impl Registry {
             Declared::Read(provides) if provides.iter().any(|name| name == CAPABILITY) => {
                 Feature::Advertised
             }
-            Declared::Read(_) => Feature::NoFeature,
+            Declared::Read(_) => Feature::Absent,
             Declared::Unread | Declared::Separately => Feature::Unread,
         }
     }

@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "body": {
+      "result": {
+        "outcome": "not_now",
+        "state": {
+          "code": "position_reset"
+        }
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "mail.next_batch",
+    "params": {
+      "accepted_position": "foreign-position",
+      "assignment_id": "00000000000000000000000000000004",
+      "revision": "7"
+    }
+  }
+}

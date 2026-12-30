@@ -481,13 +481,25 @@ fn catalog_and_access_list_hide_gmail_and_catalog_pins_follow_the_revision() {
         .unwrap()
     };
     let access = || google.store.catalog_plugin_access_list(AGENT).unwrap();
+    let operator = || {
+        google
+            .store
+            .catalog_plugin_access_for_operator(AGENT)
+            .unwrap()
+    };
     let before = catalog();
     assert!(!before["tools"].as_array().unwrap().is_empty());
     assert_eq!(access().len(), 1);
+    assert!(!operator()[0].limited);
+    let original_state = operator()[0].state;
     snapshot(&google, "9", true);
     let limited = catalog();
     assert_eq!(limited["tools"], json!([]));
     assert!(access().is_empty());
+    let visible = operator();
+    assert_eq!(visible.len(), 1);
+    assert!(visible[0].limited);
+    assert_eq!(visible[0].state, original_state);
     snapshot(&google, "10", true);
     let raised = catalog();
     snapshot(&google, "11", false);
@@ -498,4 +510,5 @@ fn catalog_and_access_list_hide_gmail_and_catalog_pins_follow_the_revision() {
     }
     assert_eq!(before["tools"], lifted["tools"]);
     assert_eq!(access().len(), 1);
+    assert!(!operator()[0].limited);
 }

@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "body": {
+      "error": {
+        "code": "assignment_not_current",
+        "message": "This address is no longer assigned to you, or the user changed its rule. Use the latest notice for this address, if there is one.",
+        "transmission": "not_sent"
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "mail.next_batch",
+    "params": {
+      "accepted_position": null,
+      "assignment_id": "00000000000000000000000000000004",
+      "revision": "6"
+    }
+  }
+}

@@ -24,6 +24,7 @@ pub enum BatchResult {
         more: bool,
     },
     PositionReset,
+    SettlementRefused,
 }
 
 #[derive(Clone, Copy)]
@@ -72,12 +73,15 @@ pub(crate) struct Pending {
     pub position_ref: String,
     pub checked_at_ms: i64,
     pub created_ms: i64,
+    pub first_receipt_ms: i64,
+    pub last_receipt_ms: i64,
     pub changed: bool,
     pub count: usize,
 }
 
 pub(crate) enum BatchWork {
     Reset,
+    SettlementRefused,
     Changed(Pending),
     Check {
         pending: Option<Pending>,
@@ -116,11 +120,11 @@ impl Store {
                 }
                 let mut accepted = accepted_position(tx, route)?;
                 let mut pending = load_pending(tx, route)?;
-                if pending
+                if let Some(expired) = pending
                     .as_ref()
-                    .is_some_and(|batch| batch.created_ms <= now_ms - RETENTION)
+                    .filter(|batch| batch.created_ms <= now_ms - RETENTION)
                 {
-                    reset(tx, route, now_ms)?;
+                    expire_batch(tx, route, expired)?;
                     return Ok(Some(BatchWork::Reset));
                 }
                 let supplied = match request.accepted_position {
@@ -134,6 +138,16 @@ impl Store {
                     }
                 };
                 let mut settled_previous = false;
+                let retry = match request.settle_previous {
+                    Some(settle) => {
+                        if tx.query_row("SELECT settlement_lost FROM assignments WHERE id=?1", [&route.id], |row| row.get::<_, bool>(0))? {
+                            reset(tx, route, now_ms)?;
+                            return Ok(Some(BatchWork::Reset));
+                        }
+                        repeated_settlement(tx, route, settle)?
+                    }
+                    None => false,
+                };
                 if let Some(previous) = pending
                     .as_ref()
                     .filter(|p| p.revision != route.history.revision())
@@ -151,7 +165,12 @@ impl Store {
                     if settle.disposition == PreviousDisposition::Accepted {
                         accepted = accepted.max(previous.position);
                     }
+                    tx.execute("INSERT OR REPLACE INTO last_settlement(assignment,revision,position_ref,batch_ref,accepted)
+                        VALUES (?1,?2,?3,?4,?5)", params![route.id, settle.revision, settle.position, settle.batch_ref,
+                        settle.disposition == PreviousDisposition::Accepted])?;
                     settled_previous = true;
+                } else if request.settle_previous.is_some() && !retry {
+                    return Ok(Some(BatchWork::SettlementRefused));
                 } else if request.settle_previous.is_none()
                     && let Some(position) = supplied.filter(|p| *p > accepted)
                 {
@@ -223,7 +242,7 @@ impl Store {
             mark_gone(tx, route, finish.gone)?;
             if let Some(pending) = live {
                 if pending.created_ms <= finish.now_ms - RETENTION {
-                    reset(tx, route, finish.now_ms)?;
+                    expire_batch(tx, route, &pending)?;
                     return Ok(Some(BatchResult::PositionReset));
                 }
                 if pending.changed || pending.count != finish.kept.len() || !still_present(tx, route, finish.kept, finish.now_ms)? {
@@ -251,7 +270,10 @@ impl Store {
             let batch_ref = reference();
             let position_ref = issue_position(tx, route, position)?;
             let checked_at_ms: i64 = tx.query_row("SELECT last_finished_ms FROM assignments WHERE id=?1", [&route.id], |row| row.get(0))?;
-            tx.execute("INSERT INTO batches(assignment,reference,revision,position,position_ref,checked_at_ms,created_ms) VALUES (?1,?2,?3,?4,?5,?6,?7)", params![route.id,batch_ref,route.history.revision(),position,position_ref,checked_at_ms,finish.now_ms])?;
+            let first_receipt_ms = finish.kept.iter().map(|message| message.receipt_ms).min().expect("batch is not empty");
+            let last_receipt_ms = finish.kept.iter().map(|message| message.receipt_ms).max().expect("batch is not empty");
+            tx.execute("INSERT INTO batches(assignment,reference,revision,position,position_ref,checked_at_ms,created_ms,first_receipt_ms,last_receipt_ms)
+                VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![route.id,batch_ref,route.history.revision(),position,position_ref,checked_at_ms,finish.now_ms,first_receipt_ms,last_receipt_ms])?;
             for candidate in finish.kept {
                 tx.execute("INSERT INTO batch_members VALUES (?1,?2)", params![batch_ref,candidate.position])?;
             }
@@ -371,6 +393,25 @@ fn resolve_position(
     .optional()
 }
 
+fn repeated_settlement(
+    conn: &Connection,
+    route: &Route,
+    settle: PreviousSettlement<'_>,
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM last_settlement WHERE assignment=?1
+        AND revision=?2 AND position_ref=?3 AND batch_ref=?4 AND accepted=?5)",
+        params![
+            route.id,
+            settle.revision,
+            settle.position,
+            settle.batch_ref,
+            settle.disposition == PreviousDisposition::Accepted
+        ],
+        |row| row.get(0),
+    )
+}
+
 fn issue_position(
     conn: &Connection,
     route: &Route,
@@ -398,10 +439,14 @@ fn reset(conn: &Transaction<'_>, route: &Route, now_ms: i64) -> rusqlite::Result
         .min(now_ms);
     note_gap(conn, &route.id, from, now_ms)?;
     conn.execute(
-        "UPDATE assignments SET floor_ms=MAX(floor_ms,?2), accepted=high WHERE id=?1",
+        "UPDATE assignments SET floor_ms=MAX(floor_ms,?2), accepted=high, settlement_lost=0 WHERE id=?1",
         params![route.id, now_ms],
     )?;
     conn.execute("DELETE FROM batches WHERE assignment=?1", [&route.id])?;
+    conn.execute(
+        "DELETE FROM last_settlement WHERE assignment=?1",
+        [&route.id],
+    )?;
     conn.execute(
         "DELETE FROM batch_positions WHERE assignment=?1",
         [&route.id],
@@ -411,10 +456,27 @@ fn reset(conn: &Transaction<'_>, route: &Route, now_ms: i64) -> rusqlite::Result
     Ok(())
 }
 
+fn expire_batch(conn: &Transaction<'_>, route: &Route, batch: &Pending) -> rusqlite::Result<()> {
+    // The old batch's end is still known. Retire that range, not subsequent
+    // matches for which the source has never given the caller a receipt.
+    note_gap(
+        conn,
+        &route.id,
+        batch.first_receipt_ms,
+        batch.last_receipt_ms.saturating_add(1),
+    )?;
+    conn.execute(
+        "UPDATE assignments SET accepted=MAX(accepted,?2) WHERE id=?1",
+        params![route.id, batch.position],
+    )?;
+    conn.execute("DELETE FROM batches WHERE reference=?1", [&batch.batch_ref])?;
+    Ok(())
+}
+
 fn load_pending(conn: &Connection, route: &Route) -> rusqlite::Result<Option<Pending>> {
     conn.query_row(
         "SELECT reference,position,created_ms,changed,revision,position_ref,checked_at_ms,
-         (SELECT count(*) FROM batch_members m WHERE m.reference=b.reference)
+         first_receipt_ms,last_receipt_ms,(SELECT count(*) FROM batch_members m WHERE m.reference=b.reference)
          FROM batches b WHERE assignment=?1 AND NOT settled",
         [&route.id],
         |row| {
@@ -426,7 +488,9 @@ fn load_pending(conn: &Connection, route: &Route) -> rusqlite::Result<Option<Pen
                 changed: row.get(3)?,
                 position_ref: row.get(5)?,
                 checked_at_ms: row.get(6)?,
-                count: row.get::<_, u32>(7)? as usize,
+                first_receipt_ms: row.get(7)?,
+                last_receipt_ms: row.get(8)?,
+                count: row.get::<_, u32>(9)? as usize,
             })
         },
     )

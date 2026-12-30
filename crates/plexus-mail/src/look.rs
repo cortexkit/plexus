@@ -16,7 +16,9 @@ use crate::{
     store::{Admission, DAY, Finish, MINUTE, RETENTION, Route, Scan, State, Store, StoreError},
 };
 
-pub use release::{ListPage, ListedMessage, OpenedMessage, Sender, list, next_batch, open};
+pub use release::{
+    ListPage, ListedMessage, OpenedMessage, Sender, list, next_batch, next_batch_verified, open,
+};
 
 const SEARCH_PAGE_SIZE: u32 = 50;
 const SEARCH_UNITS: u32 = 10;
@@ -160,7 +162,7 @@ pub fn run(
     account: &str,
     woke: bool,
 ) -> Result<LookResult, Error> {
-    run_selected(store, gmail, clock, account, woke, |_, _| true)
+    run_selected(store, gmail, clock, account, woke, |_, _| true, || true)
 }
 
 /// A pooled look may cover only the assignments the caller can currently
@@ -172,6 +174,7 @@ pub fn run_selected(
     account: &str,
     woke: bool,
     selected: impl Fn(&str, &str) -> bool,
+    still_authorized: impl FnOnce() -> bool,
 ) -> Result<LookResult, Error> {
     let start = clock.now_ms();
     let Some(mut scan) = store.scan(account)? else {
@@ -212,6 +215,9 @@ pub fn run_selected(
         units: 0,
     };
     let observed = scan_account(&mut session, &scan, from);
+    if observed.is_ok() && !still_authorized() {
+        return Err(Error::Temporary);
+    }
     let done = clock.now_ms().max(start);
     let (state, next_ms) = match observed {
         Ok(_) => (

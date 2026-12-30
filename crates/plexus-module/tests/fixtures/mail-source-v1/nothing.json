@@ -1,0 +1,20 @@
+{
+  "reply": {
+    "body": {
+      "result": {
+        "more": false,
+        "outcome": "nothing",
+        "position": "opaque-8"
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "mail.next_batch",
+    "params": {
+      "accepted_position": "opaque-8",
+      "assignment_id": "00000000000000000000000000000004",
+      "revision": "7"
+    }
+  }
+}

@@ -2226,7 +2226,8 @@ fn catalog_reply(
         let digest = schema_digest(&declared.schema).expect("mail tool schema is JCS-compatible");
         let mut row = CatalogTool::new(crate::mail::TOOL, digest, 1, declared.schema)
             .with_modes(vec![CallMode::Classic, CallMode::Codemode])
-            .with_capabilities(vec![crate::mail::TOOL_CAPABILITY.to_owned()]);
+            .with_capabilities(vec![crate::mail::TOOL_CAPABILITY.to_owned()])
+            .with_result_format(ResultFormat::ToolResultV1);
         row.description = declared.description;
         generation = plexus_core::jcs_sha256(&json!([generation, row]))
             .expect("mail catalog definition is JCS-compatible");

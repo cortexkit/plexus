@@ -447,6 +447,87 @@ fn expired_frozen_batch_cannot_be_settled_or_replayed() {
 }
 
 #[test]
+fn a_batch_freezes_at_most_fifty_and_does_not_skip_the_rest() {
+    let mut setup = Setup::new();
+    setup.clock.advance(MINUTE);
+    for i in 0..53 {
+        setup.put(&format!("thread-{i}"));
+    }
+    setup.scan();
+    let first = batch(next(&mut setup, "1", None, None));
+    assert_eq!(first.count, 50);
+    assert_eq!(
+        next(&mut setup, "1", None, None),
+        BatchResult::Batch(first.clone())
+    );
+    let last = batch(next(&mut setup, "1", Some(&first.position), None));
+    assert_eq!(last.count, 3);
+    assert_eq!(
+        next(&mut setup, "1", Some(&last.position), None),
+        BatchResult::Nothing {
+            position: Some(last.position),
+            more: false
+        }
+    );
+}
+
+#[test]
+fn last_settlement_survives_a_lost_reply_and_reopen() {
+    let mut setup = Setup::at(START, history(Rule::all_new()));
+    setup.clock.advance(MINUTE);
+    setup.put("before-edit");
+    setup.scan();
+    let prior = batch(next(&mut setup, "1", None, None));
+    setup.clock.advance(MINUTE);
+    let edit = setup.clock.now_ms();
+    let history = History::new(
+        ADDRESS.into(),
+        START,
+        vec![
+            version("1", START, Some(edit), Rule::all_new()),
+            version("2", edit, None, Rule::all_new()),
+        ],
+    )
+    .unwrap();
+    setup
+        .db
+        .apply_assignment(ACCOUNT, ASSIGNMENT, Some("1"), &history, edit)
+        .unwrap();
+    let settled = PreviousSettlement {
+        revision: "1",
+        position: &prior.position,
+        batch_ref: &prior.batch_ref,
+        disposition: PreviousDisposition::Discard,
+    };
+    let settle_request = BatchRequest {
+        settle_previous: Some(settled),
+        ..request("2", None, None)
+    };
+    let expected = batch(ask_batch(&mut setup, settle_request));
+    let Setup {
+        mut db,
+        scratch,
+        mut gmail,
+        clock,
+    } = setup;
+    drop(db);
+    db = Store::open(scratch.path()).unwrap();
+    let wrong = BatchRequest {
+        settle_previous: Some(PreviousSettlement {
+            disposition: PreviousDisposition::Accepted,
+            ..settled
+        }),
+        ..settle_request
+    };
+    assert_eq!(
+        look::next_batch(&db, &mut gmail, &clock, wrong).unwrap(),
+        BatchResult::SettlementRefused
+    );
+    let replayed = look::next_batch(&db, &mut gmail, &clock, settle_request).unwrap();
+    assert_eq!(replayed, BatchResult::Batch(expected));
+}
+
+#[test]
 fn list_refills_and_does_not_advance_on_provider_failure() {
     let mut setup = Setup::new();
     setup.clock.advance(MINUTE);

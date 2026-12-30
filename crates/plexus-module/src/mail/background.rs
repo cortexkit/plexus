@@ -92,7 +92,7 @@ impl Service {
             book.ready.clear();
             drop(book);
             self.signal();
-            return feature == Feature::NoFeature
+            return feature == Feature::Absent
                 && self
                     .engine
                     .apply_mail_limits(OwnerSnapshot::NoFeature)
@@ -101,12 +101,16 @@ impl Service {
         drop(book);
 
         let sign_ins = self.sign_ins();
-        // A vault notice can remove a sign-in while the registry is stale.
-        // Its current listing is independent evidence to erase that account.
-        if let Ok(sign_ins) = &sign_ins {
+        let bound = sign_ins
+            .as_ref()
+            .map_err(|why| *why)
+            .and_then(|rows| self.bound_account(rows));
+        // A proven replacement can erase old account data even while the
+        // registry is stale. An absent or failed vault answer proves nothing.
+        if let Ok(Some(bound)) = &bound {
             let inventory = self.store.lock().ok().and_then(|store| store.clone());
             if let Some(store) = inventory {
-                if self.remove_gone(&store, sign_ins).is_err() {
+                if self.remove_replaced(&store, bound).is_err() {
                     self.clear_ready(generation);
                     return false;
                 }
@@ -140,16 +144,9 @@ impl Service {
             })
             .map(|row| row.agent_id.as_str())
             .collect();
-        let present = if self.require_plugin {
-            let Ok(installs) = self.engine.store().catalog_plugin_installs() else {
-                self.clear_ready(generation);
-                return false;
-            };
-            installs
-                .iter()
-                .any(|install| install.package == "@cortexkit/plugin-google-gmail")
-        } else {
-            true
+        let Ok(present) = self.plugin_present() else {
+            self.clear_ready(generation);
+            return false;
         };
         if let Ok(mut book) = self.book.lock() {
             if book.generation != generation {
@@ -214,14 +211,15 @@ impl Service {
                     return false;
                 };
                 let signed_in = account.as_ref().is_some_and(|id| {
-                    sign_ins.as_ref().is_ok_and(|rows| {
-                        rows.iter().any(|sign_in| {
-                            sign_in.account_id.as_ref() == Some(id)
-                                && sign_in.address.as_ref().is_some_and(|address| {
-                                    address.eq_ignore_ascii_case(&assignment.row.address)
-                                })
+                    bound.as_ref().is_ok_and(|bound| bound.as_ref() == Some(id))
+                        && sign_ins.as_ref().is_ok_and(|rows| {
+                            rows.iter().any(|sign_in| {
+                                sign_in.account_id.as_ref() == Some(id)
+                                    && sign_in.address.as_ref().is_some_and(|address| {
+                                        address.eq_ignore_ascii_case(&assignment.row.address)
+                                    })
+                            })
                         })
-                    })
                 });
                 agent_routes.insert(
                     assignment.row.assignment_id.clone(),
@@ -238,7 +236,7 @@ impl Service {
                 );
             }
             routes.extend(agent_routes);
-            if acknowledged.contains(restriction.agent_id.as_str()) && sign_ins.is_ok() {
+            if acknowledged.contains(restriction.agent_id.as_str()) && bound.is_ok() {
                 ready.insert(restriction.agent_id.clone());
             }
         }
@@ -249,8 +247,8 @@ impl Service {
         if book.generation != generation {
             return false;
         }
-        if let Ok(sign_ins) = &sign_ins {
-            if self.remove_gone(&store, sign_ins).is_err() {
+        if let Ok(Some(bound)) = &bound {
+            if self.remove_replaced(&store, bound).is_err() {
                 book.ready.clear();
                 return false;
             }
@@ -263,7 +261,7 @@ impl Service {
             .iter()
             .map(|row| (row.assignment_id.as_str(), row))
             .collect();
-        if complete {
+        if complete && bound.is_ok() {
             for binding in &inventory {
                 if !routes
                     .get(&binding.assignment_id)
@@ -318,23 +316,19 @@ impl Service {
             drop(book);
             self.signal();
         }
-        complete && sign_ins.is_ok() && acknowledged.len() == restrictions.len()
+        complete && bound.is_ok() && acknowledged.len() == restrictions.len()
     }
 
-    fn remove_gone(
+    fn remove_replaced(
         &self,
         store: &plexus_mail::store::Store,
-        sign_ins: &[plexus_core::email::SignIn],
+        current_account: &str,
     ) -> Result<(), plexus_mail::store::StoreError> {
         let inventory = store.assignments()?;
         let gone: BTreeSet<_> = inventory
             .iter()
             .map(|row| &row.account_id)
-            .filter(|account| {
-                !sign_ins
-                    .iter()
-                    .any(|sign_in| sign_in.account_id.as_ref() == Some(account))
-            })
+            .filter(|account| account.as_str() != current_account)
             .collect();
         for account in gone {
             store.remove_account(account)?;
@@ -375,7 +369,7 @@ impl Service {
         }
     }
 
-    fn look_once(&self, last_pass_ms: i64) -> (Duration, Vec<MatchChange>) {
+    pub(super) fn look_once(&self, last_pass_ms: i64) -> (Duration, Vec<MatchChange>) {
         let Ok(store) = self.read_store() else {
             return (LOOK_FALLBACK, Vec::new());
         };
@@ -416,21 +410,20 @@ impl Service {
             let Ok(sign_ins) = self.sign_ins() else {
                 continue;
             };
-            if !sign_ins
-                .iter()
-                .any(|row| row.account_id.as_deref() == Some(&account))
-            {
-                self.account_gone(&account, &store);
-                continue;
+            match self.bound_account(&sign_ins) {
+                Ok(Some(ref id)) if id == &account => {}
+                Ok(Some(id)) => {
+                    self.invalidate();
+                    let _ = self.remove_replaced(&store, &id);
+                    continue;
+                }
+                _ => continue,
             }
             let selected: BTreeMap<_, _> = bindings
                 .iter()
-                .filter(|binding| self.fresh(binding, generation, true).is_ok())
-                .map(|binding| {
-                    (
-                        binding.row.assignment_id.as_str(),
-                        binding.row.revision.as_str(),
-                    )
+                .filter_map(|binding| {
+                    let proof = self.fresh(binding, generation, true).ok()?;
+                    Some((binding.row.assignment_id.as_str(), (binding, proof)))
                 })
                 .collect();
             let Some((assignment_id, _)) = selected.first_key_value() else {
@@ -449,7 +442,17 @@ impl Service {
                 &self.clock,
                 &account,
                 woke,
-                |id, rev| selected.get(id).is_some_and(|known| *known == rev),
+                |id, rev| {
+                    selected
+                        .get(id)
+                        .is_some_and(|(binding, _)| binding.row.revision == rev)
+                },
+                || {
+                    selected.values().all(|(binding, before)| {
+                        self.fresh(binding, generation, true)
+                            .is_ok_and(|after| &after == before)
+                    })
+                },
             ) {
                 Ok(LookResult::Finished {
                     changes: committed, ..

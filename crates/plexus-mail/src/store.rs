@@ -183,7 +183,8 @@ impl Store {
                 let start = history.start_ms();
                 let floor = if now_ms.saturating_sub(start) <= NEW_ASSIGNMENT { start } else { now_ms };
                 tx.execute("INSERT OR IGNORE INTO accounts(id,generation) VALUES (?1,?2)", params![account, reference()])?;
-                tx.execute("INSERT INTO assignments (id,account,revision,history,floor_ms) VALUES (?1,?2,?3,?4,?5)", params![id, account, history.revision(), encoded, floor])?;
+                tx.execute("INSERT INTO assignments (id,account,revision,history,floor_ms,settlement_lost) VALUES (?1,?2,?3,?4,?5,?6)",
+                    params![id, account, history.revision(), encoded, floor, floor > start])?;
                 if floor > start { note_gap(tx, id, start, floor)?; }
             }
             Ok(true)

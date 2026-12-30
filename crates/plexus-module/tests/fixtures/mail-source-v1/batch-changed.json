@@ -1,0 +1,23 @@
+{
+  "reply": {
+    "body": {
+      "result": {
+        "batch_ref": "opaque-3",
+        "outcome": "not_now",
+        "position": "opaque-4",
+        "state": {
+          "code": "batch_changed"
+        }
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "mail.next_batch",
+    "params": {
+      "accepted_position": null,
+      "assignment_id": "00000000000000000000000000000004",
+      "revision": "7"
+    }
+  }
+}

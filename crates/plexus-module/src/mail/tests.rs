@@ -31,6 +31,8 @@ use crate::{
 use super::*;
 
 mod recordings;
+#[cfg(unix)]
+mod recovery;
 
 const AGENT: &str = "agent_0123456789abcdef";
 const ASSIGNMENT: &str = "00000000000000000000000000000004";
@@ -122,8 +124,10 @@ impl CkcredRoutePeer for Vault {
 #[derive(Clone)]
 struct GmailPeer {
     mailbox: Arc<Mutex<Mailbox>>,
-    after_reply: Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>,
+    after_reply: Arc<Mutex<Option<AfterReply>>>,
 }
+
+type AfterReply = Box<dyn FnOnce() + Send>;
 
 impl Gmail for GmailPeer {
     fn search_threads(
@@ -174,8 +178,13 @@ struct Rig {
 
 impl Rig {
     fn new() -> Self {
+        Self::at(None)
+    }
+
+    fn at(directory: Option<&Path>) -> Self {
         let scratch = Scratch::directory("assigned-mail-wire");
-        let descriptor = plexus_store_descriptor(scratch.path().join("store.db"));
+        let directory = directory.unwrap_or_else(|| scratch.path());
+        let descriptor = plexus_store_descriptor(directory.join("store.db").to_string_lossy());
         let mut runtime = runtime_for_test(Arc::new(PlexusStore::open(&descriptor).unwrap()));
         let owner = Arc::new(RegistryPeer::new());
         let vault = Arc::new(Vault(Mutex::new(json!({"result":{"credentials":[{
@@ -192,7 +201,7 @@ impl Rig {
                 module_id: "plexus".into(),
                 computer_id: COMPUTER.into(),
             },
-            scratch.path().to_owned(),
+            directory.to_owned(),
             owner.clone(),
             vault.clone(),
             runtime.engine.clone(),
@@ -400,9 +409,17 @@ async fn wire_rechecks_residence_and_account_before_open() {
     let provider_id = rig.message();
     let (_, changes) = rig.mail().look_once(START);
     assert_eq!(changes.len(), 1);
+    let mut invalid_list = list();
+    invalid_list["arguments"]["batch_ref"] = Value::Null;
+    let before = rig.gmail.mailbox.lock().unwrap().calls().len();
+    assert_eq!(body(&rig.call(3, invalid_list).await)["isError"], true);
+    assert_eq!(rig.gmail.mailbox.lock().unwrap().calls().len(), before);
     let first = body(&rig.call(3, list()).await);
-    assert_eq!(first["result"]["messages"][0]["subject"], SUBJECT);
-    let reference = first["result"]["messages"][0]["message_ref"].clone();
+    assert_eq!(
+        first["structuredContent"]["messages"][0]["subject"],
+        SUBJECT
+    );
+    let reference = first["structuredContent"]["messages"][0]["message_ref"].clone();
     assert!(reference.is_string());
 
     // The Fonso left and returned while Google was replying. An equal rule
@@ -412,17 +429,42 @@ async fn wire_rechecks_residence_and_account_before_open() {
         owner.state("residence_revision", json!("2"))
     }));
     let changed = body(&rig.call(3, open(&reference)).await);
-    assert_eq!(changed["error"]["code"], "source_unavailable");
-    assert_eq!(changed["error"]["transmission"], "failed");
+    assert_eq!(changed["errorCode"], "source_unavailable");
+    assert_eq!(changed["structuredContent"]["transmission"], "failed");
     assert!(!changed.to_string().contains(TEXT));
+
+    // A changed proof after an empty live recheck cannot advance the accepted
+    // range. If the message returns to the Inbox it must still be noticed.
+    rig.gmail
+        .mailbox
+        .lock()
+        .unwrap()
+        .set_labels(&provider_id, &["UNREAD"]);
+    let owner = rig.owner.clone();
+    *rig.gmail.after_reply.lock().unwrap() = Some(Box::new(move || {
+        owner.state("residence_revision", json!("3"))
+    }));
+    let withheld = body(&rig.call(2, batch("7", Value::Null)).await);
+    assert_eq!(withheld["result"]["outcome"], "not_now");
+    rig.gmail
+        .mailbox
+        .lock()
+        .unwrap()
+        .set_labels(&provider_id, &["INBOX"]);
+    let retried = body(&rig.call(2, batch("7", Value::Null)).await);
+    assert_eq!(retried["result"]["count"], 1);
 
     rig.gmail
         .mailbox
         .lock()
         .unwrap()
         .switch_account("other-account");
+    let vault = rig.vault.clone();
+    *rig.gmail.after_reply.lock().unwrap() = Some(Box::new(move || {
+        vault.0.lock().unwrap()["result"]["credentials"][0]["account_id"] = json!("other-account");
+    }));
     let switched = body(&rig.call(3, open(&reference)).await);
-    assert_eq!(switched["error"]["code"], "source_unavailable");
+    assert_eq!(switched["errorCode"], "source_unavailable");
     assert!(rig
         .mail()
         .read_store()
@@ -504,7 +546,7 @@ async fn wire_refuses_other_callers_and_serves_a_cancelable_local_watch() {
         (6, batch("7", Value::Null)),
     ] {
         let frame = rig.call(channel, request).await;
-        assert_eq!(frame.header.ty, FrameType::Error);
+        assert_eq!(frame.header.ty, FrameType::Response);
         assert_eq!(body(&frame)["error"]["code"], "caller_forbidden");
     }
     assert_eq!(
@@ -513,7 +555,7 @@ async fn wire_refuses_other_callers_and_serves_a_cancelable_local_watch() {
     );
     for channel in [2, 4, 6, 7] {
         let denied = body(&rig.call(channel, list()).await);
-        assert_eq!(denied["error"]["code"], "assignment_not_current");
+        assert_eq!(denied["errorCode"], "assignment_not_current");
     }
 
     let catalog = json!({"name":"tool.catalog","arguments":{"preset":"head","params":{"tools":["mail_gmail"]}}});
@@ -552,6 +594,42 @@ async fn wire_refuses_other_callers_and_serves_a_cancelable_local_watch() {
         .await
         .unwrap());
     assert_eq!(rig.receive(corr).await.header.ty, FrameType::StreamEnd);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wire_refuses_mail_operations_and_tools_on_paired_routes() {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/provider-route-binds-v1/cases.json"
+    ))
+    .unwrap();
+    let mut rig = Rig::new();
+    rig.assign();
+    for (channel, kind) in [(1, "app"), (2, "computer"), (3, "phone_no_proof")] {
+        let mut bind = vectors["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|candidate| candidate["case"] == kind)
+            .unwrap()["binds"][0]
+            .clone();
+        bind["route_channel"] = json!(channel);
+        bind["epoch"] = json!(1);
+        bind["target"] = json!({"kind":"management_surface","module_id":"plexus"});
+        let accepted = rig.call(0, bind).await;
+        if accepted.header.ty != FrameType::Response {
+            assert_ne!(
+                kind, "app",
+                "paired operator route never reached mail admission"
+            );
+            continue;
+        }
+        let state = body(&rig.call(channel, source_state("7")).await);
+        assert_eq!(state["error"]["code"], "caller_forbidden");
+        let result = body(&rig.call(channel, list()).await);
+        assert!(result["structuredContent"]["messages"].is_null());
+        assert!(result["error"].is_object() || result["isError"] == true);
+    }
+    assert!(rig.gmail.mailbox.lock().unwrap().calls().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -617,6 +695,84 @@ fn disabled_manifest_and_missing_owner_do_not_open_a_mail_store() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wire_picker_stays_empty_and_removes_the_store_without_gmail() {
+    let mut rig = Rig::new();
+    rig.assign();
+    assert!(rig
+        .scratch
+        .path()
+        .join(plexus_mail::store::FILE_NAME)
+        .is_file());
+    let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
+    Arc::get_mut(runtime.mail.as_mut().unwrap())
+        .unwrap()
+        .require_plugin = true;
+    assert!(rig.mail().refresh_once());
+    assert!(!rig
+        .scratch
+        .path()
+        .join(plexus_mail::store::FILE_NAME)
+        .exists());
+    rig.standard_binds().await;
+    let listed = body(&rig.call(1, op("mail.source_addresses", json!({}))).await);
+    assert_eq!(listed, json!({"result":{"source":"gmail","addresses":[]}}));
+    assert!(!rig
+        .scratch
+        .path()
+        .join(plexus_mail::store::FILE_NAME)
+        .exists());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wire_picker_uses_only_the_bound_gmail_identity() {
+    let mut rig = Rig::new();
+    rig.assign();
+    rig.standard_binds().await;
+    let pick = || op("mail.source_addresses", json!({}));
+    let original = body(&rig.call(1, pick()).await);
+    let id = original["result"]["addresses"][0]["address_id"].clone();
+    assert_eq!(original["result"]["addresses"][0]["can_assign"], true);
+    {
+        let mut reply = rig.vault.0.lock().unwrap();
+        let rows = reply["result"]["credentials"].as_array_mut().unwrap();
+        rows.push(json!({"id":"oauth:google-workspace:z-other","account_id":"other-account",
+            "email":"other@example.org","type":"oauth","state":"active","provider":"google-workspace"}));
+        rows.push(json!({"id":"oauth:google-workspace:z-unidentified",
+            "email":"unidentified@example.org","type":"oauth","state":"active","provider":"google-workspace"}));
+    }
+    let listed = body(&rig.call(1, pick()).await);
+    let rows = listed["result"]["addresses"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0]["address_id"], id);
+    assert_eq!(rows[1]["can_assign"], false);
+    assert_eq!(rows[1]["reason"], "not_readable");
+    assert!(!listed.to_string().contains("other-account"));
+    {
+        let mut reply = rig.vault.0.lock().unwrap();
+        reply["result"]["credentials"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("account_id");
+    }
+    assert!(rig.mail().refresh_once());
+    assert_eq!(
+        rig.mail()
+            .read_store()
+            .ok()
+            .unwrap()
+            .assignments()
+            .unwrap()
+            .len(),
+        1
+    );
+    let wait = body(&rig.call(2, batch("7", Value::Null)).await);
+    assert_eq!(wait["result"]["state"]["code"], "sign_in_needed");
+    let unbound = body(&rig.call(1, pick()).await);
+    assert_eq!(unbound["result"]["addresses"].as_array().unwrap().len(), 1);
+    assert_eq!(unbound["result"]["addresses"][0]["reason"], "not_readable");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn wire_gap_is_exact_and_can_be_acknowledged_when_paused() {
     let mut rig = Rig::new();
     rig.assign();
@@ -657,8 +813,37 @@ async fn wire_gap_is_exact_and_can_be_acknowledged_when_paused() {
     assert_eq!(rig.gmail.mailbox.lock().unwrap().calls().len(), before);
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn wire_keeps_mail_out_of_errors_store_audit_and_portable_files() {
+#[test]
+fn wire_keeps_mail_out_of_errors_store_audit_log_and_portable_files() {
+    thread_local! {
+        static LOG: std::cell::RefCell<Option<tracing::dispatcher::DefaultGuard>> = const { std::cell::RefCell::new(None) };
+    }
+    let log_dir = Scratch::directory("assigned-mail-logs");
+    let log_path = log_dir.path().join("module.log");
+    let log_file = std::fs::File::create(&log_path).unwrap();
+    let capture = tracing::Dispatch::new(
+        tracing_subscriber::fmt()
+            .without_time()
+            .with_max_level(tracing::Level::TRACE)
+            .with_ansi(false)
+            .with_writer(Mutex::new(log_file))
+            .finish(),
+    );
+    let worker_capture = capture.clone();
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .on_thread_start(move || {
+            LOG.with(|slot| {
+                *slot.borrow_mut() = Some(tracing::dispatcher::set_default(&worker_capture))
+            })
+        })
+        .build()
+        .unwrap();
+    tracing::dispatcher::with_default(&capture, || runtime.block_on(prove_private_mail(&log_path)));
+}
+
+async fn prove_private_mail(log_path: &Path) {
     let mut rig = Rig::new();
     rig.assign();
     rig.standard_binds().await;
@@ -666,15 +851,15 @@ async fn wire_keeps_mail_out_of_errors_store_audit_and_portable_files() {
     let provider_id = rig.message();
     rig.mail().look_once(START);
     let listed = body(&rig.call(3, list()).await);
-    let reference = listed["result"]["messages"][0]["message_ref"].clone();
+    let reference = listed["structuredContent"]["messages"][0]["message_ref"].clone();
     let opened = body(&rig.call(3, open(&reference)).await);
-    assert_eq!(opened["result"]["text"], TEXT);
+    assert_eq!(opened["structuredContent"]["text"], TEXT);
     rig.gmail.mailbox.lock().unwrap().replace_reply(
         0,
         json!({"message":[SUBJECT,SENDER,TEXT,PREVIEW,provider_id]}),
     );
     let broken = body(&rig.call(3, open(&reference)).await);
-    assert_eq!(broken["error"]["code"], "source_unavailable");
+    assert_eq!(broken["errorCode"], "source_unavailable");
     let backup = Scratch::directory("assigned-mail-portable");
     for entry in crate::engram_catalog::portable_entries() {
         let relative = Path::new(&entry.path);
@@ -687,8 +872,12 @@ async fn wire_keeps_mail_out_of_errors_store_audit_and_portable_files() {
         }
     }
     assert!(backup.path().join("store.db").is_file());
+    assert!(std::fs::read_to_string(log_path)
+        .unwrap()
+        .contains("tool frame received"));
     for marker in [SUBJECT, SENDER, TEXT, PREVIEW, &provider_id] {
         assert!(!broken.to_string().contains(marker));
+        assert_file_omits(log_path, marker);
         assert_file_omits(&backup.path().join("store.db"), marker);
         for entry in std::fs::read_dir(rig.scratch.path()).unwrap().flatten() {
             let path = entry.path();

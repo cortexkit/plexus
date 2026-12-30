@@ -183,6 +183,8 @@ Before a restriction can be recorded, `format-floor.json` says that this data re
 
 The assigned Gmail source is off in public builds. When enabled, it learns which assignments it can check from Agents and Projects. A complete current read is required before removing any assignment from the checking store. Only a Fonso who lives on this computer can receive counts or read mail. Plexus checks the assignment, restriction and residence before asking Google, then checks them again before returning a message or count. The mailbox sign-in used for a request must still be the selected account. A marker or saved reference never grants access.
 
+Release order matters: a version with the switch off keeps enforcing limits already on disk, but never acknowledges a new restriction. When Gmail is installed, Agents and Projects must count a provider that does not advertise `mail-source/v1` as too old, not absent. It must not activate the assignment until that provider can confirm the restriction.
+
 One look can serve several assignments of the same account. Each Google call in a look takes its turn separately so a waiting `mail_gmail` read can go next. `mail-gmail.db` is a separate local store, outside backups. It holds rule history, Google message IDs, and the references and positions needed to check and deliver mail without repeating a notice. Sender, subject, preview and text are never written to it, the audit or the log. They come from a fresh Google reply; what the Fonso reads can remain in the chat. Once new matches commit, a local bus signal tells Automations to check again. It carries only the affected assignment, revision and change ID.
 
 ### How assigned mail calls Gmail

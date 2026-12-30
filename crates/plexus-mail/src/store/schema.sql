@@ -16,6 +16,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     revision TEXT NOT NULL,
     history TEXT NOT NULL,
     floor_ms INTEGER NOT NULL,
+    settlement_lost INTEGER NOT NULL DEFAULT 0,
     last_finished_ms INTEGER,
     high INTEGER NOT NULL DEFAULT 0,
     accepted INTEGER NOT NULL DEFAULT 0
@@ -38,11 +39,20 @@ CREATE TABLE IF NOT EXISTS batches (
     position INTEGER NOT NULL,
     position_ref TEXT NOT NULL,
     checked_at_ms INTEGER NOT NULL,
+    first_receipt_ms INTEGER NOT NULL,
+    last_receipt_ms INTEGER NOT NULL,
     created_ms INTEGER NOT NULL,
     changed INTEGER NOT NULL DEFAULT 0,
     settled INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS batch_in_hand ON batches(assignment) WHERE NOT settled;
+CREATE TABLE IF NOT EXISTS last_settlement (
+    assignment TEXT PRIMARY KEY REFERENCES assignments(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    position_ref TEXT NOT NULL,
+    batch_ref TEXT NOT NULL,
+    accepted INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS batch_positions (
     reference TEXT PRIMARY KEY,
     assignment TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,

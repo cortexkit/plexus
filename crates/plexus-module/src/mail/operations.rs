@@ -154,11 +154,11 @@ pub(crate) async fn operation_reply(
     frame: &Frame,
     result: Result<Value, Value>,
 ) -> Result<(), ModuleError> {
-    let (kind, body) = match result {
-        Ok(body) => (FrameType::Response, json!({"result":body})),
-        Err(body) => (FrameType::Error, json!({"error":body})),
+    let body = match result {
+        Ok(body) => json!({"result":body}),
+        Err(body) => json!({"error":body}),
     };
-    crate::connections_app::write_frame_body(writer, frame, kind, &body).await
+    crate::connections_app::write_frame_body(writer, frame, FrameType::Response, &body).await
 }
 
 pub(crate) fn serve(
@@ -224,19 +224,27 @@ impl Service {
     }
 
     fn addresses(&self) -> Result<Value, Refusal> {
+        if !self.plugin_present()? {
+            return Ok(json!({"source":"gmail","addresses":[]}));
+        }
         let store = self.read_store()?;
+        let rows = self.sign_ins()?;
+        let bound = self.bound_account(&rows)?;
         let mut ids = std::collections::BTreeMap::new();
-        for sign_in in self.sign_ins()? {
+        for sign_in in rows {
             let Some(account) = sign_in.account() else {
                 continue;
             };
             let address_id = store
                 .address_id(&account.account_id)
                 .map_err(|_| Refusal::Temporary)?;
-            ids.entry(address_id).or_insert(account.address);
+            ids.entry(address_id)
+                .or_insert((account.address, bound.as_ref() == Some(&account.account_id)));
         }
-        let mut addresses: Vec<_> = ids.into_iter().map(|(id, address)| {
-            json!({"address_id":id,"address":address,"account_name":address,"can_assign":true})
+        let mut addresses: Vec<_> = ids.into_iter().map(|(id, (address, usable))| {
+            let mut row = json!({"address_id":id,"address":address,"account_name":address,"can_assign":usable});
+            if !usable { row["reason"] = json!("not_readable"); }
+            row
         }).collect();
         addresses.sort_by(|a, b| a["address"].as_str().cmp(&b["address"].as_str()));
         Ok(json!({"source":"gmail","addresses":addresses}))
@@ -347,7 +355,13 @@ impl Service {
             Err(refusal) => return batch_refusal(refusal, false),
         };
         let mut client = self.client(&params.assignment_id, false);
-        let result = look::next_batch(
+        let verify = || match self.fresh(&binding, generation, true) {
+            Ok(after) if after == before => Ok(()),
+            Ok(_) => Err(Refusal::Temporary),
+            Err(refusal) => Err(refusal),
+        };
+        let mut verified = None;
+        let result = look::next_batch_verified(
             &store,
             &mut client,
             &self.clock,
@@ -369,6 +383,11 @@ impl Service {
                         },
                     }),
             },
+            || {
+                let check = verify();
+                verified = Some(check);
+                check.is_ok()
+            },
         );
         if matches!(result, Err(look::Error::AccountGone)) {
             if let Some(account) = binding.account.as_deref() {
@@ -376,10 +395,8 @@ impl Service {
             }
             return Ok(not_now(json!({"code":"sign_in_needed"})));
         }
-        match self.fresh(&binding, generation, true) {
-            Ok(after) if after == before => {}
-            Ok(_) => return batch_refusal(Refusal::Temporary, client.contacted),
-            Err(refusal) => return batch_refusal(refusal, client.contacted),
+        if let Err(refusal) = verified.unwrap_or_else(verify) {
+            return batch_refusal(refusal, client.contacted);
         }
         Ok(match result {
             Ok(BatchResult::Batch(batch)) => json!({"outcome":"batch","position":batch.position,
@@ -402,6 +419,12 @@ impl Service {
             Ok(BatchResult::PositionReset) => {
                 self.signal();
                 not_now(json!({"code":"position_reset"}))
+            }
+            Ok(BatchResult::SettlementRefused) => {
+                return Err(error(
+                    "settlement_refused",
+                    "The previous mail batch could not be settled.",
+                ))
             }
             Err(error) => not_now(match error {
                 look::Error::ClockWrong => json!({"code":"clock_wrong"}),
@@ -464,5 +487,6 @@ fn batch_refusal(refusal: Refusal, sent: bool) -> Result<Value, Value> {
         Refusal::Temporary => Ok(not_now(json!({"code":"unknown"}))),
         Refusal::Closed => Ok(not_now(json!({"code":"mail_closed"}))),
         Refusal::Elsewhere => Ok(not_now(json!({"code":"fonso_elsewhere"}))),
+        Refusal::SignIn => Ok(not_now(json!({"code":"sign_in_needed"}))),
     }
 }

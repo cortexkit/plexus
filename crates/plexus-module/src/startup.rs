@@ -148,8 +148,9 @@ pub(super) fn spawn(
                 let state = ModuleState { health, runtime };
 
                 if !crate::mail::SERVES_ASSIGNED_MAIL {
-                    // This release cannot receive new restrictions. Any limit
-                    // already recovered from disk still wins in governance.
+                    // This release never acknowledges. The owner must see an
+                    // installed Gmail provider without mail-source/v1 as too
+                    // old, not absent. Limits already on disk still apply.
                     state.runtime.engine
                         .apply_mail_limits(plexus_core::mail_limit::OwnerSnapshot::NoFeature)
                         .map_err(|error| ModuleError::Message(format!("mail restrictions: {error}")))?;

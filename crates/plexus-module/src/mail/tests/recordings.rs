@@ -63,8 +63,7 @@ impl Samples {
 
     fn check(mut self) {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/mail-source-v1");
-        let regenerate = std::env::var_os("PLEXUS_REGENERATE_MAIL_SOURCE_REPLIES").as_deref()
-            == Some("1".as_ref());
+        let regenerate = std::env::var("PLEXUS_REGENERATE_MAIL_SOURCE_REPLIES").unwrap_or_default();
         self.files.insert(
             "README.md".into(),
             std::fs::read_to_string(root.join("README.md")).unwrap(),
@@ -77,20 +76,27 @@ impl Samples {
             );
         }
         let mut sums = String::new();
-        for (name, value) in self.files {
-            let path = root.join(&name);
-            if regenerate {
-                std::fs::write(&path, &value).unwrap();
-            }
-            assert_eq!(std::fs::read_to_string(&path).unwrap(), value, "{name}");
+        for (name, value) in &self.files {
             use std::fmt::Write as _;
             writeln!(&mut sums, "{:x}  {name}", Sha256::digest(value.as_bytes())).unwrap();
         }
-        let checksum_path = root.join("SHA256SUMS");
-        if regenerate {
-            std::fs::write(&checksum_path, &sums).unwrap();
+        self.files.insert("SHA256SUMS".into(), sums);
+        if regenerate == "print" {
+            // Sandboxed test binaries cannot update the checkout. The command
+            // running the test can write the same bytes from this recording.
+            println!(
+                "PLEXUS_MAIL_RECORDINGS={}",
+                serde_json::to_string(&self.files).unwrap()
+            );
+            return;
         }
-        assert_eq!(std::fs::read_to_string(checksum_path).unwrap(), sums);
+        for (name, value) in self.files {
+            let path = root.join(&name);
+            if regenerate == "1" && name != "README.md" && !name.starts_with("registry/") {
+                std::fs::write(&path, &value).unwrap();
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), value, "{name}");
+        }
     }
 }
 
@@ -146,7 +152,7 @@ async fn wire_recordings() {
             &mut rig,
             3,
             "open.json",
-            open(&listed["result"]["messages"][0]["message_ref"]),
+            open(&listed["structuredContent"]["messages"][0]["message_ref"]),
         )
         .await;
 
@@ -351,5 +357,15 @@ async fn edit_samples(samples: &mut Samples) {
             file,
             json!({"case":format!("{case}-repeat"),"request":request,"response":repeated}),
         );
+        if disposition == "accepted" {
+            let mut refused = request.clone();
+            refused["params"]["settle_previous"]["disposition"] = json!("discard");
+            let reply = body(&rig.call(2, refused.clone()).await);
+            assert_eq!(reply["error"]["code"], "settlement_refused");
+            samples.capture(
+                file,
+                json!({"case":"settlement-refused","request":refused,"response":reply}),
+            );
+        }
     }
 }

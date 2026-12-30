@@ -474,6 +474,9 @@ fn spawn_with_reconnect_delay(
             };
             let opened = tokio::time::Instant::now();
             if let Ok(mut watch) = watch {
+                if let Some(mail) = &state.runtime.mail {
+                    mail.invalidate();
+                }
                 let mut tick = tokio::time::interval(Duration::from_secs(1));
                 tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
                 loop {

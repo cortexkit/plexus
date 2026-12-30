@@ -1,0 +1,24 @@
+{
+  "reply": {
+    "body": {
+      "result": {
+        "assignment_id": "00000000000000000000000000000004",
+        "last_checked_ms": 1798586160000,
+        "next_check_ms": 1798586280000,
+        "revision": "7",
+        "state": {
+          "code": "permission_missing",
+          "permission": "gmail_tools_off"
+        }
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "mail.source_state",
+    "params": {
+      "assignment_id": "00000000000000000000000000000004",
+      "revision": "7"
+    }
+  }
+}
