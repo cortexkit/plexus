@@ -236,6 +236,7 @@ where
     let managed = managed.as_ref();
     let ready_writer = writer.clone();
     let ready_replies = Arc::clone(&control_replies);
+    let blocked_provides = provides.clone();
     let startup_health = Arc::clone(&health);
     let startup = async move {
         let (
@@ -271,7 +272,7 @@ where
                 &ready_writer,
                 negotiated_ver,
                 provides,
-                ready_replies,
+                Arc::clone(&ready_replies),
             )
             .await
         }
@@ -295,6 +296,13 @@ where
                 // Damage says nothing about the settings, and there is no runtime
                 // to apply them. Leave the report for the next start.
                 if let Some(blocked) = startup::Blocked::from_error(&error) {
+                    startup::take_calls_to_refuse(
+                        &ready_writer,
+                        negotiated_ver,
+                        blocked_provides,
+                        ready_replies,
+                    )
+                    .await?;
                     return Ok(startup::Outcome::Blocked(blocked));
                 }
                 if let (Some(managed), Some(report)) = (managed, pending_report) {

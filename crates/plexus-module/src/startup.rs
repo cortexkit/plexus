@@ -343,6 +343,22 @@ pub(super) async fn finish(
     Ok(initialized.0.take().expect("initialized state"))
 }
 
+/// Waiting doesn't repair a damaged file. While Plexus says that it isn't ready, the daemon
+/// answers `module_warming` for it, and callers ask again for ever. So the calls have to come
+/// here, where [`handle_warming_frame`] refuses them for good.
+pub(super) async fn take_calls_to_refuse(
+    writer: &mpsc::Sender<Frame>,
+    version: u8,
+    provides: Vec<ProviderRole>,
+    pending: Arc<PendingControlReplies>,
+) -> Result<(), ModuleError> {
+    set_ready(writer, version, provides, pending).await
+}
+
+/// The refusal of every call while a damaged file keeps Plexus from working. No caller knows it
+/// as a reason to ask again.
+pub(super) const STORE_DAMAGED: &str = "store_damaged";
+
 struct ReadinessReply {
     pending: Arc<PendingControlReplies>,
     correlation: u64,
@@ -516,16 +532,18 @@ pub(super) async fn handle_warming_frame(
                     }
                 }
             }
-            // No bind is accepted and no tool side effect has run. The same
-            // code applies to either state, but damage won't clear by waiting.
+            // No bind is accepted and no tool side effect has run.
             let body = ErrorBody {
-                code: subc_protocol::error_codes::MODULE_WARMING.into(),
+                code: match blocked {
+                    Some(_) => STORE_DAMAGED.into(),
+                    None => subc_protocol::error_codes::MODULE_WARMING.into(),
+                },
                 message: match blocked {
                     Some(blocked) => blocked.summary(),
                     None => "Plexus is initializing; retry shortly".into(),
                 },
                 detail: Some(match blocked {
-                    Some(_) => json!({"expected_back": false}),
+                    Some(_) => json!({"expected_back": false, "retryable": false}),
                     None => json!({"reason": "module_initializing"}),
                 }),
             };
@@ -577,7 +595,7 @@ fn blocked_report(
     use subc_protocol::session::{HealthAnswer, HealthReport, HealthStatus};
 
     let mut metrics = metrics.unwrap_or_else(|| json!({}));
-    metrics["ready"] = json!(false);
+    metrics["ready"] = json!(true);
     let summary = blocked.summary();
     let report = HealthReport {
         status: HealthStatus::Failing,

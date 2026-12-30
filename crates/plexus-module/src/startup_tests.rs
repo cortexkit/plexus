@@ -766,7 +766,10 @@ fn startup_files(path: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
 }
 
 async fn assert_damage_blocks_start(path: &Path, summary: &str, journal: bool) {
-    let (mut input, mut responses, module, _) = start_with_database(path).await;
+    let (mut input, mut responses, module, hello) = start_with_database(path).await;
+    // Only a module that says it's ready gets the calls that it has to refuse.
+    let update = ready_update(&mut responses, &hello).await;
+    ready_ack(&mut input, &update).await;
     let deadline = Instant::now() + RESPONSE_DEADLINE;
     for corr in 40.. {
         assert!(Instant::now() < deadline, "damage never reported in health");
@@ -779,12 +782,13 @@ async fn assert_damage_blocks_start(path: &Path, summary: &str, journal: bool) {
         let response = reply(&mut responses, corr).await;
         assert_eq!(response.header.ty, FrameType::Response);
         let report: Value = serde_json::from_slice(&response.body).unwrap();
-        assert_eq!(report["metrics"]["ready"], false);
         if report["status"] == "degraded" {
+            assert_eq!(report["metrics"]["ready"], false);
             tokio::time::sleep(Duration::from_millis(10)).await;
             continue;
         }
         assert_eq!(report["status"], "failing", "{report}");
+        assert_eq!(report["metrics"]["ready"], true);
         assert_eq!(report["summary"], summary);
         if journal {
             assert_eq!(report["causes"][0]["code"], "list_damaged");
@@ -811,9 +815,12 @@ async fn assert_damage_blocks_start(path: &Path, summary: &str, journal: bool) {
         let response = reply(&mut responses, request.header.corr).await;
         assert_eq!(response.header.ty, FrameType::Error);
         let refusal: ErrorBody = serde_json::from_slice(&response.body).unwrap();
-        assert_eq!(refusal.code, subc_protocol::error_codes::MODULE_WARMING);
+        assert_eq!(refusal.code, startup::STORE_DAMAGED);
         assert_eq!(refusal.message, summary);
-        assert_eq!(refusal.detail, Some(json!({"expected_back": false})));
+        assert_eq!(
+            refusal.detail,
+            Some(json!({"expected_back": false, "retryable": false}))
+        );
         assert!(!subc_protocol::error_codes::is_retryable_route_open_refusal(&refusal));
     }
     stop_test_startup(&mut input, &mut responses, module).await;
