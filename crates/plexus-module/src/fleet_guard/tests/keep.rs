@@ -3,7 +3,7 @@
 
 use super::always::{list_tools, restore, tool_digest, ME};
 use super::denies::{listed, permission, BIRCH, CEDAR, CONNECTION, MAIL};
-use super::from_page::{anna, my_account, Page, OPERATOR, POST, POST_CONNECTION};
+use super::from_page::{anna, my_account, Mailboxes, Page, OPERATOR, POST, POST_CONNECTION};
 use super::*;
 use crate::keep_permissions::Follow;
 use cortexkit_fleet_guard::cingulate_grant::{permission_lines, GrantPayload, Name, Names};
@@ -1247,6 +1247,72 @@ async fn a_move_through_no_group_keeps_nothing() {
     rig.move_to(Some(NEW_FLEET));
     assert!(!rig.page.rig.may_use(CEDAR, MAIL));
     assert_eq!(rig.allows(), (0, 0, 0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_through_no_group_after_an_account_check_keeps_what_counted() {
+    let rig = Rig::new("keep-checked-move").await;
+    share_three(&rig);
+    rig.page.rig.approvals.now().asks_before_move = true;
+    let old = rig.strings("SELECT grant_id FROM grants WHERE agent_id='agent_cedar'");
+    rig.move_to(None);
+    assert!(!rig.page.rig.may_use(CEDAR, MAIL));
+    assert_eq!(rig.allows(), (0, 0, 0));
+
+    rig.move_to(Some(NEW_FLEET));
+    assert!(rig.page.rig.may_use(CEDAR, MAIL));
+    assert!(!rig.page.rig.is_shared(CEDAR, MAIL));
+    assert_eq!(rig.allows(), (0, 1, 1));
+    assert_ne!(
+        rig.strings("SELECT grant_id FROM grants WHERE agent_id='agent_cedar'"),
+        old
+    );
+    assert_eq!(
+        rig.strings("SELECT reason_code FROM audit_journal WHERE action='rule_add' ORDER BY rowid"),
+        ["group_left"; 2]
+    );
+}
+
+struct UnlockableVault(std::sync::atomic::AtomicBool);
+
+impl CredentialSource for UnlockableVault {
+    fn email_sign_ins(&self) -> Result<Vec<SignIn>, CredentialError> {
+        if self.0.load(Ordering::Acquire) {
+            Mailboxes.email_sign_ins()
+        } else {
+            NoVault.email_sign_ins()
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_checked_move_retries_email_when_the_vault_answers_later() {
+    let mut rig = Rig::new("keep-checked-vault").await;
+    share_three(&rig);
+    rig.page.rig.approvals.now().asks_before_move = true;
+    let vault = Arc::new(UnlockableVault(false.into()));
+    let cards = Arc::new(ConsentCards::new(rig.page.rig.approvals.clone()));
+    let runtime = &mut Arc::get_mut(&mut rig.page.rig.state).unwrap().runtime;
+    runtime.engine = GovernanceEngine::new(
+        Arc::clone(&runtime.store),
+        Arc::clone(&vault) as Arc<dyn CredentialSource>,
+        Arc::new(MockTransport::default()) as Arc<dyn plexus_core::Transport>,
+    )
+    .with_consent_cards(cards);
+
+    rig.move_to(None);
+    rig.move_to(Some(NEW_FLEET));
+    assert_eq!(rig.allows(), (0, 1, 0));
+    rig.catch_up_with(NEW_FLEET);
+    assert_eq!(rig.allows(), (0, 1, 0));
+
+    vault.0.store(true, Ordering::Release);
+    step(rig.state(), FleetCall::Recheck).unwrap().unwrap();
+    assert_eq!(rig.allows(), (0, 1, 1));
+    assert_eq!(
+        rig.strings("SELECT credential_id || ' ' || account_id FROM email_rules"),
+        ["oauth:mail account-mail"]
+    );
 }
 
 /// Catches a permission that starts to count with the move.

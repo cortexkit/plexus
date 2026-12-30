@@ -362,6 +362,54 @@ pub(in crate::storage) fn keep_shared_access_on_conn(conn: &Connection) -> rusql
     Ok(())
 }
 
+/// Mint fresh local grants. The old grants were revoked on departure, so their journal entries
+/// must not match what is granted here.
+pub(in crate::storage) fn keep_departed_access_on_conn(
+    store: &PlexusStore,
+    conn: &Connection,
+    wanted: &BTreeMap<String, BTreeSet<String>>,
+    now: i64,
+) -> rusqlite::Result<Vec<PluginPairChange>> {
+    let mut changes = Vec::new();
+    if wanted.is_empty() {
+        return Ok(changes);
+    }
+    let journal = JournalIds::read(store)?;
+    let guard = Guard {
+        conn,
+        journal: &journal,
+    };
+    for (package, agents) in wanted {
+        let Some(install) = install_for_package(conn, package)? else {
+            continue;
+        };
+        let Some(served) = installed_manifest(conn, &install)
+            .ok()
+            .and_then(|m| Served::new(&m))
+        else {
+            continue;
+        };
+        let grants = Grants::read(conn, &install.connection_id, false)?;
+        let before = grants.pairs(package, Some(&served), now);
+        let mut plan = GrantPlan::new(&install.connection_id, grants);
+        for agent in agents {
+            let source = new_id("group_left");
+            plan.pair(&guard, &served, now, Source::GroupLeft(&source, now), agent)?;
+        }
+        if !plan.revoked.is_empty() {
+            store.plugin_recovery.begin(
+                BTreeMap::from([(install.connection_id.clone(), package.clone())]),
+                before.clone(),
+            );
+        }
+        plan.journal_and_revoke(store, conn, "plexus", now)?;
+        plan.mint(conn, &install.key)?;
+        let after = current_pairs(conn, &BTreeSet::from([package.clone()]), now)?;
+        changes.extend(pair_changes(&before, &after, &labels([&install])));
+    }
+    Ok(changes)
+}
+
 /// Every plugin and Fonso that may use it now, wherever the access comes from.
 pub(in crate::storage) fn pairs_with_access_on_conn(
     conn: &Connection,

@@ -15,7 +15,7 @@ use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use cortexkit_fleet_guard::{Answer, CarrierBook, Class, OwnKind, PageLimit, Refusal, Tap};
 use cortexkit_store::StoreError;
 use plexus_core::email::SignIn;
-use plexus_core::storage::fleet_guard::{FleetCall, FleetMoment, FleetStep};
+use plexus_core::storage::fleet_guard::{FleetCall, FleetMoment, FleetMove, FleetStep};
 use plexus_core::storage::now_ms;
 use plexus_core::PlexusStore;
 use serde_json::{json, Value};
@@ -462,8 +462,12 @@ fn step_with(
     let place = names_place
         .then(|| writing::place_for_denies(state))
         .flatten();
-    let stepped = run_step(state, tap, |store, moment| {
-        store.fleet_step_with_denies(call, moment, place)
+    let consider_move = !matches!(
+        call,
+        FleetCall::Opened { .. } | FleetCall::Answered { .. } | FleetCall::Signed { .. }
+    );
+    let stepped = run_step(state, tap, consider_move, |store, moment, moving| {
+        store.fleet_step_with_move(call, moment, place, moving)
     });
     if names_place {
         state.runtime.fleet_guard.place.notify_one();
@@ -475,20 +479,37 @@ fn step_with(
 fn run_step<E>(
     state: &ModuleState,
     tap: Option<Tap>,
-    work: impl FnOnce(&PlexusStore, FleetMoment<'_>) -> Result<Result<FleetStep, E>, StoreError>,
+    consider_move: bool,
+    work: impl FnOnce(
+        &PlexusStore,
+        FleetMoment<'_>,
+        FleetMove<'_>,
+    ) -> Result<Result<FleetStep, E>, StoreError>,
 ) -> Result<Result<FleetStep, E>, StoreError> {
     let shared = &state.runtime.fleet_guard;
     let _one_at_a_time = shared.steps.lock().unwrap();
     let book = shared.book();
-    let sign_ins = sign_ins_for_move(state, book.as_deref())?;
+    let next = book.as_deref().and_then(CarrierBook::fleet_id);
+    let account_move_asked = consider_move
+        && state.store().fleet_move_needs_account_check(next)?
+        && carrier::asks_before_account_move(state);
+    let sign_ins = if consider_move {
+        sign_ins_for_move(state, next, account_move_asked)?
+    } else {
+        None
+    };
     let result = plugin_access::run_write(state, |store| {
         work(
             store,
             FleetMoment {
                 book: book.as_deref(),
                 tap: tap.unwrap_or_default(),
-                sign_ins: &sign_ins,
+                sign_ins: sign_ins.as_deref().unwrap_or_default(),
                 now_ms: shared.now_ms(),
+            },
+            FleetMove {
+                account_move_asked,
+                sign_ins: sign_ins.as_deref(),
             },
         )
     })?;
@@ -502,26 +523,26 @@ fn run_step<E>(
     Ok(result)
 }
 
-/// The accounts in the vault, if this step moves the computer from one group directly to another
-/// and a shared permission for email has to stay on it. Without an answer that permission ends
-/// with the old group, and the Fonso asks again.
+/// Ask the vault only when an email permission can stay after a move.
 fn sign_ins_for_move(
     state: &ModuleState,
-    book: Option<&CarrierBook>,
-) -> Result<Vec<SignIn>, StoreError> {
-    let next = book.and_then(CarrierBook::fleet_id);
-    if !state.store().fleet_move_needs_sign_ins(next)? {
-        return Ok(Vec::new());
+    next: Option<&str>,
+    account_move_asked: bool,
+) -> Result<Option<Vec<SignIn>>, StoreError> {
+    if !state
+        .store()
+        .fleet_move_needs_sign_ins(next, account_move_asked)?
+    {
+        return Ok(None);
     }
     let sign_ins = blocking_section(|| state.runtime.credential_source().email_sign_ins());
-    Ok(sign_ins.unwrap_or_else(|error| {
+    Ok(sign_ins.inspect_err(|error| {
         tracing::warn!(
             target: "governance",
             %error,
-            "the vault didn't name its accounts while this computer changed its group; shared permissions for email end with the old one"
+            "the vault didn't name its accounts; email permissions from the old group are still waiting"
         );
-        Vec::new()
-    }))
+    }).ok())
 }
 
 /// Look at the records again if the person's setting is another one than at the last step.
@@ -781,12 +802,12 @@ fn caught_up(state: &ModuleState, params: &Value) -> Result<Value, StoreError> {
     let request = params["request"].as_str();
     let tap = tap(state);
     let place = writing::place_for_denies(state);
-    let step = run_step(state, Some(tap), |store, moment| {
+    let step = run_step(state, Some(tap), true, |store, moment, moving| {
         // Only here no other step can start a pause between this check and the guard.
         if let Err(unheeded) = state.runtime.fleet_guard.heeds(request) {
             return Ok(Err(unheeded));
         }
-        let step = store.fleet_step_with_denies(call, moment, place)?;
+        let step = store.fleet_step_with_move(call, moment, place, moving)?;
         Ok(step.map_err(Unheeded::Refused))
     });
     state.runtime.fleet_guard.place.notify_one();

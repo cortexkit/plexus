@@ -160,6 +160,7 @@ impl RecoveryFence {
 pub(super) enum Source<'a> {
     InstallReview(&'a str),
     GrantRequest(&'a str),
+    GroupLeft(&'a str, i64),
     FleetRecord {
         id: &'a str,
         /// When the person signed. The grant counts as given then, not when this computer
@@ -172,7 +173,7 @@ impl<'a> Source<'a> {
     fn parts(self) -> (&'static str, &'a str) {
         match self {
             Self::InstallReview(id) => ("install_review", id),
-            Self::GrantRequest(id) => ("grant_request", id),
+            Self::GrantRequest(id) | Self::GroupLeft(id, _) => ("grant_request", id),
             Self::FleetRecord { id, .. } => (FLEET_RECORD, id),
         }
     }
@@ -180,7 +181,9 @@ impl<'a> Source<'a> {
     fn granted_at_ms(self) -> i64 {
         match self {
             Self::InstallReview(_) | Self::GrantRequest(_) => now_ms(),
-            Self::FleetRecord { granted_at_ms, .. } => granted_at_ms,
+            Self::FleetRecord { granted_at_ms, .. } | Self::GroupLeft(_, granted_at_ms) => {
+                granted_at_ms
+            }
         }
     }
 }
@@ -481,6 +484,7 @@ struct Mint {
     source: RecordedSource,
     risk: Risk,
     created_at_ms: i64,
+    group_left: bool,
 }
 
 impl Mint {
@@ -509,6 +513,7 @@ impl Mint {
             source: source_row,
             risk: served.risk,
             created_at_ms: source.granted_at_ms(),
+            group_left: matches!(source, Source::GroupLeft(..)),
         })
     }
 
@@ -541,6 +546,12 @@ impl Mint {
             AuditRecord::ceremony(OWNER, Some(key), Some(connection), "grant", &risk, None);
         audit.agent_id.clone_from(&grant.agent_id);
         audit.request_id = Some(self.source.id.clone());
+        if self.group_left {
+            audit.actor = "plexus".into();
+            audit.reason_code = crate::storage::target_rules::GROUP_LEFT_REASON.into();
+            audit.gate = None;
+            audit.args_redaction_summary = None;
+        }
         append_audit_on_conn(conn, &audit, None, None, None, None)
     }
 }

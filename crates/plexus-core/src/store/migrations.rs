@@ -2444,6 +2444,27 @@ CREATE TABLE mail_limits (
 ) WITHOUT ROWID;
 ALTER TABLE action_requests ADD COLUMN mail_scope_recorded INTEGER NOT NULL DEFAULT 0;",
     },
+    Migration {
+        version: 134,
+        statements: "
+CREATE TABLE fleet_left (
+    fleet_id TEXT NOT NULL,
+    next_fleet_id TEXT,
+    kind TEXT NOT NULL CHECK(kind IN ('access','allow','deny')),
+    package TEXT NOT NULL,
+    agent_id TEXT,
+    account TEXT,
+    data TEXT NOT NULL
+);
+-- Older versions don't know the table. Don't let a note survive a group change they made.
+CREATE TRIGGER fleet_left_changed AFTER UPDATE OF fleet_id ON fleet_guard
+WHEN OLD.fleet_id IS NOT NEW.fleet_id BEGIN
+    DELETE FROM fleet_left;
+END;
+CREATE TRIGGER fleet_left_removed AFTER DELETE ON fleet_guard BEGIN
+    DELETE FROM fleet_left;
+END;",
+    },
 ];
 
 /// The steps after which the version before can go on with the store, so that
@@ -2496,6 +2517,11 @@ const HARMLESS: &[HarmlessStep] = &[
         because: "An older program ignores the new columns and still reads the same saved \
                   document and grant tables. The hold saves a pause in the document's existing \
                   format, and the first-book wait does not write or remove grant rows.",
+    },
+    HarmlessStep {
+        version: 134,
+        because: "An older program ignores the note, which gives no permissions by itself. \
+                  The triggers clear it when that program changes or removes the saved group.",
     },
 ];
 

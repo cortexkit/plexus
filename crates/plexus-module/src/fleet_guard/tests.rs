@@ -203,6 +203,7 @@ pub(crate) struct Approvals {
     pub(crate) while_asked: Option<Box<dyn Fn() + Send>>,
     /// The same of Connected Devices, which the daemon lists beside them.
     pub(crate) signs_denies: bool,
+    pub(crate) asks_before_move: bool,
     /// `None` when it doesn't answer.
     pub(crate) card_check: Option<Value>,
     /// The cards that Plexus files by itself.
@@ -226,6 +227,7 @@ impl ElicitationRoute for ToApprovals {
             ("cingulate", "permissions-sign/v1") => self.now().lifts_denies,
             ("cingulate", "card-check-setting/v1") => self.now().has_setting,
             ("callosum", "fleet-deny/v1") => self.now().signs_denies,
+            ("callosum", super::carrier::ACCOUNT_MOVE_ASKED) => self.now().asks_before_move,
             ("cingulate", capability) => self.now().desk.provides(capability),
             _ => false,
         }
@@ -285,6 +287,7 @@ impl SharingRig {
             asked: 0,
             while_asked: None,
             signs_denies: true,
+            asks_before_move: false,
             card_check: Some(json!({"card_check": "tap_and_check"})),
             desk: Default::default(),
         })));

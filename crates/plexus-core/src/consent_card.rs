@@ -908,8 +908,12 @@ impl ConsentCards {
     /// Whether the question for all shared records may have a name. An older Connected Devices
     /// refuses a call with a field that it doesn't know.
     pub fn names_resync(&self) -> bool {
-        self.route
-            .module_provides("callosum", NAMED_RESYNC_CAPABILITY)
+        self.connected_devices_provides(NAMED_RESYNC_CAPABILITY)
+    }
+
+    /// A capability advertised by Connected Devices in the daemon's catalog.
+    pub fn connected_devices_provides(&self, capability: &str) -> bool {
+        self.route.module_provides("callosum", capability)
     }
 
     /// Reserve time to tell Cingulate the tool call is no longer waiting, so

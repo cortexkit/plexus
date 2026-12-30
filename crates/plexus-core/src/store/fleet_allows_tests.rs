@@ -21,6 +21,8 @@ use crate::test_scratch::Scratch;
 
 #[path = "fleet_guard/keeping_absence_tests.rs"]
 mod keeping_absence;
+#[path = "fleet_guard/moving_tests.rs"]
+mod moving;
 
 const DESK: &str = "@cortexkit/plugin-desk";
 const CONNECTION: &str = "plugin-ck__desk";

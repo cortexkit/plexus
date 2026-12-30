@@ -391,12 +391,14 @@ fn rest(
     insert_sent(conn, &here.sent)?;
     restored::mark(conn)?;
     conn.execute("UPDATE fleet_guard SET awaits_book=0, hold=NULL", [])?;
+    conn.execute("DELETE FROM fleet_left WHERE kind<>'deny'", [])?;
     let mut email_allows_dropped = 0i64;
     if !backup.this_computer {
         conn.execute_batch(
             "DELETE FROM federated_rows WHERE effect='allow';
              DELETE FROM federated_card_records WHERE state='pending';
-             DELETE FROM target_rules WHERE holder_kind='paired' AND effect='allow';",
+             DELETE FROM target_rules WHERE holder_kind='paired' AND effect='allow';
+             DELETE FROM fleet_left;",
         )?;
         history_reports::forget_places_on_conn(conn)?;
         if !same_group(conn, here.group.as_deref()) {

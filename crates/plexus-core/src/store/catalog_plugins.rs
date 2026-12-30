@@ -23,9 +23,9 @@ mod skills;
 use access::records::{accept_reach_on_conn, forget_reach_on_conn};
 pub(super) use access::records::{
     described_for_call_on_conn, described_plugins_on_conn, follow_records_on_conn,
-    keep_shared_access_on_conn, mail_tools_on_conn, package_for_row_on_conn,
-    pairs_with_access_on_conn, record_agents_on_conn, shared_pairs_on_conn, unreadable_on_conn,
-    Followed, Wanted, WantedPairs,
+    keep_departed_access_on_conn, keep_shared_access_on_conn, mail_tools_on_conn,
+    package_for_row_on_conn, pairs_with_access_on_conn, record_agents_on_conn,
+    shared_pairs_on_conn, unreadable_on_conn, Followed, Wanted, WantedPairs,
 };
 pub(super) use access::{agent_may_use_on_conn, agents_with_access_on_conn, RecoveryFence};
 use access::{
@@ -738,7 +738,15 @@ impl PlexusStore {
                 }
                 let offered = answer.and_then(|answer| answer.offered.get(package));
                 if let Some(offered) = offered.filter(|_| names_everyone) {
-                    unticked.insert(package.clone(), offered - &picks.agent_ids);
+                    let unticked_agents = offered - &picks.agent_ids;
+                    for agent in &unticked_agents {
+                        super::fleet_guard::moving::forget_on_conn(
+                            conn,
+                            Some(package),
+                            Some(agent),
+                        )?;
+                    }
+                    unticked.insert(package.clone(), unticked_agents);
                 }
             }
             for prior in &installed {
@@ -854,6 +862,7 @@ impl PlexusStore {
         if !apply {
             return Ok(());
         }
+        super::fleet_guard::moving::forget_on_conn(conn, Some(&prior.package), None)?;
         retire_manifest_on_conn(conn, CATALOG_PRINCIPAL, &prior.key)?;
         forget_reach_on_conn(conn, &prior.package)?;
         conn.execute(

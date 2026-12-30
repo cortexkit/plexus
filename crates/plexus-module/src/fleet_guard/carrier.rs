@@ -28,6 +28,19 @@ pub(crate) const DENY_SIGN: &str = "callosum.fleet_deny_sign";
 pub(super) const COMPUTERS_READ: &str = "callosum.computers_read";
 pub(crate) const RESYNC: &str = "callosum.fleet_resync";
 
+// Connected Devices declares that it asks "Verify it's you" before it joins another account.
+pub(super) const ACCOUNT_MOVE_ASKED: &str = "account-move-asked/v1";
+
+pub(super) fn asks_before_account_move(state: &ModuleState) -> bool {
+    state
+        .runtime
+        .engine
+        .consent_card_client()
+        .is_some_and(|modules| {
+            blocking_section(|| modules.connected_devices_provides(ACCOUNT_MOVE_ASKED))
+        })
+}
+
 const CALL_BOUND: Duration = Duration::from_secs(10);
 const FIRST_PAUSE_MS: u64 = 1_000;
 const LONGEST_PAUSE_MS: u64 = 10 * 60 * 1_000;
