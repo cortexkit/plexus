@@ -15,7 +15,10 @@ use uuid::Uuid;
 
 use crate::{google, rule::History};
 
-pub use delivery::{Batch, BatchResult, Candidate, ListScope, Position};
+pub use delivery::{
+    Batch, BatchRequest, BatchResult, Candidate, ListScope, Position, PreviousDisposition,
+    PreviousSettlement,
+};
 pub(crate) use delivery::{BatchCheck, BatchWork, changed};
 
 pub const FILE_NAME: &str = "mail-gmail.db";

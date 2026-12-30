@@ -234,6 +234,8 @@ not admit any messages. Its separate `mail-gmail.db` is outside the backup catal
 rules, message identifiers, receipt times and delivery progress, not the contents of messages.
 Stored rows are candidates only: the crate checks a fresh Gmail reply against the rule at
 receipt and the current rule before returning a notice count, list item or opened message.
+An edit does not clear a pending notice batch: the caller must settle its original revision,
+position and reference before getting a new batch. An accepted position survives the edit.
 The transport and the authoritative assignment checks still have to be wired before the
 daemon can offer assigned mail.
 

@@ -14,6 +14,7 @@ pub struct Batch {
 pub enum BatchResult {
     Batch(Batch),
     BatchChanged {
+        revision: String,
         batch_ref: String,
         position: Position,
     },
@@ -21,6 +22,29 @@ pub enum BatchResult {
         position: Position,
     },
     PositionReset,
+}
+
+#[derive(Clone, Copy)]
+pub struct BatchRequest<'a> {
+    pub assignment_id: &'a str,
+    pub revision: &'a str,
+    pub accepted_position: Option<Position>,
+    pub discard_batch_ref: Option<&'a str>,
+    pub settle_previous: Option<PreviousSettlement<'a>>,
+}
+
+#[derive(Clone, Copy)]
+pub struct PreviousSettlement<'a> {
+    pub revision: &'a str,
+    pub position: Position,
+    pub batch_ref: &'a str,
+    pub disposition: PreviousDisposition,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum PreviousDisposition {
+    Accepted,
+    Discard,
 }
 
 #[derive(Clone, Copy)]
@@ -40,6 +64,7 @@ pub struct Candidate {
 }
 
 pub(crate) struct Pending {
+    pub revision: String,
     pub batch_ref: String,
     pub position: Position,
     pub created_ms: i64,
@@ -75,12 +100,14 @@ impl Store {
     pub(crate) fn prepare_batch(
         &self,
         route: &Route,
-        accepted_by_caller: Option<Position>,
-        discard: Option<&str>,
+        request: BatchRequest<'_>,
         now_ms: i64,
         limit: u32,
     ) -> Result<BatchWork, StoreError> {
-        if accepted_by_caller.is_some_and(|position| position < 0) {
+        if request
+            .accepted_position
+            .is_some_and(|position| position < 0)
+        {
             return Err(StoreError::Invalid);
         }
         self.db
@@ -90,7 +117,28 @@ impl Store {
                 }
                 let mut accepted = accepted_position(tx, route)?;
                 let mut pending = load_pending(tx, route)?;
-                if let Some(position) = accepted_by_caller.filter(|p| *p > accepted) {
+                let mut settled_previous = false;
+                if let Some(previous) = pending
+                    .as_ref()
+                    .filter(|p| p.revision != route.history.revision())
+                {
+                    // A numeric position by itself does not say which revision
+                    // was delivered. Settle the exact old batch or leave it in hand.
+                    let Some(settle) = request.settle_previous.filter(|s| {
+                        request.accepted_position.is_none()
+                            && s.revision == previous.revision
+                            && s.position == previous.position
+                            && s.batch_ref == previous.batch_ref
+                    }) else {
+                        return Ok(Some(BatchWork::Changed(pending.expect("batch was loaded"))));
+                    };
+                    if settle.disposition == PreviousDisposition::Accepted {
+                        accepted = accepted.max(previous.position);
+                    }
+                    settled_previous = true;
+                } else if request.settle_previous.is_none()
+                    && let Some(position) = request.accepted_position.filter(|p| *p > accepted)
+                {
                     if !pending.as_ref().is_some_and(|p| p.position == position) {
                         return Ok(Some(BatchWork::Reset));
                     }
@@ -98,8 +146,11 @@ impl Store {
                 }
                 if let Some(p) = pending.as_mut() {
                     let expired = p.created_ms <= now_ms - RETENTION;
-                    if p.position <= accepted
-                        || discard == Some(p.batch_ref.as_str()) && (p.changed || expired)
+                    if settled_previous
+                        || p.position <= accepted
+                        || request.settle_previous.is_none()
+                            && request.discard_batch_ref == Some(p.batch_ref.as_str())
+                            && (p.changed || expired)
                     {
                         if expired {
                             note_gap(
@@ -279,17 +330,18 @@ fn accepted_position(conn: &Connection, route: &Route) -> rusqlite::Result<Posit
 
 fn load_pending(conn: &Connection, route: &Route) -> rusqlite::Result<Option<Pending>> {
     conn.query_row(
-        "SELECT reference,position,created_ms,changed,
+        "SELECT reference,position,created_ms,changed,revision,
          (SELECT count(*) FROM batch_members m WHERE m.reference=b.reference)
          FROM batches b WHERE assignment=?1 AND NOT settled",
         [&route.id],
         |row| {
             Ok(Pending {
+                revision: row.get(4)?,
                 batch_ref: row.get(0)?,
                 position: row.get(1)?,
                 created_ms: row.get(2)?,
                 changed: row.get(3)?,
-                count: row.get::<_, u32>(4)? as usize,
+                count: row.get::<_, u32>(5)? as usize,
             })
         },
     )
@@ -298,6 +350,7 @@ fn load_pending(conn: &Connection, route: &Route) -> rusqlite::Result<Option<Pen
 
 pub(crate) fn changed(pending: Pending) -> BatchResult {
     BatchResult::BatchChanged {
+        revision: pending.revision,
         batch_ref: pending.batch_ref,
         position: pending.position,
     }

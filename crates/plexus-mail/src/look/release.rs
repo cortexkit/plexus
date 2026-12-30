@@ -1,7 +1,9 @@
 use std::fmt;
 
 use super::*;
-use crate::store::{BatchCheck, BatchResult, BatchWork, Candidate, ListScope, Position, changed};
+use crate::store::{
+    BatchCheck, BatchRequest, BatchResult, BatchWork, Candidate, ListScope, changed,
+};
 
 // Bound both the visible payload and the number of skipped candidates a page
 // can afford to check. A short page can still have a continuation.
@@ -49,31 +51,26 @@ impl fmt::Debug for OpenedMessage {
 
 /// A batch is frozen before it can leave the store. A later recheck may only
 /// return that same batch or report that it has changed, never shrink it.
+/// Across edits, only an exact settlement of the old batch can move past it.
 pub fn next_batch(
     store: &Store,
     gmail: &mut impl Gmail,
     clock: &impl Clock,
-    assignment_id: &str,
-    revision: &str,
-    accepted_position: Option<Position>,
-    discard_batch_ref: Option<&str>,
+    request: BatchRequest<'_>,
 ) -> Result<BatchResult, Error> {
-    let route = store.route(assignment_id, revision).map_err(route_error)?;
-    let (pending, accepted, candidates) = match store.prepare_batch(
-        &route,
-        accepted_position,
-        discard_batch_ref,
-        clock.now_ms(),
-        BATCH_CALLS,
-    )? {
-        BatchWork::Reset => return Ok(BatchResult::PositionReset),
-        BatchWork::Changed(pending) => return Ok(changed(pending)),
-        BatchWork::Check {
-            pending,
-            accepted,
-            candidates,
-        } => (pending, accepted, candidates),
-    };
+    let route = store
+        .route(request.assignment_id, request.revision)
+        .map_err(route_error)?;
+    let (pending, accepted, candidates) =
+        match store.prepare_batch(&route, request, clock.now_ms(), BATCH_CALLS)? {
+            BatchWork::Reset => return Ok(BatchResult::PositionReset),
+            BatchWork::Changed(pending) => return Ok(changed(pending)),
+            BatchWork::Check {
+                pending,
+                accepted,
+                candidates,
+            } => (pending, accepted, candidates),
+        };
     let mut session = Session {
         store,
         gmail,
