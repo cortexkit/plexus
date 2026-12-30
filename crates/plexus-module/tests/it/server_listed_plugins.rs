@@ -290,6 +290,24 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
         if !dir.join("upstream.json").exists() {
             assert_eq!(paths, own, "{}", dir.display());
         }
+        if let Ok(notes) = fs::read_to_string(dir.join("CHANGELOG.md")) {
+            // The Catalog refuses a package whose notes have another form.
+            for (at, section) in notes.trim_end().split("\n\n").enumerate() {
+                let (heading, changes) = section.split_once('\n').unwrap_or((section, ""));
+                assert!(heading.starts_with("## "), "{}: {heading}", dir.display());
+                if at == 0 {
+                    assert_eq!(heading[3..], ck["version"], "{}", dir.display());
+                }
+                let changes: Vec<_> = changes.lines().collect();
+                assert!((1..=10).contains(&changes.len()), "{}", dir.display());
+                for change in changes {
+                    let text = change.strip_prefix("- ").unwrap_or_default();
+                    let length = text.chars().count();
+                    assert!((1..=200).contains(&length), "{}: {change}", dir.display());
+                    assert!(!text.contains("http"), "{}: {change}", dir.display());
+                }
+            }
+        }
         for file in files {
             let data = fs::read(dir.join(file["path"].as_str().unwrap())).unwrap();
             assert_eq!(file["bytes"], data.len());
