@@ -54,10 +54,10 @@
     "source_sha256": "8aafd7973b7c11e359aa117fde9b7dd00f94422fa2a00f0a8ec447d472f13b21"
   },
   "affinity": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developer.affinity.co/pages/mcp/authentication"
-    }
+    "note": "Icon from the service vendor’s Google Play app; proportions preserved.",
+    "sha256": "4ef17081802677df7407b92869d99c8ceba87cdee4ea48780acb535334b7f62f",
+    "source": "https://play-lh.googleusercontent.com/DNDiPNHH3qIZOySVzHDrP1gqsFCrnprNb-DUFwqXNTP3FEXsjyOSY0RDc-PxN1G4kXHEuJ9-I8K7pYe_KABtag=s512",
+    "source_sha256": "6bfe73dc171f02e4c60d86abb88f674487806f2e058155c34ca10dae5f2d288b"
   },
   "agentmail": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -609,10 +609,10 @@
     "source_sha256": "e9a5cacbf6b5b0f4419476961fb23521a61e5a7d64c49cae949ac67d4bfb5aae"
   },
   "dida365": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://help.dida365.com/articles/7438132116019216384"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "cb044b4cbf528db2a6b03d7adb383518d70656692af023a4f66febe75ef69768",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/1b/13/32/1b13327d-ef98-4ec3-d844-01a14ed75409/AppIcon-0-0-1x_U007epad-0-0-0-1-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "9b1b6ed14c5100a27d2b1c86d8b0509db7d54d9913b61480f7659d99c33375cb"
   },
   "digitalocean": {
     "note": "Official mark centered on a white tile, the background used by the service.",
@@ -705,10 +705,10 @@
     "source_sha256": "40ba815bdeb30731f160196cd1eac2721e6c09a4ec9f2c03f529f22ef0871588"
   },
   "fathom-finance": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://www.fathomhq.com/features/mcp-server"
-    }
+    "note": "Official glyph on a green-black tile from the vendor’s brand palette.",
+    "sha256": "c9b89c2cce0e0c25059c98bd87fc5b4abaf8f50d7a15d515f9f8740d52e69777",
+    "source": "https://cdn.prod.website-files.com/5fbe9eea37575d6196a6d157/692795e20686c740049ee4d0_Fathom%20Logo%20Thumbnail.svg",
+    "source_sha256": "435241da3f9602e479e6b4fb33a6975edfb055b6914252ecced7d2a5974685c1"
   },
   "feishu": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -937,10 +937,10 @@
     "source_sha256": "e9147c17143940f6ac46cf6334e205fb367f57af416cab2f2d9a0994143196b5"
   },
   "highlevel": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://help.gohighlevel.com/support/solutions/articles/155000008391-highlevel-mcp-for-anthropic-increased-scopes"
-    }
+    "note": "Icon from the service vendor’s Google Play app; proportions preserved.",
+    "sha256": "800961b4614e86edad7d9b9b8949cc93b1b153cc40685780cd1ce36aaa0c483f",
+    "source": "https://play-lh.googleusercontent.com/c-ohjy3Tk-jw9x1VsKC3BLCzQd5S3UOYiUfODbHD3IB03qmgi2hdsyCvM7kHGbeHPg7P9J3HXPLiaZ7XY-mMx38=s512",
+    "source_sha256": "58d914aac9dbaf151e7a236e202ef5a2deab745093b5076302057f36862229c1"
   },
   "hindsight": {
     "none": {
@@ -1116,10 +1116,10 @@
     "source_sha256": "94e12fb9c93933e85e2e81cfeb535636ae535a82303fe9ee355e93cd35cc920a"
   },
   "listen-notes": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://www.listennotes.com/en/api/mcp/"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "4890eeb11affa87a6240751a411177fd3d5c5a0eb885e3c750a035a8c0aa0cbf",
+    "source": "https://brand-assets-cdn.listennotes.com/brand-assets-listennotes-com/production/media/image-ece73e470ed4d5e236c43b7c851e2025.png",
+    "source_sha256": "64de781fbf68f87666dcedb2f8e681efd418e920042e2d79574972eb1bb36cfa"
   },
   "littlebird": {
     "note": "Icon from the service vendor’s iOS app; proportions preserved.",
@@ -1128,10 +1128,10 @@
     "source_sha256": "43de9a32f26cb7e2bdfcc4532bfe5b136b646750b66601e050243cb59f195be0"
   },
   "logfire": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://pydantic.dev/docs/logfire/guides/mcp-server/"
-    }
+    "note": "Icon supplied by the vendor's official plugin; proportions preserved.",
+    "sha256": "8167b29e588e69c432882dc9c772d6d64ba7bd5876db85a539a08638c283b2f9",
+    "source": "https://raw.githubusercontent.com/pydantic/skills/4de843281f5c2799548c39162b248141db03d39d/plugins/logfire/assets/logfire-icon.svg",
+    "source_sha256": "fa1ea08c2cf370851a0dda31a8eb09c2bfec6ad392eb7e771f20ca155de6fd1c"
   },
   "logrocket": {
     "note": "Official organization avatar, centered without enlargement.",
