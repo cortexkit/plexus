@@ -80,6 +80,33 @@ async fn grant_to_ada(rig: &mut Rig, entry: &Value) {
     assert_eq!(body(&reply)["result"]["state"], "granted");
 }
 
+#[tokio::test]
+async fn operator_questions_for_changed_program_with_and_without_fonsos() {
+    use crate::operator_question_tests::{enable, record};
+    let changed = changed_entry();
+    let (adapter, _scratch, mut rig) = added(first_entry()).await;
+    enable(&rig.routes);
+    probe(&rig).unwrap();
+    adapter.set_entry(SERVER, changed.clone());
+    assert!(probe(&rig).is_err());
+    let (id, check, wire) = begin_check(&mut rig, ACCEPT, params(&changed)).await;
+    record(&wire, "ask_accept_program");
+    answer_check(&mut rig, id, &check, DECLINED).await;
+
+    let (adapter, scratch, mut rig) = added(first_entry()).await;
+    enable(&rig.routes);
+    grant_to_ada(&mut rig, &first_entry()).await;
+    probe(&rig).unwrap();
+    let fleet = fleet_with(&mut rig, &scratch, vec![(ADA.into(), "Ada".into())]).await;
+    adapter.set_entry(SERVER, changed.clone());
+    assert!(probe(&rig).is_err());
+    let (id, check, wire) = begin_check(&mut rig, ACCEPT, params(&changed)).await;
+    record(&wire, "ask_accept_program_for");
+    assert!(wire["summary"].as_str().unwrap().ends_with(" for Ada"));
+    answer_check(&mut rig, id, &check, DECLINED).await;
+    fleet.await.unwrap();
+}
+
 /// The row and the tool list, as a page reads them.
 async fn page(rig: &mut Rig) -> Value {
     json!({"row": local_row(rig).await, "tools": tools(rig).await})
@@ -332,7 +359,7 @@ async fn the_check_names_the_changed_program_and_the_fonsos_that_use_it() {
     probe(&rig).unwrap();
     let head = |program: &str| {
         format!(
-            "Accept the changed local program \u{201c}Files\u{201d} ({program} -y @acme/mcp-files /home/example/notes)"
+            "accept the changed local program \u{201c}Files\u{201d} ({program} -y @acme/mcp-files /home/example/notes)"
         )
     };
     let next = program("/usr/bin/npx");

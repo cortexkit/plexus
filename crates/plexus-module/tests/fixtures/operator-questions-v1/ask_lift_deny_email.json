@@ -1,0 +1,19 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "permissions.unblock",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "let agent-alf email cedar@example.test again. You had forbidden it",
+  "words": {
+    "code": "ask_lift_deny_email",
+    "module": "plexus",
+    "values": {
+      "address": "cedar@example.test",
+      "fonso": {
+        "id": "agent-alf",
+        "name": "agent-alf"
+      }
+    }
+  }
+}

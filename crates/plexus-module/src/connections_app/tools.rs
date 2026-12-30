@@ -99,71 +99,48 @@ impl LabelCounts {
         }] += 1;
     }
 
-    fn description(&self) -> String {
-        self.0
+    // A long list of names would hide what most of the tools can do. Keep
+    // the total and risk breakdown in the plain question for a large batch.
+    fn approval_question(&self, name: &str) -> Question {
+        let count = self.0.iter().sum::<usize>();
+        let head = format!("Approve {count} tools on ");
+        let description = self
+            .0
             .into_iter()
             .zip(["read only", "changes data", "destructive", "not labelled"])
             .filter(|(count, _)| *count != 0)
             .map(|(count, label)| format!("{count} {label}"))
             .collect::<Vec<_>>()
-            .join(", ")
-    }
-
-    fn total(&self) -> String {
-        match self.0.iter().sum::<usize>() {
-            1 => "1 tool".to_owned(),
-            count => format!("{count} tools"),
-        }
+            .join(", ");
+        Question::plain(crate::loosening::fit(
+            &head,
+            name,
+            &format!(": {description}"),
+        ))
     }
 }
 
-fn summary_name(name: &str, surrounding: usize) -> String {
-    operator_confirmation::label(
-        name,
-        operator_confirmation::MAX_SUMMARY_CHARS - surrounding,
-        "Unknown connection",
-    )
+fn local_change_summary(plugin: String, record: &LocalServerRecord, count: u64) -> Question {
+    QuestionPhrase::AcceptProgramAndTools {
+        plugin,
+        command: crate::local_mcp::program_line(&record.command, &record.args),
+        count,
+    }
+    .into()
 }
 
-fn approval_summary(name: &str, tools: &str, counts: &LabelCounts) -> String {
-    let name = summary_name(name, 0);
-    let short = format!("Approve tools {tools} on {name:?}");
-    if operator_confirmation::valid_summary(&short) {
-        return short;
-    }
-    let head = format!("Approve {} on ", counts.total());
-    let tail = format!(": {}", counts.description());
-    let name = summary_name(&name, head.len() + tail.len());
-    format!("{head}{name}{tail}")
-}
-
-/// Accepting a changed local program must name the program, as the adopt
-/// summary does. Keep the plain total when the breakdown does not fit.
-fn local_change_summary(
-    name: &str,
-    record: &LocalServerRecord,
-    tools: &str,
-    counts: &LabelCounts,
-) -> String {
-    let program = crate::local_mcp::program_line(&record.command, &record.args);
-    let program = operator_confirmation::label(&program, 72, "");
-    let prefix = "Accept the changed local program \u{201c}";
-    let suffix = format!("\u{201d} ({program}) and approve ");
-    let total = counts.total();
-    let name = summary_name(
-        name,
-        prefix.chars().count() + suffix.chars().count() + total.len(),
-    );
-    let head = format!("{prefix}{name}{suffix}");
-    let summary = format!("{head}{tools}");
-    if operator_confirmation::valid_summary(&summary) {
-        return summary;
-    }
-    let summary = format!("{head}{total}: {}", counts.description());
-    if operator_confirmation::valid_summary(&summary) {
-        return summary;
-    }
-    format!("{head}{total}")
+fn read_would_skip_asking(store: &PlexusStore, connection: &str, tool: &str) -> bool {
+    store
+        .list_policies(OPERATOR_OWNER, Some(connection))
+        .is_ok_and(|rows| {
+            let live = |selector| {
+                rows.iter()
+                    .find(|row| row.action_selector == selector && row.state != "expired")
+            };
+            live(tool)
+                .or_else(|| live("*"))
+                .is_none_or(|policy| policy.effect == "allow")
+        })
 }
 
 fn named(code: &str, message: &str, name: String) -> ErrorBody {
@@ -283,17 +260,21 @@ impl Request {
                     LocalServer::Record(record) if any_held && !record.reviewed() => Some(record),
                     _ => None,
                 };
-                let names = names
-                    .into_iter()
-                    .map(|name| format!("{name:?}"))
-                    .collect::<Vec<_>>()
-                    .join(", ");
                 let connection = operator_connection(store, &params.connection_id, true)?;
                 let manifest = reviewed_manifest_for(store, &connection, true)?;
                 let name = connection_display_name(&connection.app_key, Some(&manifest.name));
                 let summary = match &change {
-                    Some(record) => local_change_summary(&name, record, &names, &counts),
-                    None => approval_summary(&name, &names, &counts),
+                    Some(record) => local_change_summary(name, record, names.len() as u64),
+                    None if names.len() > plexus_core::card_words::MAX_LISTED => {
+                        counts.approval_question(&name)
+                    }
+                    None => QuestionPhrase::ApproveTools {
+                        plugin: name,
+                        tools: plexus_core::card_words::Names::all(
+                            names.into_iter().cloned().collect(),
+                        ),
+                    }
+                    .into(),
                 };
                 Ok((params, summary, change.is_some()))
             })
@@ -415,11 +396,34 @@ impl Request {
                     let connection = operator_connection(store, &params.connection_id, true)?;
                     let manifest = reviewed_manifest_for(store, &connection, true)?;
                     let name = connection_display_name(&connection.app_key, Some(&manifest.name));
-                    let summary = crate::loosening::fit(
-                        &format!("{verb} tool "),
-                        &format!("{:?} on {name:?}", params.tool),
-                        tail,
-                    );
+                    let plugin = confirmation_plugin(store, &connection, name.clone());
+                    let tool = plexus_core::text::short_title(Some(&row.title))
+                        .unwrap_or(&row.name)
+                        .to_owned();
+                    let summary = match (read, enabling, lowers) {
+                        (true, true, _) if row.status == "off" => {
+                            QuestionPhrase::TurnOnAndMarkRead { tool, plugin }.into()
+                        }
+                        (true, false, _)
+                            if params.off != Some(true)
+                                && row.status == "active"
+                                && read_would_skip_asking(
+                                    store,
+                                    &params.connection_id,
+                                    &row.name,
+                                ) =>
+                        {
+                            QuestionPhrase::MarkRead { tool, plugin }.into()
+                        }
+                        (false, true, false) if row.status == "off" => {
+                            QuestionPhrase::TurnOnTool { tool, plugin }.into()
+                        }
+                        _ => Question::plain(crate::loosening::fit(
+                            &format!("{verb} tool "),
+                            &format!("{:?} on {name:?}", params.tool),
+                            tail,
+                        )),
+                    };
                     Ok((params, Some(summary)))
                 })
                 .await?;
@@ -469,7 +473,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn local_approval_counts_only_when_the_program_and_breakdown_both_fit() {
+    fn local_approval_cuts_the_name_not_the_program_or_tool_count() {
         let record = LocalServerRecord {
             server: "demo".into(),
             command: "demo-mcp".into(),
@@ -477,14 +481,9 @@ mod tests {
             server_digest: "seen".into(),
             reviewed_digest: "previous".into(),
         };
-        let mut counts = LabelCounts::default();
-        for label in ["read", "write", "unclassified"] {
-            counts.add(label);
-        }
-        let tools = "very_long_tool_name, ".repeat(12);
-        assert_eq!(local_change_summary("Demo", &record, &tools, &counts),
-            "Accept the changed local program “Demo” (demo-mcp --project=demo) and approve 3 tools: 1 read only, 1 changes data, 1 not labelled");
-        let summary = local_change_summary(&"Long name ".repeat(30), &record, &tools, &counts);
+        let question = local_change_summary("Long name ".repeat(30), &record, 3);
+        assert!(question.words.is_none());
+        let summary = question.summary;
         assert!(operator_confirmation::valid_summary(&summary));
         assert_eq!(summary.chars().count(), 200);
         assert!(

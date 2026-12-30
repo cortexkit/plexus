@@ -1,0 +1,16 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "connections.add_mcp",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "add the MCP server “Team docs” (https://Docs.Example.test:443/MCP). No Fonso may use it yet",
+  "words": {
+    "code": "ask_add_server",
+    "module": "plexus",
+    "values": {
+      "place": "https://Docs.Example.test:443/MCP",
+      "plugin": "Team docs"
+    }
+  }
+}

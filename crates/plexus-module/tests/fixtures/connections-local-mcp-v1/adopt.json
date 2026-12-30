@@ -24,7 +24,7 @@
       "operation": "connections.add_mcp",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let Ada use the local program “Files” (npx -y @acme/mcp-files /home/example/notes)"
+      "summary": "let Ada use the local program “Files” (npx -y @acme/mcp-files /home/example/notes)"
     },
     "reply": {
       "body": {

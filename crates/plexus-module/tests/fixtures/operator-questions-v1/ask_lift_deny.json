@@ -1,0 +1,23 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "permissions.unblock",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "let a Fonso (agent-alf) use the tool Draft in Test Mail again. You had forbidden it",
+  "words": {
+    "code": "ask_lift_deny",
+    "module": "plexus",
+    "values": {
+      "fonso": {
+        "id": "agent-alf",
+        "name": "a Fonso (agent-alf)"
+      },
+      "plugin": {
+        "id": "test_mail",
+        "name": "Test Mail"
+      },
+      "tool": "Draft"
+    }
+  }
+}

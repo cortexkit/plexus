@@ -1,0 +1,21 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "connections.tools.approve",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "approve the tool remove in “Demo Service”",
+  "words": {
+    "code": "ask_approve_tools",
+    "module": "plexus",
+    "values": {
+      "plugin": "Demo Service",
+      "tools": {
+        "names": [
+          "remove"
+        ],
+        "total": 1
+      }
+    }
+  }
+}

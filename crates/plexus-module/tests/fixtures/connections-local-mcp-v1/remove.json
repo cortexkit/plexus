@@ -5,7 +5,7 @@
     "operation": "connections.remove_mcp",
     "route_channel": 17,
     "route_epoch": 3,
-    "summary": "Remove the MCP server “Files” and revoke its permissions"
+    "summary": "remove the MCP server “Files” and everything that was permitted for it"
   },
   "reply": {
     "body": {

@@ -614,6 +614,7 @@ async fn ceremony_with_reply(
 ) -> Value {
     let (writer, mut frames) = mpsc::channel(4);
     let bindings = Arc::new(RouteBindings::new());
+    crate::operator_question_tests::enable(&bindings);
     bindings
         .insert(route().channel, route().epoch, Principal::Direct)
         .unwrap();
@@ -649,6 +650,10 @@ async fn ceremony_with_reply(
             assert_eq!(request.kind, Some(OperatorConfirmKind::Operation));
             assert_eq!(request.operation.as_deref(), Some(case.method));
             let body: Value = serde_json::from_slice(&frame.body).unwrap();
+            assert!(
+                body.get("words").is_none(),
+                "admin questions stay plain English"
+            );
             assert_eq!(body["kind"], "operation");
             assert_eq!(body["operation"], case.method);
             if case.params["all_handles"] == true && case.params["kind"] == "invoke" {
@@ -690,6 +695,37 @@ async fn ceremony_with_reply(
     let (result, response) = tokio::join!(handler, peer);
     result.unwrap();
     response
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn admin_confirmation_bytes_do_not_change_on_a_peer_that_accepts_words() {
+    let options = [
+        (manifest::ADMIN_GRANT_OP, format!("grant reserved:basal invoke on {CONNECTION}")),
+        (manifest::ADMIN_ADD_WEB_SEARCH_PROVIDER_OP, "add web search provider tavily: connect conn-web-search-tavily, stored key; search only, for basal".into()),
+        (manifest::ADMIN_MAIL_CHECK_OP, "Read the newest 20 conversations in the inbox of the connected Gmail account and show only counts. Nothing is stored.".into()),
+    ];
+    for (operation, summary) in options {
+        let case = Case::new(operation);
+        let expected = serde_json::to_vec(
+            &OperatorConfirmRequest::new(summary, route().channel, route().epoch)
+                .with_kind(Some(OperatorConfirmKind::Operation))
+                .with_operation(Some(operation.into())),
+        )
+        .unwrap();
+        ceremony_with_reply(
+            &case,
+            |frame| {
+                assert_eq!(
+                    std::str::from_utf8(&frame.body).unwrap(),
+                    std::str::from_utf8(&expected).unwrap()
+                );
+                answer(frame, Err(subc_protocol::error_codes::OPERATOR_DECLINED))
+            },
+            true,
+            |_| {},
+        )
+        .await;
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1352,11 +1388,12 @@ async fn taking_a_repository_from_a_bot_asks_and_names_both() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn confirmation_fails_closed_on_disconnect_malformed_reply_and_deadline() {
     let pending = Arc::new(PendingControlReplies::default());
+    let question = operator_confirmation::Question::plain("mint one grant");
     let (writer, frames) = mpsc::channel(1);
     drop(frames);
     let refusal = operator_confirmation::confirm(
         manifest::ADMIN_GRANT_OP,
-        "mint one grant",
+        &question,
         route(),
         &writer,
         &pending,
@@ -1368,7 +1405,7 @@ async fn confirmation_fails_closed_on_disconnect_malformed_reply_and_deadline() 
     let (writer, mut frames) = mpsc::channel(1);
     let request = operator_confirmation::confirm(
         manifest::ADMIN_GRANT_OP,
-        "mint one grant",
+        &question,
         route(),
         &writer,
         &pending,
@@ -1400,7 +1437,7 @@ async fn confirmation_fails_closed_on_disconnect_malformed_reply_and_deadline() 
 
     let request = operator_confirmation::confirm_with_timeout(
         manifest::ADMIN_GRANT_OP,
-        "mint one grant",
+        &question,
         route(),
         &writer,
         &pending,

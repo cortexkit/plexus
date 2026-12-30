@@ -220,7 +220,7 @@ pub(super) async fn handle_management_request(
     let verified = if let Some(summary) = summary {
         if let Err(refusal) = operator_confirmation::confirm(
             method,
-            &summary,
+            &operator_confirmation::Question::plain(summary),
             route,
             writer,
             &route_bindings.control_replies,

@@ -2,6 +2,10 @@
 
 use super::*;
 use crate::app_causes::{RefusalCause, StorePhase};
+use plexus_core::card_words::{
+    questions::{Phrase as QuestionPhrase, Question},
+    Thing,
+};
 use plexus_core::causes::Why;
 use plexus_core::governance::{catalog_policy_effect, PolicySetting};
 use plexus_core::invoke_audit::{InvokeAuditFilter, InvokeAuditNames};
@@ -446,9 +450,9 @@ impl Request {
         method: Method,
         connection_id: &str,
         actions: &[&str],
-        summary: &str,
+        question: &Question,
     ) -> Result<bool, ErrorBody> {
-        let len = summary.chars().count();
+        let len = question.summary.chars().count();
         let max = operator_confirmation::MAX_SUMMARY_CHARS;
         let (outcome, result) = if len > max {
             let error = check_unavailable(
@@ -460,7 +464,7 @@ impl Request {
         } else {
             match operator_confirmation::confirm(
                 method.name(),
-                summary,
+                question,
                 self.route,
                 &self.writer,
                 &self.bindings.control_replies,
@@ -572,7 +576,15 @@ impl Request {
                 } else {
                     &rule.action
                 };
-                Some(add_rule_phrase(&manifest, &display_name, &rule, title))
+                Some(RuleQuestion {
+                    tool: action_short_title(
+                        &rule.action,
+                        title,
+                        action_words_to(&manifest, &rule.action),
+                    ),
+                    plugin: confirmation_plugin(store, &connection, display_name),
+                    sends_email: reviewed_send_email(&manifest, &rule.action),
+                })
             } else {
                 None
             };
@@ -611,10 +623,9 @@ impl Request {
         // Both the question and the history name the Fonso.
         let names = holder_names(&rule.holder, &fleet).await;
         let verified = if let Some(phrase) = phrase {
-            let holder = rule_check_holder(&rule.holder, &names);
-            let summary = format!("Let {holder} {phrase} without asking");
+            let question = phrase.question(&manifest, &rule, &names);
             if !self
-                .confirm(Method::AddRule, &connection, &[&rule.action], &summary)
+                .confirm(Method::AddRule, &connection, &[&rule.action], &question)
                 .await?
             {
                 return Ok(json!({"outcome":"declined"}));
@@ -836,7 +847,11 @@ impl Request {
                                 true,
                             ));
                         }
-                        action_title(&action).to_owned()
+                        action_short_title(
+                            &params.action,
+                            action_title(&action),
+                            action_words_to(&manifest, &params.action),
+                        )
                     };
                     let unchanged = store
                         .list_policies(owner, Some(&params.connection_id))
@@ -853,15 +868,26 @@ impl Request {
                         let display_name = store
                             .connection_name_with_account(&connection, Some(&manifest.name))
                             .map_err(|error| store_read_failure(&error, true))?;
-                        let summary = if params.action == "*" && manifest.tools.is_some() {
-                            allow_all_listed_tools_summary(&display_name)
+                        let plugin = confirmation_plugin(store, &connection, display_name.clone());
+                        let question = if params.action != "*" {
+                            QuestionPhrase::LetAllUseTool {
+                                plugin,
+                                tool: label,
+                            }
+                            .into()
+                        } else if manifest.tools.is_some() {
+                            QuestionPhrase::LetAllRead { plugin }.into()
                         } else {
                             let words = action_words_to(&manifest, &params.action);
                             let phrase =
                                 action_phrase(&display_name, &params.action, &label, words);
-                            format!("Let Fonsos {phrase} without asking")
+                            Question::plain(loosening::fit(
+                                "Let Fonsos ",
+                                &phrase,
+                                " without asking",
+                            ))
                         };
-                        (params, Some((manifest, summary)))
+                        (params, Some((manifest, question)))
                     })
                 })
                 .await?;
@@ -905,9 +931,23 @@ impl Request {
         let stored = lifted.clone();
         let summary = self
             .store_work(state.store(), move |store| {
-                Ok(loosening::weaker_restriction_summary(
+                if effect == "ask_first" && action != "*" {
+                    if let Some(row) = stored.first() {
+                        let connection = &row.stored.connection_id;
+                        if let Some(info) = confirmation_tool(store, connection, &action)
+                            .filter(|info| info.available)
+                        {
+                            return Ok(QuestionPhrase::UnblockTool {
+                                tool: info.title,
+                                plugin: info.plugin,
+                            }
+                            .into());
+                        }
+                    }
+                }
+                Ok(Question::plain(loosening::weaker_restriction_summary(
                     store, &action, effect, None, &stored,
-                ))
+                )))
             })
             .await?;
         if !self
@@ -1092,8 +1132,104 @@ struct CheckedRule {
     connection: String,
     rule: NewTargetRule,
     /// What the person verifies that it's them for. A "Don't allow" has none.
-    phrase: Option<String>,
+    phrase: Option<RuleQuestion>,
     manifest: Arc<AppManifest>,
+}
+
+struct RuleQuestion {
+    tool: String,
+    plugin: Thing,
+    sends_email: bool,
+}
+
+impl RuleQuestion {
+    fn question(
+        self,
+        manifest: &AppManifest,
+        rule: &NewTargetRule,
+        names: &BTreeMap<String, String>,
+    ) -> Question {
+        let holder = rule_check_holder(&rule.holder, names);
+        let Self {
+            tool,
+            plugin,
+            sends_email,
+        } = self;
+        match (&rule.holder, &rule.target) {
+            (RuleHolder::Agent(id), RuleTarget::Action) if rule.action != "*" => {
+                QuestionPhrase::LetUseTool {
+                    fonso: Thing::new(id, holder),
+                    tool,
+                    plugin,
+                }
+                .into()
+            }
+            (RuleHolder::AnyLocal, RuleTarget::Action) if rule.action != "*" => {
+                QuestionPhrase::LetAllUseTool { plugin, tool }.into()
+            }
+            (
+                RuleHolder::Agent(id),
+                RuleTarget::Target {
+                    kind: TargetKind::Email,
+                    scope: TargetScope::Exact,
+                    value,
+                },
+            ) if sends_email => QuestionPhrase::LetEmail {
+                fonso: Thing::new(id, holder),
+                address: value.clone(),
+                plugin,
+            }
+            .into(),
+            _ => Question::plain(plain_rule_summary(
+                manifest,
+                &plugin.name,
+                rule,
+                &tool,
+                &holder,
+            )),
+        }
+    }
+}
+
+fn confirmation_plugin(
+    store: &PlexusStore,
+    connection: &ConnectionRecord,
+    display: String,
+) -> Thing {
+    let id = store
+        .catalog_package_of(&connection.connection_id)
+        .unwrap_or_else(|| connection.app_key.clone());
+    Thing::new(id, display)
+}
+
+pub(super) struct ConfirmationTool {
+    pub plugin: Thing,
+    pub title: String,
+    pub sends_email: bool,
+    pub available: bool,
+}
+
+pub(super) fn confirmation_tool(
+    store: &PlexusStore,
+    id: &str,
+    action: &str,
+) -> Option<ConfirmationTool> {
+    let connection = store.connection(OPERATOR_OWNER, id).ok()??;
+    let manifest = store.cached_manifest(&connection.app_key).ok()?;
+    let display = store
+        .connection_name_with_account(&connection, Some(&manifest.name))
+        .ok()?;
+    let row = store.catalog_action(OPERATOR_OWNER, id, action).ok()??;
+    Some(ConfirmationTool {
+        plugin: confirmation_plugin(store, &connection, display),
+        title: action_short_title(
+            action,
+            action_title(&row),
+            action_words_to(&manifest, action),
+        ),
+        sends_email: reviewed_send_email(&manifest, action),
+        available: action_available(&row),
+    })
 }
 
 impl AddRule {
@@ -1233,28 +1369,49 @@ pub(super) async fn holder_names(
     }
 }
 
+fn reviewed_send_email(manifest: &AppManifest, action: &str) -> bool {
+    action_words_to(manifest, action).is_some_and(|words| {
+        matches!(
+            words,
+            "send email" | "send email to" | "send mail" | "send mail to"
+        )
+    })
+}
+
 pub(super) fn rule_check_holder(holder: &RuleHolder, names: &BTreeMap<String, String>) -> String {
     match holder {
         RuleHolder::Agent(id) => names
             .get(id)
-            .and_then(|label| bounded_label(label, 200))
+            .filter(|label| !label.trim().is_empty())
+            .cloned()
             .unwrap_or_else(|| format!("the Fonso {id}")),
         _ => "any Fonso".to_owned(),
     }
 }
 
-fn add_rule_phrase(
+fn plain_rule_summary(
     manifest: &AppManifest,
     connection: &str,
     rule: &NewTargetRule,
     title: &str,
+    holder: &str,
 ) -> String {
-    match &rule.target {
-        RuleTarget::Action => rule_verb_phrase(connection, &rule.action, title, None),
-        RuleTarget::Target { kind, scope, value } => {
-            let destination = kind.format_rule_value(*scope, value);
-            match action_words_to(manifest, &rule.action) {
-                Some(words) => {
+    let render = |limit| {
+        let label = |value, cap, fallback| {
+            operator_confirmation::label(value, if limit { cap } else { usize::MAX }, fallback)
+        };
+        let holder = label(holder, 48, "this Fonso");
+        let connection = label(connection, 55, "the service");
+        let end = " without asking";
+        let (head, value, tail) = match &rule.target {
+            RuleTarget::Action => (
+                format!("Let {holder} "),
+                rule_verb_phrase(&connection, &rule.action, title, None),
+                end.to_owned(),
+            ),
+            RuleTarget::Target { kind, scope, value } => {
+                let destination = kind.format_rule_value(*scope, value);
+                if let Some(words) = action_words_to(manifest, &rule.action) {
                     let to = if (*kind, *scope) == (TargetKind::Email, TargetScope::Domain)
                         && !words.ends_with(" to")
                     {
@@ -1262,11 +1419,36 @@ fn add_rule_phrase(
                     } else {
                         ""
                     };
-                    format!("{words}{to} {destination} with {connection}")
+                    let words = operator_confirmation::label(
+                        words,
+                        if limit { 55 } else { usize::MAX },
+                        "use the tool with",
+                    );
+                    (
+                        format!("Let {holder} {words}{to} "),
+                        destination,
+                        format!(" with {connection}{end}"),
+                    )
+                } else {
+                    (
+                        format!("Let {holder} use {connection} with "),
+                        destination,
+                        end.to_owned(),
+                    )
                 }
-                None => format!("use {connection} with {destination}"),
             }
+        };
+        if limit {
+            loosening::fit(&head, &value, &tail)
+        } else {
+            format!("{head}{value}{tail}")
         }
+    };
+    let summary = render(false);
+    if operator_confirmation::valid_summary(&summary) {
+        summary
+    } else {
+        render(true)
     }
 }
 

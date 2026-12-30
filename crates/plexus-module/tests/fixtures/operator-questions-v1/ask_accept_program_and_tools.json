@@ -1,0 +1,17 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "connections.tools.approve",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "accept the changed local program “Files” (npx -y @acme/mcp-files /home/example/notes --allow-delete) and approve 1 tool",
+  "words": {
+    "code": "ask_accept_program_and_tools",
+    "module": "plexus",
+    "values": {
+      "command": "npx -y @acme/mcp-files /home/example/notes --allow-delete",
+      "count": 1,
+      "plugin": "Files"
+    }
+  }
+}

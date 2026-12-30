@@ -143,23 +143,6 @@
       }
     }
   },
-  "check_summary_too_long": {
-    "body": {
-      "code": "operator_confirmation_unavailable",
-      "detail": {
-        "causes": [
-          {
-            "code": "check_not_completed",
-            "group": "permission",
-            "started": "no"
-          }
-        ],
-        "reason": "the Verify it's you summary is 311 characters; the computer accepts at most 200"
-      },
-      "message": "Nothing changed. Verifying it's you didn't complete."
-    },
-    "type": "Error"
-  },
   "check_unavailable": {
     "check": {
       "kind": "operation",
@@ -201,6 +184,22 @@
           "value": "Bob <BOB@example.com>"
         }
       }
+    }
+  },
+  "check_with_shortened_target": {
+    "check": {
+      "kind": "operation",
+      "op": "operator.confirm",
+      "operation": "rules.add",
+      "route_channel": 17,
+      "route_epoch": 3,
+      "summary": "Let any Fonso send mail to aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.ccccccccccccc… with Test Mail (work) without asking"
+    },
+    "reply": {
+      "body": {
+        "outcome": "declined"
+      },
+      "type": "Response"
     }
   },
   "foreign_connection": {
@@ -447,7 +446,7 @@
       "operation": "policies.set",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let Fonsos send mail with Test Mail (work) without asking"
+      "summary": "let every Fonso that uses Test Mail (work) run Send mail without asking"
     },
     "reply": {
       "body": {
@@ -471,7 +470,7 @@
       "operation": "policies.set",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Stop blocking calls to send mail with Test Mail (work); ask first unless you always allowed it"
+      "summary": "stop blocking Send mail in Test Mail (work). It asks you first then, unless you always allowed it"
     },
     "reply": {
       "body": {
@@ -495,7 +494,7 @@
       "operation": "policies.set",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let Fonsos send mail with Test Mail (work) without asking"
+      "summary": "let every Fonso that uses Test Mail (work) run Send mail without asking"
     },
     "reply": {
       "body": {
@@ -519,7 +518,7 @@
       "operation": "policies.set",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let Fonsos send mail with Test Mail (work) without asking"
+      "summary": "let every Fonso that uses Test Mail (work) run Send mail without asking"
     },
     "reply": {
       "body": {

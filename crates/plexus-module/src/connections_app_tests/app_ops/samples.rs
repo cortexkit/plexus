@@ -109,11 +109,27 @@ async fn app_operation_samples() {
         "c".repeat(60),
         "d".repeat(60)
     );
-    let too_long = rig
-        .call(ADD, add_params(SEND, "email", "exact", &long, "allow"))
-        .await;
-    refused(&too_long, "operator_confirmation_unavailable");
-    samples.insert("check_summary_too_long".into(), sample_frame(&too_long));
+    let (id, check, prompt) = begin_check(
+        &mut rig,
+        ADD,
+        add_params(SEND, "email", "exact", &long, "allow"),
+    )
+    .await;
+    let summary = prompt["summary"].as_str().unwrap();
+    assert!(operator_confirmation::valid_summary(summary));
+    assert!(summary.contains('…'));
+    let reply = answer_check(
+        &mut rig,
+        id,
+        &check,
+        Some(subc_protocol::error_codes::OPERATOR_DECLINED),
+    )
+    .await;
+    assert_eq!(body(&reply), json!({"outcome":"declined"}));
+    samples.insert(
+        "check_with_shortened_target".into(),
+        json!({"check":prompt,"reply":sample_frame(&reply)}),
+    );
     for (name, answer) in [
         (
             "check_declined",

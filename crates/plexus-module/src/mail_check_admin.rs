@@ -18,7 +18,7 @@ pub(super) async fn run(
     }
     if let Err(failure) = operator_confirmation::confirm(
         manifest::ADMIN_MAIL_CHECK_OP,
-        SUMMARY,
+        &operator_confirmation::Question::plain(SUMMARY),
         route,
         writer,
         &bindings.control_replies,

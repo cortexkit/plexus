@@ -1,0 +1,23 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "permissions.revoke",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "take back that agent-alf may use the tool Draft in Test Mail without asking",
+  "words": {
+    "code": "ask_take_back_tool",
+    "module": "plexus",
+    "values": {
+      "fonso": {
+        "id": "agent-alf",
+        "name": "agent-alf"
+      },
+      "plugin": {
+        "id": "test_mail",
+        "name": "Test Mail"
+      },
+      "tool": "Draft"
+    }
+  }
+}

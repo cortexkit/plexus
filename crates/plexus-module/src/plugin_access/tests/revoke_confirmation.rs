@@ -12,7 +12,7 @@ async fn confirm_revoke(method: &str, summary: &str) {
     let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
     let cingulate = bind(&state, reserved("cingulate"), CallMode::Classic, None).await;
     assert_eq!(
-        approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+        approve(&state, &direct, A, "let Ada use Notion workspace").await,
         json!({"result":{"state":"granted"}})
     );
     take(&notices);
@@ -121,7 +121,7 @@ async fn confirm_revoke(method: &str, summary: &str) {
     );
 
     if method == PERMISSIONS_REVOKE {
-        approve(&state, &direct, A, "Let Ada use Notion workspace").await;
+        approve(&state, &direct, A, "let Ada use Notion workspace").await;
         assert_eq!(Call::start(&state, &cingulate, body).reply().await, revoked);
         assert!(live_grant_rows(&path).is_empty());
         assert_eq!(revoked_by(&path, A), ["direct", "reserved:cingulate"]);
@@ -135,7 +135,7 @@ async fn removal_history_service_revoke_is_audited_but_not_reported() {
     install(&store, "v1", true);
     let (state, _, _) = module(store, FixtureFleet(Ok(fleet())));
     let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
-    approve(&state, &direct, A, "Let Ada use Notion workspace").await;
+    approve(&state, &direct, A, "let Ada use Notion workspace").await;
     let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
     assert_eq!(
         Call::start(&state, &service, request(REVOKE, A))
@@ -154,12 +154,12 @@ async fn removal_history_service_revoke_is_audited_but_not_reported() {
 
 #[tokio::test]
 async fn plugin_access_revoke_requires_person() {
-    confirm_revoke(REVOKE, "Stop Ada using Notion workspace").await;
+    confirm_revoke(REVOKE, "stop Ada using Notion workspace").await;
 }
 
 #[tokio::test]
 async fn permissions_revoke_requires_person() {
-    confirm_revoke(PERMISSIONS_REVOKE, "Stop Ada using Notion workspace").await;
+    confirm_revoke(PERMISSIONS_REVOKE, "stop Ada using Notion workspace").await;
 }
 
 #[tokio::test]
@@ -176,7 +176,7 @@ async fn retirement_sweep_revokes_without_asking_for_presence() {
     install(&store, "v1", true);
     let (state, _, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
     let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
-    approve(&state, &direct, A, "Let Ada use Notion workspace").await;
+    approve(&state, &direct, A, "let Ada use Notion workspace").await;
     assert!(live_grant_rows(&path)
         .iter()
         .any(|row| row.1.as_deref() == Some(A)));

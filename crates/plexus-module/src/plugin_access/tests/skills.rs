@@ -173,7 +173,7 @@ impl Rig {
 
     async fn grant(&self, package: &str, title: &str) {
         let mut call = Call::on_wire(&self.state, &self.direct, request_for(GRANT, A, package));
-        let prompt = call.prompt(GRANT, &format!("Let Ada use {title}")).await;
+        let prompt = call.prompt(GRANT, &format!("let Ada use {title}")).await;
         call.answer(prompt, None);
         assert_eq!(call.reply().await["result"]["state"], "granted");
     }

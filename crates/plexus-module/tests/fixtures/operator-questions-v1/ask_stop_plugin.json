@@ -1,0 +1,22 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "plugin_access.revoke",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "stop Ada using Notion workspace",
+  "words": {
+    "code": "ask_stop_plugin",
+    "module": "plexus",
+    "values": {
+      "fonso": {
+        "id": "agent_0000000000000001",
+        "name": "Ada"
+      },
+      "plugin": {
+        "id": "@cortexkit/plugin-notion",
+        "name": "Notion workspace"
+      }
+    }
+  }
+}

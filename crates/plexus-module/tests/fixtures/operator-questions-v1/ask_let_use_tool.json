@@ -1,0 +1,23 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "rules.add",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "let the Fonso agent-a use the tool Send mail in Test Mail (work) without asking",
+  "words": {
+    "code": "ask_let_use_tool",
+    "module": "plexus",
+    "values": {
+      "fonso": {
+        "id": "agent-a",
+        "name": "the Fonso agent-a"
+      },
+      "plugin": {
+        "id": "app_ops",
+        "name": "Test Mail (work)"
+      },
+      "tool": "Send mail"
+    }
+  }
+}

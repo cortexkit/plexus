@@ -6,7 +6,7 @@
       "operation": "plugin_access.grant",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Let Ada use Files"
+      "summary": "let Ada use Files"
     },
     "reply": {
       "body": {

@@ -240,8 +240,8 @@ pub(super) async fn run(
                 }
             };
         let agent = operator_confirmation::agent_name(state, agent_id).await;
-        let summary = operator_confirmation::plugin_revoke_summary(&agent, &title);
-        if let Some(refusal) = confirm.check(state, REVOKE, &summary).await? {
+        let question = plugin_question(agent_id, &agent, package, &title, false);
+        if let Some(refusal) = confirm.check_question(state, REVOKE, &question).await? {
             return Ok(refusal);
         }
     }
@@ -653,13 +653,15 @@ pub(super) async fn grant(
         Ok(name) => name,
         Err(refusal) => return Ok(refusal.app_reply()),
     };
-    let summary = confirmation_summary(
-        &name,
+    let question = plugin_question(
         agent_id,
+        &name,
+        package,
         install.capability_title.as_deref().unwrap_or_default(),
+        true,
     );
     let confirmed =
-        operator_confirmation::confirm(GRANT, &summary, route, writer, &bindings.control_replies)
+        operator_confirmation::confirm(GRANT, &question, route, writer, &bindings.control_replies)
             .await;
     if let Err(refusal) = confirmed {
         return Ok(blocking_section(|| {
@@ -768,42 +770,35 @@ fn check_local_grant(
     }
 }
 
-fn confirmation_summary(name: &str, agent_id: &str, title: &str) -> String {
-    fn clean(label: &str, limit: usize) -> String {
-        let mut previous_space = false;
-        label
-            .chars()
-            .filter_map(|c| {
-                let space = c == ' ';
-                let repeated = space && previous_space;
-                previous_space = space;
-                (!repeated).then_some(if c.is_alphanumeric() || " -_'.".contains(c) {
-                    c
-                } else {
-                    '_'
-                })
-            })
-            .take(limit)
-            .collect::<String>()
-            .trim()
-            .to_owned()
+pub(super) fn plugin_question(
+    agent_id: &str,
+    name: &str,
+    package: &str,
+    title: &str,
+    grant: bool,
+) -> operator_confirmation::Question {
+    use plexus_core::card_words::{questions::Phrase, Thing};
+    let fonso = Thing::new(
+        agent_id,
+        if name.trim().is_empty() {
+            agent_id
+        } else {
+            name
+        },
+    );
+    let plugin = Thing::new(
+        package,
+        if title.trim().is_empty() {
+            package
+        } else {
+            title
+        },
+    );
+    if grant {
+        Phrase::LetUsePlugin { fonso, plugin }.into()
+    } else {
+        Phrase::StopPlugin { fonso, plugin }.into()
     }
-    let mut name = clean(name, 60);
-    if !name.chars().any(char::is_alphanumeric) {
-        name = agent_id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || "-_:./*".contains(c) {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .take(60)
-            .collect();
-    }
-    let title = clean(title, 40);
-    format!("Let {name} use {title}").trim_end().to_owned()
 }
 
 pub(super) fn publish_changes(state: &ModuleState, changes: &[PluginPairChange]) {
@@ -1396,7 +1391,15 @@ pub(crate) mod tests {
         install(&store, "v1", true);
         let (state, _, _) = module(store.clone(), FixtureFleet(Ok(fleet())));
         let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
-        approve(&state, &direct, A, "Let Ada use Notion workspace").await;
+        crate::operator_question_tests::enable(&direct);
+        let mut grant = Call::start(&state, &direct, request(GRANT, A));
+        let prompt = grant.prompt(GRANT, "let Ada use Notion workspace").await;
+        crate::operator_question_tests::record(
+            &serde_json::from_slice(&prompt.body).unwrap(),
+            "ask_let_use_plugin",
+        );
+        grant.answer(prompt, None);
+        assert_eq!(grant.reply().await["result"]["state"], "granted");
         let given = take_test_report(&store, ReportKind::Given).unwrap();
         assert_eq!(given["pressed"], "plugin_on");
         assert_eq!(
@@ -1406,8 +1409,12 @@ pub(crate) mod tests {
 
         let mut revoke = Call::start(&state, &direct, request(REVOKE, A));
         let prompt = revoke
-            .prompt(REVOKE, "Stop Ada using Notion workspace")
+            .prompt(REVOKE, "stop Ada using Notion workspace")
             .await;
+        crate::operator_question_tests::record(
+            &serde_json::from_slice(&prompt.body).unwrap(),
+            "ask_stop_plugin",
+        );
         revoke.answer(prompt, None);
         assert_eq!(revoke.reply().await, json!({"result":{"state":"none"}}));
         let removed = take_test_report(&store, ReportKind::Removed).unwrap();
@@ -1425,7 +1432,7 @@ pub(crate) mod tests {
         let none = switch(&state, &service, GET, A).await;
         assert_eq!(none, json!({"result":{"state":"none"}}));
 
-        let grant = approve(&state, &direct, A, "Let Ada use Notion workspace").await;
+        let grant = approve(&state, &direct, A, "let Ada use Notion workspace").await;
         let granted = switch(&state, &service, GET, A).await;
         assert_eq!(grant, json!({"result":{"state":"granted"}}));
         let a = granted["result"]["grant_instance"].as_str().unwrap();
@@ -1437,7 +1444,7 @@ pub(crate) mod tests {
         assert!(take(&notices).is_empty());
 
         assert_eq!(
-            approve(&state, &direct, B, "Let Lin use Notion workspace").await,
+            approve(&state, &direct, B, "let Lin use Notion workspace").await,
             grant
         );
         let b = instance(&store, B);
@@ -1457,7 +1464,7 @@ pub(crate) mod tests {
         assert_eq!(switch(&state, &service, REVOKE, A).await, none);
         assert!(take(&notices).is_empty());
         assert_eq!(
-            approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+            approve(&state, &direct, A, "let Ada use Notion workspace").await,
             grant
         );
         let second_grants = store.list_all_grants("direct").unwrap();
@@ -1509,7 +1516,7 @@ pub(crate) mod tests {
         ] {
             let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
             let mut call = Call::start(&state, &direct, request(GRANT, A));
-            let frame = call.prompt(GRANT, "Let Ada use Notion workspace").await;
+            let frame = call.prompt(GRANT, "let Ada use Notion workspace").await;
             if error.is_none() {
                 direct.remove(17, 3).unwrap();
             }
@@ -1542,8 +1549,8 @@ pub(crate) mod tests {
         let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
         let mut first = Call::start(&state, &direct, request(GRANT, A));
         let mut second = Call::start(&state, &direct, request(GRANT, A));
-        let first_prompt = first.prompt(GRANT, "Let Ada use Notion workspace").await;
-        let second_prompt = second.prompt(GRANT, "Let Ada use Notion workspace").await;
+        let first_prompt = first.prompt(GRANT, "let Ada use Notion workspace").await;
+        let second_prompt = second.prompt(GRANT, "let Ada use Notion workspace").await;
         assert!(store.list_all_grants("direct").unwrap().is_empty());
         first.answer(first_prompt, None);
         second.answer(second_prompt, None);
@@ -1563,7 +1570,7 @@ pub(crate) mod tests {
         let mut refusals = serde_json::Map::new();
         for code in ["plugin_install_changed", "plugin_not_installed"] {
             let mut call = Call::start(&state, &direct, request(GRANT, A));
-            let prompt = call.prompt(GRANT, "Let Ada use Notion workspace").await;
+            let prompt = call.prompt(GRANT, "let Ada use Notion workspace").await;
             if code == "plugin_install_changed" {
                 install(&store, "v2", true);
             } else {
@@ -1585,20 +1592,36 @@ pub(crate) mod tests {
     async fn every_sanitized_name_reaches_operator_confirmation() {
         let store = Arc::new(test_support::open_memory_store("plugin-summary"));
         install(&store, "v1", true);
-        for (name, expected) in [
-            ("X".repeat(150), "X".repeat(60)),
-            ("Alice\nBob".into(), "Alice_Bob".into()),
-            ("🦊".into(), A.into()),
-            ("Ada   O'Neill".into(), "Ada O'Neill".into()),
+        for (name, expected, cut) in [
+            (
+                "X".repeat(250),
+                format!(
+                    "{}…",
+                    "X".repeat(199 - format!("let  use {TITLE}").chars().count())
+                ),
+                true,
+            ),
+            ("Alice\u{200f}Bob".into(), "Alice Bob".into(), false),
+            ("Alice\nBob".into(), "Alice Bob".into(), false),
+            ("🦊".into(), "🦊".into(), false),
+            ("Ada   O'Neill".into(), "Ada   O'Neill".into(), false),
         ] {
             let mut identity = fleet();
             identity["agents"][0]["displayName"] = json!(name);
             let (state, notices, _) = module(store.clone(), FixtureFleet(Ok(identity)));
             let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
+            crate::operator_question_tests::enable(&direct);
             let mut call = Call::start(&state, &direct, request(GRANT, A));
             let frame = call
-                .prompt(GRANT, &format!("Let {expected} use {TITLE}"))
+                .prompt(GRANT, &format!("let {expected} use {TITLE}"))
                 .await;
+            let wire: Value = serde_json::from_slice(&frame.body).unwrap();
+            if cut {
+                assert!(wire.get("words").is_none());
+            } else {
+                crate::operator_question_tests::check(&wire, "ask_let_use_plugin");
+                assert_eq!(wire["words"]["values"]["fonso"]["name"], expected);
+            }
             call.answer(frame, Some("operator_declined"));
             assert_eq!(
                 call.reply().await["error"]["code"],
@@ -1859,7 +1882,7 @@ pub(crate) mod tests {
         let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
         for (agent, name) in [(B, "Lin"), (A, "Ada")] {
             assert_eq!(
-                approve(&state, &direct, agent, &format!("Let {name} use {TITLE}")).await["result"]
+                approve(&state, &direct, agent, &format!("let {name} use {TITLE}")).await["result"]
                     ["state"],
                 "granted"
             );
@@ -1922,7 +1945,7 @@ pub(crate) mod tests {
             );
         }
         assert_eq!(
-            approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
+            approve(&state, &direct, A, "let Ada use Notion workspace").await["result"]["state"],
             "granted"
         );
         let regranted = instance(&store, A);
@@ -1956,7 +1979,7 @@ pub(crate) mod tests {
             let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
             let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
             assert_eq!(
-                approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]
+                approve(&state, &direct, A, "let Ada use Notion workspace").await["result"]
                     ["state"],
                 "granted"
             );
@@ -2036,7 +2059,7 @@ pub(crate) mod tests {
             "none"
         );
         assert_eq!(
-            approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
+            approve(&state, &direct, A, "let Ada use Notion workspace").await["result"]["state"],
             "granted"
         );
         assert_eq!(take(&notices), [notice(A, "granted", &instance(&store, A))]);
@@ -2137,7 +2160,7 @@ pub(crate) mod tests {
         let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
         let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
         assert_eq!(
-            approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
+            approve(&state, &direct, A, "let Ada use Notion workspace").await["result"]["state"],
             "granted"
         );
         let backup = Scratch::database("plugin-switch-before-revoke");
@@ -2180,7 +2203,7 @@ pub(crate) mod tests {
         install(&store, "v1", true);
         install_drive(&store);
         assert_eq!(
-            approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+            approve(&state, &direct, A, "let Ada use Notion workspace").await,
             json!({"result":{"state":"granted"}})
         );
         let granted = list(&state, &service, A).await;
@@ -2228,7 +2251,7 @@ pub(crate) mod tests {
         }
         let mut direct_revoke = Call::start(&state, &direct, request(REVOKE, A));
         let prompt = direct_revoke
-            .prompt(REVOKE, "Stop Ada using Notion workspace")
+            .prompt(REVOKE, "stop Ada using Notion workspace")
             .await;
         direct_revoke.answer(prompt, None);
         let direct_revoke = direct_revoke.reply().await;

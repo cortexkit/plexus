@@ -80,7 +80,7 @@ pub(crate) async fn run<P: Composite>(
     {
         if let Err(refusal) = operator_confirmation::confirm(
             caller.method,
-            &plan.summary(),
+            &operator_confirmation::Question::plain(plan.summary()),
             caller.route,
             caller.writer,
             &caller.route_bindings.control_replies,

@@ -147,7 +147,7 @@
       "operation": "permissions.unblock",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Remove the \"Don't allow\" rule \"agent-a may not send mail to join-agent@example.com\" for a Fonso (agent-a) in Service Connections"
+      "summary": "let a Fonso (agent-a) email join-agent@example.com again. You had forbidden it"
     },
     "reply": {
       "body": {

@@ -36,6 +36,7 @@ const FIRST_CONTROL_CORRELATION: u64 = 1 << 32;
 pub struct PendingControlReplies {
     next: AtomicU64,
     waiting: Mutex<HashMap<u64, std_mpsc::Sender<Frame>>>,
+    operator_confirm_words: std::sync::atomic::AtomicBool,
 }
 
 impl Default for PendingControlReplies {
@@ -43,11 +44,26 @@ impl Default for PendingControlReplies {
         Self {
             next: AtomicU64::new(FIRST_CONTROL_CORRELATION),
             waiting: Mutex::new(HashMap::new()),
+            operator_confirm_words: Default::default(),
         }
     }
 }
 
 impl PendingControlReplies {
+    pub(crate) fn set_subc_capabilities(&self, capabilities: &[String]) {
+        use subc_protocol::session::OPERATOR_CONFIRM_WORDS_CAPABILITY;
+        self.operator_confirm_words.store(
+            capabilities
+                .iter()
+                .any(|name| name == OPERATOR_CONFIRM_WORDS_CAPABILITY),
+            Ordering::Relaxed,
+        );
+    }
+
+    pub(crate) fn operator_confirm_words(&self) -> bool {
+        self.operator_confirm_words.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn clear(&self) {
         if let Ok(mut waiting) = self.waiting.lock() {
             waiting.clear();

@@ -276,7 +276,21 @@ async fn route_call_answering(
     body: Value,
     answer: DaemonAnswer,
 ) -> Answered {
+    route_call_answering_with_words(state, principal, mode, body, answer, false).await
+}
+
+async fn route_call_answering_with_words(
+    state: &Arc<ModuleState>,
+    principal: Principal,
+    mode: CallMode,
+    body: Value,
+    answer: DaemonAnswer,
+    words: bool,
+) -> Answered {
     let routes = Arc::new(RouteBindings::new());
+    if words {
+        crate::operator_question_tests::enable(&routes);
+    }
     let bind = Frame::build(
         FrameType::Request,
         wire::control_flags(),

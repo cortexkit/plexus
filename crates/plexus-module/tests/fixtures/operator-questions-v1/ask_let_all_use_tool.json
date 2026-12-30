@@ -1,0 +1,19 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "policies.set",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "let every Fonso that uses Test Mail (work) run Inspect without asking",
+  "words": {
+    "code": "ask_let_all_use_tool",
+    "module": "plexus",
+    "values": {
+      "plugin": {
+        "id": "app_ops",
+        "name": "Test Mail (work)"
+      },
+      "tool": "Inspect"
+    }
+  }
+}
