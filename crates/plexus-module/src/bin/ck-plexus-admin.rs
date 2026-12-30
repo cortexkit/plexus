@@ -21,6 +21,9 @@ use serde_json::{json, Value};
 #[path = "../../../plexus-core/tests/support/bounded.rs"]
 mod bounded;
 
+#[path = "admin/mail_check.rs"]
+mod mail_check;
+
 const DEFAULT_MODULE_ID: &str = "plexus";
 
 /// Exit codes are distinguishable so a script can tell "the ceiling refused
@@ -516,6 +519,9 @@ fn run(arguments: &[String]) -> Result<(), Failure> {
         Flags::parse(&flag_arguments).map_err(|failure| name_the_options(failure, spec))?
     };
     flags.refuse_unknown(spec.flags, repeatable_flags(command))?;
+    if command == "mail-check" {
+        return mail_check::run(&flags);
+    }
     if command == "issue-ticket" {
         validate_ticket_flags(&flags)?;
         let connection_file = resolve_connection_file(&flags)?;
@@ -771,6 +777,7 @@ macro_rules! command {
 }
 
 const COMMANDS: &[CommandSpec] = &[
+    command!("mail-check", "Check the connected Gmail inbox and show counts after you verify it's you", []),
     command!(
         "label-add",
         "add a label to a connection after you verify it's you (or --dry-run)",
@@ -2170,7 +2177,8 @@ fn call_module(
             errln!(
                 "If this loosens what is set now, verify it's you on this computer to apply it."
             );
-        } else if confirmation {
+        } else if confirmation && request["method"] != plexus_module::manifest::ADMIN_MAIL_CHECK_OP
+        {
             errln!("waiting for you to verify it's you on this computer…");
         }
         let bytes = consumer

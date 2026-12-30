@@ -4,6 +4,7 @@
 //! projections from the store, resolves a credential through the trait seam,
 //! and hands the short-lived payload to a transport implementation.
 
+pub mod assigned_mail;
 mod dispatch;
 mod gates;
 mod held_approvals;

@@ -5,9 +5,9 @@ use base64::{engine::general_purpose::STANDARD, Engine as _};
 use super::{
     approval::{self, CallApproval, Unanswerable},
     attempt_error, client_info, finish_rpc_reply, json_rpc_request, param_headers,
-    poisoned_lock_error, reset_session, AttemptError, ConnectionEntry, HttpReply, McpCallError,
-    McpRemoteConfig, McpRemoteError, McpRemoteTransport, ResolvedCredential, RpcResponse,
-    MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_JUNE,
+    poisoned_lock_error, reset_session, AttemptError, BeforeSend, ConnectionEntry, HttpReply,
+    McpCallError, McpRemoteConfig, McpRemoteError, McpRemoteTransport, ResolvedCredential,
+    RpcResponse, MCP_PROTOCOL_VERSION, MCP_PROTOCOL_VERSION_JUNE,
 };
 use crate::transport::VendorApprovalEvent;
 use reqwest::header::{HeaderMap, HeaderValue};
@@ -84,6 +84,7 @@ impl McpRemoteTransport {
         credential: &ResolvedCredential,
         input_schema: Option<&Value>,
         approval: Option<&CallApproval<'_>>,
+        mail_check: Option<&mut BeforeSend<'_>>,
     ) -> Result<RpcResponse, McpCallError> {
         let cached = self
             .eras
@@ -102,18 +103,20 @@ impl McpRemoteTransport {
             None => self.probe_era(connection, state, config, credential)?,
         };
         match era {
-            Era::Legacy(version) => self
-                .rpc_with_reconnect(state, config, body, credential, version)
-                .map(|(body, signal)| RpcResponse {
-                    body,
-                    signal,
-                    modern: false,
-                    mirrored: false,
-                }),
+            Era::Legacy(version) => {
+                self.rpc_with_reconnect(state, config, body, credential, version, mail_check)
+            }
             Era::Modern => {
                 let original = approval.map(|_| body.clone());
-                let reply =
-                    self.modern_rpc(connection, state, config, body, credential, input_schema);
+                let reply = self.modern_rpc(
+                    connection,
+                    state,
+                    config,
+                    body,
+                    credential,
+                    input_schema,
+                    mail_check,
+                );
                 match (reply, approval, original) {
                     (
                         Err(McpCallError::ServerInputRequired(result)),
@@ -196,7 +199,15 @@ impl McpRemoteTransport {
         // The answer is a new outgoing leg: `modern_rpc` sends it through the
         // same role gate and lease deadline as the first. Its own
         // `input_required` is never answered, so a vendor cannot make this loop.
-        match self.modern_rpc(connection, state, config, answer, credential, input_schema) {
+        match self.modern_rpc(
+            connection,
+            state,
+            config,
+            answer,
+            credential,
+            input_schema,
+            None,
+        ) {
             Err(McpCallError::ServerInputRequired(_)) => {
                 refuse(Unanswerable::SecondChallenge, Some(key))
             }
@@ -223,7 +234,7 @@ impl McpRemoteTransport {
             probe["id"] = json!(format!("discover-{id}"));
             add_metadata(&mut probe);
             let reply = self
-                .post_json(state, config, &probe, credential, WireMode::Probe)
+                .post_json(state, config, &probe, credential, WireMode::Probe, None)
                 .map_err(|error| McpCallError::BeforeCall(Box::new(attempt_error(error))))?;
             let code = error_code(&reply, &probe["id"]);
             let (era, error) = match code {
@@ -277,6 +288,7 @@ impl McpRemoteTransport {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn modern_rpc(
         &self,
         connection: &str,
@@ -285,11 +297,15 @@ impl McpRemoteTransport {
         mut body: Value,
         credential: &ResolvedCredential,
         input_schema: Option<&Value>,
+        mail_check: Option<&mut BeforeSend<'_>>,
     ) -> Result<RpcResponse, McpCallError> {
         add_metadata(&mut body);
         // Only a connector whose approval question Plexus knows tells the
         // server it can take one. Servers must not ask clients that didn't say so.
-        if body["method"] == "tools/call" && config.approval_challenge().is_some() {
+        if !config.assigned_mail
+            && body["method"] == "tools/call"
+            && config.approval_challenge().is_some()
+        {
             body["params"]["_meta"]["io.modelcontextprotocol/clientCapabilities"] =
                 json!({"elicitation": {"form": {}}});
         }
@@ -301,7 +317,14 @@ impl McpRemoteTransport {
             HeaderMap::new()
         };
         let reply = self
-            .post_json(state, config, &body, credential, WireMode::Modern(&headers))
+            .post_json(
+                state,
+                config,
+                &body,
+                credential,
+                WireMode::Modern(&headers),
+                mail_check,
+            )
             .map_err(attempt_error)?;
         #[cfg(test)]
         if std::mem::take(&mut state.panic_after_send) {
@@ -351,11 +374,10 @@ impl McpRemoteTransport {
                 _ => {}
             }
         }
-        finish_rpc_reply(reply, state, false).map(|(body, signal)| RpcResponse {
-            body,
-            signal,
-            modern: true,
-            mirrored: !headers.is_empty(),
+        finish_rpc_reply(reply, state, false).map(|mut reply| {
+            reply.modern = true;
+            reply.mirrored = !headers.is_empty();
+            reply
         })
     }
 }

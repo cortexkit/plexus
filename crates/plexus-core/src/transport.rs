@@ -528,6 +528,21 @@ pub type BeforeSend<'a> = dyn FnMut() -> bool + 'a;
 /// Transport implementations receive a resolved credential only for the
 /// duration of the call. Implementations must not retain it.
 pub trait Transport: Send + Sync {
+    /// Assigned-mail reads must never fall back to a transport that can log
+    /// vendor text or pass it on as an error.
+    #[doc(hidden)]
+    fn dispatch_assigned_mail(
+        &self,
+        _request: TransportRequest,
+        _credential: &ResolvedCredential,
+        _before_send: &mut BeforeSend<'_>,
+    ) -> Result<
+        crate::governance::assigned_mail::AssignedMailReply,
+        crate::governance::assigned_mail::AssignedMailRefusal,
+    > {
+        Err(crate::governance::assigned_mail::AssignedMailRefusal::Temporary)
+    }
+
     /// Dispatch only if `before_send` allows it, and send nothing otherwise.
     /// `github_facade` selects [`Self::dispatch_github_facade`].
     ///

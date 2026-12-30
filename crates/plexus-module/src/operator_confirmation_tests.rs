@@ -59,6 +59,7 @@ impl Case {
         runtime.github_control_reader = Some(Arc::new(Installation));
         let mut vendor = None;
         let params = match method {
+            manifest::ADMIN_MAIL_CHECK_OP => json!({}),
             manifest::ADMIN_ISSUE_TICKET_OP => {
                 json!({"app_key":"exa_rest","connection_id":"conn-new","credential_id":"apikey:exa"})
             }
@@ -367,9 +368,77 @@ fn manifest_declares_routine_operations_and_revokes_and_all_widening_ones_confir
             .union(&revokes)
             .copied()
             .chain(TAKING_AWAY.iter().copied())
-            .chain([crate::app_ops::ADD_MCP, crate::app_ops::ACCEPT_MCP_CHANGE])
+            .chain([
+                crate::app_ops::ADD_MCP,
+                crate::app_ops::ACCEPT_MCP_CHANGE,
+                manifest::ADMIN_MAIL_CHECK_OP
+            ])
             .collect()
     );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mail_check_requires_confirmation_and_has_no_sign_in_fallback() {
+    let case = Case::new(manifest::ADMIN_MAIL_CHECK_OP);
+    let declined = ceremony_with_peer_edit(
+        &case,
+        Err(subc_protocol::error_codes::OPERATOR_DECLINED),
+        true,
+        |request| assert_eq!(request.summary, "Read the newest 20 conversations in the inbox of the connected Gmail account and show only counts. Nothing is stored."),
+    ).await;
+    assert_eq!(
+        declined,
+        json!({"error":{"code":"operator_confirmation_declined"}})
+    );
+    let unavailable = ceremony_with_peer(&case, Err("operator_presence_unavailable"), true).await;
+    assert_eq!(
+        unavailable,
+        json!({"error":{"code":"operator_confirmation_unavailable"}})
+    );
+    let confirmed = ceremony_with_peer(&case, Ok(()), true).await;
+    assert_eq!(confirmed, json!({"error":{"code":"no_bound_sign_in"}}));
+}
+
+#[tokio::test]
+async fn mail_check_does_not_prompt_or_read_for_supervised_modules() {
+    let case = Case::new(manifest::ADMIN_MAIL_CHECK_OP);
+    let (writer, mut frames) = mpsc::channel(4);
+    let bindings = Arc::new(RouteBindings::new());
+    bindings
+        .insert(
+            route().channel,
+            route().epoch,
+            Principal::Reserved {
+                module_id: "basal".into(),
+            },
+        )
+        .unwrap();
+    let frame = Frame::build_with_version(
+        PROTOCOL_VERSION,
+        FrameType::Request,
+        wire::control_flags(),
+        route().channel,
+        route().epoch,
+        route().correlation,
+        serde_json::to_vec(&json!({"method":case.method,"params":{}})).unwrap(),
+    )
+    .unwrap();
+    let (result, frame) = tokio::join!(
+        handle_tool_request(frame, &writer, &case.state, &bindings),
+        async {
+            let frame = recv_within(
+                frames.recv(),
+                crate::bounded::HANG_GUARD,
+                "mail check refusal",
+            )
+            .await;
+            assert_eq!(frame.header.ty, FrameType::Response);
+            frame
+        },
+    );
+    result.unwrap();
+    let response: Value = serde_json::from_slice(&frame.body).unwrap();
+    assert_eq!(response["error"]["code"], "operator_authority_required");
 }
 
 fn route() -> RouteFrameContext {
