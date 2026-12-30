@@ -874,32 +874,61 @@ fn assert_only_original_database(path: &Path, original: &[u8]) {
     );
 }
 
+/// Makes the first page of one table and of its indexes unreadable. The database still opens.
+fn break_table(path: &Path, table: &str) {
+    let connection = rusqlite::Connection::open(path).unwrap();
+    let root_pages: Vec<usize> = connection
+        .prepare("SELECT rootpage FROM sqlite_schema WHERE tbl_name=?1 AND rootpage>0")
+        .unwrap()
+        .query_map([table], |row| row.get::<_, u32>(0))
+        .unwrap()
+        .map(|page| page.unwrap() as usize)
+        .collect();
+    let page_size: u32 = connection
+        .pragma_query_value(None, "page_size", |row| row.get(0))
+        .unwrap();
+    drop(connection);
+    assert!(!root_pages.is_empty(), "no table {table}");
+    let mut bytes = std::fs::read(path).unwrap();
+    for page in root_pages {
+        bytes[(page - 1) * page_size as usize] = 0;
+    }
+    std::fs::write(path, bytes).unwrap();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn broken_catalog_page_reports_damage_after_store_open() {
     let directory = Scratch::directory("broken-catalog-page");
     let path = directory.join("store.db");
     let descriptor = store_descriptor_for_test(&path);
     drop(PlexusStore::open(&descriptor).unwrap());
-    let connection = rusqlite::Connection::open(&path).unwrap();
-    let root_page: u32 = connection
-        .query_row(
-            "SELECT rootpage FROM sqlite_schema WHERE name='app_manifests'",
-            [],
-            |row| row.get(0),
-        )
-        .unwrap();
-    let page_size: u32 = connection
-        .pragma_query_value(None, "page_size", |row| row.get(0))
-        .unwrap();
-    drop(connection);
-    let mut bytes = std::fs::read(&path).unwrap();
-    let offset = (root_page as usize - 1) * page_size as usize;
-    assert!(offset > 0 && offset + (page_size as usize) < bytes.len());
-    bytes[offset] = 0;
-    std::fs::write(&path, bytes).unwrap();
+    break_table(&path, "app_manifests");
     // Schema and migrations open successfully. Catalog ingest must read this page.
     drop(PlexusStore::open(&descriptor).expect("the damaged page isn't read at open"));
     assert_damage_blocks_start(&path, DATABASE_DAMAGE_SUMMARY, false).await;
+}
+
+/// What a start only logs must not take everything else from the person.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_broken_page_that_a_start_can_do_without_stops_nothing() {
+    let directory = Scratch::directory("broken-search-cards");
+    let path = directory.join("store.db");
+    let descriptor = store_descriptor_for_test(&path);
+    drop(PlexusStore::open(&descriptor).unwrap());
+    break_table(&path, "web_search_card_wait");
+    let store = Arc::new(PlexusStore::open(&descriptor).unwrap());
+    let runtime = ModuleRuntime::production_without_daemon(store.clone());
+    let error = runtime
+        .web_search
+        .recover_spending_cards(&store)
+        .unwrap_err();
+    assert!(error.is_damaged(), "{error}");
+    drop((runtime, store));
+
+    let (mut input, mut responses, module, hello) = start_with_database(&path).await;
+    let update = ready_update(&mut responses, &hello).await;
+    ready_ack(&mut input, &update).await;
+    stop_test_startup(&mut input, &mut responses, module).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

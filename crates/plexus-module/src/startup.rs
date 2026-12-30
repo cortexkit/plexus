@@ -223,12 +223,7 @@ pub(super) fn spawn(
                 })?;
 
                 let discovery_started = Instant::now();
-                let principals = match state.store().poll_and_probe_principals() {
-                    Err(error) if error.is_damaged() => {
-                        return Err(store_error("health probe principals", error));
-                    }
-                    owners => background::health_probe_principals_from(owners),
-                };
+                let principals = health_probe_principals(&state);
                 let discovery_elapsed = discovery_started.elapsed();
                 check_cancelled()?;
                 // Endpoint configuration is process-local. Register every stored
@@ -237,8 +232,7 @@ pub(super) fn spawn(
                 let registration_started = Instant::now();
                 for principal in principals {
                     check_cancelled()?;
-                    let registered = state.runtime.reconciler.register_startup_transports(&principal)
-                        .map_err(|error| store_error("register transports", error))?;
+                    let registered = state.runtime.reconciler.register_transports(&principal);
                     if registered > 0 {
                         tracing::info!(
                             target: "transport",
