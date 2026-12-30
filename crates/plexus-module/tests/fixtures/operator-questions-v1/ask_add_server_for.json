@@ -1,0 +1,23 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "connections.add_mcp",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "add the MCP server “Team docs” (https://Docs.Example.test:443/MCP) for Ada and Bo",
+  "words": {
+    "code": "ask_add_server_for",
+    "module": "plexus",
+    "values": {
+      "fonsos": {
+        "names": [
+          "Ada",
+          "Bo"
+        ],
+        "total": 2
+      },
+      "place": "https://Docs.Example.test:443/MCP",
+      "plugin": "Team docs"
+    }
+  }
+}

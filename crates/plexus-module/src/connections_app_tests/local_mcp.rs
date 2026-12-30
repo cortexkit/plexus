@@ -673,13 +673,15 @@ async fn adopt_refuses_a_second_add_and_a_name_a_remote_server_holds() {
 async fn adopting_with_picks_takes_one_presence_check_naming_the_program() {
     let adapter = FakeAdapter::with_entry(SERVER, first_entry());
     let (scratch, mut rig) = local_rig(&adapter, false);
+    crate::operator_question_tests::enable(&rig.routes);
     rig.bind(Some("alfonso-desktop")).await;
     let fleet = fleet_with(&mut rig, &scratch, vec![(ADA.to_owned(), "Ada".to_owned())]).await;
     let request = adopt(SERVER, &digest(&first_entry()), &[ADA]);
     let (id, check, wire) = begin_check(&mut rig, ADD, request).await;
+    crate::operator_question_tests::record(&wire, "ask_let_use_program");
     assert_eq!(
         wire["summary"],
-        "Let Ada use the local program \u{201c}Files\u{201d} (npx -y @acme/mcp-files /home/example/notes)"
+        "let Ada use the local program \u{201c}Files\u{201d} (npx -y @acme/mcp-files /home/example/notes)"
     );
     let reply = answer_check(&mut rig, id, &check, None).await;
     fleet.await.unwrap();
@@ -1582,10 +1584,12 @@ async fn accepting_a_changed_program_needs_this_computer_and_names_it() {
     assert_eq!(reviewed(&rig), before);
     // This computer's app: the check names the program; declining changes nothing.
     rig.bind(Some("alfonso-desktop")).await;
+    crate::operator_question_tests::enable(&rig.routes);
     let (id, check, wire) = begin_check(&mut rig, APPROVE, params.clone()).await;
+    crate::operator_question_tests::record(&wire, "ask_accept_program_and_tools");
     assert_eq!(
         wire["summary"],
-        "Accept the changed local program \u{201c}Files\u{201d} (npx -y @acme/mcp-files /home/example/notes --allow-delete) and approve \"write_note\""
+        "accept the changed local program \u{201c}Files\u{201d} (npx -y @acme/mcp-files /home/example/notes --allow-delete) and approve 1 tool"
     );
     let declined = answer_check(
         &mut rig,

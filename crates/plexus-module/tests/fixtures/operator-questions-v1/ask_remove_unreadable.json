@@ -1,0 +1,12 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "permissions.unblock",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "remove a permission that Service Connections couldn't read",
+  "words": {
+    "code": "ask_remove_unreadable",
+    "module": "plexus"
+  }
+}

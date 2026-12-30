@@ -102,37 +102,47 @@ fn name_in_use(id: String) -> ErrorBody {
 }
 
 /// The presence check for picks names the program they will be able to use.
-fn local_summary(name: &str, entry: &LocalServerEntry, labels: &[String]) -> String {
-    let program = crate::local_mcp::program_line(&entry.command, &entry.args);
-    let tail = format!(" use the local program “{name}” ({program})");
-    let names = labels
-        .iter()
-        .filter_map(|name| bounded_label(name, 48))
-        .collect::<Vec<_>>();
-    let summary = format!("Let {}{tail}", names.join(", "));
-    if names.len() == labels.len() && summary.chars().count() <= 200 {
-        summary
-    } else {
-        format!("Let {} Fonsos{tail}", labels.len())
+fn local_summary(name: &str, entry: &LocalServerEntry, labels: Vec<String>) -> Question {
+    QuestionPhrase::LetUseProgram {
+        plugin: name.to_owned(),
+        command: crate::local_mcp::program_line(&entry.command, &entry.args),
+        fonsos: plexus_core::card_words::Names::all(labels),
     }
+    .into()
 }
 
 /// The presence check for a changed program names it and who uses it.
 /// `labels` has the names that the fleet answered for the `users` Fonsos.
-fn change_summary(name: &str, entry: &LocalServerEntry, labels: &[String], users: usize) -> String {
-    let program = crate::local_mcp::program_line(&entry.command, &entry.args);
-    let head = format!("Accept the changed local program “{name}” ({program})");
-    let names = labels
-        .iter()
-        .filter_map(|name| bounded_label(name, 48))
-        .collect::<Vec<_>>();
-    let summary = format!("{head} for {}", names.join(", "));
-    match users {
-        0 => head,
-        _ if names.len() == users && operator_confirmation::valid_summary(&summary) => summary,
-        1 => format!("{head} for 1 Fonso"),
-        _ => format!("{head} for {users} Fonsos"),
+fn change_summary(
+    name: &str,
+    entry: &LocalServerEntry,
+    labels: Vec<String>,
+    users: usize,
+) -> Question {
+    use plexus_core::card_words::Names;
+    let plugin = name.to_owned();
+    let command = crate::local_mcp::program_line(&entry.command, &entry.args);
+    if users == 0 {
+        return QuestionPhrase::AcceptProgram { plugin, command }.into();
     }
+    let all_named = labels.len() == users;
+    let fonsos = Names::all(if all_named {
+        labels
+    } else if users == 1 {
+        vec!["1 Fonso".into()]
+    } else {
+        vec![format!("{users} Fonsos")]
+    });
+    let mut question: Question = QuestionPhrase::AcceptProgramFor {
+        plugin,
+        command,
+        fonsos,
+    }
+    .into();
+    if !all_named {
+        question.words = None;
+    }
+    question
 }
 
 fn invalid_server_digest() -> ErrorBody {
@@ -200,27 +210,24 @@ pub(super) fn after_add(state: &Arc<ModuleState>, id: String, waiting_for_auth: 
     }
 }
 
-fn add_summary(manifest: &AddedMcpManifest, labels: &[String]) -> String {
-    let address = manifest.url().split('?').next().unwrap_or(manifest.url());
-    let address = bounded_label(address, 72).unwrap_or_default();
-    let mut summary = format!("Add the MCP server “{}” ({address})", manifest.name());
+fn add_summary(manifest: &AddedMcpManifest, labels: Vec<String>) -> Question {
+    let place = manifest
+        .url()
+        .split('?')
+        .next()
+        .unwrap_or(manifest.url())
+        .to_owned();
+    let plugin = manifest.name().to_owned();
     if labels.is_empty() {
-        summary.push_str(" with no Fonsos selected");
+        QuestionPhrase::AddServer { plugin, place }.into()
     } else {
-        let names = labels
-            .iter()
-            .filter_map(|name| bounded_label(name, 48))
-            .collect::<Vec<_>>();
-        let list = names.join(", ");
-        if names.len() == labels.len() && summary.chars().count() + 5 + list.chars().count() <= 200
-        {
-            summary.push_str(" for ");
-            summary.push_str(&list);
-        } else {
-            summary.push_str(&format!(" for {} Fonsos", labels.len()));
+        QuestionPhrase::AddServerFor {
+            plugin,
+            place,
+            fonsos: plexus_core::card_words::Names::all(labels),
         }
+        .into()
     }
-    summary
 }
 
 impl Request {
@@ -333,7 +340,7 @@ impl Request {
         getrandom::fill(&mut nonce).map_err(|error| operation_failure(&error))?;
         let review_id = plexus_core::jcs::sha256_hex(&nonce);
         let verified = if !params.picks.is_empty() {
-            let summary = local_summary(manifest.name(), entry.entry(), &labels);
+            let summary = local_summary(manifest.name(), entry.entry(), labels);
             if !self.confirm(Method::AddMcp, "-", &[], &summary).await? {
                 return Ok(json!({"outcome":"declined"}));
             }
@@ -464,7 +471,7 @@ impl Request {
         let agents: Vec<_> = shown.agents.iter().map(String::as_str).collect();
         let known_agents = catalog_consumer::card_fleet_labels(&fleet, &agents).await;
         let labels: Vec<_> = known_agents.values().cloned().collect();
-        let summary = change_summary(&shown.name, &shown.entry, &labels, agents.len());
+        let summary = change_summary(&shown.name, &shown.entry, labels, agents.len());
         let names = self.removal_names(state, &connection_id, known_agents.clone());
         if !self
             .confirm(Method::AcceptMcpChange, &connection_id, &[], &summary)
@@ -565,7 +572,7 @@ impl Request {
         getrandom::fill(&mut nonce).map_err(|error| operation_failure(&error))?;
         let review_id = plexus_core::jcs::sha256_hex(&nonce);
         if !self
-            .confirm(Method::AddMcp, "-", &[], &add_summary(&manifest, &labels))
+            .confirm(Method::AddMcp, "-", &[], &add_summary(&manifest, labels))
             .await?
         {
             return Ok(json!({"outcome":"declined"}));
@@ -651,10 +658,10 @@ impl Request {
                     .ok_or_else(not_added)
             })
             .await?;
-        let summary = format!(
-            "Remove the MCP server “{}” and revoke its permissions",
-            target.name
-        );
+        let summary = QuestionPhrase::RemoveServer {
+            plugin: target.name.clone(),
+        }
+        .into();
         let names = self.removal_names(state, &target.install.connection_id, BTreeMap::new());
         if !self
             .confirm(

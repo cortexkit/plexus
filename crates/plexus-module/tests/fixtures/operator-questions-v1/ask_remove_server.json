@@ -1,0 +1,15 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "connections.remove_mcp",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "remove the MCP server “Team docs” and everything that was permitted for it",
+  "words": {
+    "code": "ask_remove_server",
+    "module": "plexus",
+    "values": {
+      "plugin": "Team docs"
+    }
+  }
+}

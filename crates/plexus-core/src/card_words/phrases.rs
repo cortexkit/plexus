@@ -612,7 +612,7 @@ mod tests {
         assert_eq!(samples.len(), actual.len());
         assert_eq!(
             actual,
-            list.phrases.into_iter().map(|def| def.code).collect()
+            DEFINITIONS.iter().map(|def| def.code.to_string()).collect()
         );
     }
 }

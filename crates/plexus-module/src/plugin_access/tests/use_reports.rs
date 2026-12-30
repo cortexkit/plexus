@@ -103,7 +103,7 @@ async fn committed_grant_sets_and_revoke_clears_the_plugin_incarnation() {
     let mut reporter = start_empty(&state).await;
 
     assert_eq!(
-        approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+        approve(&state, &direct, A, "let Ada use Notion workspace").await,
         json!({"result":{"state":"granted"}})
     );
     let request = reporter.next("catalog.use_set").await;
@@ -218,7 +218,7 @@ async fn stale_write_reads_the_new_lock_and_resyncs() {
     let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
     let mut reporter = start_empty(&state).await;
     assert_eq!(
-        approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+        approve(&state, &direct, A, "let Ada use Notion workspace").await,
         json!({"result":{"state":"granted"}})
     );
     let request = reporter.next("catalog.use_set").await;
@@ -251,7 +251,7 @@ async fn lower_install_generation_cannot_replace_the_reporters_lock() {
     request.success("noop");
 
     assert_eq!(
-        approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+        approve(&state, &direct, A, "let Ada use Notion workspace").await,
         json!({"result":{"state":"granted"}})
     );
     reporter
@@ -285,7 +285,7 @@ async fn outage_retries_with_backoff_and_does_not_hold_up_the_grant_reply() {
     let mut reporter = start_empty(&state).await;
     // The test peer won't answer a write until after this reply has arrived.
     assert_eq!(
-        approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+        approve(&state, &direct, A, "let Ada use Notion workspace").await,
         json!({"result":{"state":"granted"}})
     );
 
@@ -317,7 +317,7 @@ async fn grant_and_startup_report_uses_without_a_role() {
     let direct = bind(&state, Principal::Direct, CallMode::Classic, None).await;
     let mut reporter = start_empty(&state).await;
     assert_eq!(
-        approve(&state, &direct, A, "Let Ada use Notion workspace").await,
+        approve(&state, &direct, A, "let Ada use Notion workspace").await,
         json!({"result":{"state":"granted"}})
     );
     let request = reporter.next("catalog.use_set").await;
@@ -336,7 +336,7 @@ async fn completed_recovery_resyncs_the_revoked_user() {
     let service = bind(&state, reserved("prefrontal"), CallMode::Classic, None).await;
     let mut reporter = start_empty(&state).await;
     assert_eq!(
-        approve(&state, &direct, A, "Let Ada use Notion workspace").await["result"]["state"],
+        approve(&state, &direct, A, "let Ada use Notion workspace").await["result"]["state"],
         "granted"
     );
     reporter.next("catalog.use_set").await.success("write");

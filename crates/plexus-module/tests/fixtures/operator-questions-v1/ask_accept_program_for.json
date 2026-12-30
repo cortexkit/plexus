@@ -1,0 +1,22 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "connections.accept_mcp_change",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "accept the changed local program “Files” (npx -y @acme/mcp-files /home/example/notes --allow-delete) for Ada",
+  "words": {
+    "code": "ask_accept_program_for",
+    "module": "plexus",
+    "values": {
+      "command": "npx -y @acme/mcp-files /home/example/notes --allow-delete",
+      "fonsos": {
+        "names": [
+          "Ada"
+        ],
+        "total": 1
+      },
+      "plugin": "Files"
+    }
+  }
+}

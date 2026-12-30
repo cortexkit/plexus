@@ -30,7 +30,7 @@ pub(crate) fn should_prompt(state: &crate::ModuleState, repeats_choice: bool) ->
             .skip_repeat_choices
 }
 
-pub(crate) const MAX_SUMMARY_CHARS: usize = 200;
+pub(crate) use plexus_core::card_words::questions::{Question, MAX_SUMMARY_CHARS};
 
 /// The rule of subc-daemon 0.69.1, src/operator_confirm.rs::valid_summary,
 /// which isn't public. The character rule is the one the daemon itself calls.
@@ -284,7 +284,17 @@ impl ConfirmRoute<'_> {
         method: &str,
         summary: &str,
     ) -> Result<Option<Value>, crate::ModuleError> {
-        self.check_as(state, method, summary, false).await
+        self.check_question(state, method, &Question::plain(summary))
+            .await
+    }
+
+    pub async fn check_question(
+        &self,
+        state: &crate::ModuleState,
+        method: &str,
+        question: &Question,
+    ) -> Result<Option<Value>, crate::ModuleError> {
+        self.check_as(state, method, question, false).await
     }
 
     /// The device check before a change that can widen access, such as
@@ -298,19 +308,29 @@ impl ConfirmRoute<'_> {
         operation: &str,
         summary: &str,
     ) -> Result<Option<Value>, crate::ModuleError> {
-        self.check_as(state, operation, summary, true).await
+        self.check_device_question(state, operation, &Question::plain(summary))
+            .await
+    }
+
+    pub async fn check_device_question(
+        &self,
+        state: &crate::ModuleState,
+        operation: &str,
+        question: &Question,
+    ) -> Result<Option<Value>, crate::ModuleError> {
+        self.check_as(state, operation, question, true).await
     }
 
     async fn check_as(
         &self,
         state: &crate::ModuleState,
         method: &str,
-        summary: &str,
+        question: &Question,
         failure_declines: bool,
     ) -> Result<Option<Value>, crate::ModuleError> {
         let mut refusal = match confirm(
             method,
-            summary,
+            question,
             self.route,
             self.writer,
             &self.bindings.control_replies,
@@ -398,14 +418,14 @@ impl Drop for Withdrawal<'_> {
 
 pub(crate) async fn confirm(
     operation: &str,
-    summary: &str,
+    question: &Question,
     route: RouteFrameContext,
     writer: &mpsc::Sender<Frame>,
     pending: &Arc<PendingControlReplies>,
 ) -> Result<(), Refusal> {
     #[cfg(test)]
     TEST_CONFIRMATION_CALLS.with(|calls| calls.set(calls.get() + 1));
-    confirm_with_timeout(operation, summary, route, writer, pending, CONFIRM_TIMEOUT).await
+    confirm_with_timeout(operation, question, route, writer, pending, CONFIRM_TIMEOUT).await
 }
 
 #[cfg(test)]
@@ -420,13 +440,13 @@ pub(crate) fn test_confirmation_calls() -> usize {
 
 pub(crate) async fn confirm_with_timeout(
     operation: &str,
-    summary: &str,
+    question: &Question,
     route: RouteFrameContext,
     writer: &mpsc::Sender<Frame>,
     pending: &Arc<PendingControlReplies>,
     timeout: Duration,
 ) -> Result<(), Refusal> {
-    if !valid_summary(summary) {
+    if !valid_summary(&question.summary) {
         return Err(Refusal {
             code: "operator_summary_invalid",
             reason: "the Verify it's you summary must be 1–200 characters, with no surrounding whitespace, control characters or invisible formatting characters".to_string(),
@@ -434,12 +454,16 @@ pub(crate) async fn confirm_with_timeout(
         });
     }
     let deadline = tokio::time::Instant::now() + timeout;
-    let body = serde_json::to_vec(
-        &OperatorConfirmRequest::new(summary, route.channel, route.epoch)
-            .with_kind(Some(subc_protocol::session::OperatorConfirmKind::Operation))
-            .with_operation(Some(operation.to_owned())),
-    )
-    .map_err(Refusal::unavailable)?;
+    let mut request = OperatorConfirmRequest::new(&question.summary, route.channel, route.epoch)
+        .with_kind(Some(subc_protocol::session::OperatorConfirmKind::Operation))
+        .with_operation(Some(operation.to_owned()));
+    if pending.operator_confirm_words() {
+        request.words = question
+            .words
+            .as_ref()
+            .and_then(|words| serde_json::to_value(words).ok());
+    }
+    let body = serde_json::to_vec(&request).map_err(Refusal::unavailable)?;
     let (correlation, replies) = pending
         .register()
         .map_err(|error| Refusal::unavailable(error.0))?;

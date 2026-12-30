@@ -428,7 +428,12 @@ pub fn health_and_doctor_codes() -> impl Iterator<Item = &'static str> {
 }
 
 pub fn list() -> CauseList {
-    LIST.to_list_with_phrases(crate::card_words::DEFINITIONS)
+    LIST.to_list().with_phrases(
+        crate::card_words::phrases::DEFINITIONS
+            .iter()
+            .chain(crate::card_words::questions::DEFINITIONS)
+            .map(cortexkit_causes::PhraseDefinition::from),
+    )
 }
 
 #[cfg(test)]

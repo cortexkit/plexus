@@ -1,0 +1,18 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "policies.set",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "let every Fonso that uses Demo Service read with it without asking. Changes still ask you first",
+  "words": {
+    "code": "ask_let_all_read",
+    "module": "plexus",
+    "values": {
+      "plugin": {
+        "id": "sample_server",
+        "name": "Demo Service"
+      }
+    }
+  }
+}

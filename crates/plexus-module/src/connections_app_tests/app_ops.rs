@@ -466,14 +466,23 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
         "c".repeat(60),
         "d".repeat(60)
     );
-    let reply = rig
-        .call(ADD, add_params(SEND, "email", "exact", &long, "allow"))
-        .await;
-    refused(&reply, "operator_confirmation_unavailable");
-    assert!(body(&reply)["detail"]["reason"]
-        .as_str()
-        .unwrap()
-        .contains("200"));
+    let (id, check, prompt) = begin_check(
+        &mut rig,
+        ADD,
+        add_params(SEND, "email", "exact", &long, "allow"),
+    )
+    .await;
+    let summary = prompt["summary"].as_str().unwrap();
+    assert_eq!(summary.chars().count(), 200);
+    assert!(summary.ends_with("… with Test Mail without asking"));
+    assert!(prompt.get("words").is_none());
+    answer_check(
+        &mut rig,
+        id,
+        &check,
+        Some(subc_protocol::error_codes::OPERATOR_DECLINED),
+    )
+    .await;
     assert!(rig
         .state
         .store()
@@ -481,6 +490,7 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
         .unwrap()
         .is_empty());
 
+    crate::operator_question_tests::enable(&rig.routes);
     let (id, check, request) = begin_check(
         &mut rig,
         ADD,
@@ -491,6 +501,7 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
         request["summary"],
         "Let any Fonso use Test Mail with example.com and its subdomains without asking"
     );
+    assert!(request.get("words").is_none());
     assert_eq!(
         body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
         "added"
@@ -500,6 +511,7 @@ async fn invalid_rule_inputs_and_foreign_connections_are_refused_before_checking
 #[tokio::test]
 async fn allow_check_summaries_use_the_reviewed_connection_label() {
     let mut rig = Rig::new();
+    crate::operator_question_tests::enable(&rig.routes);
     rig.bind(Some("alfonso-desktop")).await;
     seed_app(rig.state.store(), "direct", SHARED);
     attach_work_account(rig.state.store());
@@ -507,11 +519,11 @@ async fn allow_check_summaries_use_the_reviewed_connection_label() {
     for (action, summary) in [
         (
             SEND,
-            "Let Fonsos send mail with Test Mail (work) without asking",
+            "let every Fonso that uses Test Mail (work) run Send mail without asking",
         ),
         (
             "inspect",
-            "Let Fonsos use Test Mail (work) for Inspect without asking",
+            "let every Fonso that uses Test Mail (work) run Inspect without asking",
         ),
         (
             "*",
@@ -520,6 +532,13 @@ async fn allow_check_summaries_use_the_reviewed_connection_label() {
     ] {
         let (id, check, request) = begin_check(&mut rig, SET, policy(action, "allow")).await;
         assert_eq!(request["summary"], summary);
+        match action {
+            "inspect" => crate::operator_question_tests::record(&request, "ask_let_all_use_tool"),
+            "*" => assert!(request.get("words").is_none()),
+            _ => {
+                crate::operator_question_tests::check(&request, "ask_let_all_use_tool");
+            }
+        }
         assert_eq!(
             body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
             "set"
@@ -531,14 +550,42 @@ async fn allow_check_summaries_use_the_reviewed_connection_label() {
         "holder": {"kind": "agent", "agent_id": "agent-a"},
     });
     for (params, summary) in [
-        (whole_action, "Let the Fonso agent-a use Test Mail (work) for Send without asking"),
+        (whole_action, "let the Fonso agent-a use the tool Send mail in Test Mail (work) without asking"),
         (add_params("navigate", "web.host", "domain", "EXAMPLE.COM", "allow"),
          "Let any Fonso navigate to example.com and its subdomains with Test Mail (work) without asking"),
     ] {
         let (id, check, request) = begin_check(&mut rig, ADD, params).await;
         assert_eq!(request["summary"], summary);
+        if summary.starts_with("let the Fonso") {
+            crate::operator_question_tests::record(&request, "ask_let_use_tool");
+        } else {
+            assert!(request.get("words").is_none());
+        }
         assert_eq!(body(&answer_check(&mut rig, id, &check, None).await)["outcome"], "added");
     }
+}
+
+#[tokio::test]
+async fn operator_question_for_one_fonso_to_email_an_exact_address() {
+    let mut rig = Rig::new();
+    crate::operator_question_tests::enable(&rig.routes);
+    rig.bind(Some("alfonso-desktop")).await;
+    seed_app(rig.state.store(), "direct", SHARED);
+    let mut params = add_params(SEND, "email", "exact", "Cedar <CEDAR@example.com>", "allow");
+    params["holder"] = json!({"kind":"agent", "agent_id":"agent-a"});
+    let (id, check, request) = begin_check(&mut rig, ADD, params).await;
+    assert_eq!(
+        request["summary"],
+        "let the Fonso agent-a email cedar@example.com with Test Mail without asking"
+    );
+    crate::operator_question_tests::record(&request, "ask_let_email");
+    answer_check(
+        &mut rig,
+        id,
+        &check,
+        Some(subc_protocol::error_codes::OPERATOR_DECLINED),
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -718,6 +765,7 @@ async fn policies_show_stored_default_and_inherited_effect_and_check_only_new_al
 #[tokio::test]
 async fn asking_first_where_calls_are_blocked_needs_the_person() {
     let mut rig = Rig::new();
+    crate::operator_question_tests::enable(&rig.routes);
     let direct = bind_owner(&mut rig, local_bind(Some("alfonso-desktop"))).await;
     seed_app(rig.state.store(), &direct, SHARED);
     let stored = |rig: &Rig, action: &str| {
@@ -745,8 +793,9 @@ async fn asking_first_where_calls_are_blocked_needs_the_person() {
             let (id, check, request) = begin_check(&mut rig, SET, policy(SEND, "ask_first")).await;
             assert_eq!(
                 request["summary"],
-                "Stop blocking calls to send mail with Test Mail; ask first unless you always allowed it"
+                "stop blocking Send mail in Test Mail. It asks you first then, unless you always allowed it"
             );
+            crate::operator_question_tests::record(&request, "ask_unblock_tool");
             let reply = answer_check(&mut rig, id, &check, answer).await;
             match answer {
                 Some(subc_protocol::error_codes::OPERATOR_DECLINED) => {

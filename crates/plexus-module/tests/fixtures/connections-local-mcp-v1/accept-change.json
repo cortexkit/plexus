@@ -226,7 +226,7 @@
       "operation": "connections.accept_mcp_change",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Accept the changed local program “Files” (/usr/bin/npx -y @acme/mcp-files /home/example/notes) for Ada"
+      "summary": "accept the changed local program “Files” (/usr/bin/npx -y @acme/mcp-files /home/example/notes) for Ada"
     },
     "reply": {
       "body": {
@@ -420,7 +420,7 @@
       "operation": "connections.accept_mcp_change",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Accept the changed local program “Files” (npx -y @acme/mcp-files /home/example/notes)"
+      "summary": "accept the changed local program “Files” (npx -y @acme/mcp-files /home/example/notes)"
     },
     "reply": {
       "body": {
@@ -469,7 +469,7 @@
       "operation": "connections.accept_mcp_change",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "Accept the changed local program “Files” (npxx -y @acme/mcp-files /home/example/notes)"
+      "summary": "accept the changed local program “Files” (npxx -y @acme/mcp-files /home/example/notes)"
     },
     "reply": {
       "body": {
@@ -663,7 +663,7 @@
         "operation": "connections.accept_mcp_change",
         "route_channel": 17,
         "route_epoch": 3,
-        "summary": "Accept the changed local program “Files” (npx -y @acme/mcp-files /home/example/notes --allow-delete)"
+        "summary": "accept the changed local program “Files” (npx -y @acme/mcp-files /home/example/notes --allow-delete)"
       },
       "reply": {
         "body": {

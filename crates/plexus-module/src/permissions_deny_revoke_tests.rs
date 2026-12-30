@@ -95,6 +95,86 @@ fn email_rule(g: &Guard, id: &str, effect: &str) {
         .unwrap();
 }
 
+async fn operator_question(g: &Guard, id: &str) -> Value {
+    let response = route_call_answering_with_words(
+        &g.state,
+        Principal::Direct,
+        CallMode::Classic,
+        revoke_request(id),
+        DECLINED,
+        true,
+    )
+    .await;
+    assert_eq!(response.prompts.len(), 1, "{}", response.body);
+    response.prompts.into_iter().next().unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn operator_questions_for_removing_standing_permissions() {
+    use crate::operator_question_tests::{check, record};
+    let g = guard();
+    let put = |holder, effect| {
+        add(
+            &g.store,
+            "direct",
+            holder,
+            RuleTarget::Action,
+            effect,
+            RuleOrigin::App,
+        )
+    };
+    let holder = RuleHolder::Agent(AGENT.into());
+    let allow = put(holder.clone(), RuleEffect::Allow);
+    record(&operator_question(&g, &allow).await, "ask_take_back_tool");
+    let deny = put(holder, RuleEffect::Deny);
+    let prompt = operator_question(&g, &deny).await;
+    assert_eq!(prompt["operation"], UNBLOCK);
+    record(&prompt, "ask_lift_deny"); // An Always allow is already present.
+
+    use super::rule_tests::DRAFT;
+    g.store
+        .set_policy("direct", MAIL, DRAFT, "block", None)
+        .unwrap();
+    let blocked = operator_question(&g, &deny).await;
+    assert!(blocked.get("words").is_none());
+    assert!(blocked["summary"]
+        .as_str()
+        .unwrap()
+        .starts_with("Remove the \"Don't allow\" rule "));
+    g.store
+        .set_policy("direct", MAIL, DRAFT, "ask_first", None)
+        .unwrap();
+    check(&operator_question(&g, &deny).await, "ask_lift_deny");
+    let program = put(RuleHolder::Module, RuleEffect::Allow);
+    assert!(operator_question(&g, &program).await.get("words").is_none());
+    put(RuleHolder::AnyLocal, RuleEffect::Deny);
+    assert!(operator_question(&g, &deny).await.get("words").is_none());
+    federated_denial(&g, "plxf_deny");
+    assert!(operator_question(&g, "plxf_deny")
+        .await
+        .get("words")
+        .is_none());
+
+    for (id, effect, code) in [
+        ("plxe_allow", "allow", "ask_take_back_email"),
+        ("plxe_block", "block", "ask_lift_deny_email"),
+    ] {
+        email_rule(&g, id, effect);
+        sql(&g.scratch).execute("UPDATE email_rules SET recipient_kind='exact', recipient_value='cedar@example.test' WHERE rule_id=?1", [id]).unwrap();
+        record(&operator_question(&g, id).await, code);
+    }
+    sql(&g.scratch)
+        .execute(
+            "UPDATE email_rules SET actions_json='[1]' WHERE rule_id='plxe_block'",
+            [],
+        )
+        .unwrap();
+    record(
+        &operator_question(&g, "plxe_block").await,
+        "ask_remove_unreadable",
+    );
+}
+
 /// A paired computer's standing denial of web search.
 fn federated_denial(g: &Guard, id: &str) {
     sql(&g.scratch)

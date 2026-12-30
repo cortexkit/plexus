@@ -94,7 +94,7 @@ async fn sampled_phone_routes_keep_the_plugin_switch_limits() {
 
         if name == "phone_production" {
             let mut grant = Call::on_wire(&state, &routes, request(GRANT, A));
-            let prompt = grant.prompt(GRANT, "Let Ada use Notion workspace").await;
+            let prompt = grant.prompt(GRANT, "let Ada use Notion workspace").await;
             assert_eq!(
                 state
                     .store()
@@ -178,7 +178,7 @@ async fn paired_app_can_list_grant_and_revoke() {
 
     let grant_request = request(GRANT, A);
     let mut grant = call(grant_request.clone());
-    let prompt = grant.prompt(GRANT, "Let Ada use Notion workspace").await;
+    let prompt = grant.prompt(GRANT, "let Ada use Notion workspace").await;
     assert_eq!(
         store.catalog_plugin_access_state(A, PACKAGE).unwrap(),
         PluginAccessState::None
@@ -198,7 +198,7 @@ async fn paired_app_can_list_grant_and_revoke() {
     let revoke_request = request(REVOKE, A);
     let mut revoke = call(revoke_request.clone());
     let prompt = revoke
-        .prompt(REVOKE, "Stop Ada using Notion workspace")
+        .prompt(REVOKE, "stop Ada using Notion workspace")
         .await;
     assert_eq!(
         store.catalog_plugin_access_state(A, PACKAGE).unwrap(),

@@ -1,0 +1,19 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "connections.tools.set",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "turn the tool Search in Demo Service on again",
+  "words": {
+    "code": "ask_turn_on_tool",
+    "module": "plexus",
+    "values": {
+      "plugin": {
+        "id": "sample_server",
+        "name": "Demo Service"
+      },
+      "tool": "Search"
+    }
+  }
+}

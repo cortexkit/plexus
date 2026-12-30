@@ -337,6 +337,63 @@ async fn confirm(rig: &mut Rig, method: &str, params: Value) -> Frame {
     answer_check(rig, id, &check, None).await
 }
 
+#[tokio::test]
+async fn operator_questions_for_added_remote_servers() {
+    use crate::operator_question_tests::{enable, record};
+    let (scratch, mut rig) = offline_rig();
+    rig.bind(Some("alfonso-desktop")).await;
+    let add = params(URL, "oauth");
+    let (id, legacy, wire) = begin_check(&mut rig, ADD, add.clone()).await;
+    assert!(wire.get("words").is_none());
+    let summary = "add the MCP server “Team docs” (https://Docs.Example.test:443/MCP). No Fonso may use it yet";
+    let expected = subc_protocol::session::OperatorConfirmRequest::new(summary, 17, 3)
+        .with_kind(Some(subc_protocol::session::OperatorConfirmKind::Operation))
+        .with_operation(Some(ADD.into()));
+    assert_eq!(legacy.body, serde_json::to_vec(&expected).unwrap());
+    let declined = Some(subc_protocol::error_codes::OPERATOR_DECLINED);
+    answer_check(&mut rig, id, &legacy, declined).await;
+
+    enable(&rig.routes);
+    let (id, check, mut wire) = begin_check(&mut rig, ADD, add).await;
+    record(&wire, "ask_add_server");
+    assert_eq!(wire["summary"], summary);
+    wire.as_object_mut().unwrap().remove("words");
+    assert_eq!(wire, body(&legacy));
+    answer_check(&mut rig, id, &check, declined).await;
+
+    let fleet = fleet_with(
+        &mut rig,
+        &scratch,
+        vec![
+            (TWO_PICKS_ADA.to_owned(), "Ada".to_owned()),
+            (TWO_PICKS_BO.to_owned(), "Bo".to_owned()),
+        ],
+    )
+    .await;
+    let mut add = params(URL, "oauth");
+    add["picks"] = json!([TWO_PICKS_ADA, TWO_PICKS_BO]);
+    let (id, check, wire) = begin_check(&mut rig, ADD, add).await;
+    record(&wire, "ask_add_server_for");
+    assert!(wire["summary"]
+        .as_str()
+        .unwrap()
+        .ends_with(" for Ada and Bo"));
+    let reply = body(&answer_check(&mut rig, id, &check, None).await);
+    fleet.await.unwrap();
+    let (id, check, wire) = begin_check(
+        &mut rig,
+        REMOVE,
+        json!({"connection_id":reply["connection_id"]}),
+    )
+    .await;
+    record(&wire, "ask_remove_server");
+    assert_eq!(
+        wire["summary"],
+        "remove the MCP server “Team docs” and everything that was permitted for it"
+    );
+    answer_check(&mut rig, id, &check, None).await;
+}
+
 pub(super) async fn capture() -> Vec<(&'static str, Value)> {
     let (scratch, mut rig) = offline_rig();
     seed(rig.state.store());

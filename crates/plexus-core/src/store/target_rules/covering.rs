@@ -340,6 +340,40 @@ pub(in crate::storage) fn covering_deny_on(
     Ok(Denies::read_on_conn(conn, owner, Some(allow.connection))?.covering(allow))
 }
 
+impl PlexusStore {
+    /// For prompt wording only: whether another denial would still cover the
+    /// target after removing this local rule.
+    pub fn target_deny_remains(&self, owner: &str, row: &TargetRule) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut denies = Denies::read_on_conn(conn, owner, Some(&row.connection_id))?;
+            denies.rules.retain(|deny| deny.rule_id != row.rule_id);
+            Ok(denies
+                .covering(&Allowed::by_rule(&row.connection_id, &row.rule))
+                .is_some())
+        })
+    }
+
+    /// For prompt wording only: whether another denial would still cover any
+    /// of the mail tools of this rule for the same recipient.
+    pub fn email_deny_remains(&self, owner: &str, row: &EmailRule) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| {
+            let mut denies = Denies::read_on_conn(conn, owner, Some(&row.connection_id))?;
+            denies.mail.retain(|deny| deny.rule_id != row.rule_id);
+            Ok(row.actions.iter().any(|tool| {
+                denies
+                    .covering(&Allowed::by_email_rule(
+                        &row.connection_id,
+                        &row.agent_id,
+                        &row.account,
+                        std::slice::from_ref(tool),
+                        &row.recipients,
+                    ))
+                    .is_some()
+            }))
+        })
+    }
+}
+
 /// The permissions that have no effect, each with the row of the "Don't allow" that covers it.
 pub(crate) fn stopped_rules_on_conn(
     conn: &Connection,

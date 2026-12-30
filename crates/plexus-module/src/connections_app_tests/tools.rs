@@ -246,16 +246,15 @@ async fn a_revision_change_in_the_middle_of_batch_approval_approves_nothing() {
 #[tokio::test]
 async fn a_short_approval_names_the_connection_as_the_overview_does() {
     let mut rig = Rig::new();
+    crate::operator_question_tests::enable(&rig.routes);
     let _server = Server::new(rig.state.store());
     rig.bind(Some("alfonso-desktop")).await;
     let overview = body(&rig.call(OVERVIEW, json!({})).await);
     assert_eq!(overview_row(&overview)["name"], "Demo Service");
     let params = approve_params(&mut rig, |row| row["status"] == "held").await;
     let (id, check, wire) = begin_check(&mut rig, APPROVE, params).await;
-    assert_eq!(
-        wire["summary"],
-        "Approve tools \"remove\" on \"Demo Service\""
-    );
+    crate::operator_question_tests::record(&wire, "ask_approve_tools");
+    assert_eq!(wire["summary"], "approve the tool remove in “Demo Service”");
     assert_eq!(
         answer_check(&mut rig, id, &check, None).await.header.ty,
         FrameType::Response
@@ -265,6 +264,7 @@ async fn a_short_approval_names_the_connection_as_the_overview_does() {
 #[tokio::test]
 async fn approval_shortens_and_cleans_a_long_connection_name() {
     let mut rig = Rig::new();
+    crate::operator_question_tests::enable(&rig.routes);
     let name = format!("\u{200b}Linear\u{2060}\t{}", "é".repeat(220));
     let server = Server::pending(rig.state.store(), &name, json!([]));
     server.refresh(None);
@@ -274,16 +274,68 @@ async fn approval_shortens_and_cleans_a_long_connection_name() {
     let (id, check, wire) = begin_check(&mut rig, APPROVE, params).await;
     let summary = wire["summary"].as_str().unwrap();
     assert!(
-        summary.starts_with("Approve 1 tool on Linear  é"),
+        summary.starts_with("approve the tool remove in “Linear  é"),
         "{summary}"
     );
-    assert!(summary.ends_with("…: 1 destructive"), "{summary}");
+    assert!(summary.ends_with("…”"), "{summary}");
+    assert!(wire.get("words").is_none());
     assert_eq!(summary.chars().count(), 200);
     assert!(!summary.contains(['\u{200b}', '\u{2060}', '\t']));
     assert_eq!(
         answer_check(&mut rig, id, &check, None).await.header.ty,
         FrameType::Response
     );
+}
+
+#[tokio::test]
+async fn operator_questions_for_turning_on_and_marking_a_tool_read_only() {
+    use crate::operator_question_tests::{enable, record};
+    let mut rig = Rig::new();
+    let _server = Server::new(rig.state.store());
+    rig.bind(Some("alfonso-desktop")).await;
+    enable(&rig.routes);
+    for (fields, code) in [
+        (json!({"label":"read"}), "ask_mark_read"),
+        (json!({"off":false}), "ask_turn_on_tool"),
+        (
+            json!({"off":false,"label":"read"}),
+            "ask_turn_on_and_mark_read",
+        ),
+        (json!({"off":true,"label":"read"}), ""),
+    ] {
+        if fields["off"] == false {
+            let reply = rig
+                .call(SET, json!({"connection_id":ID,"tool":"search","off":true}))
+                .await;
+            assert_eq!(body(&reply)["outcome"], "updated");
+        }
+        let listed = body(&rig.call(LIST, json!({"connection_id":ID})).await);
+        let row = listed["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["name"] == "search")
+            .unwrap();
+        let mut params = fields;
+        params["connection_id"] = json!(ID);
+        params["tool"] = json!("search");
+        params["revision"] = row["revision"].clone();
+        let (id, check, wire) = begin_check(&mut rig, SET, params).await;
+        if code.is_empty() {
+            assert!(wire.get("words").is_none(), "{wire}");
+            assert_eq!(
+                wire["summary"],
+                "Mark as read tool \"search\" on \"Demo Service\""
+            );
+        } else {
+            record(&wire, code);
+            assert_eq!(wire["words"]["values"]["tool"], "Search");
+        }
+        assert_eq!(
+            body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
+            "updated"
+        );
+    }
 }
 
 #[tokio::test]
@@ -815,6 +867,7 @@ async fn server_tool_held_or_switched_off_is_unavailable_for_permissions() {
 #[tokio::test]
 async fn an_allow_setting_for_a_listed_tool_does_what_the_person_verified() {
     let mut rig = Rig::new();
+    crate::operator_question_tests::enable(&rig.routes);
     let server = Server::pending(rig.state.store(), "Demo Service", json!([]));
     let mut edit = tool(
         "edit",
@@ -833,15 +886,18 @@ async fn an_allow_setting_for_a_listed_tool_does_what_the_person_verified() {
     for (action, summary) in [
         (
             "edit",
-            "Let Fonsos use Demo Service for Edit an item without asking",
+            "let every Fonso that uses Demo Service run Edit an item without asking",
         ),
         (
             "*",
-            "Let Fonsos read with Demo Service without asking. Changes still ask you first",
+            "let every Fonso that uses Demo Service read with it without asking. Changes still ask you first",
         ),
     ] {
         let (id, check, request) = begin_check(&mut rig, set, allow(action)).await;
         assert_eq!(request["summary"], summary);
+        if action == "*" {
+            crate::operator_question_tests::record(&request, "ask_let_all_read");
+        }
         assert_eq!(
             body(&answer_check(&mut rig, id, &check, None).await)["outcome"],
             "set"

@@ -5,7 +5,7 @@
     "operation": "connections.add_mcp",
     "route_channel": 17,
     "route_epoch": 3,
-    "summary": "Add the MCP server “Team docs” (https://Docs.Example.test:443/MCP) for Ada, Bo"
+    "summary": "add the MCP server “Team docs” (https://Docs.Example.test:443/MCP) for Ada and Bo"
   },
   "lists": {
     "two-picks-ada": {

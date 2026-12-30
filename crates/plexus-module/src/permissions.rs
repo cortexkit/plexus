@@ -8,10 +8,14 @@
 //! request.
 use super::*;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+use plexus_core::card_words::{
+    questions::{Phrase as QuestionPhrase, Question},
+    Thing,
+};
 use plexus_core::permissions::{
     self as core_permissions, LocalRule, NeedsCheck, RevokeOutcome, RowKind,
 };
-use plexus_core::storage::target_rules::{RuleEffect, RuleHolder};
+use plexus_core::storage::target_rules::{RuleEffect, RuleHolder, RuleTarget};
 use std::collections::BTreeSet;
 
 pub(super) const OPERATOR_REQUIRED: &str = "permissions_operator_required";
@@ -148,10 +152,12 @@ pub(super) async fn run(
         // Cingulate's own route is not asked again: Approvals already asked
         // the person, with the device check for a denial, before calling.
         let refusal = match revoke_check(state, id, now).await {
-            Ok(RevokeCheck::Revoke(summary)) => route.check(state, method, &summary).await?,
+            Ok(RevokeCheck::Revoke(question)) => {
+                route.check_question(state, method, &question).await?
+            }
             Ok(RevokeCheck::Device(summary)) => {
                 route
-                    .check_device(state, UNBLOCK_OPERATION, &summary)
+                    .check_device_question(state, UNBLOCK_OPERATION, &summary)
                     .await?
             }
             Err(reply) => return Ok(reply),
@@ -202,10 +208,10 @@ pub(super) const UNBLOCK_OPERATION: &str = "permissions.unblock";
 enum RevokeCheck {
     /// An allow: the declared `permissions.revoke` confirmation, which the
     /// daemon may answer silently for the trusted Desktop app.
-    Revoke(String),
+    Revoke(Question),
     /// A standing denial, or a row whose effect could not be read. Removing a
     /// denial can widen access, so the person must pass the device check.
-    Device(String),
+    Device(Question),
 }
 
 /// The device check's summary for removing a denial: it names the rule, its
@@ -224,11 +230,92 @@ fn denial_summary(scope_label: &str, holder: Option<&str>) -> String {
     format!("{HEAD}{scope}{tail}")
 }
 
-fn unreadable_summary() -> String {
-    format!(
-        "Remove a permission {} couldn't read",
-        manifest::DISPLAY_NAME
-    )
+fn stays_blocked(store: &PlexusStore, connection: &str, agent: &str, actions: &[String]) -> bool {
+    // Unknown state, or an independent block, cannot justify saying the Fonso
+    // may use the tool again. Ask first and Always allow both permit use.
+    actions.is_empty()
+        || ["direct", agent].into_iter().any(|owner| {
+            store
+                .list_policies(owner, Some(connection))
+                .map_or(true, |policies| {
+                    policies.iter().any(|policy| {
+                        policy.effect == "block"
+                            && policy.state != "expired"
+                            && (policy.action_selector == "*"
+                                || actions.contains(&policy.action_selector))
+                    })
+                })
+        })
+}
+
+fn target_rule_question(
+    store: &PlexusStore,
+    visible: &core_permissions::RuleRow,
+    name: &str,
+) -> Option<Question> {
+    let row = visible.rule();
+    let agent = visible.agent_id()?;
+    let id = &row.connection_id;
+    let action = &row.rule.action;
+    if action == "*" {
+        return None;
+    }
+    blocking_section(|| {
+        let deny = row.rule.effect == RuleEffect::Deny;
+        if deny
+            && (stays_blocked(store, id, agent, std::slice::from_ref(action))
+                || !matches!(store.target_deny_remains("direct", row), Ok(false)))
+        {
+            return None;
+        }
+        let info = app_ops::confirmation_tool(store, id, action)?;
+        if deny && !info.available {
+            return None;
+        }
+        let app_ops::ConfirmationTool {
+            plugin,
+            title: tool,
+            sends_email,
+            ..
+        } = info;
+        let fonso = Thing::new(agent, name);
+        let phrase = match &row.rule.target {
+            RuleTarget::Action => {
+                if deny {
+                    QuestionPhrase::LiftDeny {
+                        fonso,
+                        tool,
+                        plugin,
+                    }
+                } else {
+                    QuestionPhrase::TakeBackTool {
+                        fonso,
+                        tool,
+                        plugin,
+                    }
+                }
+            }
+            RuleTarget::Target {
+                kind: plexus_core::manifest::TargetKind::Email,
+                scope: plexus_core::targets::TargetScope::Exact,
+                value,
+            } if sends_email => {
+                if deny {
+                    QuestionPhrase::LiftDenyEmail {
+                        fonso,
+                        address: value.clone(),
+                    }
+                } else {
+                    QuestionPhrase::TakeBackEmail {
+                        fonso,
+                        address: value.clone(),
+                    }
+                }
+            }
+            _ => return None,
+        };
+        Some(phrase.into())
+    })
 }
 
 /// Row text for a summary: control, format and separator characters become
@@ -253,7 +340,7 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
             ?error,
             "permissions.revoke could not read the row before confirming"
         );
-        RevokeCheck::Device(unreadable_summary())
+        RevokeCheck::Device(QuestionPhrase::RemoveUnreadable.into())
     };
     match RowKind::of(id) {
         RowKind::Rule(LocalRule::Email) => {
@@ -275,21 +362,52 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
             return match rule {
                 (Some(true), _) => Err(json!({"result":{"outcome":"revoked"}})),
                 (Some(false), Some(rule)) if rule.effect == RuleEffect::Deny => {
+                    if let plexus_core::email::Recipients::Exact(address) = &rule.recipients {
+                        if blocking_section(|| {
+                            !stays_blocked(
+                                store,
+                                &rule.connection_id,
+                                &rule.agent_id,
+                                &rule.actions,
+                            ) && matches!(store.email_deny_remains("direct", &rule), Ok(false))
+                        }) {
+                            let agent = agent_name(state, &rule.agent_id).await;
+                            return Ok(RevokeCheck::Device(
+                                QuestionPhrase::LiftDenyEmail {
+                                    fonso: Thing::new(&rule.agent_id, agent),
+                                    address: address.clone(),
+                                }
+                                .into(),
+                            ));
+                        }
+                    }
                     // Name the holder and rule exactly as `permissions.list` does.
                     let fleet = operator_confirmation::fleet_label(state, &rule.agent_id).await;
                     let holder = RuleHolder::Agent(rule.agent_id.clone())
                         .local_label(fleet.as_deref())
                         .expect("an email rule holder is local");
                     let scope = core_permissions::email_rule_scope_label(&rule, fleet.as_deref());
-                    Ok(RevokeCheck::Device(denial_summary(&scope, Some(&holder))))
+                    Ok(RevokeCheck::Device(Question::plain(denial_summary(
+                        &scope,
+                        Some(&holder),
+                    ))))
                 }
                 (Some(false), Some(rule)) => {
                     let agent = agent_name(state, &rule.agent_id).await;
+                    if let plexus_core::email::Recipients::Exact(address) = &rule.recipients {
+                        return Ok(RevokeCheck::Revoke(
+                            QuestionPhrase::TakeBackEmail {
+                                fonso: Thing::new(&rule.agent_id, &agent),
+                                address: address.clone(),
+                            }
+                            .into(),
+                        ));
+                    }
                     let scope = core_permissions::email_rule_scope_label(&rule, Some(&agent));
-                    Ok(RevokeCheck::Revoke(format!(
+                    Ok(RevokeCheck::Revoke(Question::plain(format!(
                         "Remove: {}",
                         label(&scope, 192, "this standing email rule")
-                    )))
+                    ))))
                 }
                 (Some(false), None) => Ok(unreadable(&"the live rule is not listed")),
                 (None, _) => Err(missing()),
@@ -320,22 +438,34 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
                         None => None,
                     };
                     let holder = rule.holder_label(fleet.as_deref(), None);
+                    if let Some(question) = target_rule_question(store, &rule, &holder) {
+                        return Ok(RevokeCheck::Device(question));
+                    }
                     let scope = rule.scope_label(fleet.as_deref(), None);
-                    Ok(RevokeCheck::Device(denial_summary(&scope, Some(&holder))))
+                    Ok(RevokeCheck::Device(Question::plain(denial_summary(
+                        &scope,
+                        Some(&holder),
+                    ))))
                 }
                 (Some(false), Some(rule)) => {
                     let agent = match rule.agent_id() {
                         Some(id) => Some(agent_name(state, id).await),
                         None => None,
                     };
-                    Ok(RevokeCheck::Revoke(format!(
+                    if let Some(question) = agent
+                        .as_deref()
+                        .and_then(|name| target_rule_question(store, &rule, name))
+                    {
+                        return Ok(RevokeCheck::Revoke(question));
+                    }
+                    Ok(RevokeCheck::Revoke(Question::plain(format!(
                         "Remove: {}",
                         label(
                             &rule.scope_label(agent.as_deref(), None),
                             192,
                             "this standing rule"
                         )
-                    )))
+                    ))))
                 }
                 (Some(false), None) => Ok(unreadable(&"the live rule is not listed")),
                 (None, _) => Err(missing()),
@@ -350,10 +480,10 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
                         .as_str()
                         .or_else(|| row["subject_label"].as_str())
                         .unwrap_or_default();
-                    return Ok(RevokeCheck::Device(denial_summary(
+                    return Ok(RevokeCheck::Device(Question::plain(denial_summary(
                         scope,
                         row["holder"]["label"].as_str(),
-                    )));
+                    ))));
                 }
                 Ok(Some(FederatedRevokeRow::Allow)) => {}
                 Err(error) => return Ok(unreadable(&error)),
@@ -361,12 +491,12 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
             let (peer, scope, subject) = blocking_section(|| store.federated_revoke_labels(id))
                 .map_err(revoke_read_failure)?
                 .ok_or_else(missing)?;
-            return Ok(RevokeCheck::Revoke(format!(
+            return Ok(RevokeCheck::Revoke(Question::plain(format!(
                 "Remove {} access to {} for {}",
                 label(&scope, 40, "standing"),
                 label(&subject, 65, "this service"),
                 label(&peer, 60, "a paired computer")
-            )));
+            ))));
         }
         RowKind::SharedAllow => {
             let read = blocking_section(|| {
@@ -389,10 +519,10 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
                 (None, None) => return Err(missing()),
             };
             // This removes it here only, and the person must not think that it's gone everywhere.
-            return Ok(RevokeCheck::Revoke(format!(
+            return Ok(RevokeCheck::Revoke(Question::plain(format!(
                 "Remove on this computer: {}",
                 label(&scope, 175, "this standing permission")
-            )));
+            ))));
         }
         // Nobody is asked about a shared "Don't allow": the request is refused before.
         RowKind::SharedDeny | RowKind::Unknown => return Err(missing()),
@@ -416,9 +546,15 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
     };
     let subject = row["subject_label"].as_str().unwrap_or("this service");
     if row["scope"] == "plugin_access" {
-        return Ok(RevokeCheck::Revoke(
-            operator_confirmation::plugin_revoke_summary(&holder, subject),
-        ));
+        let question = match (row["agent_id"].as_str(), row["plugin"]["id"].as_str()) {
+            (Some(agent), Some(package)) => {
+                plugin_access::plugin_question(agent, &holder, package, subject, false)
+            }
+            _ => Question::plain(operator_confirmation::plugin_revoke_summary(
+                &holder, subject,
+            )),
+        };
+        return Ok(RevokeCheck::Revoke(question));
     }
     let scope = label(
         row["scope_label"].as_str().unwrap_or(""),
@@ -426,11 +562,11 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
         "standing permission",
     );
     let scope = scope.trim_end_matches('.');
-    Ok(RevokeCheck::Revoke(format!(
+    Ok(RevokeCheck::Revoke(Question::plain(format!(
         "Remove permission for {} on {}: {scope}",
         label(&holder, 42, "this caller"),
         label(subject, 55, "this service")
-    )))
+    ))))
 }
 
 pub(super) async fn list_reply(

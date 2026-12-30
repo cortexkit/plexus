@@ -217,6 +217,7 @@ where
     let hello_ack = expect_hello_ack(reader).await?;
     let negotiated_ver = hello_ack.negotiated_ver;
     let control_replies = Arc::clone(&route_bindings.control_replies);
+    control_replies.set_subc_capabilities(&hello_ack.subc_capabilities);
     let registration = if config.registration_channel {
         Some(registration::install(
             &writer,

@@ -1,0 +1,22 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "connections.add_mcp",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "let Ada use the local program “Files” (npx -y @acme/mcp-files /home/example/notes)",
+  "words": {
+    "code": "ask_let_use_program",
+    "module": "plexus",
+    "values": {
+      "command": "npx -y @acme/mcp-files /home/example/notes",
+      "fonsos": {
+        "names": [
+          "Ada"
+        ],
+        "total": 1
+      },
+      "plugin": "Files"
+    }
+  }
+}

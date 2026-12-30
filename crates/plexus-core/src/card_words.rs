@@ -430,8 +430,8 @@ impl Say {
     }
 }
 
-mod phrases;
+pub(crate) mod phrases;
+pub mod questions;
 #[cfg(any(test, feature = "test-support"))]
 pub use phrases::translation_rows;
 pub use phrases::Phrase;
-pub(crate) use phrases::DEFINITIONS;

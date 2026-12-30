@@ -1,0 +1,19 @@
+{
+  "kind": "operation",
+  "op": "operator.confirm",
+  "operation": "permissions.revoke",
+  "route_channel": 17,
+  "route_epoch": 3,
+  "summary": "take back that agent-alf may email cedar@example.test without asking",
+  "words": {
+    "code": "ask_take_back_email",
+    "module": "plexus",
+    "values": {
+      "address": "cedar@example.test",
+      "fonso": {
+        "id": "agent-alf",
+        "name": "agent-alf"
+      }
+    }
+  }
+}
