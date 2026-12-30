@@ -30,10 +30,10 @@
     }
   },
   "adobe-analytics": {
-    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
-    "sha256": "96a0599a9e561a28ce850c0122d2eeca277e117e416d93f45387da94fd7ae934",
-    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/53/e3/df/53e3df8e-ec72-e852-57c0-d1afb3599573/AppIcon-0-0-1x_U007emarketing-0-6-0-0-85-220.png/512x512bb.jpg",
-    "source_sha256": "39185649d43d908c84118077226ca071643bfbb7988c8bab8a8025c18c333d97"
+    "none": {
+      "reason": "Adobe does not allow third parties to use its product icons without a partnership agreement.",
+      "link": "https://www.adobe.com/legal/permissions/icons-web-logos.html"
+    }
   },
   "adobe-brand-intelligence": {
     "none": {
@@ -395,10 +395,10 @@
     "source_sha256": "80084ba464bf984f18424d5b8cdf5a23134d8528062ff2bfd45fd405fe91b271"
   },
   "clickhouse": {
-    "note": "Icon linked by the official service website; proportions preserved.",
-    "sha256": "70525f469ab731824e096e55df27ac0b1ebe9d4437a6598980dd6f0ca3c0d04d",
-    "source": "https://clickhouse.com/static/favicons/web-app-manifest-512x512.png",
-    "source_sha256": "eff50930c5569e73c32e0b36cc3673406e914ad74185c484a320e17afb5e4e8b"
+    "none": {
+      "reason": "ClickHouse's trademark policy permits only the word mark, not the logo, to describe software compatibility without a licence.",
+      "link": "https://clickhouse.com/legal/trademark-policy"
+    }
   },
   "clickstack": {
     "none": {
