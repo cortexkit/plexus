@@ -750,20 +750,22 @@ async fn damaged_database_keeps_real_module_registered_until_stopped() {
                     status: HealthStatus::Failing, metrics, summary, ..
                 }) = serde_json::from_slice(&frame.body) {
                     assert_eq!(frame.header.ty, FrameType::Response);
-                    assert_eq!(metrics.unwrap()["ready"], false);
+                    assert_eq!(metrics.unwrap()["ready"], true);
                     assert_eq!(summary.as_deref(), Some("Your connections and permissions can't be read, because Service Connections' database is damaged. Run `ck doctor`."));
                     break;
                 }
             }
             sleep(Duration::from_millis(10)).await;
         }
-    }).await.expect("the installed module answers health without becoming ready");
+    }).await.expect("the installed module answers health");
 
-    // The daemon must not open a tool route to a module that is not ready.
+    // The module refuses the route itself. If the daemon refused for a module that isn't ready,
+    // callers would ask again for ever.
     let frame = send_control_request(&mut client, 15, tool_provider_route_request()).await;
     assert_eq!(frame.header.ty, FrameType::Error);
     let refusal: subc_protocol::ErrorBody = serde_json::from_slice(&frame.body).unwrap();
-    assert_eq!(refusal.code, subc_protocol::error_codes::MODULE_WARMING);
+    assert_eq!(refusal.code, "store_damaged");
+    assert!(!subc_protocol::error_codes::is_retryable_route_open_refusal(&refusal));
 
     let frame = send_control_request(
         &mut client,
