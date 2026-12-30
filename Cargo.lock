@@ -2343,7 +2343,7 @@ dependencies = [
 
 [[package]]
 name = "plexus-mail"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -2360,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "plexus-module"
-version = "0.1.22"
+version = "0.1.23"
 dependencies = [
  "async-nats",
  "async-trait",
