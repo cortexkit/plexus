@@ -3,6 +3,6 @@
   "name": "jobtread",
   "displayName": "JobTread",
   "description": "Review construction jobs, estimates, and budgets.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

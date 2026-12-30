@@ -3,6 +3,6 @@
   "name": "costory",
   "displayName": "Costory",
   "description": "Investigate cloud costs and manage Costory reports and alerts.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-timelinesai-whatsapp",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "TimelinesAI for WhatsApp",
   "summary": "Find, organize, and reply to WhatsApp chats in TimelinesAI.",
@@ -12,6 +12,11 @@
     "packages": {}
   },
   "files": [
+    {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
     {
       "path": "assets/icon.png",
       "sha256": "18ffa31aa31f66c1d05555de4a8046cf9e4a1d6a86122f8735a6bd9c4bcdaa2c",
@@ -24,7 +29,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "818ebd288356b9cd7abe5a17834bd336828225a8877de2f57de200ce97679210",
+      "sha256": "f0dc2eb31a8a4e8ef17dddec381f71c318009da569f4b8928fce088285f32e1e",
       "bytes": 279
     },
     {

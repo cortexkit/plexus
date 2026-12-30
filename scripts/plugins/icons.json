@@ -24,10 +24,10 @@
     "source_sha256": "5be94a25ef1f52db57fc1056696bcfd0a9df9840570ac63504304393b5f7ae23"
   },
   "adaptlypost": {
-    "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://adaptlypost.com"
-    }
+    "note": "Icon linked by the official service website.",
+    "sha256": "2b24246a38795fed45a1342c65764400a0ff63d81311d96e7a44d55094aae2ab",
+    "source": "https://adaptlypost.com/favicon.svg",
+    "source_sha256": "ecf475235ef386b732dd88b68ea70fb07ebe98cffcc89af0f296f2f77dd93767"
   },
   "adobe-analytics": {
     "none": {
@@ -257,10 +257,10 @@
     "source_sha256": "2811f13affcb76cb900643314793eb82ab2a132d178ef54e0ffe6dab024590c4"
   },
   "blotato": {
-    "none": {
-      "reason": "The available official touch icon was too small for a useful catalog image without enlargement.",
-      "link": "https://help.blotato.com/api/llm"
-    }
+    "note": "The documentation's 180-pixel touch icon, scaled to 512 pixels.",
+    "sha256": "ecc0aa41b73cff0788f801ba1181619448c790665af8f3d07f49731d69770910",
+    "source": "https://help.blotato.com/~gitbook/image?url=https%3A%2F%2F208704740-files.gitbook.io%2F%7E%2Ffiles%2Fv0%2Fb%2Fgitbook-x-prod.appspot.com%2Fo%2Forganizations%252FdKnwL0PjrkkCOTNetB3Y%252Fsites%252Fsite_BrYWB%252Ficon%252F2EJYRAZoxTgN3UxIVtMn%252Fblotato-logo.png%3Falt%3Dmedia%26token%3D04bfc43a-c88e-480f-b6f9-298e05c9c6c3&width=180&height=180&sign=853c8d3ffa42935747b38826483a0e3d&sv=3",
+    "source_sha256": "c19ce40e3e95d5e7770f4dc8ae3c4a79917ff4cca7b3e77ebcfe512b9166cbec"
   },
   "braintrust": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -354,8 +354,8 @@
   },
   "circle": {
     "none": {
-      "reason": "The public logo guidelines specify a 120-pixel minimum width; a suitable smaller icon was not verified.",
-      "link": "https://www.circle.com/pressroom"
+      "reason": "Circle's developer terms require prior written consent to use its logos in marketing or promotional materials.",
+      "link": "https://console.circle.com/legal/developer-terms"
     }
   },
   "circleback": {
@@ -526,15 +526,15 @@
     "source_sha256": "ad2a32621dc66267d7594ac4f52d5d93df2f29bced5c5f30d4e54064b501c742"
   },
   "costory": {
-    "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://docs.costory.io/features/mcp"
-    }
+    "note": "The vendor's plugin icon, scaled from 256 pixels and centered on white for contrast.",
+    "sha256": "39ecaa2d4054731acba2252cf5ce0229ec8afaa1673bd7b5b27be97da10cec7f",
+    "source": "https://raw.githubusercontent.com/costory-io/costory-finops-mcp-skills/effe7b5611978cf7f2ca3687305b6f7b34c8e90d/plugins/costory/assets/logo.png",
+    "source_sha256": "95cade9bd4fb256c429845d84628726cab6260c68b51817d29392b5c79735105"
   },
   "courier-by-autolane": {
     "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://docs.goautolane.com/courier/courier-mcp"
+      "reason": "Autolane's terms license its services, including logos, for personal non-commercial use only.",
+      "link": "https://goautolane.com/terms-of-service"
     }
   },
   "craft": {
@@ -579,10 +579,10 @@
     "source_sha256": "2fd4c5982ca27ecdca6a78840e30642751e0d13386d37190df1a2956fcccca10"
   },
   "dealroom": {
-    "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://mcp.dealroom.co/mcp"
-    }
+    "note": "Official organization avatar, scaled from 225 pixels.",
+    "sha256": "6fdd864535a5750b8c4029b7eb87fde4b317582f5f7f635183f0d91a1cb38adb",
+    "source": "https://github.com/dealroom.png?size=512",
+    "source_sha256": "dc770e41210107c850722f59cb4615331bf48dc8b1578ed37cba9e85ae2430b1"
   },
   "deepledger": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -592,8 +592,8 @@
   },
   "deepwiki": {
     "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://docs.devin.ai/work-with-devin/deepwiki-mcp"
+      "reason": "The DeepWiki favicon endpoint returned a rate-limit error, and the documentation uses Devin branding rather than a verified DeepWiki mark.",
+      "link": "https://deepwiki.com/favicon.ico"
     }
   },
   "devcycle": {
@@ -754,8 +754,8 @@
   },
   "floot": {
     "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://floot.com/docs/integrations/other-mcp-clients"
+      "reason": "The official favicon's largest image is 48 pixels, and no official icon of at least 180 pixels was verified.",
+      "link": "https://floot.com/favicon.ico"
     }
   },
   "fly-io": {
@@ -813,8 +813,8 @@
   },
   "gojiberry": {
     "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://dev.gojiberry.ai/mcp-server.md"
+      "reason": "Gojiberry's legal notice prohibits unauthorized reproduction of its logos; its available asset kit is for press and media.",
+      "link": "https://gojiberry.ai/legal-notice"
     }
   },
   "google-calendar": {
@@ -1026,10 +1026,10 @@
     "source_sha256": "aa77f6402a9e8ecc7e7b616be439d7b211f0385fa5c3c301109bcea19888e141"
   },
   "jobtread": {
-    "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://www.jobtread.com/blog/the-jobtread-ai-connector-what-it-is-and-how-it-works"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "951167fbe0c6dab727545f2ec6fe19ec2f8e2a244c1f6243047d742023acf36c",
+    "source": "https://github.com/jobtread.png?size=512",
+    "source_sha256": "fcdb6a2fcab685fa0305862eb5729e287743921874a0212cfd82296e5ac6bb86"
   },
   "jotform": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -1473,10 +1473,10 @@
     }
   },
   "pennylane": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://pennylane-mcp.readme.io/docs/getting-started"
-    }
+    "note": "Icon linked by the official service website, centered on white for contrast.",
+    "sha256": "57e0370c6fb93596e9adf8c00f3863401e02937b6e7c04a944e82001bb49312d",
+    "source": "https://www.pennylane.com/favicon.svg",
+    "source_sha256": "ecd0fd9083c1d8141c4444310dc40a809b9b986ea0735fb4126ca67d488c96e9"
   },
   "perplexity": {
     "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/fa/86/09/fa860938-23b7-bed5-670b-f0136908f7a4/AppIcon-0-0-1x_U007epad-0-0-0-1-0-85-220.png/512x512bb.jpg",
@@ -1696,8 +1696,8 @@
   },
   "restream": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://restream.io/mcp/docs"
+      "reason": "Restream's terms restrict use of its marks to uses expressly permitted under its agreement.",
+      "link": "https://restream.io/terms-of-service"
     }
   },
   "retool": {
@@ -1750,8 +1750,8 @@
   },
   "ryze": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://help.get-ryze.ai/claude/connect"
+      "reason": "Ryze's terms prohibit distributing materials provided by Ryze through its services except as expressly permitted.",
+      "link": "https://www.get-ryze.ai/terms-of-use"
     }
   },
   "salesloft": {
@@ -1863,8 +1863,8 @@
   },
   "sonarqube-cloud": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://docs.sonarsource.com/sonarqube-mcp-server/setup/sonarqube-cloud-hosted"
+      "reason": "Sonar's trademark guidelines say to use Sonar marks, including SonarQube Cloud, only in descriptive text.",
+      "link": "https://www.sonarsource.com/trademark-use/"
     }
   },
   "sp-global": {
@@ -1892,10 +1892,10 @@
     "note": "Icon linked from the service website."
   },
   "sprites": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://sprites.ai/mcp"
-    }
+    "note": "The service's 180-pixel touch icon, scaled to 512 pixels.",
+    "sha256": "b14bb754c8a753192b252356a135b3fd65bfbdea3ad2dc6945f79259925b0f08",
+    "source": "https://www.sprites.ai/apple-icon.png",
+    "source_sha256": "d00fbd42f571c79b37c49d49ec29513769b50731315380c14c786b49f91221f5"
   },
   "squarespace-domains": {
     "none": {
@@ -2024,8 +2024,8 @@
   },
   "terraform": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://developer.hashicorp.com/terraform/mcp-server/deploy/remote-mcp"
+      "reason": "HashiCorp's product branding guidelines require an attributed logo on third-party websites where the company brand is not clear.",
+      "link": "https://www.hashicorp.com/en/brand/hcp-product-logos"
     }
   },
   "tessie": {

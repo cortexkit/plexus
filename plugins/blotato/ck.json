@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-blotato",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Blotato",
   "summary": "Plan, schedule, and publish social posts.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "ecc0aa41b73cff0788f801ba1181619448c790665af8f3d07f49731d69770910",
+      "bytes": 173528
+    },
+    {
       "path": "mcp.json",
       "sha256": "c412a5342d0f494cbdae29e200e5fd7e64fb6b47e9dc39a39fab2d1f53ba610d",
       "bytes": 362
     },
     {
       "path": "plugin.json",
-      "sha256": "12aa45607498899bcaa5fe8d779ba46bb78b6b700be1811762452f44835e4f5e",
+      "sha256": "88c4af5de634c156723bf9bb4c9abcda84f6d23d737dddd79d690421e5419534",
       "bytes": 231
     },
     {

@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-pennylane",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Pennylane",
   "summary": "Find accounting records and invoices in Pennylane.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "57e0370c6fb93596e9adf8c00f3863401e02937b6e7c04a944e82001bb49312d",
+      "bytes": 32725
+    },
+    {
       "path": "mcp.json",
       "sha256": "133d9ac634abddc0f95088d64d923bff2b0693b0f73e77b603e1c9d98f34cae2",
       "bytes": 366
     },
     {
       "path": "plugin.json",
-      "sha256": "5b1ae6c866dce4fd97324df243b43b123ecd1eb0c57a119a655fd7e57ac86395",
+      "sha256": "97166729df4d39fa4b96c97da70d68c46b4b0d3b96695f308ab4ae86b6d8b2d6",
       "bytes": 244
     },
     {

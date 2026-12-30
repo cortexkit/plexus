@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-adaptlypost",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "AdaptlyPost",
   "summary": "Manage social posts and conversations in AdaptlyPost.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "2b24246a38795fed45a1342c65764400a0ff63d81311d96e7a44d55094aae2ab",
+      "bytes": 18116
+    },
+    {
       "path": "mcp.json",
       "sha256": "3733b1750fc66d71ac2e9f7fcb650f31c331c37432a77fee294e32ef8e915ba6",
       "bytes": 370
     },
     {
       "path": "plugin.json",
-      "sha256": "05d6e63cf01dd2554d688f8464fc0160aa02cf9bca1a39eb1caf87604d9dd3c9",
+      "sha256": "8adecf6504f3703b18b823b16bdc59047c5e9226bc7982579aa10f2b593210d3",
       "bytes": 251
     },
     {
