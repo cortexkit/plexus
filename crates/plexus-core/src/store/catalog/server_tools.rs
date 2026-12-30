@@ -9,6 +9,81 @@ const CHANGED_TOOL: &str = "tool_changed_requires_approval";
 pub(crate) const CHANGED_TOOL_HOLD: &str = CHANGED_TOOL;
 use crate::manifest::CREDENTIAL_TOOL_HOLD as CREDENTIAL_TOOL;
 
+/// CortexKit's plugins whose service can send email, by package name without `plugin-`. Sending an
+/// email asks at every safety level. A package can mark single tools for that, but the tools of
+/// these services aren't known before somebody signs in, so every change in them asks.
+const EMAIL_PLUGINS: &[&str] = &[
+    "agentmail",
+    "amplemarket",
+    "apollo",
+    "bird",
+    "brevo",
+    "clarify",
+    "close",
+    "constant-contact",
+    "customerio",
+    "fastmail",
+    "gojiberry",
+    "instantly",
+    "kit",
+    "klaviyo",
+    "lemlist",
+    "mailchimp",
+    "mailerlite",
+    "omnisend",
+    "repliqo",
+    "resend",
+    "smartlead",
+    "superhuman",
+];
+
+/// CortexKit's plugins whose service can pay, trade or order. Every change in them asks,
+/// because it often can't be taken back.
+const MONEY_PLUGINS: &[&str] = &[
+    "1inch",
+    "aave",
+    "adspirer",
+    "adwave",
+    "airwallex",
+    "brex",
+    "call4me",
+    "courier-by-autolane",
+    "creem",
+    "era",
+    "etoro",
+    "futu",
+    "hostinger",
+    "ibkr",
+    "longbridge",
+    "mayar",
+    "mercury",
+    "monid",
+    "moomoo",
+    "navan",
+    "omneky",
+    "paypal",
+    "public",
+    "qonto",
+    "robinhood",
+    "ryze",
+    "shop",
+    "stripe",
+    "webull",
+    "whop",
+];
+
+/// Whether every change in this plugin asks first, also with a setting that skips the question.
+fn changes_always_ask(connection_id: &str) -> bool {
+    connection_id
+        .strip_prefix("plugin-cortexkit__")
+        .is_some_and(|key| {
+            EMAIL_PLUGINS
+                .iter()
+                .chain(MONEY_PLUGINS)
+                .any(|name| name.replace('-', "_") == key)
+        })
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ToolChoiceLabel {
@@ -1064,12 +1139,16 @@ impl PlexusStore {
 
     /// The changing tools of a server's own list that may run without a card if the person's
     /// setting says so for changes. The server has to say that the tool deletes nothing, or the
-    /// person has labelled it themselves, and the package doesn't want a question for it.
+    /// person has labelled it themselves, and the package doesn't want a question for it. In a
+    /// plugin that can send email or move money, every change asks.
     pub fn tools_that_may_skip_asking(
         &self,
         principal: &str,
         connection_id: &str,
     ) -> Result<BTreeSet<String>, StoreError> {
+        if changes_always_ask(connection_id) {
+            return Ok(BTreeSet::new());
+        }
         self.inner.with_read(|conn| {
             conn.prepare_cached(
                 "SELECT name FROM catalog_actions

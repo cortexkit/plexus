@@ -1386,7 +1386,7 @@ fn facade_tool_reply_inner(
                 ) = (keeps, &result)
                 {
                     // The answer can have come while the call was being stored.
-                    state.runtime.late_calls.card_settled(elicitation_id);
+                    state.runtime.late_calls.card_may_be_settled(elicitation_id);
                     return late_calls::held_reply(service, action, elicitation_id);
                 }
                 let agent = route_scope.as_ref().and_then(CallScope::plugin_run_agent);

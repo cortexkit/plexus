@@ -645,7 +645,7 @@ impl ApprovalsNow<'_> {
         }
     }
 
-    fn unread(&self) -> bool {
+    pub(crate) fn unread(&self) -> bool {
         *self.declared() == Declared::Unread
     }
 

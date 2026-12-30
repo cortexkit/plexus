@@ -10,7 +10,11 @@ use crate::clock::is_due;
 use crate::github_identity::{ModuleCallError, SubcPrefrontalRoutePeer};
 use crate::storage::PlexusStore;
 
-const TIMEOUT: Duration = Duration::from_millis(300);
+const CATALOG_TIMEOUT: Duration = Duration::from_millis(300);
+/// The Tracker writes one thing at a time, and on a busy computer a report can wait for more than a
+/// second. Giving up early only sends it again later. Nobody waits for a report except the module's
+/// stop, whose grace for a background task is 5 seconds.
+const INGEST_TIMEOUT: Duration = Duration::from_secs(4);
 const BATCH: u32 = 8;
 
 const LONGEST_RETRY_MS: u64 = 60_000;
@@ -32,7 +36,7 @@ enum MissingOwner {
 impl Peer for SubcPrefrontalRoutePeer {
     fn owner(&self) -> Result<String, MissingOwner> {
         let catalog = self
-            .catalog_for_discovery(TIMEOUT)
+            .catalog_for_discovery(CATALOG_TIMEOUT)
             .map_err(|_| MissingOwner::Unavailable)?;
         if !catalog.tracker_installed {
             return Err(MissingOwner::NotInstalled);
@@ -42,7 +46,7 @@ impl Peer for SubcPrefrontalRoutePeer {
     }
 
     fn ingest(&self, owner: &str, params: Value) -> Result<Value, ModuleCallError> {
-        self.call_module(owner, INGEST, params, None, TIMEOUT)
+        self.call_module(owner, INGEST, params, None, INGEST_TIMEOUT)
     }
 }
 
