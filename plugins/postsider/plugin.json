@@ -3,6 +3,6 @@
   "name": "postsider",
   "displayName": "PostSider",
   "description": "Draft, schedule, and publish posts in PostSider.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

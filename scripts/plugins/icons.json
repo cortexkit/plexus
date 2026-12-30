@@ -37,15 +37,15 @@
   },
   "adobe-brand-intelligence": {
     "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://developer.adobe.com/adobe-brand-intelligence/guides/mcp-integration/"
+      "reason": "Adobe does not allow third parties to use its product icons without a partnership agreement.",
+      "link": "https://www.adobe.com/legal/permissions/icons-web-logos.html"
     }
   },
   "adspirer": {
-    "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://adspirer.com/docs/ai-clients/chatgpt"
-    }
+    "note": "Icon from the service's web app manifest.",
+    "sha256": "3ca810dd603db6b4a8799e1768692dccd1e10f802e44349ac76fd80bda8aef33",
+    "source": "https://www.adspirer.com/web-app-manifest-512x512.png",
+    "source_sha256": "4dfc49907665bf01678ec470756bf83f9a37bc25014105c1b7e4cc053e78e15c"
   },
   "adwave": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -90,10 +90,10 @@
     "source_sha256": "ee2080a901f5480ba24c1f33a5910c0b43decb78ba7f4075c60c38417cc06ea2"
   },
   "aleph": {
-    "none": {
-      "reason": "The available official touch icon was too small for a useful catalog image without enlargement.",
-      "link": "https://www.getaleph.com/mcp"
-    }
+    "note": "Black icon from Aleph's brand guidelines, centered on white for contrast.",
+    "sha256": "197968fd57eed7421a8ba8f7438e4a869ddfdc7c2e228fcdbfb5faa647646ac8",
+    "source": "https://cdn.prod.website-files.com/6778d1207e03199a243dafef/68c1f7743aaa5065e6997e07_Aleph-logo-black.svg",
+    "source_sha256": "0eb834f9c8075cf69e4ca5ecc41e77c174592aab17663a6bf1279bb2a44ee78f"
   },
   "algolia": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -120,10 +120,10 @@
     "source_sha256": "2572744b8645f7ddbb43ad0602d318b4a4a2f92a077dcb749995eba7601cd4a6"
   },
   "amplemarket": {
-    "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://knowledge.amplemarket.com/articles/8022685319-connecting-to-the-amplemarket-mcp-server"
-    }
+    "note": "Square app icon from Amplemarket's brand assets.",
+    "sha256": "a23c07370da20dc028701340f684f5ae0c8026a71e8396df8ca7bb7fb438744d",
+    "source": "https://brand.amplemarket.com/SVG/amplemarket-app-icon.svg",
+    "source_sha256": "754d72e4177d3f4998a25c9a14fb425ff922c6b48fe6bbe188bbfd1b7907b986"
   },
   "amplitude": {
     "sha256": "cf66eaba6c9d11aaa0307a148acb2bdd73bfc523ab47fc31519c96f8cce609fe",
@@ -185,10 +185,10 @@
     "source_sha256": "0ab515fcad8b2a4104871a672211ac7bc9bcec0236808918fb29b0f322fcf4f5"
   },
   "atlassian-forge": {
-    "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://developer.atlassian.com/platform/forge/ai-development-toolkit/forge-mcp/"
-    }
+    "note": "Atlassian's mark, as supplied in its own plugin.",
+    "sha256": "637d6dfa5282beb54f21d0a195fa7e46f3e02e4002dfeafa6424284e075498d4",
+    "source": "https://raw.githubusercontent.com/atlassian/atlassian-mcp-server/e7b96a35085bcfcf1f7e62368b2069caee492fa4/assets/logo.svg",
+    "source_sha256": "0ab515fcad8b2a4104871a672211ac7bc9bcec0236808918fb29b0f322fcf4f5"
   },
   "attio": {
     "note": "Archive member: attio-logo-pack/png/attio-app-icon-dark.png. Tiled app icon from Attio's brand kit; the untiled logomark is weak on dark backgrounds.",
@@ -402,8 +402,8 @@
   },
   "clickstack": {
     "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://clickhouse.com/docs/clickstack/observability/mcp"
+      "reason": "ClickHouse's trademark policy permits only the word mark, not the logo, to describe software compatibility without a licence.",
+      "link": "https://clickhouse.com/legal/trademark-policy"
     }
   },
   "clickup": {
@@ -550,10 +550,10 @@
     "source_sha256": "f27e6589faf39e1de6e2233ea2fba18a6a5276ef2dc59b181078cde95a4105d8"
   },
   "crustdata": {
-    "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://mcp.crustdata.com/mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "db2db463ccc6dd3ef74c13cf512831a83f70854f46a8256753074e83a26f55b8",
+    "source": "https://github.com/crustdata.png?size=512",
+    "source_sha256": "f222bb75efa7327ca900a0a9a00cb51e2261c3edf7d75fa278b2289809b17f21"
   },
   "customerio": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -622,8 +622,8 @@
   },
   "edamam": {
     "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://developer.edamam.com/mcp-edamam-food"
+      "reason": "Edamam's API terms require prior written consent to reproduce trademarks, subject to its specific attribution licence.",
+      "link": "https://www.edamam.com/terms/api/"
     }
   },
   "eden": {
@@ -784,8 +784,8 @@
   },
   "frihet": {
     "none": {
-      "reason": "The available official touch icon reduces to an indistinct black dot at catalog sizes.",
-      "link": "https://docs.frihet.io/en/desarrolladores/ai-agent"
+      "reason": "Frihet requires prior express authorization to reproduce or publicly display website content, including its logo.",
+      "link": "https://www.frihet.io/en/legal"
     }
   },
   "fulcra": {
@@ -944,8 +944,8 @@
   },
   "hindsight": {
     "none": {
-      "reason": "A suitable, service-specific official icon was not verified during source review.",
-      "link": "https://docs.hindsight.ai/cloud/mcp/"
+      "reason": "The vendor limits its content and marks to personal non-commercial use or internal business purposes.",
+      "link": "https://hindsight.ai/terms"
     }
   },
   "honcho": {
@@ -1158,10 +1158,10 @@
     "note": "Icon linked from the service website."
   },
   "magicpath": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://www.magicpath.ai/documentation/features/external-agents"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c7d46a0a8f694ba223498cb47207930650b123e4b93c8e89b7b90c323ddebeda",
+    "source": "https://github.com/MagicPathAI.png?size=512",
+    "source_sha256": "fc7433cbee2cd7fddd4f8ce413bdcac2f69c5f8c37fd8812c33ab09334dacc52"
   },
   "magicpatterns": {
     "source": "https://github.com/magicpatterns.png?size=512",
@@ -1212,10 +1212,10 @@
     "note": "Icon linked from the service website."
   },
   "mayar": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://mcp.mayar.id"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "7e8c9c864e54e5e08485eb5cc19e69225ad7dc8048ff0bdeb069f3652f54dbcf",
+    "source": "https://github.com/mayarid.png?size=512",
+    "source_sha256": "8416d3dfe22d7a64a34a5c76c1c65684c285abdba5017af5b7c71dd6c2e51390"
   },
   "mem": {
     "source": "https://docs.mem.ai/mintlify-assets/_mintlify/favicons/mem/YlDIdVjHL79F2fo4/_generated/favicon/apple-touch-icon.png",
@@ -1242,10 +1242,10 @@
     "note": "Official GitHub organization avatar linked from the service website."
   },
   "meshy": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://docs.meshy.ai/en/api/remote-mcp"
-    }
+    "note": "The full-color logomark from Meshy's media kit.",
+    "sha256": "06d2581afec0fb5644ada2be66b5901dcb5f5da3def0d5aeba7d2fe63e3b5722",
+    "source": "https://cdn.meshy.ai/ti_w:2048,q:75/landing-assets/media-kit/meshy-logo-general.webp",
+    "source_sha256": "a3f4427d20e6b80ef961ae80ea2ff44e4d746b93d6abd4da30324073f4bb1e60"
   },
   "metricool": {
     "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/cd/fe/56/cdfe5606-a818-95af-3408-e2af0a8b8f6a/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
@@ -1372,16 +1372,16 @@
     "note": "Icon linked from the service website."
   },
   "omni-analytics": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://docs.omni.co/ai/mcp/claude-code"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "fec3c40bb2fa9b09d2a20abab07accfeb93e0e5208a50ed17f25a35f4100cbe1",
+    "source": "https://github.com/exploreomni.png?size=512",
+    "source_sha256": "ec879a50768aa673f0d91617f27a726d560cb39ae113e77d095aa4fcd187653e"
   },
   "omnisend": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://api-docs.omnisend.com/reference/mcp-server"
-    }
+    "note": "Archive member: PNG/Omnisend-logo-05.png. Product icon from the vendor's brand kit for directories.",
+    "sha256": "345a4e340a6c00ad6a7884c6dab96c7d4bfe2e1d8a7d686cc8366cde9c61fcc8",
+    "source": "https://www.omnisend.com/wp-content/uploads/2026/05/omnisend_secondary_logo.zip",
+    "source_sha256": "36975ae445d14fa2d2094fd0501b09311687002f4839891c1eb644513cf35b8d"
   },
   "onehaus": {
     "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/76/7d/72/767d72a9-9d1c-60dc-976f-3390b7bdc977/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg",
@@ -1468,8 +1468,8 @@
   },
   "peakflo-spaces": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://spaces.peakflo.ai/docs/mcp/"
+      "reason": "Peakflo's website terms require express authorization for its logos on sites linking to Peakflo's website.",
+      "link": "https://help.peakflo.co/terms-and-conditions"
     }
   },
   "pennylane": {
@@ -1569,10 +1569,10 @@
     "note": "Icon linked from the service website."
   },
   "postsider": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://postsider.com"
-    }
+    "note": "Icon from the service's web app manifest.",
+    "sha256": "e646d177998152b7e3fd557cc5a44df034aca1f6538a42517a86a5fbdb265e35",
+    "source": "https://postsider.com/favicon-512.png",
+    "source_sha256": "9594e1ad6ef2ab05c323d5f2261589691f85c2aa664cc21e4031a70b7fd441f6"
   },
   "prisma": {
     "source": "https://www.prisma.io/docs/apple-icon.png?apple-icon.0l3e523qg4j7e.png",
@@ -1624,8 +1624,8 @@
   },
   "quo": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://www.quo.com/docs/mcp/connect"
+      "reason": "Quo's partner terms require prior express written consent to display its trademarks on another site.",
+      "link": "https://www.quo.com/partners/terms"
     }
   },
   "railway": {
@@ -1744,8 +1744,8 @@
   },
   "runway": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://help.runwayml.com/hc/en-us/articles/51931843164691-Connecting-to-Runway-MCP"
+      "reason": "Runway's brand guidelines set a 24-pixel minimum digital logo height, larger than the catalog's smallest sizes.",
+      "link": "https://runway.com/brand-guidelines"
     }
   },
   "ryze": {
@@ -1810,8 +1810,8 @@
   },
   "seranking": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://seranking.com/api/integrations/mcp/"
+      "reason": "The vendor requires prior express written consent to display its trademarks, including logos.",
+      "link": "https://seranking.com/legal/terms-of-service.html"
     }
   },
   "servicem8": {
@@ -1845,8 +1845,8 @@
   },
   "snaptrade": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://docs.snaptrade.com/docs/mcp-server"
+      "reason": "The developer terms require prior written permission to use SnapTrade marks.",
+      "link": "https://snaptrade.com/developer-terms-of-use"
     }
   },
   "snyk-docs": {
@@ -1869,15 +1869,15 @@
   },
   "sp-global": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://docs.kensho.com/llmreadyapi/mcp/custom/oauth-authorization-code"
+      "reason": "S&P Global's terms prohibit making its trademarks available to third parties.",
+      "link": "https://www.spglobal.com/en/terms-of-use"
     }
   },
   "spacefast": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://api.spacefast.com/setup.md"
-    }
+    "note": "Icon linked by the official service website.",
+    "sha256": "12b9f89f313c6fad0b7f72bd3bfa7b68429ab01fc8e35ebb8d270fc47506cbe8",
+    "source": "https://spacefast.com/wp-content/spacepress-assets/Jr66c-yp1gu9Gbu3/assets/favicon-39353338147b5a77.svg",
+    "source_sha256": "39353338147b5a77ca430221bbe09a1a66cb6af20dd17525240194758e6e568a"
   },
   "speko": {
     "source": "https://github.com/spekoAI.png?size=512",
@@ -1899,8 +1899,8 @@
   },
   "squarespace-domains": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://developers.squarespace.com/mcp/tools/domains"
+      "reason": "The brand guidelines reserve use of Squarespace brand assets to specified authorized uses or a written agreement.",
+      "link": "https://www.squarespace.com/brand-guidelines/"
     }
   },
   "statsig": {
@@ -2065,10 +2065,10 @@
     "note": "Official GitHub organization avatar linked from the service website."
   },
   "timelinesai-whatsapp": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://timelines.ai/whatsapp-mcp/docs"
-    }
+    "note": "Icon from the vendor's brand kit, centered on white for contrast.",
+    "sha256": "18ffa31aa31f66c1d05555de4a8046cf9e4a1d6a86122f8735a6bd9c4bcdaa2c",
+    "source": "https://timelines.ai/images/partner-hub/logos/timelinesai-icon-512.png",
+    "source_sha256": "951ba51d8d5fe0817cf5a6f8e20e3955f793bada5b6ee75cf2041a14a8e22f09"
   },
   "tinybird": {
     "source": "https://github.com/tinybirdco.png?size=512",
@@ -2089,8 +2089,8 @@
   },
   "tolstoy": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://developers.gotolstoy.com/agents/connect"
+      "reason": "Tolstoy's terms require prior written consent to display site content, including its marks, beyond personal use.",
+      "link": "https://www.gotolstoy.com/terms-of-use"
     }
   },
   "tomorrow-weather": {
@@ -2172,10 +2172,10 @@
     "note": "Icon linked from the service website."
   },
   "ubersuggest": {
-    "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://ubersuggest-mcp.neilpatelapi.com/docs"
-    }
+    "note": "The icon the vendor ships in its own plugin.",
+    "sha256": "8658bdb4384c2750a9a30506fefe06b832fb4767883ee976e95333cda92778ac",
+    "source": "https://raw.githubusercontent.com/ubersuggest/seo-skills/52164a19bfde7280348424f7dcdaad37f1c8409d/plugins/ubersuggest/icon.svg",
+    "source_sha256": "f0c5598f5c3e53d90e7ac4180606c509b1d8d0a5bce224d3e040b66e5161623b"
   },
   "udemy-business": {
     "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/90/44/84/904484fc-453a-f0d1-fcef-ac73a8dfe1ed/UFBIcon-0-0-1x_U007emarketing-0-0-0-8-0-0-85-220.png/512x512bb.jpg",
@@ -2316,8 +2316,8 @@
   },
   "zoominfo": {
     "none": {
-      "reason": "No suitable service-specific icon was verified during this research.",
-      "link": "https://docs.zoominfo.com/docs/connect-to-zoominfo-mcp"
+      "reason": "ZoomInfo's terms require prior written consent to use its trademarks in connection with a product or service.",
+      "link": "https://www.zoominfo.com/legal/ed-terms-of-use"
     }
   }
 }

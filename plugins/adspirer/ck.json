@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-adspirer",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Adspirer",
   "summary": "Review and manage digital ad campaigns.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "3ca810dd603db6b4a8799e1768692dccd1e10f802e44349ac76fd80bda8aef33",
+      "bytes": 26813
+    },
+    {
       "path": "mcp.json",
       "sha256": "6aadce1cb942ca466f3ea9db6f40bee720370beff416ab6597dc2828aeb6a630",
       "bytes": 364
     },
     {
       "path": "plugin.json",
-      "sha256": "7113d4013d9dce13b223753b6faa9b75621fa2161c0714af0928da8c4bdc1fd8",
+      "sha256": "de9704092790a19bc525a679bf20ac994fe7a403d0219824d5607bd192e89953",
       "bytes": 231
     },
     {

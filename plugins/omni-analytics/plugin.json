@@ -3,6 +3,6 @@
   "name": "omni-analytics",
   "displayName": "Omni Analytics",
   "description": "Explore and query Omni Analytics data.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

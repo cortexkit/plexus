@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-omni-analytics",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Omni Analytics",
   "summary": "Explore and query Omni Analytics data.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "fec3c40bb2fa9b09d2a20abab07accfeb93e0e5208a50ed17f25a35f4100cbe1",
+      "bytes": 10544
+    },
+    {
       "path": "mcp.json",
       "sha256": "d8e13f6e5d2444296c5950ad4ca582f091175ad563acb8cd8a77a53cc6798b7e",
       "bytes": 383
     },
     {
       "path": "plugin.json",
-      "sha256": "340844da27147f44ca3c3a853086e9e54d037c4dc4c7f2c0eab606b8232217d3",
+      "sha256": "1d3c271f24c113351b2bc358702494e319f2bbd51431de14405d77c5d869d058",
       "bytes": 242
     },
     {

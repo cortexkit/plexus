@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-mayar",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Mayar",
   "summary": "Manage Mayar invoices, customers, and payment links.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "7e8c9c864e54e5e08485eb5cc19e69225ad7dc8048ff0bdeb069f3652f54dbcf",
+      "bytes": 8183
+    },
+    {
       "path": "mcp.json",
       "sha256": "c7c83c1b8f5072e0d8a6789f458a2d332a5e49f8b01d496e8f41553f66c42cf2",
       "bytes": 425
     },
     {
       "path": "plugin.json",
-      "sha256": "b205e72edec7c06b5ef953273ffdf845815a3f3df236909722ee8293643eb3a4",
+      "sha256": "85c1aa1a092c69b4931cdbe71e30afee430769015fd58725ca7d9f6a8a479c2f",
       "bytes": 238
     },
     {

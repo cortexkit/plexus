@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-amplemarket",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Amplemarket",
   "summary": "Find and organize sales prospects in Amplemarket.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "a23c07370da20dc028701340f684f5ae0c8026a71e8396df8ca7bb7fb438744d",
+      "bytes": 8636
+    },
+    {
       "path": "mcp.json",
       "sha256": "2aa7f531fc42f84d6e0ec16417d5312d3b37b211f7960a650cfc85dc9d3f036b",
       "bytes": 370
     },
     {
       "path": "plugin.json",
-      "sha256": "c8160564ed7c1c5436e2c50d2de37182d0b038b7f57eb13be26aad83db720678",
+      "sha256": "6c173db68ee4463dda6412a37decedf699fae186056794fdd5ac52c32730be85",
       "bytes": 247
     },
     {

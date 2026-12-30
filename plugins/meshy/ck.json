@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-meshy",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Meshy",
   "summary": "Create, texture, rig, and download 3D models in Meshy.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "06d2581afec0fb5644ada2be66b5901dcb5f5da3def0d5aeba7d2fe63e3b5722",
+      "bytes": 130854
+    },
+    {
       "path": "mcp.json",
       "sha256": "2712e72742fabaf5e268b8f96bad4005fb3daf8a09f94406ce522bd043c7352f",
       "bytes": 357
     },
     {
       "path": "plugin.json",
-      "sha256": "ca77922e151c1812e29b2e78fde3992dc6b0fd509c265716fdba2687a1232801",
+      "sha256": "03e26a234cd033844ce5b97a6a40f427bd988a284a05133cfd9783f98efa9c6c",
       "bytes": 240
     },
     {
