@@ -213,7 +213,6 @@ impl History {
         low > self.start_ms
             && current.effective_ms <= now_ms
             && message.id().is_some()
-            && message.subject().is_some()
             && message.in_inbox()
             && message.has_recipient(&self.recipient)
             && self

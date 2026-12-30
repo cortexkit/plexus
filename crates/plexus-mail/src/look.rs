@@ -262,7 +262,10 @@ fn scan_account(
             .ok_or(Error::Unreadable)?;
         let page = google::search_page(body)?;
         for thread in page.threads {
-            if thread.message_count > thread.messages.len() {
+            let shows_all = thread
+                .message_count
+                .is_some_and(|count| count <= thread.messages.len());
+            if !shows_all {
                 let (body, allowance) = session
                     .call(ITEM_UNITS, |gmail, account| {
                         gmail.get_thread(account, &thread.id)

@@ -223,7 +223,8 @@ impl Releasable {
                 address: address.into(),
                 name: self.0.sender_name().map(Into::into),
             }),
-            subject: self.0.subject().expect("checked subject").into(),
+            // A rule without a subject filter also lets mail through whose subject can't be read.
+            subject: self.0.subject().unwrap_or_default().into(),
             received_at_ms: self.0.received_at_ms().expect("checked receipt time"),
         }
     }

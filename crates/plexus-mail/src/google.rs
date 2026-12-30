@@ -19,7 +19,8 @@ pub struct SearchPage {
 
 pub struct Thread {
     pub(crate) id: String,
-    pub(crate) message_count: usize,
+    /// None when Google doesn't say how many messages the conversation has.
+    pub(crate) message_count: Option<usize>,
     pub(crate) messages: Vec<Message>,
 }
 
@@ -27,7 +28,7 @@ pub struct Message {
     id: Option<String>,
     received_at_ms: Option<i64>,
     mailbox: Mailbox,
-    recipients: Option<Vec<String>>,
+    recipients: Vec<String>,
     sender: Option<String>,
     sender_name: Option<String>,
     subject: Option<String>,
@@ -76,9 +77,7 @@ impl Message {
     }
 
     pub(crate) fn has_recipient(&self, address: &str) -> bool {
-        self.recipients
-            .as_ref()
-            .is_some_and(|recipients| recipients.iter().any(|a| address_eq(a, address)))
+        self.recipients.iter().any(|a| address_eq(a, address))
     }
 }
 
@@ -132,11 +131,13 @@ fn thread(reply: Value) -> Result<Thread, UnreadableReply> {
     let id = string(&mut reply, "id")
         .filter(|id| valid_id(id))
         .ok_or(UnreadableReply)?;
-    let message_count = reply
-        .get("messageCount")
-        .and_then(Value::as_u64)
-        .and_then(|count| i32::try_from(count).ok())
-        .ok_or(UnreadableReply)? as usize;
+    let message_count = match reply.get("messageCount") {
+        None => None,
+        Some(count) => {
+            let count = count.as_u64().and_then(|count| usize::try_from(count).ok());
+            Some(count.ok_or(UnreadableReply)?)
+        }
+    };
     let messages = array(reply.remove("messages"))?
         .into_iter()
         .map(|message| {
@@ -145,7 +146,7 @@ fn thread(reply: Value) -> Result<Thread, UnreadableReply> {
             parse_message(fields, false)
         })
         .collect::<Vec<_>>();
-    if messages.len() > message_count {
+    if message_count.is_some_and(|count| messages.len() > count) {
         return Err(UnreadableReply);
     }
     Ok(Thread {
@@ -215,18 +216,17 @@ fn parse_message(mut fields: Object, keep_text: bool) -> Message {
         }
         _ => Mailbox::Unclear,
     };
-    let recipients = (|| {
-        let mut recipients = Vec::new();
-        for field in ["toRecipients", "ccRecipients"] {
-            for value in array(fields.remove(field)).ok()? {
-                match value {
-                    Value::String(address) if bare_address(&address) => recipients.push(address),
-                    _ => return None,
-                }
-            }
-        }
-        Some(recipients)
-    })();
+    // Another recipient whose address can't be read, such as one in another script, doesn't
+    // change that the mail is also to the assigned address.
+    let recipients = ["toRecipients", "ccRecipients"]
+        .into_iter()
+        .filter_map(|field| array(fields.remove(field)).ok())
+        .flatten()
+        .filter_map(|value| match value {
+            Value::String(address) if bare_address(&address) => Some(address),
+            _ => None,
+        })
+        .collect();
     let sender = string(&mut fields, "sender").filter(|address| bare_address(address));
     // Display names are never authority. Take only the one belonging to the
     // parsed sender, if Google supplied an unambiguous name for that address.

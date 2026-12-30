@@ -390,11 +390,21 @@ fn unclear_required_facts_do_not_become_defaults() {
         json!({"labelIds":["INBOX",23]}),
         json!({"labelIds":["INBOX","TRASH"]}),
         json!({"labelIds":["INBOX","SENT"]}),
-        json!({"ccRecipients":["broken"]}),
-        json!({"ccRecipients":null}),
-        json!({"subject":3}),
+        json!({"toRecipients":["broken"]}),
+        json!({"toRecipients":null}),
     ] {
         assert!(!check(overlay(&base, &changes)), "{changes}");
+    }
+    // What the rule doesn't ask for can't hide a mail that is surely to this address.
+    for changes in [
+        json!({"ccRecipients":["broken"]}),
+        json!({"toRecipients":["müller@example.org", ADDRESS]}),
+        json!({"ccRecipients":null}),
+        json!({"sender":"broken"}),
+        json!({"subject":3}),
+        json!({"subject":"=?x-unknown?B?SW52b2ljZQ==?="}),
+    ] {
+        assert!(check(overlay(&base, &changes)), "{changes}");
     }
     assert!(google::search_page(json!({})).is_ok());
     assert!(google::search_page(json!({"nextPageToken":"more"})).is_ok());
@@ -405,6 +415,9 @@ fn unclear_required_facts_do_not_become_defaults() {
             .is_err()
     );
     assert!(google::get_thread(json!({})).unwrap().is_none());
+    // Google may leave the number out. The search then opens the conversation to be sure.
+    assert!(google::get_thread(json!({"id":"t1","messages":[]})).is_ok());
+    assert!(google::search_page(json!({"threads":[{"id":"t1","messages":[]}]})).is_ok());
     assert!(google::get_message(json!({}), false).unwrap().is_none());
 }
 
