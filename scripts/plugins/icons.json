@@ -60,10 +60,10 @@
     }
   },
   "agentmail": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://docs.agentmail.to/integrations/mcp"
-    }
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "ac95c6dd6a665e1aa1da5e9a798761ede90974170986a9a792df0543e944c85a",
+    "source": "https://github.com/agentmail-to.png?size=512",
+    "source_sha256": "d83380ccb61b3a17f198e7076926b6d3f5e66c9bf057ae0c482d980f0cd28f49"
   },
   "airbyte": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -114,10 +114,10 @@
     "source_sha256": "2053bf6736fa8b18252956a6561a9810f100e5b68b2ae139b08649e49da85386"
   },
   "alphavantage": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://github.com/alphavantage/alpha_vantage_mcp/tree/main"
-    }
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "42e639bab577840536b97b5b4d4cb924e627fbabd85e3525b452a71b0f12cffa",
+    "source": "https://github.com/alphavantage.png?size=512",
+    "source_sha256": "2572744b8645f7ddbb43ad0602d318b4a4a2f92a077dcb749995eba7601cd4a6"
   },
   "amplemarket": {
     "none": {
@@ -496,10 +496,10 @@
     "source_sha256": "a0dd26985d5df65fb45e8fa316bb253c31e67ca79253921096d5c1a95c6b46d3"
   },
   "constant-contact": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developer.constantcontact.com/mcp_server"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "96c6ec12b38dd21b425da08a72c84279eccb18ae9227b5d3ca1f421735fdee47",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/97/9d/f8/979df894-c315-bf9a-ab65-e9bf935152ac/ic_app-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "3ade17fe52a57032bc3348d3f21a5b705628155eb7f90fb992a398d05afee210"
   },
   "contentful": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -508,16 +508,16 @@
     "source_sha256": "e8f717d314444c48d123b991e8e086c23f70f509241eed2325851a16e6954bd9"
   },
   "context7": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://context7.com/docs/installation"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "60d06600c1eefe60950672be2550d3e761274d38278582f4b9d5acfc68e6abd7",
+    "source": "https://context7.com/brand/context7-icon-green.svg",
+    "source_sha256": "564d9a8c5cb5e8851dff9caed7e9fc9420753c9360b743d279e86627e21d855d"
   },
   "copilot-money": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://www.copilot.money/connector"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "6156b5f3630aca11098e144e39b75b7e3f8f236519dad2fdcaacc2500bb25b34",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/e6/1f/6b/e61f6bc3-7dba-f6cd-2cec-f3ffc00843f7/AppIcon-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "7434fd1df540f59fa6148eccdce56dadc1db268539fb51351b92433fcc23db6f"
   },
   "coralogix": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -603,10 +603,10 @@
     "source_sha256": "46ed3be142cceb1668fd04dd547a0341e90e5eeeda7b9bae0560c9402d91a37c"
   },
   "devin": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.devin.ai/work-with-devin/devin-mcp"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "fe5c3ff2dacfc76991ecad98fb7ea756f1e792ba0109027a0038b78f186da35f",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/c5/31/98/c5319816-764b-f5b0-0f65-6f9245af713b/devin-ios-app-icon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "e9a5cacbf6b5b0f4419476961fb23521a61e5a7d64c49cae949ac67d4bfb5aae"
   },
   "dida365": {
     "none": {
@@ -699,10 +699,10 @@
     "source_sha256": "06ba65252827d9d0202b3986fd90315004c8fc09d94cb13350bb3dc75e36e2c1"
   },
   "fathom": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developers.fathom.ai/mcp-docs"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "e36502e80a8fc474153467358a4ab79e3f48a4547e58b06c1590fb381907841c",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/c0/47/79/c04779da-d4b9-97b7-faec-03bac53e8312/AppIcon-0-0-1x_U007ephone-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "40ba815bdeb30731f160196cd1eac2721e6c09a4ec9f2c03f529f22ef0871588"
   },
   "fathom-finance": {
     "none": {
@@ -717,10 +717,10 @@
     "source_sha256": "247c4e35716c3263d04b697ad19ff1868cb8ed321a12454e27224d34ee11f1eb"
   },
   "fellow": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developers.fellow.ai/reference/mcp-server"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "972274f331baa056500195fd674ff0d7a8a3cb7c005a4715327e99623c14627e",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/42/4d/6f/424d6f6a-acd6-b49f-fda8-1b8ef29d6740/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "16b9e7c71793d254b5730aa056222cd49082e2d9282f569dedbb473f9d6cbe2e"
   },
   "figma": {
     "note": "Archive member: Figma Brand Assets/Figma Icon (Full-color)/Figma Icon (Full-color).svg.",
@@ -771,16 +771,16 @@
     "source_sha256": "43eacc6093f921cade3527f3db51b7434cba75f65d7236037c893057bfc36078"
   },
   "fotor": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://www.fotor.com/mcp/"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "365b36d54aefa606561a1e1f50169754841479fb9eb4595935b616d0f9fd47c6",
+    "source": "https://mobile.fotor.com/mobile_website/_nuxt/img/logo.cc6b003.png",
+    "source_sha256": "22055b91cb406911cee7d3d7b7172075825b4e23f5c5517657496447f1f756d2"
   },
   "freee": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://www.freee.co.jp/ai/mcp/"
-    }
+    "note": "Icon from the service vendor’s Google Play app; proportions preserved.",
+    "sha256": "8a2e1fa00f2e94ea47038e13c57c77e75e90df30f7dea718f5da24e50fd6aab9",
+    "source": "https://play-lh.googleusercontent.com/1sM8-xa2aloJupxqT7AhNCnZEpb7HyTLF3IAH5m5PV1XZtew__cuxbQDuH1NT-vMMEaQXQZb7HUDJpEbpKEk=s512",
+    "source_sha256": "6328b138af900b7bcbe9044b4b34ec419daed5d77e0d844e7df1b40e9f7e60ed"
   },
   "frihet": {
     "none": {
@@ -795,10 +795,10 @@
     "source_sha256": "87539aa2aa6349702c65a007622941586f033db8fc7854ee1c9382d16b1453c6"
   },
   "futu": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://open.futunn.com/mcp-docs/overview"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "8f8a94a8fb6733b9c66fad359348a39e510c6f8cab5f5d0206ebe16eb9e27a4c",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/8c/62/b5/8c62b5d4-a69f-ead8-c111-2af983a4d31f/AppIcon-NiuNiu-Universal-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "5a2112c4e1cc00555a592276eb05a35a03d7852afad81924e1688f90255f293a"
   },
   "gitbook": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -919,10 +919,10 @@
     "source_sha256": "a6f396ba1fa8f032b817b267c0d162d5aa571d83e6af2253c97e116b53dee0f5"
   },
   "hevy": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://mcp.hevy.com/docs"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "4cb26c381eee3f31711fffc9a39539fb57835080e6bca9f2d2bee9f3e667cccf",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/3a/9c/57/3a9c5738-27af-58f6-1f63-97e77a9dd59d/AppIcon-0-0-1x_U007emarketing-0-7-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "09b17c43733583fe24669c07d0ca0f2ea489c0512fb7bab7342dd14ac84daf22"
   },
   "hex": {
     "note": "Official mark centered on a white tile, the background used by the service.",
@@ -984,10 +984,10 @@
     "source_sha256": "215b4e3215309ae96ce0df4ea67c13ebc2e75113fa3f2494412b506a27c84fed"
   },
   "ifttt": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://ifttt.com/mcp"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "9e6535de30b3f885f32a827ca21802fd79624414aeb2760af1bbab53750812dd",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/0f/92/bd/0f92bd02-dbf6-c934-0154-56fb84c6346c/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "0f4b0fbf2eb4e9bc027f2df1c6cc595eb68fec83fa801a94e44ad6146e65472d"
   },
   "incident-io": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -1050,10 +1050,10 @@
     "source_sha256": "ab4e5ff1434a17ce8c553bfea072072f2ae0d9eef8bfad1a2cbee2c7b6a5d707"
   },
   "kit": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://developers.kit.com/mcp/kit-mcp"
-    }
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "42e7bb2ec44c957482d18fbcc94aa5b7aec88510bdabc6fce2d9e370b09a6a6a",
+    "source": "https://media.kit.com/images/logos/kit-logo-soft-black.svg",
+    "source_sha256": "5af1b83a71fbcb67bbd0b25cb16e809429f12476afb6e04bb3a8e491884df0ac"
   },
   "kiwi-com": {
     "note": "Official mark centered on a white tile, the background used by the service.",
@@ -1068,16 +1068,16 @@
     "source_sha256": "03be517d341f8f1422f42ffbe226fa8fb1b4345531b330f74c915290db826bb6"
   },
   "knowify": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://knowify.zendesk.com/hc/en-us/articles/49623682048660-Getting-started-with-the-Knowify-AI-Connector"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "d7ff6b7ceee7ae704f7839f76cd4e50203af787f4c6a51caa1ba67ab9524724d",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/42/5d/25/425d2589-5880-6df6-5518-16ac90776a97/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "24cd03c54448839b83526d6943d154981c8df3be9bb32df42b97c3cfc007b488"
   },
   "krisp": {
-    "none": {
-      "reason": "This package does not include an icon.",
-      "link": "https://help.krisp.ai/hc/en-us/articles/25396920405148-Krisp-MCP"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "fd267da03325de1177501e4c9c503b6e202ad1de437155be0bca081f8173f8ea",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/65/65/e1/6565e1e7-d79a-6a87-b8df-bed3aa85d304/AppIcon-0-0-1x_U007epad-0-0-0-1-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "4b946b46c020371f0b9ed2ee46436c31a22db4a6782b54a45cd6228ab2d600a2"
   },
   "langchain-docs": {
     "note": "Official organization avatar, centered without enlargement.",
@@ -1086,10 +1086,10 @@
     "source_sha256": "fa8b78e0087ad1b4bb32e2bbb67b06ee36ab9b9cb357dd6d63bee33ade4f45a9"
   },
   "langfuse": {
-    "none": {
-      "reason": "This release does not include an icon.",
-      "link": "https://langfuse.com/docs/api-and-data-platform/features/mcp-server"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "f850e0f709035c1f1c092c2ae43333b050155299aa96107ea7670cf8ac3dea60",
+    "source": "https://langfuse.com/brand-assets/icon/color/langfuse-icon.svg",
+    "source_sha256": "daeef880d58644fab4fd9ba5d292086c6d69756a39cff94d510f8ddc35312bf3"
   },
   "lark": {
     "note": "Icon linked by the official service website; proportions preserved.",
@@ -1104,10 +1104,10 @@
     "source_sha256": "23a2f0de1573f5eb6604f22796f38d1f1b837ee47dbeea20badfbd8417b8c20c"
   },
   "lemlist": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://developer.lemlist.com/mcp/setup"
-    }
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "2de6241da590b23dd5a516048919d698cc6e128c18b9d650bffa044af3f32bc8",
+    "source": "https://www.lemlist.com/brand/lemlist-icon.svg",
+    "source_sha256": "fe2280a8d4340f34a9d70cd63c80d9d4a39a62a8f5c4579cb1396affc21b0a78"
   },
   "linear": {
     "note": "Archive member: linear-icon.svg. Official tiled app icon from Linear's brand kit; the untiled black mark is weak on dark backgrounds.",
@@ -1122,10 +1122,10 @@
     }
   },
   "littlebird": {
-    "none": {
-      "reason": "Logo not included in this release.",
-      "link": "https://docs.littlebird.ai/docs/mcp/"
-    }
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "95370628b37da047d1f75513630167c944666b6b9a0003a7bfbc6b3b3a9e7776",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/23/83/7c/23837c8b-e684-9140-0587-df0b4a2de661/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "43de9a32f26cb7e2bdfcc4532bfe5b136b646750b66601e050243cb59f195be0"
   },
   "logfire": {
     "none": {
