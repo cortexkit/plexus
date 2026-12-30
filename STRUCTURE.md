@@ -7,7 +7,7 @@ crates/
     src/                 One module per concern (see ARCHITECTURE.md code map)
     examples/            migration_rehearsal.rs
     tests/               Integration tests; fixtures/ holds vendored wire goldens
-  plexus-mail/           Unwired Gmail scanning, matching, and local delivery state
+  plexus-mail/           Gmail scanning, matching, and local delivery state
     tests/fixtures/      Shared matching cases for assigned mail
   plexus-module/         ck-plexus daemon and ck-plexus-admin operator CLI
     src/bin/             ck-plexus-admin
@@ -27,7 +27,7 @@ scripts/                 Test gate, trains, release, staging, deploy acceptance
 - **A vendor:** a new `catalog/<vendor>.jsonc`. Core's `manifest::tests::every_shipped_manifest_is_valid` and `crates/plexus-conformance/tests/it/shipped_catalog_ingests.rs` prove the manifest parses. Review output contracts as well as input schemas; credential-returning actions are never declared. See `docs/design/manifest-model.md`.
 - **A wire tool or operation:** a handler in the matching `crates/plexus-module/src/facade*.rs` or `management.rs` file, routed by `tool_dispatch.rs` and declared in `crates/plexus-module/src/manifest.rs`.
 - **A GitHub read:** use the separate `github_read` tool and its shared GitHub read implementation; the `github` facade serves only `bot_request`, `bindings.read`, and `bindings.read_for_agent`.
-- **An assigned Gmail read:** `crates/plexus-mail/` matches individual messages and checks them again before returning content or a count. It takes a transport and a clock, and provides an offline mailbox behind the `test-support` feature. The daemon does not call it yet.
+- **An assigned Gmail read:** `crates/plexus-mail/` matches individual messages and checks them again before returning content or a count. It owns the separate `mail-gmail.db` file and provides an offline mailbox for tests. `crates/plexus-module/src/mail/` checks the caller and the assignment owner, schedules looks and serves the operation and tool replies. `crates/plexus-core/src/governance/assigned_mail.rs` sends the three permitted calls to Gmail. The source is off in public builds.
 - **Fonso identity:** daemon scope stamps in `crates/plexus-core/src/scope.rs`, carried by route bindings in `crates/plexus-module/src/routes.rs`. Bot writes resolve the stamped Fonso's bound handle in `github/facade/gates.rs`; identity-token arguments are refused centrally before tool dispatch.
 - **A governance gate:** `authorize` in `crates/plexus-core/src/governance.rs`, with its gate checks in `governance/gates.rs`.
 - **The assigned-mail limit:** `crates/plexus-core/src/mail_limit.rs` identifies Gmail and the Fonso behind a call. `store/mail_limits.rs` keeps the owner's revisions, the startup check, and the restore journal. `store/requests.rs` checks the limit when a call is claimed. `crates/plexus-module/src/tool_provider.rs` leaves Gmail out of the Fonso's catalog; the plugin access list uses the same server check in `store/catalog_plugins/access.rs`.

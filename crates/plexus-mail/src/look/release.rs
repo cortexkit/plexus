@@ -95,6 +95,7 @@ pub fn next_batch(
             kept: &kept,
             gone: &gone,
             now_ms: clock.now_ms(),
+            supplied_position: request.accepted_position,
         },
     )?)
 }
@@ -198,10 +199,10 @@ pub fn open(
 }
 
 fn route_error(error: StoreError) -> Error {
-    if error == StoreError::Stale {
-        Error::Unavailable
-    } else {
-        error.into()
+    match error {
+        StoreError::Stale => Error::Unavailable,
+        StoreError::InvalidCursor => Error::InvalidCursor,
+        other => other.into(),
     }
 }
 

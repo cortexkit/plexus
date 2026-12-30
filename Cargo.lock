@@ -2385,6 +2385,7 @@ dependencies = [
  "p256",
  "plexus-conformance",
  "plexus-core",
+ "plexus-mail",
  "rusqlite",
  "rustls",
  "serde",

@@ -1439,7 +1439,13 @@ fn tools_for<'a>(
         ));
     }
     tools.retain(|tool| match preset {
-        Some("head" | "worker") => {
+        Some("head") => {
+            matches!(
+                tool.name.as_str(),
+                WEB_SEARCH_TOOL | CODE_SEARCH_TOOL | crate::mail::TOOL
+            )
+        }
+        Some("worker") => {
             matches!(tool.name.as_str(), WEB_SEARCH_TOOL | CODE_SEARCH_TOOL)
         }
         // Read-only lanes get code search alone; a lane that also needs web
@@ -1958,6 +1964,12 @@ fn catalog_answer(
                     CapabilityGuide::new(guide).with_section(section),
                 )
             })
+            .chain(selected(crate::mail::TOOL_CAPABILITY).then(|| {
+                (
+                    crate::mail::TOOL_CAPABILITY.to_owned(),
+                    CapabilityGuide::new(crate::mail::GUIDE.trim_end()),
+                )
+            }))
             .chain(
                 plugins
                     .guides
@@ -2090,14 +2102,28 @@ pub(super) fn reply_for_snapshot(
     if name == ops::TOOL_VIEWS {
         return crate::tool_display::views_reply(arguments);
     }
-    catalog_reply(arguments, plugins, CatalogReader::Default, fonso, store)
+    catalog_reply(
+        arguments,
+        plugins,
+        CatalogReader::Default,
+        fonso,
+        store,
+        false,
+    )
 }
 
 pub(super) fn display_catalog_reply(
     arguments: &Map<String, Value>,
     plugins: &PluginSnapshot,
 ) -> Result<Value, ErrorBody> {
-    catalog_reply(arguments, plugins, CatalogReader::Display, None, None)
+    catalog_reply(
+        arguments,
+        plugins,
+        CatalogReader::Display,
+        None,
+        None,
+        false,
+    )
 }
 
 /// Answer `tool.catalog` on a local code-program route. `granted` says
@@ -2115,7 +2141,19 @@ pub(super) fn code_program_catalog_reply(
         CatalogReader::CodeProgram(granted),
         Some(fonso),
         Some(store),
+        false,
     )
+}
+
+pub(super) fn assigned_mail_catalog_reply(
+    arguments: &Map<String, Value>,
+    plugins: &PluginSnapshot,
+    store: &PlexusStore,
+    fonso: Option<&str>,
+    program: Option<&dyn Fn(&str) -> bool>,
+) -> Result<Value, ErrorBody> {
+    let reader = program.map_or(CatalogReader::Default, CatalogReader::CodeProgram);
+    catalog_reply(arguments, plugins, reader, fonso, Some(store), true)
 }
 
 /// A flow's Fonso, and whether they may use the plugin installed on a
@@ -2136,7 +2174,7 @@ pub(super) fn flow_catalog_reply(
         None => CatalogReader::FlowInstall,
     };
     let fonso = fonso.map(|(agent, _)| agent);
-    catalog_reply(arguments, plugins, reader, fonso, Some(store))
+    catalog_reply(arguments, plugins, reader, fonso, Some(store), false)
 }
 
 fn catalog_reply(
@@ -2145,6 +2183,7 @@ fn catalog_reply(
     reader: CatalogReader<'_>,
     fonso: Option<&str>,
     store: Option<&PlexusStore>,
+    mail: bool,
 ) -> Result<Value, ErrorBody> {
     // The wire type permits additive members; this provider refuses axes it
     // cannot implement rather than silently returning the default catalog.
@@ -2171,20 +2210,29 @@ fn catalog_reply(
         ));
     }
     let (tools, facade_generation) = facade_catalog();
-    let generation = plugins
+    let mut generation = plugins
         .generation
         .as_ref()
         .unwrap_or(facade_generation)
         .clone();
-    let mut wire = catalog_answer(
-        &request,
-        tools.clone(),
-        generation,
-        plugins,
-        reader,
-        fonso,
-        store,
-    )?;
+    let mut tools = tools.clone();
+    let requested_direct = request
+        .params
+        .get("direct")
+        .and_then(Value::as_array)
+        .is_some_and(|tools| tools.iter().any(|name| name == crate::mail::TOOL));
+    if mail && !requested_direct {
+        let declared = crate::mail::tool_declaration();
+        let digest = schema_digest(&declared.schema).expect("mail tool schema is JCS-compatible");
+        let mut row = CatalogTool::new(crate::mail::TOOL, digest, 1, declared.schema)
+            .with_modes(vec![CallMode::Classic, CallMode::Codemode])
+            .with_capabilities(vec![crate::mail::TOOL_CAPABILITY.to_owned()]);
+        row.description = declared.description;
+        generation = plexus_core::jcs_sha256(&json!([generation, row]))
+            .expect("mail catalog definition is JCS-compatible");
+        tools.push(row);
+    }
+    let mut wire = catalog_answer(&request, tools, generation, plugins, reader, fonso, store)?;
     if request.digest_only == Some(true) {
         // CatalogAnswer decodes omitted tools but serializes an empty list;
         // the role's digest-only wire shape contains only these two members.

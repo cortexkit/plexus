@@ -1,3 +1,7 @@
+CREATE TABLE IF NOT EXISTS address_ids (
+    account TEXT PRIMARY KEY,
+    reference TEXT NOT NULL UNIQUE
+);
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY,
     generation TEXT NOT NULL,
@@ -12,6 +16,7 @@ CREATE TABLE IF NOT EXISTS assignments (
     revision TEXT NOT NULL,
     history TEXT NOT NULL,
     floor_ms INTEGER NOT NULL,
+    last_finished_ms INTEGER,
     high INTEGER NOT NULL DEFAULT 0,
     accepted INTEGER NOT NULL DEFAULT 0
 );
@@ -31,11 +36,20 @@ CREATE TABLE IF NOT EXISTS batches (
     assignment TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
     revision TEXT NOT NULL,
     position INTEGER NOT NULL,
+    position_ref TEXT NOT NULL,
+    checked_at_ms INTEGER NOT NULL,
     created_ms INTEGER NOT NULL,
     changed INTEGER NOT NULL DEFAULT 0,
     settled INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX IF NOT EXISTS batch_in_hand ON batches(assignment) WHERE NOT settled;
+CREATE TABLE IF NOT EXISTS batch_positions (
+    reference TEXT PRIMARY KEY,
+    assignment TEXT NOT NULL REFERENCES assignments(id) ON DELETE CASCADE,
+    revision TEXT NOT NULL,
+    position INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS batch_positions_by_assignment ON batch_positions(assignment);
 CREATE TABLE IF NOT EXISTS batch_members (
     reference TEXT NOT NULL REFERENCES batches(reference) ON DELETE CASCADE,
     position INTEGER NOT NULL,

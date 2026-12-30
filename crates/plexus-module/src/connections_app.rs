@@ -331,7 +331,7 @@ pub(super) async fn reply(
     }
 }
 
-async fn write_frame_body(
+pub(crate) async fn write_frame_body(
     writer: &mpsc::Sender<Frame>,
     request: &Frame,
     kind: FrameType,

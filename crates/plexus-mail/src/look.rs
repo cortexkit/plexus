@@ -122,6 +122,7 @@ pub enum Error {
     PermissionMissing,
     Unreadable,
     Unavailable,
+    InvalidCursor,
     AccountGone,
 }
 
@@ -137,11 +138,17 @@ impl From<google::UnreadableReply> for Error {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum LookResult {
     NoAssignments,
-    NotDue { state: State, next_ms: i64 },
-    Finished { next_ms: i64 },
+    NotDue {
+        state: State,
+        next_ms: i64,
+    },
+    Finished {
+        next_ms: i64,
+        changes: Vec<crate::store::MatchChange>,
+    },
 }
 
 /// Run at most one look. `woke` bypasses the normal pacing deadline after a
@@ -153,10 +160,27 @@ pub fn run(
     account: &str,
     woke: bool,
 ) -> Result<LookResult, Error> {
+    run_selected(store, gmail, clock, account, woke, |_, _| true)
+}
+
+/// A pooled look may cover only the assignments the caller can currently
+/// check. Paused assignments keep their own watermarks and can catch up later.
+pub fn run_selected(
+    store: &Store,
+    gmail: &mut impl Gmail,
+    clock: &impl Clock,
+    account: &str,
+    woke: bool,
+    selected: impl Fn(&str, &str) -> bool,
+) -> Result<LookResult, Error> {
     let start = clock.now_ms();
-    let Some(scan) = store.scan(account)?.filter(|s| !s.routes.is_empty()) else {
+    let Some(mut scan) = store.scan(account)? else {
         return Ok(LookResult::NoAssignments);
     };
+    scan.retain(|route| selected(&route.id, route.history.revision()));
+    if scan.routes.is_empty() {
+        return Ok(LookResult::NoAssignments);
+    }
     if let Some(next_ms) = scan
         .status
         .next_look_ms
@@ -167,20 +191,19 @@ pub fn run(
             next_ms,
         });
     }
-    let oldest_floor = scan
-        .routes
-        .iter()
-        .map(|route| route.floor_ms)
-        .min()
-        .expect("nonempty scan");
     let cut = start - RETENTION;
     let from = scan
-        .status
-        .last_finished_ms
-        .unwrap_or(oldest_floor)
-        .min(start - OVERLAP)
-        .max(oldest_floor)
-        .max(cut);
+        .routes
+        .iter()
+        .map(|route| {
+            scan.watermarks[&route.id]
+                .unwrap_or(route.floor_ms)
+                .min(start - OVERLAP)
+                .max(route.floor_ms)
+                .max(cut)
+        })
+        .min()
+        .expect("nonempty scan");
     let mut session = Session {
         store,
         gmail,
@@ -203,7 +226,7 @@ pub fn run(
             done.saturating_add(backoff(scan.failures)),
         ),
     };
-    store.finish(
+    let changes = store.finish(
         account,
         &scan,
         Finish {
@@ -215,7 +238,7 @@ pub fn run(
             admissions: observed.as_deref().unwrap_or_default(),
         },
     )?;
-    observed.map(|_| LookResult::Finished { next_ms })
+    observed.map(|_| LookResult::Finished { next_ms, changes })
 }
 
 fn failure_state(error: Error) -> State {

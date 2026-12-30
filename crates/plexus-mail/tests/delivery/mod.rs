@@ -7,7 +7,7 @@ use plexus_mail::{
 
 fn request<'a>(
     revision: &'a str,
-    position: Option<i64>,
+    position: Option<&'a str>,
     discard: Option<&'a str>,
 ) -> BatchRequest<'a> {
     BatchRequest {
@@ -22,7 +22,7 @@ fn request<'a>(
 fn next(
     setup: &mut Setup,
     revision: &str,
-    position: Option<i64>,
+    position: Option<&str>,
     discard: Option<&str>,
 ) -> BatchResult {
     ask_batch(setup, request(revision, position, discard))
@@ -79,7 +79,7 @@ fn widening_cannot_open_old_mail_and_narrowing_invalidates_existing_references()
         BatchResult::BatchChanged {
             revision: "1".into(),
             batch_ref: original.batch_ref.clone(),
-            position: original.position
+            position: original.position.clone(),
         }
     );
     assert_eq!(
@@ -87,7 +87,7 @@ fn widening_cannot_open_old_mail_and_narrowing_invalidates_existing_references()
         BatchResult::BatchChanged {
             revision: "1".into(),
             batch_ref: original.batch_ref.clone(),
-            position: original.position
+            position: original.position.clone(),
         }
     );
     let wide_batch = batch(ask_batch(
@@ -95,7 +95,7 @@ fn widening_cannot_open_old_mail_and_narrowing_invalidates_existing_references()
         BatchRequest {
             settle_previous: Some(PreviousSettlement {
                 revision: "1",
-                position: original.position,
+                position: &original.position,
                 batch_ref: &original.batch_ref,
                 disposition: PreviousDisposition::Discard,
             }),
@@ -181,11 +181,12 @@ fn reopen_after_admission_freeze_and_delivery_is_one_notice() {
             &db,
             &mut gmail,
             &clock,
-            request("1", Some(delivered.position), None)
+            request("1", Some(&delivered.position), None)
         )
         .unwrap(),
         BatchResult::Nothing {
-            position: delivered.position
+            position: Some(delivered.position.clone()),
+            more: false,
         }
     );
     let page = look::list(
@@ -206,7 +207,7 @@ fn reopen_after_admission_freeze_and_delivery_is_one_notice() {
             &db,
             &mut gmail,
             &clock,
-            request("1", Some(delivered.position + 10), None)
+            request("1", Some("not-issued-here"), None)
         )
         .unwrap(),
         BatchResult::PositionReset
@@ -214,7 +215,8 @@ fn reopen_after_admission_freeze_and_delivery_is_one_notice() {
     assert_eq!(
         look::next_batch(&db, &mut gmail, &clock, request("1", None, None)).unwrap(),
         BatchResult::Nothing {
-            position: delivered.position
+            position: None,
+            more: false,
         }
     );
 }
@@ -242,20 +244,16 @@ fn previous_batch_requires_exact_settlement_across_multiple_edits() {
             next(&mut setup, revision, None, None),
             BatchResult::BatchChanged {
                 revision: "1".into(),
-                position: original.position,
+                position: original.position.clone(),
                 batch_ref: original.batch_ref.clone(),
             }
         );
     }
     let changed = BatchResult::BatchChanged {
         revision: "1".into(),
-        position: original.position,
+        position: original.position.clone(),
         batch_ref: original.batch_ref.clone(),
     };
-    assert_eq!(
-        next(&mut setup, "3", Some(original.position), None),
-        changed
-    );
     assert_eq!(
         next(&mut setup, "3", None, Some(&original.batch_ref)),
         changed
@@ -263,7 +261,7 @@ fn previous_batch_requires_exact_settlement_across_multiple_edits() {
 
     let settlement = PreviousSettlement {
         revision: "1",
-        position: original.position,
+        position: &original.position,
         batch_ref: &original.batch_ref,
         disposition: PreviousDisposition::Accepted,
     };
@@ -273,7 +271,7 @@ fn previous_batch_requires_exact_settlement_across_multiple_edits() {
             ..settlement
         },
         PreviousSettlement {
-            position: original.position + 1,
+            position: "not-the-position",
             ..settlement
         },
         PreviousSettlement {
@@ -292,17 +290,6 @@ fn previous_batch_requires_exact_settlement_across_multiple_edits() {
             changed
         );
     }
-    assert_eq!(
-        ask_batch(
-            &mut setup,
-            BatchRequest {
-                settle_previous: Some(settlement),
-                ..request("3", Some(original.position), None)
-            }
-        ),
-        changed
-    );
-
     setup.clock.advance(MINUTE);
     let new_mail = setup.put("later");
     setup.scan();
@@ -314,7 +301,7 @@ fn previous_batch_requires_exact_settlement_across_multiple_edits() {
         },
     ));
     assert_eq!(later.count, 1);
-    assert!(later.position > original.position);
+    assert_ne!(later.position, original.position);
     assert_ne!(later.batch_ref, original.batch_ref);
     assert_eq!(
         ask_batch(
@@ -328,7 +315,7 @@ fn previous_batch_requires_exact_settlement_across_multiple_edits() {
     );
     let later_changed = BatchResult::BatchChanged {
         revision: "3".into(),
-        position: later.position,
+        position: later.position.clone(),
         batch_ref: later.batch_ref.clone(),
     };
     setup.gmail.set_labels(&new_mail, &["TRASH"]);
@@ -344,9 +331,10 @@ fn previous_batch_requires_exact_settlement_across_multiple_edits() {
         later_changed
     );
     assert_eq!(
-        next(&mut setup, "3", Some(later.position), None),
+        next(&mut setup, "3", Some(&later.position), None),
         BatchResult::Nothing {
-            position: later.position
+            position: Some(later.position),
+            more: false,
         }
     );
 
@@ -362,7 +350,8 @@ fn previous_batch_requires_exact_settlement_across_multiple_edits() {
     assert_eq!(
         next(&mut setup, "4", None, None),
         BatchResult::Nothing {
-            position: later.position
+            position: None,
+            more: false,
         }
     );
 }
@@ -380,14 +369,15 @@ fn cannot_shrink_frozen_batch_and_preserves_a_delivered_scope() {
     let changed = BatchResult::BatchChanged {
         revision: "1".into(),
         batch_ref: original.batch_ref.clone(),
-        position: original.position,
+        position: original.position.clone(),
     };
     assert_eq!(next(&mut setup, "1", None, None), changed);
     assert_eq!(next(&mut setup, "1", None, Some("other")), changed);
     assert_eq!(
-        next(&mut setup, "1", Some(original.position), None),
+        next(&mut setup, "1", Some(&original.position), None),
         BatchResult::Nothing {
-            position: original.position
+            position: Some(original.position),
+            more: false,
         }
     );
     assert_eq!(
@@ -401,7 +391,8 @@ fn cannot_shrink_frozen_batch_and_preserves_a_delivered_scope() {
     assert_eq!(
         next(&mut setup, "1", None, None),
         BatchResult::Nothing {
-            position: original.position
+            position: None,
+            more: false,
         }
     );
 }
@@ -420,31 +411,37 @@ fn discarded_and_undelivered_gone_mail_can_return_at_a_new_position() {
     ));
     assert_eq!(
         next(&mut setup, "1", None, Some(&first.batch_ref)),
-        BatchResult::Nothing { position: 0 }
+        BatchResult::Nothing {
+            position: None,
+            more: false
+        }
     );
     setup.gmail.set_labels(&id, &["INBOX"]);
     setup.scan();
     let next = batch(next(&mut setup, "1", None, Some(&first.batch_ref)));
-    assert!(next.position > first.position);
+    assert_ne!(next.position, first.position);
     assert_ne!(next.batch_ref, first.batch_ref);
 }
 
 #[test]
-fn expired_frozen_batch_requires_settlement_and_leaves_a_gap() {
+fn expired_frozen_batch_cannot_be_settled_or_replayed() {
     let mut setup = Setup::new();
     setup.clock.advance(MINUTE);
     setup.put("a");
     setup.scan();
     let first = batch(next(&mut setup, "1", None, None));
     setup.clock.advance(30 * DAY);
-    assert!(matches!(
+    assert_eq!(
         next(&mut setup, "1", None, None),
-        BatchResult::BatchChanged { .. }
-    ));
-    assert!(setup.db.gap(ASSIGNMENT, "1").unwrap().is_none());
+        BatchResult::PositionReset
+    );
+    assert!(setup.db.gap(ASSIGNMENT, "1").unwrap().is_some());
     assert_eq!(
         next(&mut setup, "1", None, Some(&first.batch_ref)),
-        BatchResult::Nothing { position: 0 }
+        BatchResult::Nothing {
+            position: None,
+            more: false
+        }
     );
     assert!(setup.db.gap(ASSIGNMENT, "1").unwrap().is_some());
 }

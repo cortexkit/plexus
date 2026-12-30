@@ -109,6 +109,11 @@ pub(super) fn spawn_background_tasks(
     // so an abandoned poll leaves the cursor unadvanced and the events
     // unwritten, which is the correct outcome.
     let mut tasks = BackgroundTasks::default();
+    if state.runtime.mail.is_some() {
+        tasks.start("assigned mail", TASK_SHUTDOWN_GRACE, |stop| {
+            crate::mail::spawn(Arc::clone(&state), stop)
+        });
+    }
     tasks.start("watch.github lease", TASK_SHUTDOWN_GRACE, |stop| {
         let state = Arc::clone(&state);
         let connection_file = connection_file.to_owned();

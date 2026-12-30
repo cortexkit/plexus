@@ -175,6 +175,62 @@ impl Watches {
         });
         Ok(())
     }
+
+    pub(crate) async fn start_mail(
+        self: &Arc<Self>,
+        mail: &crate::mail::Service,
+        writer: &mpsc::Sender<Frame>,
+        frame: Frame,
+        permits: (
+            tokio::sync::OwnedSemaphorePermit,
+            tokio::sync::OwnedSemaphorePermit,
+        ),
+    ) -> Result<(), ModuleError> {
+        let key = coordinates(&frame);
+        let (cancel, cancelled) = oneshot::channel();
+        {
+            let mut open = self.open.lock().unwrap_or_else(|e| e.into_inner());
+            let Entry::Vacant(slot) = open.entry(key) else {
+                return Ok(());
+            };
+            slot.insert(Some(cancel));
+        }
+        let mut changes = mail.changes();
+        let writer = writer.clone();
+        let watches = self.clone();
+        tokio::spawn(async move {
+            let _permits = permits;
+            let stream = async {
+                loop {
+                    let digest = changes.borrow_and_update().to_string();
+                    if write_frame_body(
+                        &writer,
+                        &frame,
+                        FrameType::StreamData,
+                        &json!({"result":{"digest":digest}}),
+                    )
+                    .await
+                    .is_err()
+                        || changes.changed().await.is_err()
+                    {
+                        break;
+                    }
+                }
+            };
+            tokio::select! {
+                _ = cancelled => {},
+                _ = writer.closed() => {},
+                _ = stream => {},
+            }
+            let _ = write_frame_bytes(&writer, &frame, FrameType::StreamEnd, Vec::new()).await;
+            watches
+                .open
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&key);
+        });
+        Ok(())
+    }
 }
 
 fn coordinates(frame: &Frame) -> Key {

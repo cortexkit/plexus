@@ -842,6 +842,11 @@ pub(crate) fn refresh_tools(state: &ModuleState, ids: Vec<String>, refresh: bool
 /// for the others that starts when their sign-in is bound.
 pub(crate) fn installs_applied(state: &ModuleState, ids: Vec<String>, refresh: bool) {
     refresh_tools(state, ids.clone(), refresh);
+    if refresh || !ids.is_empty() {
+        if let Some(mail) = &state.runtime.mail {
+            mail.invalidate();
+        }
+    }
     for id in &ids {
         ask_for_first_list(state, id);
     }

@@ -486,6 +486,7 @@ fn spawn_with_reconnect_delay(
                             // Plugins share this vault watch and re-list their
                             // own scoped view.
                             state.runtime.catalog_plugin_wakes.vault.notify_one();
+                            if let Some(mail) = &state.runtime.mail { mail.invalidate(); }
                             blocking_section(|| reconcile.list_and_reconcile(&state, peer.as_ref(), plexus_core::storage::now_ms(), true));
                         }
                         _ = state.runtime.app_import_wake.notified() => {

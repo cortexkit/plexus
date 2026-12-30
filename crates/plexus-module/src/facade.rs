@@ -625,7 +625,24 @@ fn facade_tool_reply_inner(
             .and_then(CallScope::plugin_flow_agent)
             .filter(|_| automations);
         let flow_install = automations && route_scope.is_none();
-        let answer = if name == cortexkit_role_tool_provider::ops::TOOL_CATALOG
+        let binding = route_bindings.binding(frame.header.channel, frame.header.epoch)?;
+        let mail_offer = name == cortexkit_role_tool_provider::ops::TOOL_CATALOG
+            && crate::mail::offer(state.runtime.mail.as_deref(), binding.as_ref());
+        let answer = if mail_offer {
+            let agent = route_scope
+                .as_ref()
+                .and_then(|scope| scope.agent_id.as_deref());
+            let granted = |connection: &str| {
+                agent.is_some_and(|id| state.runtime.engine.plugin_granted_now(connection, id))
+            };
+            tool_provider::assigned_mail_catalog_reply(
+                arguments,
+                &plugins,
+                state.store(),
+                agent,
+                local_code_program.then_some(&granted as &dyn Fn(&str) -> bool),
+            )
+        } else if name == cortexkit_role_tool_provider::ops::TOOL_CATALOG
             && principal::is_tool_display_reader(&principal)
         {
             tool_provider::display_catalog_reply(arguments, &plugins)
