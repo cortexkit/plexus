@@ -1472,6 +1472,11 @@
       "about": "The action reads but does not change anything."
     },
     {
+      "code": "effect_unknown",
+      "as": "value",
+      "about": "The service doesn't say what the action does."
+    },
+    {
       "code": "email",
       "as": "label",
       "about": "Heading above the email that will be sent."
@@ -1492,6 +1497,18 @@
       "code": "keep_their_access",
       "as": "sentence",
       "about": "Reassure the person that the update keeps existing grants."
+    },
+    {
+      "code": "may_change_data",
+      "as": "sentence",
+      "about": "The service doesn't mark this tool, so nobody knows whether it changes data.",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "thing",
+          "of": "plugin"
+        }
+      ]
     },
     {
       "code": "missing",
