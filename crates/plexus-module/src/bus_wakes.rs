@@ -384,6 +384,9 @@ async fn run_change_watch(state: Arc<ModuleState>, source: impl ChangesSource) {
             let _open = state.runtime.catalog_plugin_wakes.install_watches.open();
             failures = 0;
             if watched_before {
+                if let Some(mail) = &state.runtime.mail {
+                    mail.invalidate();
+                }
                 // A replacement snapshot may omit marker keys. Fold it into
                 // one wake for each sweep.
                 if let WatchEvent::Snapshot { entries, .. } = watch.next().await? {
@@ -399,6 +402,9 @@ async fn run_change_watch(state: Arc<ModuleState>, source: impl ChangesSource) {
         }
         .await;
         if let Err(error) = result {
+            if let Some(mail) = &state.runtime.mail {
+                mail.invalidate();
+            }
             if !logged {
                 tracing::info!(
                     target: "bus",
@@ -486,6 +492,9 @@ async fn consume_changes<W: RegisterWatch + ?Sized>(
                     wake_install(state, &entry);
                     match entry.key.as_str() {
                         "registry" => ownership.pending = true,
+                        "mail" => {
+                            if let Some(mail) = &state.runtime.mail { mail.invalidate(); }
+                        }
                         "agents" => {
                             agents.pending = true;
                             state.runtime.github_bot_package.agents_changed.notify_one();

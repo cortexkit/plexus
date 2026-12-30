@@ -165,6 +165,25 @@ impl RouteFactBus {
             .await
     }
 
+    pub(crate) async fn publish_mail_matches(
+        &self,
+        module: &str,
+        body: &serde_json::Value,
+    ) -> Result<(), &'static str> {
+        let client = self.session()?;
+        let account = client.acct();
+        AccountNames::derive(account).map_err(|_| "ckbus_invalid_account")?;
+        // This is a local invalidation, not an event with a stored body.
+        let subject = format!("ck.{account}.live.{module}.mail_matches_changed.v1");
+        let bytes = serde_json::to_vec(body).map_err(|_| "mail_hint_invalid")?;
+        client
+            .connection()
+            .client()
+            .publish(subject, bytes.into())
+            .await
+            .map_err(|_| "mail_hint_unavailable")
+    }
+
     pub(crate) async fn publish_plugin_notice(
         &self,
         event: &str,

@@ -58,12 +58,25 @@ pub fn next_batch(
     clock: &impl Clock,
     request: BatchRequest<'_>,
 ) -> Result<BatchResult, Error> {
+    next_batch_verified(store, gmail, clock, request, || true)
+}
+
+/// Verify live authority again before advancing past anything that was
+/// rechecked at Google. A reply that cannot be released must not skip mail.
+pub fn next_batch_verified(
+    store: &Store,
+    gmail: &mut impl Gmail,
+    clock: &impl Clock,
+    request: BatchRequest<'_>,
+    still_authorized: impl FnOnce() -> bool,
+) -> Result<BatchResult, Error> {
     let route = store
         .route(request.assignment_id, request.revision)
         .map_err(route_error)?;
     let (pending, accepted, candidates) =
         match store.prepare_batch(&route, request, clock.now_ms(), BATCH_CALLS)? {
             BatchWork::Reset => return Ok(BatchResult::PositionReset),
+            BatchWork::SettlementRefused => return Ok(BatchResult::SettlementRefused),
             BatchWork::Changed(pending) => return Ok(changed(pending)),
             BatchWork::Check {
                 pending,
@@ -86,6 +99,9 @@ pub fn next_batch(
             Checked::Excludes => {}
         }
     }
+    if !still_authorized() {
+        return Err(Error::Temporary);
+    }
     Ok(store.finish_batch(
         &route,
         BatchCheck {
@@ -95,6 +111,7 @@ pub fn next_batch(
             kept: &kept,
             gone: &gone,
             now_ms: clock.now_ms(),
+            supplied_position: request.accepted_position,
         },
     )?)
 }
@@ -198,10 +215,10 @@ pub fn open(
 }
 
 fn route_error(error: StoreError) -> Error {
-    if error == StoreError::Stale {
-        Error::Unavailable
-    } else {
-        error.into()
+    match error {
+        StoreError::Stale => Error::Unavailable,
+        StoreError::InvalidCursor => Error::InvalidCursor,
+        other => other.into(),
     }
 }
 

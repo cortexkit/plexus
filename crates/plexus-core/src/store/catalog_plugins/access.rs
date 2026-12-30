@@ -82,6 +82,8 @@ pub(super) fn labels_on_conn<'a>(
 pub struct PluginAccessEntry {
     pub package: String,
     pub state: PluginAccessState,
+    /// Assigned-mail limits block use independently of the underlying grant.
+    pub limited: bool,
     /// The access comes from a permission that a person signed for several computers.
     pub shared: bool,
     pub tag: Option<String>,
@@ -1099,20 +1101,34 @@ impl PlexusStore {
         &self,
         agent_id: &str,
     ) -> Result<Vec<PluginAccessEntry>, StoreError> {
+        self.catalog_plugin_access_rows(agent_id, false)
+    }
+
+    pub fn catalog_plugin_access_for_operator(
+        &self,
+        agent_id: &str,
+    ) -> Result<Vec<PluginAccessEntry>, StoreError> {
+        self.catalog_plugin_access_rows(agent_id, true)
+    }
+
+    fn catalog_plugin_access_rows(
+        &self,
+        agent_id: &str,
+        include_limited: bool,
+    ) -> Result<Vec<PluginAccessEntry>, StoreError> {
         self.inner.with_read(|conn| {
-            let mut installs = installs_on_conn(conn)?;
-            if crate::storage::mail_limits::is_limited_on_conn(conn, agent_id)? {
-                let mut visible = Vec::with_capacity(installs.len());
-                for install in installs {
-                    if !crate::storage::mail_limits::connection_is_gmail_on_conn(
+            let restricted = crate::storage::mail_limits::is_limited_on_conn(conn, agent_id)?;
+            let mut installs = Vec::new();
+            for install in installs_on_conn(conn)? {
+                let limited = restricted
+                    && crate::storage::mail_limits::connection_is_gmail_on_conn(
                         conn,
                         OWNER,
                         &install.connection_id,
-                    )? {
-                        visible.push(install);
-                    }
+                    )?;
+                if include_limited || !limited {
+                    installs.push((install, limited));
                 }
-                installs = visible;
             }
             if installs.is_empty() {
                 return Ok(Vec::new());
@@ -1127,7 +1143,7 @@ impl PlexusStore {
             };
             installs
                 .into_iter()
-                .map(|install| {
+                .map(|(install, limited)| {
                     let pending = || {
                         self.plugin_recovery.is_pending(|packages| {
                             packages.values().any(|name| name == &install.package)
@@ -1155,6 +1171,7 @@ impl PlexusStore {
                         title: install.capability_title,
                         package: install.package,
                         state,
+                        limited,
                         shared,
                         permission_id,
                         fleet,

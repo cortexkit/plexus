@@ -192,6 +192,9 @@ fn list_reply(entries: &[PluginAccessEntry]) -> Value {
         let mut row = serde_json::Map::new();
         row.insert("package".into(), json!(entry.package));
         row.insert("state".into(), json!(state_name(entry.state)));
+        if entry.limited {
+            row.insert("limited".into(), json!(true));
+        }
         if entry.shared {
             row.insert("shared".into(), json!(true));
         }
@@ -284,7 +287,13 @@ async fn prepare<'a>(
         let agent_id = parse_list(request.get("params").unwrap_or(&Value::Null))?;
         crate::fleet_guard::first_book::page(state, Some(agent_id), None).await;
         return Err(
-            match blocking_section(|| state.store().catalog_plugin_access_list(agent_id)) {
+            match blocking_section(|| {
+                if prefrontal_service(binding) {
+                    state.store().catalog_plugin_access_list(agent_id)
+                } else {
+                    state.store().catalog_plugin_access_for_operator(agent_id)
+                }
+            }) {
                 Ok(entries) => list_reply(&entries),
                 Err(error) => store_failure(&error),
             },

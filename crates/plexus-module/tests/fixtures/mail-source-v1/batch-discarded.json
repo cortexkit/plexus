@@ -1,0 +1,23 @@
+{
+  "reply": {
+    "body": {
+      "result": {
+        "batch_ref": "opaque-7",
+        "checked_at_ms": 1798586160000,
+        "count": 1,
+        "outcome": "batch",
+        "position": "opaque-8"
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "mail.next_batch",
+    "params": {
+      "accepted_position": null,
+      "assignment_id": "00000000000000000000000000000004",
+      "discard_batch_ref": "opaque-3",
+      "revision": "7"
+    }
+  }
+}

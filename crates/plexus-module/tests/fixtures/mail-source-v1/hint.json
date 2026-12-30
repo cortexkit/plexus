@@ -1,0 +1,11 @@
+{
+  "reply": {
+    "body": {
+      "assignment_id": "00000000000000000000000000000004",
+      "change_id": "opaque-2",
+      "revision": "7"
+    },
+    "subject": "ck.{account}.live.plexus.mail_matches_changed.v1"
+  },
+  "request": null
+}

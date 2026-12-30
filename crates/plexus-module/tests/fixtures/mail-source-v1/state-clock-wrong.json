@@ -1,0 +1,23 @@
+{
+  "reply": {
+    "body": {
+      "result": {
+        "assignment_id": "00000000000000000000000000000004",
+        "last_checked_ms": 1798586160000,
+        "next_check_ms": 1798586220000,
+        "revision": "7",
+        "state": {
+          "code": "clock_wrong"
+        }
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "mail.source_state",
+    "params": {
+      "assignment_id": "00000000000000000000000000000004",
+      "revision": "7"
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "reply": {
+    "body": {
+      "result": {
+        "addresses": [
+          {
+            "account_name": "billing@example.com",
+            "address": "billing@example.com",
+            "address_id": "opaque-1",
+            "can_assign": true
+          }
+        ],
+        "source": "gmail"
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "mail.source_addresses",
+    "params": {}
+  }
+}

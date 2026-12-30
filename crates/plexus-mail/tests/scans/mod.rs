@@ -300,7 +300,126 @@ fn four_hundred_seeded_arrival_runs_match_the_model() {
         setup.scan();
         observe_positions(&setup, &mut high, &mut seen, seed);
         assert_eq!(seen, expected, "seed {seed}");
+        model_delivery(&mut setup, first, seed);
         setup.db.remove_account(ACCOUNT).unwrap();
+    }
+}
+
+fn model_delivery(setup: &mut Setup, start: i64, seed: u64) {
+    use plexus_mail::store::{BatchRequest, BatchResult, PreviousDisposition, PreviousSettlement};
+
+    fn draw(
+        setup: &mut Setup,
+        revision: &str,
+        position: Option<&str>,
+        settle: Option<PreviousSettlement<'_>>,
+    ) -> BatchResult {
+        look::next_batch(
+            &setup.db,
+            &mut setup.gmail,
+            &setup.clock,
+            BatchRequest {
+                assignment_id: ASSIGNMENT,
+                revision,
+                accepted_position: position,
+                discard_batch_ref: None,
+                settle_previous: settle,
+            },
+        )
+        .unwrap()
+    }
+    let nothing = BatchResult::Nothing {
+        position: None,
+        more: false,
+    };
+    assert_eq!(
+        draw(setup, "1", Some("foreign-position"), None),
+        BatchResult::PositionReset,
+        "seed {seed}"
+    );
+    assert!(setup.db.gap(ASSIGNMENT, "1").unwrap().is_some());
+    assert_eq!(
+        draw(setup, "1", None, None),
+        nothing,
+        "pre-reset mail in seed {seed}"
+    );
+    setup.clock.advance(MINUTE);
+    setup.put("post-reset");
+    setup.scan();
+    let BatchResult::Batch(old) = draw(setup, "1", None, None) else {
+        panic!("lost post-reset mail in seed {seed}");
+    };
+    assert_eq!(old.count, 1);
+
+    setup.clock.advance(MINUTE);
+    let edited = setup.clock.now_ms();
+    setup
+        .db
+        .apply_assignment(
+            ACCOUNT,
+            ASSIGNMENT,
+            Some("1"),
+            &History::new(
+                ADDRESS.into(),
+                start,
+                vec![
+                    version("1", start, Some(edited), rule(&[ADA], Some("Invoice"))),
+                    version("2", edited, None, rule(&[ADA], Some("Invoice"))),
+                ],
+            )
+            .unwrap(),
+            edited,
+        )
+        .unwrap();
+    let settle = PreviousSettlement {
+        revision: "1",
+        position: &old.position,
+        batch_ref: &old.batch_ref,
+        disposition: if seed % 2 == 0 {
+            PreviousDisposition::Accepted
+        } else {
+            PreviousDisposition::Discard
+        },
+    };
+    if seed % 4 >= 2 {
+        setup.clock.advance(30 * DAY - MINUTE);
+        setup.put("waiting-after-expiry");
+        setup.scan();
+        assert_eq!(
+            draw(setup, "2", None, Some(settle)),
+            BatchResult::PositionReset,
+            "expired proof in seed {seed}"
+        );
+        assert_eq!(
+            draw(setup, "2", None, Some(settle)),
+            BatchResult::SettlementRefused
+        );
+        let current = draw(setup, "2", None, None);
+        let BatchResult::Batch(new) = current else {
+            panic!("lost newer mail in seed {seed}");
+        };
+        assert_eq!(new.count, 1);
+        assert_ne!(new.position, old.position);
+    } else {
+        assert_eq!(
+            draw(setup, "2", None, None),
+            BatchResult::BatchChanged {
+                revision: "1".into(),
+                position: old.position.clone(),
+                batch_ref: old.batch_ref.clone(),
+            }
+        );
+        let current = draw(setup, "2", None, Some(settle));
+        if seed % 2 == 0 {
+            assert_eq!(current, nothing, "accepted mail replayed in seed {seed}");
+        } else {
+            let BatchResult::Batch(ref replacement) = current else {
+                panic!("discarded mail lost in seed {seed}");
+            };
+            assert_eq!(replacement.count, 1);
+            assert_ne!(replacement.position, old.position);
+        }
+        assert_eq!(draw(setup, "2", None, Some(settle)), current);
     }
 }
 

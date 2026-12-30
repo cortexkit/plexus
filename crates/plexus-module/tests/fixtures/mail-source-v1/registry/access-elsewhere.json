@@ -1,0 +1,49 @@
+{
+  "caller": "reserved:cerebellum",
+  "reply": {
+    "result": {
+      "assignments": [
+        {
+          "address": "billing+uk@example.com",
+          "address_id": "address-1",
+          "agent_id": "agent_0123456789abcdef",
+          "assignment_id": "00000000000000000000000000000004",
+          "computer_id": "01010101010101010101010101010101",
+          "effective_ms": 1700,
+          "history": [
+            {
+              "effective_ms": 700,
+              "revision": "1",
+              "rule": {
+                "all_new": true
+              },
+              "until_ms": 1700
+            }
+          ],
+          "module_id": "cerebellum",
+          "revision": "2",
+          "rule": {
+            "from": [
+              "partner@example.org"
+            ]
+          },
+          "source": "apple_mail",
+          "state": "active"
+        }
+      ],
+      "broad_access_restricted": true,
+      "log_position": "11",
+      "residence": "elsewhere",
+      "residence_revision": "1",
+      "restriction_revision": "1",
+      "sync_state": "current"
+    }
+  },
+  "request": {
+    "method": "mail.access",
+    "params": {
+      "agent_id": "agent_0123456789abcdef",
+      "fresh": true
+    }
+  }
+}

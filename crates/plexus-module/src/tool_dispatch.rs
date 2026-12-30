@@ -112,9 +112,13 @@ pub(super) async fn handle_frame(
             };
             // Catalog consumption and agent moves bind separate services. The
             // Entorhinal principal alone does not admit catalog calls here.
-            let catalog_route =
-                !binding.agent_data && catalog_consumer::is_caller(Some(&binding.principal));
-            let body = ((federated_route || binding.connections_app || catalog_route)
+            let catalog_route = !binding.agent_data
+                && !binding.mail_management
+                && catalog_consumer::is_caller(Some(&binding.principal));
+            let body = ((federated_route
+                || binding.connections_app
+                || catalog_route
+                || binding.mail_management)
                 && frame.body.len() <= MAX_REQUEST_BYTES)
                 .then(|| serde_json::from_slice::<Value>(&frame.body).ok())
                 .flatten();
@@ -123,6 +127,15 @@ pub(super) async fn handle_frame(
                 .and_then(|body| body.get("method"))
                 .and_then(Value::as_str);
             let app_method = method.filter(|method| connections_app::is_method(method));
+            let mail_method = method.filter(|method| mail::is_method(method));
+            let mail_owner_route =
+                binding.mail_management && catalog_consumer::is_caller(Some(&binding.principal));
+            if mail_method.is_some_and(|method| !mail::admitted(method, &binding))
+                || (mail_owner_route && mail_method.is_none())
+            {
+                mail::operation_reply(writer, &frame, Err(mail::unadmitted())).await?;
+                return Ok(true);
+            }
             let operator_op = method.and_then(app_ops::Method::parse);
             if let Some(op) = operator_op.filter(|op| !op.admitted(&binding)) {
                 connections_app::reply(writer, &frame, Err(app_ops::unadmitted(op))).await?;
@@ -161,9 +174,14 @@ pub(super) async fn handle_frame(
                     return Ok(true);
                 }
             }
-            let principal_permit = binding.admission.try_acquire_owned();
+            let principal_permit = binding.admission.clone().try_acquire_owned();
             let permit = route_bindings.in_flight.clone().try_acquire_owned();
             let (Ok(permit), Ok(principal_permit)) = (permit, principal_permit) else {
+                if mail_method.is_some() {
+                    mail::operation_reply(writer, &frame, Err(json!({"code":"resource_exhausted",
+                        "message":"Service Connections is serving too many requests", "transmission":"not_sent"}))).await?;
+                    return Ok(true);
+                }
                 if binding.agent_data {
                     connections_app::reply(
                         writer,
@@ -196,6 +214,35 @@ pub(super) async fn handle_frame(
                         tracing::warn!(target: "wire", %error, "could not send agent-data reply");
                     }
                 });
+                return Ok(true);
+            }
+            if let Some(method) = mail_method {
+                let watch = mail::watch_method(method);
+                let request = body.expect("mail method decoded");
+                if watch {
+                    let Some(service) = state.runtime.mail.as_ref() else {
+                        mail::operation_reply(writer, &frame, Err(mail::unadmitted())).await?;
+                        return Ok(true);
+                    };
+                    if !mail::watch_request(request) {
+                        mail::operation_reply(writer, &frame, Err(json!({"code":"invalid_request",
+                            "message":"The mail watch request is not valid.","transmission":"not_sent"}))).await?;
+                        return Ok(true);
+                    }
+                    route_bindings
+                        .connections_watches
+                        .start_mail(service, writer, frame, (permit, principal_permit))
+                        .await?;
+                } else {
+                    let state = Arc::clone(state);
+                    let writer = writer.clone();
+                    tokio::spawn(async move {
+                        let _permits = (permit, principal_permit);
+                        let result = tokio::task::spawn_blocking(move || mail::serve(&state, &binding, request)).await
+                            .unwrap_or_else(|_| Err(json!({"code":"source_unavailable","message":"Gmail can't be read right now. Try again in a few minutes.","transmission":"failed"})));
+                        let _ = mail::operation_reply(&writer, &frame, result).await;
+                    });
+                }
                 return Ok(true);
             }
             if binding.fleet_guard {
@@ -655,6 +702,34 @@ pub(super) async fn handle_tool_request_with_reply_guard(
     }
     // Bulk reads use the facade's identical validation and refusal rendering.
     let method = object.get("method").and_then(Value::as_str);
+    if state.runtime.mail.is_some() && method.is_some_and(mail::is_method) {
+        return mail::operation_reply(writer, &frame, Err(mail::unadmitted())).await;
+    }
+    if state.runtime.mail.is_some()
+        && !object.contains_key("method")
+        && object.get("name").and_then(Value::as_str) == Some(mail::TOOL)
+    {
+        let binding = route_bindings.binding(channel, epoch)?;
+        let answer = blocking_section(|| {
+            mail::call_tool(
+                state.runtime.mail.as_deref(),
+                binding.as_ref(),
+                object.get("arguments").cloned().unwrap_or(Value::Null),
+            )
+        });
+        if !budget.caller_waits(route_bindings, (channel, epoch)) {
+            return Ok(());
+        }
+        return send_tool_response(
+            writer,
+            frame.header.ver,
+            channel,
+            epoch,
+            correlation,
+            answer,
+        )
+        .await;
+    }
     let operator_route = operator_confirmation::ConfirmRoute {
         route: RouteFrameContext {
             version: frame.header.ver,

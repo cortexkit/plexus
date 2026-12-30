@@ -1,0 +1,21 @@
+{
+  "reply": {
+    "body": {
+      "result": {
+        "outcome": "not_now",
+        "state": {
+          "code": "sign_in_needed"
+        }
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "method": "mail.next_batch",
+    "params": {
+      "accepted_position": "opaque-8",
+      "assignment_id": "00000000000000000000000000000004",
+      "revision": "7"
+    }
+  }
+}

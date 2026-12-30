@@ -16,7 +16,7 @@ description = "The ck-plexus connectors-plane subc module"
 # Cargo would then build the library twice before each run of its tests. Without
 # the feature lib.rs stops the build and names the command. Each [[test]] below
 # asks for the feature, so that naming one without it is an error too.
-test-support = ["plexus-core/test-support"]
+test-support = ["plexus-core/test-support", "plexus-mail/test-support"]
 
 [[bin]]
 name = "ck-plexus"

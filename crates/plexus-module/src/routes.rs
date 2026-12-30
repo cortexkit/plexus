@@ -28,6 +28,7 @@ pub(super) struct RouteBinding {
     device: Option<PressDevice>,
     pub(super) peer_build: Option<String>,
     pub(super) connections_app: bool,
+    pub(super) mail_management: bool,
     pub(super) agent_data: bool,
     /// Connected Devices' own route for signed permission records. It serves
     /// those three operations and nothing else.
@@ -185,6 +186,7 @@ impl RouteBindings {
                 device: None,
                 peer_build,
                 connections_app,
+                mail_management: false,
                 agent_data: false,
                 fleet_guard: false,
             },
@@ -244,6 +246,18 @@ impl RouteBindings {
             .get_mut(&(channel, epoch))
             .ok_or_else(|| ModuleError::Message("fleet guard route bind was lost".into()))?;
         binding.fleet_guard = true;
+        Ok(())
+    }
+
+    fn mark_mail_management(&self, channel: u16, epoch: u32) -> Result<(), ModuleError> {
+        let mut routes = self
+            .inner
+            .write()
+            .map_err(|_| ModuleError::Message("route binding state was poisoned".into()))?;
+        let binding = routes
+            .get_mut(&(channel, epoch))
+            .ok_or_else(|| ModuleError::Message("mail route bind was lost".into()))?;
+        binding.mail_management = true;
         Ok(())
     }
 
@@ -410,6 +424,15 @@ pub(super) async fn handle_control_request(
             // the install card. Its unscoped Classic route serves only the two
             // consumer operations and confers no first-party connector standing.
             let catalog_caller = catalog_consumer::is_caller(principal.as_ref());
+            let mail_management = state.runtime.mail.is_some()
+                && matches!(
+                    &target,
+                    subc_protocol::RouteTarget::ManagementSurface { .. }
+                )
+                && scope.is_none()
+                && mode == CallMode::Classic;
+            // This exception is limited to mail.source_addresses at dispatch.
+            let mail_owner = catalog_caller && mail_management;
             let catalog_service = matches!(target, subc_protocol::RouteTarget::InternalService { service_id, .. } if service_id == catalog_consumer::SERVICE);
             let catalog_consumer =
                 catalog_caller && catalog_service && scope.is_none() && mode == CallMode::Classic;
@@ -424,6 +447,7 @@ pub(super) async fn handle_control_request(
                 .as_ref()
                 .is_some_and(principal::is_tool_display_reader);
             if !agent_service
+                && !mail_owner
                 && (((catalog_caller || catalog_service) && !catalog_consumer)
                     || (!federated::is_callosum(principal.as_ref())
                         && !catalog_consumer
@@ -546,6 +570,9 @@ pub(super) async fn handle_control_request(
                     }
                     if fleet_guard {
                         route_bindings.mark_fleet_guard(route_channel, epoch)?;
+                    }
+                    if mail_management {
+                        route_bindings.mark_mail_management(route_channel, epoch)?;
                     }
                 }
                 Err(ModuleError::RouteCapacity) => {

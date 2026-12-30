@@ -1,0 +1,23 @@
+{
+  "caller": "reserved:cerebellum",
+  "reply": {
+    "result": {
+      "log_position": "11",
+      "next_cursor": "agent_0123456789abcdef",
+      "restrictions": [
+        {
+          "agent_id": "agent_0123456789abcdef",
+          "broad_access_restricted": true,
+          "restriction_revision": "1"
+        }
+      ],
+      "sync_state": "current"
+    }
+  },
+  "request": {
+    "method": "mail.restrictions",
+    "params": {
+      "limit": 1
+    }
+  }
+}

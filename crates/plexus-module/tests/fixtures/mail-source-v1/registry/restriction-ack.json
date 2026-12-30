@@ -1,0 +1,16 @@
+{
+  "caller": "reserved:plexus",
+  "reply": {
+    "result": {
+      "acked": true,
+      "restriction_revision": "1"
+    }
+  },
+  "request": {
+    "method": "mail.restriction_ack",
+    "params": {
+      "agent_id": "agent_0123456789abcdef",
+      "restriction_revision": "1"
+    }
+  }
+}

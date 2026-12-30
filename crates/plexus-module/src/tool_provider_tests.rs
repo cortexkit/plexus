@@ -140,8 +140,15 @@ fn only_search_tools_declare_a_version_wherever_the_catalog_serves_them() {
         (json!({}), CatalogReader::Display, &search[..]),
         (json!({}), CatalogReader::CodeProgram(&granted), &search[..]),
     ] {
-        let wire =
-            catalog_reply(arguments.as_object().unwrap(), &plugins, reader, None, None).unwrap();
+        let wire = catalog_reply(
+            arguments.as_object().unwrap(),
+            &plugins,
+            reader,
+            None,
+            None,
+            false,
+        )
+        .unwrap();
         let versioned: Vec<_> = wire["tools"]
             .as_array()
             .unwrap()
@@ -809,6 +816,7 @@ fn catalog_selection_caps_optional_guides_without_dropping_tools() {
         CatalogReader::Default,
         None,
         None,
+        false,
     )
     .unwrap();
     let answer: CatalogAnswer = serde_json::from_value(wire).unwrap();
@@ -881,6 +889,7 @@ fn catalog_with_the_most_guides_and_tools_can_be_delivered() {
         CatalogReader::Default,
         None,
         None,
+        false,
     )
     .unwrap();
     let bytes = serde_json::to_vec(&wire).unwrap().len();
@@ -1340,7 +1349,7 @@ fn catalog_omit_preserves_plugin_selectors_on_head_and_flow() {
             } else {
                 CatalogReader::FonsoFlow(&granted)
             };
-            catalog_reply(args, &plugins, reader, None, None)
+            catalog_reply(args, &plugins, reader, None, None, false)
         };
         let legacy = fetch(json!({"tools":[name]})).unwrap_err();
         assert_eq!(legacy.detail.unwrap()["field"], "params.tools[0]");
