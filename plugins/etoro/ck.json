@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-etoro",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "eToro",
+  "summary": "Research markets and review or manage eToro orders.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "70f75a21efd4e1a7f7a854e1160c23a911a3e019562fbc980f1004aa57df6402",
+      "bytes": 5777
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "1d0ed7ccb7f7698beeaacaf3f0ade15e41bd545ed08402bc8a7af68dcc3f7605",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4dabe154de8e58cc29824441a0fc681ba7efe484df1ceff3e8ddd2695dbf926f",
+      "bytes": 237
+    },
+    {
+      "path": "skills/etoro-guide/SKILL.md",
+      "sha256": "e13ce9f49863ced92d21255b279435b7af78971322ddeb4e869773fc7affe209",
+      "bytes": 271
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.etoro/v1",
+      "guide": "skills/etoro-guide/SKILL.md"
+    }
+  }
+}

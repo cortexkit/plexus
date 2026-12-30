@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-creem",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Creem",
+  "summary": "Manage products, checkouts, and subscriptions in Creem.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "c71f6f48e947ef3f590fc017e35885a2171cf59e213eaa55aed01105c1fc9cd8",
+      "bytes": 9018
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "de517973d4d33a6a32f66ab4279dd328a87e693fccba811dc28a1e97f96a6558",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4ada6b0086f1b32b0d900951c752390ac313946bf63df8e324fc5014e46d8c3d",
+      "bytes": 241
+    },
+    {
+      "path": "skills/creem-guide/SKILL.md",
+      "sha256": "d5f151741bfea98b7299b9dbbf050e4e54743ab74735cc51f0e751b1d745aa06",
+      "bytes": 411
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.creem/v1",
+      "guide": "skills/creem-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-akiflow",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Akiflow",
+  "summary": "See and organize Akiflow tasks and calendar plans.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "1f609dbea4b684d6a5e0bd774f66c3060119b5c3e2c744f37fd588b9c621ee36",
+      "bytes": 95146
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "8225c4e780a3bbce73c75bb04ea5f84ffa10d724e765788ad5c12c70e3e07fb5",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b8f57f9b6c6857deebafab4576959a7e285a90440f430fbb30920c32805ef14c",
+      "bytes": 240
+    },
+    {
+      "path": "skills/akiflow-guide/SKILL.md",
+      "sha256": "ea97530b64d7e33eec14fff082aaa830159635ee48b284a45937ba525b02d2be",
+      "bytes": 225
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.akiflow/v1",
+      "guide": "skills/akiflow-guide/SKILL.md"
+    }
+  }
+}

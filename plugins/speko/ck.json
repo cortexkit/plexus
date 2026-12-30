@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-speko",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Speko",
+  "summary": "Work with your Speko account and inbox.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "1b129cff693661f95737514c8048d1b7e4286c7650d8d7e6aa51505e82318284",
+      "bytes": 18827
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "14b5643b4b3317fc3fe46cc7cc2613419bc374ba519affb1d0c1caee2c256ae0",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "89557c12ca6d49aab22eca349a68dae2b46ccc31510a3dfc2206b80da15bcfb4",
+      "bytes": 225
+    },
+    {
+      "path": "skills/speko-guide/SKILL.md",
+      "sha256": "b744ad690beaf0a9945665f5fcb8e9d05b411a0ee101e56c3777a6118b1c3b98",
+      "bytes": 249
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.speko/v1",
+      "guide": "skills/speko-guide/SKILL.md"
+    }
+  }
+}

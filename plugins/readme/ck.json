@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-readme",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ReadMe",
+  "summary": "Draft and edit documentation in ReadMe.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "9d367ca27b977ac981b9fe20b4198638f0d1ab311eb115ab480dff89208e781d",
+      "bytes": 10559
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "13158187da7f7106e325ca92c24bb69a6305a1f5f78f3e6dc43a7034c529aa4d",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "06e2845bd51d1e6040a3af337d56c77ac1324cb1fffd2ad2bf00168ab0c754ac",
+      "bytes": 227
+    },
+    {
+      "path": "skills/readme-guide/SKILL.md",
+      "sha256": "d78aa4d40622a2a509498b71caa4d5a38f6a447c76172c23695aacb1ff4482cd",
+      "bytes": 304
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.readme/v1",
+      "guide": "skills/readme-guide/SKILL.md"
+    }
+  }
+}

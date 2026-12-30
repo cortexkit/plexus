@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-terraform",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "HCP Terraform (US)",
+  "summary": "Look up Terraform modules and work with HCP Terraform.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "420ee19e696d0e17970c0a7e82d822832f7de63a35806e2eafdcd657d3952d92",
+      "bytes": 444
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0b9165b093a0bc98e83be4504129baed110f7a202d1a659095b071c37967227a",
+      "bytes": 257
+    },
+    {
+      "path": "skills/terraform-guide/SKILL.md",
+      "sha256": "597bc8cd2e15acf75dc6e40c28f9a10c32efefd54b52a2b2d9599839ed7b0a1f",
+      "bytes": 373
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.terraform/v1",
+      "guide": "skills/terraform-guide/SKILL.md"
+    }
+  }
+}

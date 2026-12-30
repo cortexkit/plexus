@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "shop",
+  "displayName": "Shop",
+  "description": "Find and compare products from Shopify stores.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

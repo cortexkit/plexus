@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-deepledger",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "DeepLedger",
+  "summary": "Review books and financial reports across connected accounts.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "5e6d98520cc9734af9ba8a1ef01f36a8de7333d21d4ad17b3d3f2a0992397030",
+      "bytes": 23175
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "825ec5cfc8982311d886af100b219e6c84f4a8f358f047973d363c54114967a4",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "dff92fdcb3aca0919b0d652355cd4517abc7bf71e1df735390850919c9f2657a",
+      "bytes": 257
+    },
+    {
+      "path": "skills/deepledger-guide/SKILL.md",
+      "sha256": "09ce1a81e39ef43b3a4fdf6638d4cdcf982da5cfcadced376fedd14dfd42dba1",
+      "bytes": 288
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.deepledger/v1",
+      "guide": "skills/deepledger-guide/SKILL.md"
+    }
+  }
+}

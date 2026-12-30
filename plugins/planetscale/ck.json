@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-planetscale",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "PlanetScale",
+  "summary": "Inspect your PlanetScale databases and branches.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "4c311521a7cd1c5195c91a5b52f556e59e04c7ad499221a5d85b6e3e62ef046d",
+      "bytes": 26973
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "c84d071742c30ad257fc208529284091439812fd10495d90efb8baba6b4c1ae4",
+      "bytes": 377
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c7c6bc786492650679adf5ec27972b5e8ced62d99b8dddf7a11c5a3a492bdb10",
+      "bytes": 246
+    },
+    {
+      "path": "skills/planetscale-guide/SKILL.md",
+      "sha256": "bc424e681af3830e114a5727dbeaa447aae3b6b51e7ad94cda3564c9f2b1ee80",
+      "bytes": 272
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.planetscale/v1",
+      "guide": "skills/planetscale-guide/SKILL.md"
+    }
+  }
+}

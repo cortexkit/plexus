@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-coralogix",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Coralogix (US1)",
+  "summary": "Query your Coralogix logs, metrics and traces.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "8ac29ad0162d3b342897d7b1f35d764a31ed5a6f0a3a054d3ac62ddd2687c143",
+      "bytes": 18305
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "8a33d4d064a35a9279dd2b262c129ff93a20126c5c4f7378bb4bb51c3fea7454",
+      "bytes": 382
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "573fda7a8a12308bebbde9b282ffa4937e3f66e5cf22a060521adc9ba7f0a093",
+      "bytes": 246
+    },
+    {
+      "path": "skills/coralogix-guide/SKILL.md",
+      "sha256": "6beddc39f4ac56fd190d6c8fe856afdf608ba4f668a95dfcf66455caa532eff3",
+      "bytes": 290
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.coralogix/v1",
+      "guide": "skills/coralogix-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-higgsfield",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Higgsfield",
+  "summary": "Make and organize images, videos, and other media.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "d2f86e11417c7a10645505f51c84ecf89711606eb57ef48526f8c28ea450e491",
+      "bytes": 50543
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "9ce009e722e055a9137efa86c703f1b3bc72bf363e38c72e498c6a5ee7da33d7",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "aeaedbd3a9f63c794ecc98b3dad1b7524ecf363b11ca861e78be50bdca37f367",
+      "bytes": 246
+    },
+    {
+      "path": "skills/higgsfield-guide/SKILL.md",
+      "sha256": "d9a3b2a98cdac4d22e0b9d31e5f954eb051ca7ab96c5e2ff6d2fd2917ca5570b",
+      "bytes": 278
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.higgsfield/v1",
+      "guide": "skills/higgsfield-guide/SKILL.md"
+    }
+  }
+}

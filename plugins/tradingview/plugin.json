@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "tradingview",
+  "displayName": "TradingView",
+  "description": "Look up market data and analysis in TradingView.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-futu",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Futu",
+  "summary": "Check markets, account positions, and orders in Futu.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "8f8a94a8fb6733b9c66fad359348a39e510c6f8cab5f5d0206ebe16eb9e27a4c",
+      "bytes": 97558
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "a7f0cadfa27acdb7b0db3d97a71995b6d27c47cf83185a007671e269b09e3033",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cda92f3ba485e45d1d533eb3211db27c1d3ea984ce233aa7a8074d121044dd6d",
+      "bytes": 237
+    },
+    {
+      "path": "skills/futu-guide/SKILL.md",
+      "sha256": "08e8eb87debd2676cfec11a013a8ef6990da2cb07aabd8aae85949bfd7c0c980",
+      "bytes": 281
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.futu/v1",
+      "guide": "skills/futu-guide/SKILL.md"
+    }
+  }
+}

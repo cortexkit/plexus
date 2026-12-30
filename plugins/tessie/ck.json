@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tessie",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Tessie",
+  "summary": "Check vehicle status and history with Tessie.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "fd69d61757153ca8af2f8f6ba4df1fbfb2665acc263df4a5a00059ae5b07b504",
+      "bytes": 22995
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "e485774c88db2feaf0df8742c996e4f4343f2360689bb072bff76767b2b6e1da",
+      "bytes": 432
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "92cd10e1758f25e51b1514331dd02ea4651a101c1042123d47c990a841783809",
+      "bytes": 233
+    },
+    {
+      "path": "skills/tessie-guide/SKILL.md",
+      "sha256": "a5610000e9abb33446019ccf036cc1ec290f4070368ee2e3ca376bfe112e46e8",
+      "bytes": 345
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tessie/v1",
+      "guide": "skills/tessie-guide/SKILL.md"
+    }
+  }
+}

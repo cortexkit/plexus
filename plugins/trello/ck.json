@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-trello",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Trello",
+  "summary": "Work with Trello boards, lists and cards.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "776d94a2788f098dd379a80cbc12bc6198102df9e328360a2b48036a6d15276d",
+      "bytes": 72107
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "ff7f1a0f9287071fcc83662a841ad47faa722451e10d0a7214d16d35ee634873",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bf2f92f5c61493a794c8cd5096307b33fed273664d91bc2c2bfbf98462b6a77f",
+      "bytes": 229
+    },
+    {
+      "path": "skills/trello-guide/SKILL.md",
+      "sha256": "a6c1e4c00a96829dd83be9b67b7b02b203bfc04c3170bc96f582fea909881213",
+      "bytes": 317
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.trello/v1",
+      "guide": "skills/trello-guide/SKILL.md"
+    }
+  }
+}

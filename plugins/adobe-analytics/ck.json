@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-adobe-analytics",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Adobe Analytics",
+  "summary": "Find Adobe Analytics reports, segments, and metrics.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "96a0599a9e561a28ce850c0122d2eeca277e117e416d93f45387da94fd7ae934",
+      "bytes": 105995
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "1b32b4c233d78a954b693fa285c4e719404ff746b16d9f53e6b0211b3d507c82",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "146642982fd60e8f485959b47a8b7ffbff5a7606a7dd450e71293d3981fa672a",
+      "bytes": 258
+    },
+    {
+      "path": "skills/adobe-analytics-guide/SKILL.md",
+      "sha256": "496aba2795c232f2c8780320f67a8de7f33817cfc0e172affd997d50524ada36",
+      "bytes": 317
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.adobe_analytics/v1",
+      "guide": "skills/adobe-analytics-guide/SKILL.md"
+    }
+  }
+}

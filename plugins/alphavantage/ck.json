@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-alphavantage",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Alpha Vantage",
+  "summary": "Look up market prices, company data, and economic indicators.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "42e639bab577840536b97b5b4d4cb924e627fbabd85e3525b452a71b0f12cffa",
+      "bytes": 14861
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "2b46bf173f4a951fe0d0dabb65c6cbe5a219b7302d4978fdbb72e242ce004959",
+      "bytes": 371
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6960469c52959c1c89a19e257f16b8bc605c3285c03eed46a75887d0a2bd4762",
+      "bytes": 262
+    },
+    {
+      "path": "skills/alphavantage-guide/SKILL.md",
+      "sha256": "b0fb525ae515dcd603afdcbd099891181e061b01f1390446a382b1cfb4fb0a64",
+      "bytes": 328
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.alphavantage/v1",
+      "guide": "skills/alphavantage-guide/SKILL.md"
+    }
+  }
+}

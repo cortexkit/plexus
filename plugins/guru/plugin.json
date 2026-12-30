@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "guru",
+  "displayName": "Guru",
+  "description": "Find company answers and update knowledge cards.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

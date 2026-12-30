@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-superhuman",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Superhuman Mail",
+  "summary": "Find and work with Superhuman Mail and calendar events.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "caf2232ee2fbce32800a8c867b69bcfc9b80708840865bed894d22ee500dcc70",
+      "bytes": 46912
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "11c04a8d28e310804b778c45c84d2b1dc8dc5418b8f2f8f8f9cd4331e043d9b8",
+      "bytes": 373
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3a1859333f891eb5f4c7cb8dfb863a530e1a3532bf19743c298cb769cecb96c4",
+      "bytes": 256
+    },
+    {
+      "path": "skills/superhuman-guide/SKILL.md",
+      "sha256": "3dca7b74735589cac30c68592c4838e239c6f8e9a4223c703bfabe4234e31419",
+      "bytes": 401
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.superhuman/v1",
+      "guide": "skills/superhuman-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-21st",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "21st",
+  "summary": "Find and reuse interface components from 21st.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "bf837fd00a713c87f0c309eccfc799da8169d0554fa5c65db9f39be9de769dee",
+      "bytes": 21635
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "2ea668306f11b199e80c3d4623b95e93bb9f4a7d245592c7f6b6ef6912eed723",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "22e83999595ecc1029cddc2278f82263338f7cc274b078ba7dc55ee70326dc7c",
+      "bytes": 230
+    },
+    {
+      "path": "skills/21st-guide/SKILL.md",
+      "sha256": "aaf21f0d60b7dce40b77ef6a6621a6ff693452b74672bac25dace77135f51ff0",
+      "bytes": 320
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.21st/v1",
+      "guide": "skills/21st-guide/SKILL.md"
+    }
+  }
+}

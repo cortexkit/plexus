@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tomorrow-weather",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Tomorrow.io Weather",
+  "summary": "Check forecasts, air quality, and pollen levels.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "fbba4d1874d80fca664278b259f573a9d47f3e56ab1745cd06a38a2bbab4bcf6",
+      "bytes": 87846
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "8a024201338de1c1f14fb73c41f3b8827da2564a1b756d444e4fd18ee39ec656",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c4b80771007a14d30521c4d71f596202da4416ae5e4ddb17f0635af39e722f8a",
+      "bytes": 259
+    },
+    {
+      "path": "skills/tomorrow-weather-guide/SKILL.md",
+      "sha256": "3b947a24ad058a5cce9c7eeb4bc3774fdbf6bc6919959fde57781761a11a55ad",
+      "bytes": 323
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tomorrow_weather/v1",
+      "guide": "skills/tomorrow-weather-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-thousandeyes",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ThousandEyes",
+  "summary": "Inspect ThousandEyes tests and network performance.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "bfdf1c9190606ea7951777b25a6689f0db48f53004f59f39fd09001d21379588",
+      "bytes": 61770
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "3f9d9dc823d3d8411e18afebd51d0b230fe542de5877762a08409b311d7f7189",
+      "bytes": 372
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "198ee07aa1f7c06908ebcddabea889e4973572b1e9bfd469c2ed5381f840e84d",
+      "bytes": 251
+    },
+    {
+      "path": "skills/thousandeyes-guide/SKILL.md",
+      "sha256": "3cc0eb6dcfb6b59f608ae5d0c70e2b5c683e80454db752da4e3b6e36fa798aa3",
+      "bytes": 266
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.thousandeyes/v1",
+      "guide": "skills/thousandeyes-guide/SKILL.md"
+    }
+  }
+}

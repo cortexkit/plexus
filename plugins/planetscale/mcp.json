@@ -1,0 +1,17 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "planetscale": {
+      "type": "streamable-http",
+      "url": "https://mcp.pscale.dev/mcp/planetscale",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "oauth",
+            "oauth_profile": "mcp"
+          }
+        }
+      }
+    }
+  }
+}

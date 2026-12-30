@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-harmonic",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Harmonic",
+  "summary": "Research companies, founders, and startup markets.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e88971f5f393e76c6a964bab43986dde4032b28b1a0a2d19d2de1056c97eaa47",
+      "bytes": 10156
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "f6495a4abf1cab63abc6d65916afa7832edbdb750f06089c2dc497bcda371ef9",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "33a259221c155a222c46af3aa5450c012b13b07fd1d33ef5863cd898c906b85b",
+      "bytes": 242
+    },
+    {
+      "path": "skills/harmonic-guide/SKILL.md",
+      "sha256": "5be47e9c2cb4357bcd26e79d85612e4a8c6cedbda31c266b935ee4b9ac7ee9ed",
+      "bytes": 268
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.harmonic/v1",
+      "guide": "skills/harmonic-guide/SKILL.md"
+    }
+  }
+}

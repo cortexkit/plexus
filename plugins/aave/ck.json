@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-aave",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Aave",
+  "summary": "Check Aave markets and prepare transactions for wallet review.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "62e15ef8cf4ff712d6bdfbb11b4e4776f83a0067da074523fbced8ef011cf77b",
+      "bytes": 23265
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "baaecf5d773dd00332c3f3afa837dabcc0a5b131ed23a1154812796e8ad70f45",
+      "bytes": 316
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b6caeae379f5791da8e2f034c9d73ab94d415626ed8247a47677496619a70792",
+      "bytes": 246
+    },
+    {
+      "path": "skills/aave-guide/SKILL.md",
+      "sha256": "3b970b7958076f9c5b772a640f85d0f662e7d3f7985f11822a20a3f566589a9f",
+      "bytes": 343
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.aave/v1",
+      "guide": "skills/aave-guide/SKILL.md"
+    }
+  }
+}

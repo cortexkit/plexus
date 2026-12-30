@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-resend",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Resend",
+  "summary": "Send and review email with Resend.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e03a711a2692e4f1c34f691a801e0fcf6502a34a92ab95378da4dee6e8b91540",
+      "bytes": 29720
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "7cb8efd6f1fc94f12b8e2b14f08707323a231870e971b5a4beda5547cd5cd4ac",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6402ebf5e115b49ae77bff9001fca1f37954da13cacd137b566b6ccae35266ae",
+      "bytes": 222
+    },
+    {
+      "path": "skills/resend-guide/SKILL.md",
+      "sha256": "6d690e5b1b183e1791e0f142bc22893e60d34656620c4b67a45afe051f170a1d",
+      "bytes": 237
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.resend/v1",
+      "guide": "skills/resend-guide/SKILL.md"
+    }
+  }
+}

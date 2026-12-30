@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-metricool",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Metricool",
+  "summary": "Review social performance and manage posts in Metricool.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e067d403658e4f7b7524defaef4f36cc905d4b272c30c0f7be64c77a28713042",
+      "bytes": 25661
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "98a5070914357ac2063ca6bd10f5041620fd1ba413ce287e69d286fcddce2684",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "08da3c8cd8e0c456ec435cbe6d5a93d14a2ccc24527165c445b93d564f39d1b2",
+      "bytes": 250
+    },
+    {
+      "path": "skills/metricool-guide/SKILL.md",
+      "sha256": "d9745bf1d0b8c22706844c79a7440625ab243fb1913ee7826926add24bcfb251",
+      "bytes": 304
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.metricool/v1",
+      "guide": "skills/metricool-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-postman",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Postman (US)",
+  "summary": "Work with your Postman API collections and workspaces.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "a9cd95db0bb2b33baf0617b973e18ed70376819dc2fc0e35b917dbdf62393468",
+      "bytes": 53059
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "0996ef678b3825a3a8f48f4caa3314e7370e85013c927c287485d9f1d7111bb1",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bf8963b51b0c7494f2a58bce4c0c119e9f30201244c650adc842fff99f1b5733",
+      "bytes": 249
+    },
+    {
+      "path": "skills/postman-guide/SKILL.md",
+      "sha256": "cfb97ce61de938b8e197287582ce89611efaba62d32c54bd07320be6c01c1eaf",
+      "bytes": 415
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.postman/v1",
+      "guide": "skills/postman-guide/SKILL.md"
+    }
+  }
+}

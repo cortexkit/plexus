@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "lark",
+  "displayName": "Lark",
+  "description": "Work with Lark docs, chats and calendars.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

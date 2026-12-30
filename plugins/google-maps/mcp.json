@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "google-maps": {
+      "type": "streamable-http",
+      "url": "https://mapstools.googleapis.com/mcp",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "api_key",
+            "key_provider": "google-maps",
+            "header": "X-Goog-Api-Key",
+            "prefix": ""
+          }
+        }
+      }
+    }
+  }
+}

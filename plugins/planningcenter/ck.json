@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-planningcenter",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Planning Center",
+  "summary": "Find Planning Center records and work with Services plans.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "226e5ea78adfb371145fd0ccf3e29eb950c7b8b9f9b85b488001cf16ec8024cd",
+      "bytes": 61647
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "f89554b7e3517dc840b0a3143d9747c552cfe262c06552b0958e0d318d17544f",
+      "bytes": 382
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ae99754d687cf649cc6a178fae732a5619e00e2d35fb83c0e38aa41d40df93e1",
+      "bytes": 263
+    },
+    {
+      "path": "skills/planningcenter-guide/SKILL.md",
+      "sha256": "d92e797ac8ebaf68c7183aca78c3152fc21c4557d7e707ae841a0e7863fddc8f",
+      "bytes": 367
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.planningcenter/v1",
+      "guide": "skills/planningcenter-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-smartlead",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Smartlead",
+  "summary": "Work with Smartlead campaigns and leads.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "ac1ff96d8a242c41ccd463375a2feff3f952a01e72806af4789384d1c60a96f3",
+      "bytes": 46359
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "04ff2174b9e84a238fc849d54254453232d133955f16ddea71ab4268f4999399",
+      "bytes": 444
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "55cf3fac45139df4186321bb0de31870118378b689d601bef9dead1f9c910e3d",
+      "bytes": 234
+    },
+    {
+      "path": "skills/smartlead-guide/SKILL.md",
+      "sha256": "466a908b712720890efe376b151f2d026691ffcbf00db700810dcff0a6b2c582",
+      "bytes": 287
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.smartlead/v1",
+      "guide": "skills/smartlead-guide/SKILL.md"
+    }
+  }
+}

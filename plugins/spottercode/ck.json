@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-spottercode",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "SpotterCode",
+  "summary": "Work with ThoughtSpot APIs and embedded analytics.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "67e12170ec2d15ff196173de77f63e42054998af9e867e8c0eadb6db2cc156b3",
+      "bytes": 7942
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "6822e0996c7aaa4e217c39a1e052a6cb8080b3c3319d730302f0d59ee7d697dd",
+      "bytes": 378
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "52a9330b2d6af5f683bc057423e5d8dd4722fe852f3e9d6adb169e0bd9504141",
+      "bytes": 248
+    },
+    {
+      "path": "skills/spottercode-guide/SKILL.md",
+      "sha256": "4caef6922ef7680a7d631a3061fb7b168a66cb5d92bf2b257dce37218c6b3f7a",
+      "bytes": 271
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.spottercode/v1",
+      "guide": "skills/spottercode-guide/SKILL.md"
+    }
+  }
+}

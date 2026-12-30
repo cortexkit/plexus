@@ -38,9 +38,9 @@ pub(crate) const HOLDS_PROGRAM_CALLS: bool = true;
 
 /// How often everything open is looked at, although no notice came.
 const LOOK: Duration = Duration::from_secs(60);
-/// When a card is read again after a notice said that it's settled and a look brought nothing.
-/// Approvals sends the notice for a card that it lost in a restart as soon as it's back, and it can
-/// be too early to read or file one then. Without these looks the person would wait up to a minute.
+/// When a card is read again after a look brought nothing, although Approvals said that the card is
+/// settled, or may have restarted. It can be too early then to read a card or to file one. Without
+/// these looks the person would wait up to a minute.
 const LOOK_AGAIN: [Duration; 4] = [
     Duration::from_secs(1),
     Duration::from_secs(3),
@@ -64,6 +64,9 @@ pub(crate) struct LateCalls {
     holds: AtomicBool,
     incarnation: String,
     wake: tokio::sync::Notify,
+    /// The daemon's list of modules changed, so Approvals may have restarted. It then loses the
+    /// cards whose text it must not store, and sends no notice about that.
+    pub(crate) modules_changed: Arc<tokio::sync::Notify>,
     /// Cards to read now, each with the number of looks of [`LOOK_AGAIN`] that it has had.
     settled_cards: Mutex<BTreeMap<String, usize>>,
 }
@@ -74,6 +77,7 @@ impl Default for LateCalls {
             holds: AtomicBool::new(HOLDS_PROGRAM_CALLS),
             incarnation: crate::fresh_request_id(),
             wake: tokio::sync::Notify::new(),
+            modules_changed: Arc::default(),
             settled_cards: Mutex::default(),
         }
     }
@@ -355,6 +359,8 @@ struct Follower {
     /// next, so that a vault that is locked isn't asked without a pause.
     taken: BTreeSet<(String, bool)>,
     looked_at: Option<tokio::time::Instant>,
+    /// Approvals may have restarted since the last pass, so every open card is read.
+    reads_cards: bool,
 }
 
 impl Follower {
@@ -366,11 +372,13 @@ impl Follower {
             busy: Arc::default(),
             taken: BTreeSet::new(),
             looked_at: None,
+            reads_cards: false,
         }
     }
 
     async fn pass(&mut self) {
         let settled = self.state.runtime.late_calls.take_settled_cards();
+        let reads_cards = std::mem::take(&mut self.reads_cards);
         let looks_at_all = self.looked_at.is_none_or(|at| at.elapsed() >= LOOK);
         let state = Arc::clone(&self.state);
         let read = tokio::task::spawn_blocking(move || {
@@ -404,7 +412,10 @@ impl Follower {
         self.taken.retain(|taken| turns.contains(taken));
         for question in questions {
             let has_turn = turn(&question).is_some_and(|turn| self.taken.insert(turn));
-            let looks = settled.get(&question.card_id).copied();
+            let looks = settled
+                .get(&question.card_id)
+                .copied()
+                .or(reads_cards.then_some(0));
             let card_id = question.card_id.clone();
             if !(looks_at_all || has_turn || looks.is_some()) || self.start(question, looks) {
                 continue;
@@ -485,6 +496,9 @@ pub(crate) fn spawn(
             tokio::select! {
                 _ = stop.recv() => return,
                 () = state.runtime.late_calls.wake.notified() => {}
+                () = state.runtime.late_calls.modules_changed.notified() => {
+                    follower.reads_cards = true;
+                }
                 Some(_) = follower.running.join_next(), if !follower.running.is_empty() => {}
                 () = tokio::time::sleep(LOOK) => {}
             }

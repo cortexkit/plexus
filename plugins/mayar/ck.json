@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mayar",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mayar",
+  "summary": "Manage Mayar invoices, customers, and payment links.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c7c83c1b8f5072e0d8a6789f458a2d332a5e49f8b01d496e8f41553f66c42cf2",
+      "bytes": 425
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b205e72edec7c06b5ef953273ffdf845815a3f3df236909722ee8293643eb3a4",
+      "bytes": 238
+    },
+    {
+      "path": "skills/mayar-guide/SKILL.md",
+      "sha256": "a4bee7e0f095d512d0ca534ae8ff75233ae0e10991b9fdc321609aba6b882f37",
+      "bytes": 375
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mayar/v1",
+      "guide": "skills/mayar-guide/SKILL.md"
+    }
+  }
+}

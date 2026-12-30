@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "clay",
+  "displayName": "Clay",
+  "description": "Find and enrich company and contact records in Clay.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

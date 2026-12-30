@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-qdrant-cloud",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Qdrant Cloud",
+  "summary": "Inspect and manage your Qdrant Cloud resources.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "32dbab071e3acdb12f47fc02b595dbfc9b484ac4468d68c168f219f332541ec6",
+      "bytes": 31655
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "aa4c14b7d7688f8a704e6b0729271340973d1f69c3b5fad950ba06a709b932ef",
+      "bytes": 453
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "8b837996bab0670d4a97d6ad1996faf5ecb48228cebd673f8414eca716a0a1f7",
+      "bytes": 247
+    },
+    {
+      "path": "skills/qdrant-cloud-guide/SKILL.md",
+      "sha256": "3e764c8994a3a107385d1c4545df6e98070e2332f3e1eb271ba12c2eb6706bd4",
+      "bytes": 304
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.qdrant_cloud/v1",
+      "guide": "skills/qdrant-cloud-guide/SKILL.md"
+    }
+  }
+}

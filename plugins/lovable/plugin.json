@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "lovable",
+  "displayName": "Lovable",
+  "description": "Build and manage apps in Lovable.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

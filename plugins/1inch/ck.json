@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-1inch",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "1inch",
+  "summary": "Check token prices and manage swaps and orders with 1inch.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "31d2c9bcba8cf567d800013433cf52cafbc96530af3d7dd5a4b777ac83cab0dd",
+      "bytes": 1891
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "880c0fe40bde07a9b04064fdab56117f2f5d0a0f6d4eb23e4269d72b87511820",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "08502192f3111c3a931b1c472fd989fd0267c0c4fb82ade138dcd715a907ae9e",
+      "bytes": 244
+    },
+    {
+      "path": "skills/1inch-guide/SKILL.md",
+      "sha256": "b5c9626b44dcac79d5eba84a011a88dda82c4f6f60194b884ca07ef05a81c450",
+      "bytes": 376
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.1inch/v1",
+      "guide": "skills/1inch-guide/SKILL.md"
+    }
+  }
+}

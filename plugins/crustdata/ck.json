@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-crustdata",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Crustdata",
+  "summary": "Research companies and people with Crustdata.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "9ac1582936d391b52c22c5283066bbd268ffe7c6a512ecff77da49e57c4a76c9",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5ae58065a5d6071729aecef3aaf2ade10795acf45fd2ffeceb49726f0906f743",
+      "bytes": 239
+    },
+    {
+      "path": "skills/crustdata-guide/SKILL.md",
+      "sha256": "d8c0f03df22d4c78dfa9459d3185733cb1265f138fa21d2a6eafcb6a7b457ec5",
+      "bytes": 266
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.crustdata/v1",
+      "guide": "skills/crustdata-guide/SKILL.md"
+    }
+  }
+}

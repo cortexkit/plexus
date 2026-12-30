@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "eden",
+  "displayName": "Eden",
+  "description": "Manage Eden content, research boards, and stores.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

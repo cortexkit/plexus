@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "highlevel",
+  "displayName": "HighLevel",
+  "description": "Look up and manage customer records in HighLevel.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

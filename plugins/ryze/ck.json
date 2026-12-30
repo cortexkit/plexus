@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-ryze",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Ryze AI",
+  "summary": "Review ad account information through Ryze AI.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "e8300ae23eec8850807d9e1b80464769a43a27df9719d3968cb1fe6499532e27",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "955dfff6a4e5cb292cc132c7cb11b5c0bc73150e91c0c006659c25d93ac907e8",
+      "bytes": 233
+    },
+    {
+      "path": "skills/ryze-guide/SKILL.md",
+      "sha256": "d7cf08cd0f0cc38d5038b9ad094fb50b768163f624b5c233acea6ec06e850195",
+      "bytes": 294
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.ryze/v1",
+      "guide": "skills/ryze-guide/SKILL.md"
+    }
+  }
+}

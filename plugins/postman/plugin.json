@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "postman",
+  "displayName": "Postman (US)",
+  "description": "Work with your Postman API collections and workspaces.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

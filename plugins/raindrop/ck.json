@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-raindrop",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Raindrop.io",
+  "summary": "Find and organize your Raindrop.io bookmarks.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "33ca176312bede929aa832ab03031fb904e5f99d7327a203ca5a82883f357b4c",
+      "bytes": 30526
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "9a5793e29ecee6795cd830523918f76ab2e69c61dd25e8f1cd85b61b226821e8",
+      "bytes": 374
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "40520160586cfcd0ce3d01146baf80479bd9fa96fe64fcab9acfa9199a60ab26",
+      "bytes": 240
+    },
+    {
+      "path": "skills/raindrop-guide/SKILL.md",
+      "sha256": "023c9e6b895632d8013a4864608c17cb4f1a966d7f7297b9d5afc473007bbb3a",
+      "bytes": 266
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.raindrop/v1",
+      "guide": "skills/raindrop-guide/SKILL.md"
+    }
+  }
+}

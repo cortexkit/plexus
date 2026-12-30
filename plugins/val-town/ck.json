@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-val-town",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Val Town",
+  "summary": "Read and update Val Town projects.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "d6dd0e324b3e869e5b6962f34e52c0e9312e063a06ec323aa2c9c68fcb2d6487",
+      "bytes": 9187
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "e926c1defd395fc055332b4fcf7b6c5e644f4e52138c0b5dafee4dfe11e15902",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b41f8f3536401a165c166c2e57246bfd43d72879b75f03b785c4beae6c4b0026",
+      "bytes": 226
+    },
+    {
+      "path": "skills/val-town-guide/SKILL.md",
+      "sha256": "e46e02061c1f9fb27289c15c548e056183fd6954c7e08e4838b81fe976e97e3f",
+      "bytes": 225
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.val_town/v1",
+      "guide": "skills/val-town-guide/SKILL.md"
+    }
+  }
+}

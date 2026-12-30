@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tavily",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Tavily",
+  "summary": "Search the web and extract page content with Tavily.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "76cccb9535fc745609edcba284097829844d51a6376ef8b55fe17e4e4f41fb58",
+      "bytes": 64471
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "fcb0d3f1c9ed5f1b5b9df3409452d96e118d5de71d893debfee4d73a6a16f5ce",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6be4a79e4eaff0471aa07c441966e49508396994fe6b820253b55f0380a45d5a",
+      "bytes": 240
+    },
+    {
+      "path": "skills/tavily-guide/SKILL.md",
+      "sha256": "e765b9475dd62732ae93710eafa5b367729a31565c49417a5e6ba96513520b76",
+      "bytes": 268
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tavily/v1",
+      "guide": "skills/tavily-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-snaptrade",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "SnapTrade Portfolio",
+  "summary": "Review holdings and brokerage balances through SnapTrade.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "9e0d2277b2bee985b7fa9b3d28fead56e1d8458ebe84010d02214932425d24b8",
+      "bytes": 378
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c707078da3bce6a39dda4abfbf90d14467b54d41b5272ceb5d1f00ee1e34bb44",
+      "bytes": 261
+    },
+    {
+      "path": "skills/snaptrade-guide/SKILL.md",
+      "sha256": "55287f78885866dd1c718d877a93d84b82676bbae1b37b730f0ba03d6dd00a57",
+      "bytes": 337
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.snaptrade/v1",
+      "guide": "skills/snaptrade-guide/SKILL.md"
+    }
+  }
+}

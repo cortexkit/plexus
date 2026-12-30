@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-outer",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Outer",
+  "summary": "Build and share web apps with Outer.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "9d0c8d7f25a0046bb99cb5bd1de285f9f2ba20f232a960e2302d58f7c4e9b236",
+      "bytes": 52136
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "2cf9829773ee427a5d69e4a1b9b4285db66e30526defac047c3d8e97c8873d80",
+      "bytes": 354
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4e9b374f3d639eb8cf70c0f1be4423535eec64ce327a1858151b767fb811c27d",
+      "bytes": 222
+    },
+    {
+      "path": "skills/outer-guide/SKILL.md",
+      "sha256": "a1ccca58b80730fb756a5b26a0e3d1b6f77e5ce08881ed63ead5aa04c979fbd1",
+      "bytes": 277
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.outer/v1",
+      "guide": "skills/outer-guide/SKILL.md"
+    }
+  }
+}

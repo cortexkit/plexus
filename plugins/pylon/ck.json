@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-pylon",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Pylon (US)",
+  "summary": "Work with tickets, contacts and help articles in Pylon.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "343961fb1a12a4b67dbe61949f4cc079d563f630d98f5277605086ee23fe403c",
+      "bytes": 59656
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "cee1d4be27ebca9c130c7dde852d71d0839d15194f0092d9c3243587a43e22aa",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "38337ab50d66e05c5ea5aa1cc3eab69007b8ecca3382feb12b6fb5c95245f011",
+      "bytes": 246
+    },
+    {
+      "path": "skills/pylon-guide/SKILL.md",
+      "sha256": "83b885ef3365ba2b948c06956570e71054babb09b7ce1bde5fef9e8d1d5a706c",
+      "bytes": 332
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.pylon/v1",
+      "guide": "skills/pylon-guide/SKILL.md"
+    }
+  }
+}

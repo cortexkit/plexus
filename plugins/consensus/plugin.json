@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "consensus",
+  "displayName": "Consensus",
+  "description": "Find research papers in Consensus.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

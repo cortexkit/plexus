@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-adspirer",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Adspirer",
+  "summary": "Review and manage digital ad campaigns.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "6aadce1cb942ca466f3ea9db6f40bee720370beff416ab6597dc2828aeb6a630",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7113d4013d9dce13b223753b6faa9b75621fa2161c0714af0928da8c4bdc1fd8",
+      "bytes": 231
+    },
+    {
+      "path": "skills/adspirer-guide/SKILL.md",
+      "sha256": "baec168d15a3b6b385162160023f108bb65ee568bbf31f817d08b01c870dba70",
+      "bytes": 264
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.adspirer/v1",
+      "guide": "skills/adspirer-guide/SKILL.md"
+    }
+  }
+}

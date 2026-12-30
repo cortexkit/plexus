@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-taskaid",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Taskaid",
+  "summary": "Organize Taskaid tasks, lists, and daily plans.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "51a465fa4584591be0f00d9c67e5c6feae6799cce6dea73c19968d92cf9e9389",
+      "bytes": 10810
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "7690ab2294fa1967e685f0ddd0e2d964b5b479a2684d7dd946b5d27f11e1e7d1",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5ca50720088c038695b5bdaa1de92d32cd6396ff7acd390b21e9024871247571",
+      "bytes": 237
+    },
+    {
+      "path": "skills/taskaid-guide/SKILL.md",
+      "sha256": "b4cc2dc301f4f84af2f18a9e2ab70df469f557e826add2fc7bac2387fccad1d2",
+      "bytes": 312
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.taskaid/v1",
+      "guide": "skills/taskaid-guide/SKILL.md"
+    }
+  }
+}

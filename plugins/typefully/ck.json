@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-typefully",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Typefully",
+  "summary": "Draft and schedule social posts with Typefully.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "6789b82c8f33b826178db967b33daf3d463eaf50ad68b444dbe3c6ff4960d255",
+      "bytes": 108341
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "978daaa298d12bf33a31dccb6d13beb4b4795b766daf98830f402b6b78182237",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1857bbdca23fed8ce19c18df30b425787328163995174ac3d0f3c6dd81c7d1d3",
+      "bytes": 241
+    },
+    {
+      "path": "skills/typefully-guide/SKILL.md",
+      "sha256": "747c5bb713bd7ecf515cfd6260422c574408444e561eecc4ecc92cec1bcbdfc5",
+      "bytes": 298
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.typefully/v1",
+      "guide": "skills/typefully-guide/SKILL.md"
+    }
+  }
+}

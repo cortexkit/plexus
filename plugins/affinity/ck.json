@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-affinity",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Affinity",
+  "summary": "Find and update relationships and deal records in Affinity.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "4ef17081802677df7407b92869d99c8ceba87cdee4ea48780acb535334b7f62f",
+      "bytes": 34334
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "41c37d8d044f05ddbf0514ceaee59218d0a272d939256caad7d04840c30ff8f4",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "023a95e4a02a9206bb35d7453d0288c82468ff3853be406cfa3ece04056d8267",
+      "bytes": 251
+    },
+    {
+      "path": "skills/affinity-guide/SKILL.md",
+      "sha256": "1ebbfac7ec342dbbdc5663f3075e36309d6ef1fc0846bf7e7cce3f8be3ad2859",
+      "bytes": 318
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.affinity/v1",
+      "guide": "skills/affinity-guide/SKILL.md"
+    }
+  }
+}

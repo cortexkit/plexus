@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-exa",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Exa",
+  "summary": "Search the web and fetch pages with Exa.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "eaaa163e4a77c78e0c8212f279e7be6e2c6537449976f1235afc4635eff0b213",
+      "bytes": 14817
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "9809a26e613dcfb8313b6b2b7db91bb59c209a4232d5bfa85fdbd0000ee28a8a",
+      "bytes": 316
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "572e6ab3e2ae0732b84ba49e45ef933537100b1110d6ed00994ae9d34761e0db",
+      "bytes": 222
+    },
+    {
+      "path": "skills/exa-guide/SKILL.md",
+      "sha256": "49ffdd37ddc137bab204ae6d4341b45892d367d56cea5ac7393d09a9dba7a366",
+      "bytes": 279
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.exa/v1",
+      "guide": "skills/exa-guide/SKILL.md"
+    }
+  }
+}

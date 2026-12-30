@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-maven-bio",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Maven Bio",
+  "summary": "Research drugs, trials, and companies in Maven Bio.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "4b019a59917df7b32063c7f9d623dc9568b5310149aae67e74532f2335b652f9",
+      "bytes": 7181
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "962df09aeef832806bcc55d4fd0ac18107cacb51dc8f0f5ee314913d91936c7d",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b4fc7a0698699d03330a90d1f8635f2deeff4a9d70a214187abf4fe10a014787",
+      "bytes": 245
+    },
+    {
+      "path": "skills/maven-bio-guide/SKILL.md",
+      "sha256": "d5fa8313c52ca9fcdb6bcbf7f51cce1ff1fd923e4a0fc6c6d0a77d2cdd932edd",
+      "bytes": 399
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.maven_bio/v1",
+      "guide": "skills/maven-bio-guide/SKILL.md"
+    }
+  }
+}

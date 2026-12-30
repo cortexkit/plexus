@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-otter",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Otter",
+  "summary": "Search your meeting conversations and transcripts in Otter.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "6be53bf046623d787f71fd98c7e27a543f40e96487a8c257939542bf49c8e27e",
+      "bytes": 101568
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "6a530bb10218936d13cceb65965223ea8858125f53569a88e500af35b624bec2",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "aa2402b87db37df4240665c61b8f642cded0c6b709c31eb2dfcf0859733242ef",
+      "bytes": 245
+    },
+    {
+      "path": "skills/otter-guide/SKILL.md",
+      "sha256": "a071b484bc0243ffba532afe800e0e30b433256a6ee88e98b89b0798e4a45df4",
+      "bytes": 313
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.otter/v1",
+      "guide": "skills/otter-guide/SKILL.md"
+    }
+  }
+}

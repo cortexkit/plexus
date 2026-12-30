@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-oreilly",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "O’Reilly Learning",
+  "summary": "Find books, videos, and courses in O’Reilly Learning.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "20a5de2d394111fcfb6e71539980a151095c3b9718c1ae343003d359340ff064",
+      "bytes": 104153
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "415403f6ba292c1b96e8c3b1171cb06cfb58ed1ba98b41dcf7f21f7cc200ed99",
+      "bytes": 376
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "a0bb53133d41c7ff0f445af55c7a2e763100d7db778000999ceeeb45cf25ef9f",
+      "bytes": 257
+    },
+    {
+      "path": "skills/oreilly-guide/SKILL.md",
+      "sha256": "a6230bd4067dc84845d3fe953dfb91bb1939ccc2976d77111cf7cea308c0d174",
+      "bytes": 334
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.oreilly/v1",
+      "guide": "skills/oreilly-guide/SKILL.md"
+    }
+  }
+}

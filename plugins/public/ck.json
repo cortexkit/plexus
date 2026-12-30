@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-public",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Public",
+  "summary": "Review your Public investments and brokerage account.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "6ee8e99eede69dab7b00324a965daedeec9c2aed88119d796387de8ab8b10124",
+      "bytes": 30489
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "471576249a83939ce917caf3fde9f62ead285b86415f06c355c4fe8e777cc177",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "68e1a12c739ded5d3327413232cc6dbc13d44e371a7a9c28138de22ba4b2150a",
+      "bytes": 241
+    },
+    {
+      "path": "skills/public-guide/SKILL.md",
+      "sha256": "e4c00784f3dcce812d34dd8dae50d8a75dcc41b1d94103c83df9a6d71706df3f",
+      "bytes": 276
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.public/v1",
+      "guide": "skills/public-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "upload-post",
+  "displayName": "Upload-Post",
+  "description": "Publish social posts and manage replies in Upload-Post.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

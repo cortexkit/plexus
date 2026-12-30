@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tiger-data-pg-aiguide",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Tiger Data PostgreSQL Docs",
+  "summary": "Search PostgreSQL, TimescaleDB, and PostGIS documentation.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "849d0b70c6ee639cbd608ded814a3ced108d0b8a4289f3f592a8a47ea029fbf0",
+      "bytes": 45197
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "ba73e3e0ce8691808f4e9c1e05aa065b1a8a247e856a61750ac4d2fdc934ebf7",
+      "bytes": 342
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4baa3733f17a25c2d0d0a2d79750bc5cba85d638f968bbcac29bb903e6e62c15",
+      "bytes": 281
+    },
+    {
+      "path": "skills/tiger-data-pg-aiguide-guide/SKILL.md",
+      "sha256": "8877cca9c1d0b9a6eddfb7c5224df0431449cbb4c2e34cf168350a6a876550be",
+      "bytes": 309
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tiger_data_pg_aiguide/v1",
+      "guide": "skills/tiger-data-pg-aiguide-guide/SKILL.md"
+    }
+  }
+}

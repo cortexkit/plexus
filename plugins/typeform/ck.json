@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-typeform",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Typeform",
+  "summary": "Work with forms, responses and contacts in Typeform.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "f016920cb7707c19368e078286110c76b9f7980f5e84ac7857d382e632b596b0",
+      "bytes": 15103
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "4af56128dac818647bfae41b47d421594c89859f14e7f9c602770574dd564cfd",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1738df51885b6115618c376801390f0501eb77dc984163390e3b32dc60c2d777",
+      "bytes": 244
+    },
+    {
+      "path": "skills/typeform-guide/SKILL.md",
+      "sha256": "1a5d143f1f5d6d00317f0dbb1a7e3ef74ad7769ec08f3ba9e51b40e5b52834fb",
+      "bytes": 311
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.typeform/v1",
+      "guide": "skills/typeform-guide/SKILL.md"
+    }
+  }
+}

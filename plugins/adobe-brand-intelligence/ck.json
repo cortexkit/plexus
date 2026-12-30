@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-adobe-brand-intelligence",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Adobe Brand Intelligence",
+  "summary": "Check designs against brand rules and test audience reactions.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0ed25286eed0f55f34ce1096618398803b9eafb77bbcd2121846cb2af85092a9",
+      "bytes": 380
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f2142b4df0e5592593ba2286039a96afb1ae195cfe4385b5b4bb7961d26a3598",
+      "bytes": 286
+    },
+    {
+      "path": "skills/adobe-brand-intelligence-guide/SKILL.md",
+      "sha256": "6b30db7e6f8da3e88fa040fdb1a495e596735cf59f7beb934b7a6c4555ec6a59",
+      "bytes": 436
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.adobe_brand_intelligence/v1",
+      "guide": "skills/adobe-brand-intelligence-guide/SKILL.md"
+    }
+  }
+}

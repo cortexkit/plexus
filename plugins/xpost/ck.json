@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-xpost",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "xpost",
+  "summary": "Draft, schedule, and review social posts in xpost.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "def74661fa8487e4629bc2a70af8df6811bafebc7dc19876ce34b195e96329fd",
+      "bytes": 224387
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "f86a524477e37e20be84e93f60ac79c7ba2320122ce70f72dcc0241d7525ed3d",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "8f91423337ffb6e5110f1cef9ae95f4344ba6ba4dbd539591b7efe1093a068f0",
+      "bytes": 236
+    },
+    {
+      "path": "skills/xpost-guide/SKILL.md",
+      "sha256": "d6a85bc85e033c6e818168066df5c1e630e84208be5afe7fda179815e63f094a",
+      "bytes": 347
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.xpost/v1",
+      "guide": "skills/xpost-guide/SKILL.md"
+    }
+  }
+}

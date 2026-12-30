@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-whop",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Whop",
+  "summary": "Work with products and memberships in Whop.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "33a2a7bbe8bea4d4a5aae7b0a94700ae6fd20836509e271a4be5bc741aeb8b2b",
+      "bytes": 64161
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "daf1fd6886f6609f913ecd90a80ad8534040ff11b4a91efb80bca595e91db474",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3083d32c85ea250112fc3f9961fd1b2dc4c27df54a0f252fe5ba65affba396f5",
+      "bytes": 227
+    },
+    {
+      "path": "skills/whop-guide/SKILL.md",
+      "sha256": "d2b392719ffa314e9e7cbde06db038aef2a8fe9eaf6bc58d343f21c0d0df4d56",
+      "bytes": 336
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.whop/v1",
+      "guide": "skills/whop-guide/SKILL.md"
+    }
+  }
+}

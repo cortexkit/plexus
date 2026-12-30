@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-gitbook",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "GitBook",
+  "summary": "Find and edit documentation in a GitBook workspace.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "8d45fd1fd98ce8acdcb0fffe110b1904583fb08b0d1279871d05dbc7827dcb6e",
+      "bytes": 11449
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "e43877b6357e090591d7b59fc0863a8e19e271c564e835b82c13fee76733af66",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "618aa3ba3a46baff6f7403778dfc2826dcb3c1d02aacae161dd606b439ca0e27",
+      "bytes": 241
+    },
+    {
+      "path": "skills/gitbook-guide/SKILL.md",
+      "sha256": "054988a18f06080b51f3a85154d81c70681db6d57b27104f94d5869b1f262a8f",
+      "bytes": 257
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.gitbook/v1",
+      "guide": "skills/gitbook-guide/SKILL.md"
+    }
+  }
+}

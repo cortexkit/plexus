@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mixpanel",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mixpanel (US)",
+  "summary": "Query product events, funnels and reports in Mixpanel.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "196ce4a5f9bdb3c4c5a750fc30cd5db720f4261a99f1f522944e0ac965056fe8",
+      "bytes": 117078
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "f24b1d3b0d8b609856b24575ae3e8378793593cfaf45f0cb80dde43ae14685a3",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3625d6693e933bb7a64231368381a7303999b4d32fb724e42f39f046e347866e",
+      "bytes": 251
+    },
+    {
+      "path": "skills/mixpanel-guide/SKILL.md",
+      "sha256": "aea02c315a0344697117f2a1f1fb64f80dcb6eaf0e77d1816231692dd9f07a75",
+      "bytes": 304
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mixpanel/v1",
+      "guide": "skills/mixpanel-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-base44",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Base44",
+  "summary": "Create and edit apps in a Base44 workspace.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "1a757a9c2e72eac22ccce4cc98f1710554d8a6ab1002c8e1164e8ce91256025e",
+      "bytes": 33276
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "ac70cf4df4c63d965b6ec6f9cec14844bc6ae530b6ae9a6394292c8b05f00656",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "43bd885d922d523df68561fcc5380358651cf1577ccd281ea8f2490690728afe",
+      "bytes": 231
+    },
+    {
+      "path": "skills/base44-guide/SKILL.md",
+      "sha256": "e872971214f403d82a31fb0beb3a4f349bb3f21926c049c3970c3d3079ee6344",
+      "bytes": 246
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.base44/v1",
+      "guide": "skills/base44-guide/SKILL.md"
+    }
+  }
+}

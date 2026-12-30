@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-sunsama",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Sunsama",
+  "summary": "Work with your Sunsama tasks and calendar.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "727c3c03673d834fbddb46a3b33cc4c55d33dc7f4619160e2dff6ade0a855a96",
+      "bytes": 64317
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "41199b4fb57020d06ad5764cf85437091514a7544ed203775dfc5301b1f4d16e",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "05487cd3aa3c2a7184c0a23cb988b48c979e0df86911df2d9a45bf8a8a91d7bf",
+      "bytes": 232
+    },
+    {
+      "path": "skills/sunsama-guide/SKILL.md",
+      "sha256": "91061ae9be917aad78baaab7db6d744eb5ef93162964c753c55fc5ab26faaec8",
+      "bytes": 241
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.sunsama/v1",
+      "guide": "skills/sunsama-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-dart",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Dart",
+  "summary": "Find and organize Dart tasks, comments, and documents.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "4a221b16e6fe58a6d600202ff5d65c820ce6e8746aa9e05d620be18a6bebb118",
+      "bytes": 11085
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "19dec4715b2ee0057c3643241f3818404e401a6e7bffe926f5dd1d3f5c5b9aa9",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "dd07f6c7ec6810256ee1f973bdf4fd8e9e6ce91d6789cc6121faf197550380d4",
+      "bytes": 238
+    },
+    {
+      "path": "skills/dart-guide/SKILL.md",
+      "sha256": "a8fc21e3c408ec66fa9d870fa1a2505df11d5ec595cbf6139a107a515654b7dd",
+      "bytes": 250
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.dart/v1",
+      "guide": "skills/dart-guide/SKILL.md"
+    }
+  }
+}

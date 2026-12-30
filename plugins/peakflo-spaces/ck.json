@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-peakflo-spaces",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Spaces by Peakflo",
+  "summary": "Review finance work and proposals in Spaces by Peakflo.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "bf9a70ead530cca2974dffd8236f3a4136fb91eb1b40c10b8b0ae3c310e7ebf4",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "590a285b9b1538dd9120dac796c7b1c0ac5a42018c8fee7397b79a5e648016a9",
+      "bytes": 262
+    },
+    {
+      "path": "skills/peakflo-spaces-guide/SKILL.md",
+      "sha256": "1facf3f25944c6e4b882c1345cbe16a7a22562049c7ab3a5fd9d3bb6ec24d4b3",
+      "bytes": 412
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.peakflo_spaces/v1",
+      "guide": "skills/peakflo-spaces-guide/SKILL.md"
+    }
+  }
+}

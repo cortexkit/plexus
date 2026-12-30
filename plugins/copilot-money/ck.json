@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-copilot-money",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Copilot Money",
+  "summary": "Review spending, budgets, and net worth in Copilot Money.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "6156b5f3630aca11098e144e39b75b7e3f8f236519dad2fdcaacc2500bb25b34",
+      "bytes": 126469
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "c0107571e05e96e378bf1bd823ef0f467d9ea7f985265a029e45540d9a00679c",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d56f23eb6693be244aa838901be6aa09c49d4b696a8b00b87c1457ef1544c737",
+      "bytes": 259
+    },
+    {
+      "path": "skills/copilot-money-guide/SKILL.md",
+      "sha256": "074436150347e5190ef170dcae735224deb839ff8b9c72d8c8a7f13a4413aa5a",
+      "bytes": 294
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.copilot_money/v1",
+      "guide": "skills/copilot-money-guide/SKILL.md"
+    }
+  }
+}

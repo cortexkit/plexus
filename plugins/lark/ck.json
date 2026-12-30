@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-lark",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Lark",
+  "summary": "Work with Lark docs, chats and calendars.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "4ab36a5c4ce6c06d95ac408a9fd1121e95d83372ded9fb67fc4fb131b37eff78",
+      "bytes": 15271
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "87fbee61ab1caac0ab6b5517c52372b8fdc1734f4bd61e3051fd1ed5c112cbe0",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e1b7968f68dc9a55d1741826af05f93e471f9da794d86222c82c3df72bd6ec41",
+      "bytes": 225
+    },
+    {
+      "path": "skills/lark-guide/SKILL.md",
+      "sha256": "4e4db59dac07eef41929b0654e13debbe2a44e06756dd6934f343246ca95b3af",
+      "bytes": 356
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.lark/v1",
+      "guide": "skills/lark-guide/SKILL.md"
+    }
+  }
+}

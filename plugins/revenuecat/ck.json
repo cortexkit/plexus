@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-revenuecat",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "RevenueCat",
+  "summary": "Work with subscriptions and entitlements in RevenueCat.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e9a220d108327a707d160057bd6a963500d98e2712dff90ed78ae2e86b469c3e",
+      "bytes": 29175
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "569cb277967f3009e6de8f6814afa6acb1b4ac8cc3a5df87ae084599d15726a4",
+      "bytes": 447
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "a24e8cc736ceee512addba575fe6baf9c7b44c5b29f3f499d16e3ea45685f47b",
+      "bytes": 251
+    },
+    {
+      "path": "skills/revenuecat-guide/SKILL.md",
+      "sha256": "bbdacdb7a8308d44fff75581cf5000aa14c3ff9ae53a797a914130cee2211b16",
+      "bytes": 397
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.revenuecat/v1",
+      "guide": "skills/revenuecat-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-twilio-docs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Twilio Docs",
+  "summary": "Look up Twilio API documentation.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "01d21a398caa410ed537772945cd0cb08191600fe56fdc17bb8c5858e045d0b2",
+      "bytes": 58876
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "3a111e97d8976e8825bb106f77f2dc96c73aa6636e4863c46d68e42e9581dc4a",
+      "bytes": 329
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0ed3150764dec3d9b67635e6abf60ed14012cc6790a63dba1efd978e05664cc5",
+      "bytes": 231
+    },
+    {
+      "path": "skills/twilio-docs-guide/SKILL.md",
+      "sha256": "f1798f591acdb1a0faf41aee90fca30937b33a20a108db53c6f20b79daf5b1a1",
+      "bytes": 257
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.twilio_docs/v1",
+      "guide": "skills/twilio-docs-guide/SKILL.md"
+    }
+  }
+}

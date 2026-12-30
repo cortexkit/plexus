@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-browserless",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Browserless",
+  "summary": "Open web pages and capture their contents or screenshots.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "edc69e5a12cb93795735b6a046ee91967cfc9e2fa636ec0dd90b0fed7c577f25",
+      "bytes": 5244
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "fbba8bac3bbbceeae15ec8b0d8f78fbb18dd7bca243a3060b7366c4be202ed60",
+      "bytes": 369
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0fb54e32c5abd78955b9b16f03a0e7ca19179337da981a676aa35c6dd91674f9",
+      "bytes": 255
+    },
+    {
+      "path": "skills/browserless-guide/SKILL.md",
+      "sha256": "cc1377dda5c058af77e7cb5a93d7195c0f9b72a6e2d413e176998d0fc69673fe",
+      "bytes": 293
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.browserless/v1",
+      "guide": "skills/browserless-guide/SKILL.md"
+    }
+  }
+}

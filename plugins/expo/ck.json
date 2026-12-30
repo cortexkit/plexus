@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-expo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Expo",
+  "summary": "Inspect Expo projects, builds, and update channels.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "ed25b973079091bdf7393eb793612dd348ef2669c74c9b99294ef4dd94a4a562",
+      "bytes": 8964
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "93842192a87c8b9a18ef5548ec5e9d3f3795593165a2f3566610c9ba71eb0414",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7a4db973675cdf5c6fba0ab63e9796220f0ca684f5476406462571e44b8c4b17",
+      "bytes": 235
+    },
+    {
+      "path": "skills/expo-guide/SKILL.md",
+      "sha256": "27ddd095c071ec7fe8a51c2d01e88f31a9b5ba9705321d2358b841fd4874436e",
+      "bytes": 282
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.expo/v1",
+      "guide": "skills/expo-guide/SKILL.md"
+    }
+  }
+}

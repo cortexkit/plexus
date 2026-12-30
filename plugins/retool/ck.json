@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-retool",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Retool",
+  "summary": "Work with your Retool apps from an assistant.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "3db31886773f19503f0e9ffb6c758187564754cc9b82dfa1503485a4ae575b7f",
+      "bytes": 16792
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "8fc7762f6550d0db7a4d733c981a0eb837cc7e4f0a7e4d28a185e05e9f20e8b0",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "9ebe90b83c315e7a14a04878581b56d299e0e1861128d5a52eeff8d3fefe2d8e",
+      "bytes": 233
+    },
+    {
+      "path": "skills/retool-guide/SKILL.md",
+      "sha256": "315f90a8df4f63ea401632183c13596947d71156fb6751ead4dbcab010540df8",
+      "bytes": 245
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.retool/v1",
+      "guide": "skills/retool-guide/SKILL.md"
+    }
+  }
+}

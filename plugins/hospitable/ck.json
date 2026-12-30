@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-hospitable",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Hospitable",
+  "summary": "Manage rental calendars, reservations, and guest messages.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "2248e21a8b9819b243eceecf2e653fd5346f3690d77ea8daad0a3cdb2b682137",
+      "bytes": 11331
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "a2ee9537d3656a9880eaecf878eb6c85bcc4fd671c9ebac08fe3ffe178bdbbf6",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0ef4ea036cc3e22daae462f0edb0e80c1531f7281278d01d7b85a9e192dcf40a",
+      "bytes": 254
+    },
+    {
+      "path": "skills/hospitable-guide/SKILL.md",
+      "sha256": "a72180305b13ec015c9022844f81228f0d35d6a48c8e12e7871ee135faac7fd2",
+      "bytes": 281
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.hospitable/v1",
+      "guide": "skills/hospitable-guide/SKILL.md"
+    }
+  }
+}

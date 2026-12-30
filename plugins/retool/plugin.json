@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "retool",
+  "displayName": "Retool",
+  "description": "Work with your Retool apps from an assistant.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

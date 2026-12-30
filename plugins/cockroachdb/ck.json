@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-cockroachdb",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "CockroachDB",
+  "summary": "Inspect CockroachDB Cloud clusters and run SQL queries.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "871f6ef8db00b45cc5af5614db6f5838d3e9330e12e5dc38eeaaec8e2b351e55",
+      "bytes": 10405
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "09f034176403dd4c1e67ef0b275da0dd024720e7d0150729b63669bf0cb72b2f",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "3f5ffd3c93c6d37b7c561ed24035e2f8a96c27c2c83c2f06873485a541235141",
+      "bytes": 253
+    },
+    {
+      "path": "skills/cockroachdb-guide/SKILL.md",
+      "sha256": "39989df6d14537932a8e4bbd02554dc295b903a20154c754281fdcdf7ef1d9c1",
+      "bytes": 303
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.cockroachdb/v1",
+      "guide": "skills/cockroachdb-guide/SKILL.md"
+    }
+  }
+}

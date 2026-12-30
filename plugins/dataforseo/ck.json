@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-dataforseo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "DataForSEO",
+  "summary": "Look up search rankings, keywords, and website data.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "3f0922d1deb764b9246fec558979131522fb3c72e6af974deee873df2fc9c02c",
+      "bytes": 26644
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "bf7d240fd65c4cb961c0f6463b2e6af01167043eecb9fb0070cead660667b19a",
+      "bytes": 371
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "9d050f07cba2bcaf1554228d76a652b721cdd04cc6991aa431f32f262cc8b7b8",
+      "bytes": 248
+    },
+    {
+      "path": "skills/dataforseo-guide/SKILL.md",
+      "sha256": "7596f4cb097adede157c6972e8d856b4ed148e8df307d1489b201c92ea0bdcf8",
+      "bytes": 272
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.dataforseo/v1",
+      "guide": "skills/dataforseo-guide/SKILL.md"
+    }
+  }
+}

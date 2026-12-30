@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-postonce",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "PostOnce",
+  "summary": "Schedule and publish posts across connected social accounts.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "25626704038c69be0526c6869d76b0a72e9b9f40e11b9dbaf39f3a52da67929b",
+      "bytes": 75562
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "08a4a059b12f513128d8d0481c5e39e014bf9cdbde1d8d0d64581e70ea1ac7c6",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "db617faf6f25ffa7b805f0d11464aac3b0dcd6b9b176882a6d1ea9f95f6de049",
+      "bytes": 252
+    },
+    {
+      "path": "skills/postonce-guide/SKILL.md",
+      "sha256": "aea452b390edfaf91e26804d91378a779979186a293fe5f2b34057c8305fe2a2",
+      "bytes": 419
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.postonce/v1",
+      "guide": "skills/postonce-guide/SKILL.md"
+    }
+  }
+}

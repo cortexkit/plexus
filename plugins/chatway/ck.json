@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-chatway",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Chatway",
+  "summary": "Find and manage Chatway support conversations and help articles.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "9f1ffc5bffa09209af35999094d81e5605c2de55c410c84e57ed0b2b2163f3bf",
+      "bytes": 76415
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "25bf0a4f15f8afb56e58b24d8c15837cb1a0cb794ad4a82e85f6672e67d22f5a",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "be67e658126ddc712f1f657fe5989d8dbe4f2fdf5cd3ba60999ef18d5ee8cc63",
+      "bytes": 254
+    },
+    {
+      "path": "skills/chatway-guide/SKILL.md",
+      "sha256": "fd82d0c138a977becae497a32fc02cc93beaa081d92c78255ba03fd521573620",
+      "bytes": 396
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.chatway/v1",
+      "guide": "skills/chatway-guide/SKILL.md"
+    }
+  }
+}

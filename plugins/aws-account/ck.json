@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-aws-account",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "AWS Account (US East)",
+  "summary": "Work with AWS services in your account.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "1b7adcf905cf5bbcdbe14ee3bf8b55dbcdcea4f1c08eef56f6c9984498e5cef1",
+      "bytes": 52135
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "ddba81a3d4079590325829a1c74525ea41a3341cd466423abf6050b3b25e9ee1",
+      "bytes": 393
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5fb9a84a113c5caf3c09778aa6baf90db1a472f1135f8275930e75ad98dbe5ed",
+      "bytes": 247
+    },
+    {
+      "path": "skills/aws-account-guide/SKILL.md",
+      "sha256": "41b2c3a27f80b9bf01980f19f956b05e5a0b3ffaac801010524101cd760f8481",
+      "bytes": 406
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.aws_account/v1",
+      "guide": "skills/aws-account-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "costory",
+  "displayName": "Costory",
+  "description": "Investigate cloud costs and manage Costory reports and alerts.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

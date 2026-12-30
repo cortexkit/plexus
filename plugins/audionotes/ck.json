@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-audionotes",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Audionotes",
+  "summary": "Search and read voice notes and transcripts in Audionotes.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "f826f1545708affa9f86630c80eb7c039ba3f461bfa2955f0caa44e6293edffa",
+      "bytes": 29685
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "7b88a68681876c063f0a81c782a22c8b3900d176a176339df3b1bcee484c23fc",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "689e4b8c1ad12579f5b9313a7cdcc8491cd86ccd514503f4ba33bb10e80bf5b6",
+      "bytes": 254
+    },
+    {
+      "path": "skills/audionotes-guide/SKILL.md",
+      "sha256": "3730773d8f65a0f14bb65d43b2b53f162cdf05326ffd08fdb31da34e79c14a64",
+      "bytes": 387
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.audionotes/v1",
+      "guide": "skills/audionotes-guide/SKILL.md"
+    }
+  }
+}

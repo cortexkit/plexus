@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-astro-docs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Astro Docs",
+  "summary": "Look up Astro documentation.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "8c0ff922a1844ac7263287e1cba16d36e0a8632de38fa6d4106e1c7c63c5458f",
+      "bytes": 21561
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "063f6495ec9ecd44b0381fd90222d64ec025a070b3250c479d6e3f22babc1e97",
+      "bytes": 333
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cb289732128c85094668f31b00e518100ca806f7ebe253ef598a76ff8e8d21e3",
+      "bytes": 224
+    },
+    {
+      "path": "skills/astro-docs-guide/SKILL.md",
+      "sha256": "81bb34b9867608cd38f2e87b1c5bbeb957c65efa4be2ed2975038e829cc0d900",
+      "bytes": 245
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.astro_docs/v1",
+      "guide": "skills/astro-docs-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-repliqo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Repliqo",
+  "summary": "Triage shared inboxes and reply to email in Repliqo.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "cecb777de0e1c31b13310e8a4db812a5d8d4f1b8fd82510f90d6298c1fd51b5c",
+      "bytes": 42861
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "f4c54c4c1abb03f0d79dfde4656bf45fb15a4d26a0fc732ebcaf36b4bcd840c4",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1ef4338d5575d6f5ecce5ba13511169734f5b1772b4d1a427804856443c750d3",
+      "bytes": 242
+    },
+    {
+      "path": "skills/repliqo-guide/SKILL.md",
+      "sha256": "213ae0553552011156881eabc70b1531224130fe55d5f7e24dc846cb2d4fbab3",
+      "bytes": 353
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.repliqo/v1",
+      "guide": "skills/repliqo-guide/SKILL.md"
+    }
+  }
+}

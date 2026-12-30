@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-searchatlas",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Search Atlas",
+  "summary": "Look up SEO and marketing data in Search Atlas.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "6037929c48696d09c4d31f4b62ac50e555d9bb6cc3702619f276745fbddca32f",
+      "bytes": 155347
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "e81ccae3154a7fe4a54a4dd15d92a989fc5a5b27da1ad80719050c1c14190059",
+      "bytes": 371
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b3c58d5244c917929ab7204b338d7e4adab6e006b5b6c46e6de46e80b6f05bc8",
+      "bytes": 246
+    },
+    {
+      "path": "skills/searchatlas-guide/SKILL.md",
+      "sha256": "1702ba3c03f7b1938ad5498266fb22b5ea1e8105fd90fdf3daeca0d366949d7a",
+      "bytes": 354
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.searchatlas/v1",
+      "guide": "skills/searchatlas-guide/SKILL.md"
+    }
+  }
+}

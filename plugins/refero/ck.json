@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-refero",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Refero",
+  "summary": "Find design patterns, screens and user flows in Refero.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "721b9c4c2426cf6e38d07c62a2ef7a070d56a31eda139bbbcaded57ceddd7e0e",
+      "bytes": 54730
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "ea8c280a0b76cf7c6b26c53cd8cf5e0e6c6a9b7b528d04a7f405ec2e078592bd",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6c29aefe4a7cb17fbddd1933e9430b65799242ae3c01351d7fdf42dd12cb49be",
+      "bytes": 243
+    },
+    {
+      "path": "skills/refero-guide/SKILL.md",
+      "sha256": "c849d687bd70612109a5a75e2ddaec5f023d7de2e8648a98ba15b0360ec435ec",
+      "bytes": 262
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.refero/v1",
+      "guide": "skills/refero-guide/SKILL.md"
+    }
+  }
+}

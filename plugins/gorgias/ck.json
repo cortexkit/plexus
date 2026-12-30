@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-gorgias",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Gorgias",
+  "summary": "Review support tickets and manage your Gorgias helpdesk.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "6f082a6fffe5e74f823ddb14696f2f531d8cb92542bba907df80f2bb34cd68bd",
+      "bytes": 3030
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "b9c473e80b9549465f04683eabd1669d29beb005904d5f8a08e921be67e387df",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "9157b8a5b2c70031f8daf426f722675dafe49f112bdf4356a22ff0cdee4f2b6f",
+      "bytes": 246
+    },
+    {
+      "path": "skills/gorgias-guide/SKILL.md",
+      "sha256": "152568732661813c57d3ca20dcb32bdb9553b471615c536b1e07755cf9de41b6",
+      "bytes": 301
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.gorgias/v1",
+      "guide": "skills/gorgias-guide/SKILL.md"
+    }
+  }
+}

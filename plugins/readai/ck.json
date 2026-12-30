@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-readai",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Read AI",
+  "summary": "Find meeting summaries and related information in Read AI.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "908d0d8f04a7d1b6c9ee62c2723cbf0e375715d4f93a78c6ab57c9a8326e7de3",
+      "bytes": 90271
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "f6fb1af8287fe807248f8c2515aa8a2c50bac1fcd65f5867c145b73502eb8bd4",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f7e668613371f1ec12c4ce28ad3d0826c4b65d248dbea5bda54649f63aea3f4f",
+      "bytes": 247
+    },
+    {
+      "path": "skills/readai-guide/SKILL.md",
+      "sha256": "58335a487fd9f66c336e809dd6691e8a55f67f24dc73610a2562a837253ded44",
+      "bytes": 320
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.readai/v1",
+      "guide": "skills/readai-guide/SKILL.md"
+    }
+  }
+}

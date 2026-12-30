@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mem",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mem",
+  "summary": "Find and work with notes and collections in Mem.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "03eec032931363166900f7cbbc12e5d6cfbc60f5cee169b02ea18410e8042397",
+      "bytes": 23667
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "7f59cfcfaf0a20a18cc5df9723e87dcef45063bc795343b9a0560492fce72997",
+      "bytes": 353
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d860147cba803199cf42b3eee01b141ba44901e0dbaaabacb093c788583d5fe5",
+      "bytes": 230
+    },
+    {
+      "path": "skills/mem-guide/SKILL.md",
+      "sha256": "b9158dc4d45f80cd96365d55bb0e2b7ca14fe79fd3d8cc06a55f4c37608b5f39",
+      "bytes": 211
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mem/v1",
+      "guide": "skills/mem-guide/SKILL.md"
+    }
+  }
+}

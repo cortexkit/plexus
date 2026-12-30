@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-kit",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Kit",
+  "summary": "Manage subscribers and email broadcasts in Kit.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "42e7bb2ec44c957482d18fbcc94aa5b7aec88510bdabc6fce2d9e370b09a6a6a",
+      "bytes": 12222
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "95e6f8b12193330dde8f28603e16e01f6fadcd80e1253037fa8a66d2cb4aa41e",
+      "bytes": 354
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "928757a123a468fec491e07a0fc7393c0a55552d755c670182c96d3d0e1f7789",
+      "bytes": 229
+    },
+    {
+      "path": "skills/kit-guide/SKILL.md",
+      "sha256": "96985ab075c4c1589859db82ebb9db08f5c15b9ecdb7bb6aba3befe68c8f5550",
+      "bytes": 262
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.kit/v1",
+      "guide": "skills/kit-guide/SKILL.md"
+    }
+  }
+}

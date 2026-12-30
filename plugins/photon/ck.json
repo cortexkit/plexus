@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-photon",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Photon",
+  "summary": "Read and send messages across Photon channels.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "f8f90d42ace06cb2e14fef70022bcc6bed63e3b210057c2016393a3f8f4ea25c",
+      "bytes": 78575
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "332df990bbea77afa20590aed9809e41875ef89df6e2dd0da31bc1d2bdfabb6e",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "91bac04ddc939951aee43b0f96a89a8a2a31483e7d3ae1935bb784d8f5cf1514",
+      "bytes": 234
+    },
+    {
+      "path": "skills/photon-guide/SKILL.md",
+      "sha256": "4605c98698b42b2ee90efac2ad5442391e7f76c4df7aa141607f56d49583addb",
+      "bytes": 243
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.photon/v1",
+      "guide": "skills/photon-guide/SKILL.md"
+    }
+  }
+}

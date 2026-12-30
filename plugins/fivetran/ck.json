@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fivetran",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Fivetran",
+  "summary": "Check and manage your Fivetran data pipelines.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "b2c008f5e83cbdf0957ac0f6fef9fae69aa91a609bf78e9f70882832fe70b83e",
+      "bytes": 56379
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "55c2e2a2cf91f5985562b2c2ac47ec9c91c42a9cafc9ba1fac890be423996ef8",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e4c96685bc2805e7b963230a404cc6689eeea901ff6950f188a112ac7a3a6100",
+      "bytes": 238
+    },
+    {
+      "path": "skills/fivetran-guide/SKILL.md",
+      "sha256": "c396db6846106f69039fe56fb6ea9b86a5c6c8bd93d1cd69c43095030d3ba6ca",
+      "bytes": 258
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fivetran/v1",
+      "guide": "skills/fivetran-guide/SKILL.md"
+    }
+  }
+}

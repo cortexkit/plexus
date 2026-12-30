@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-hostinger",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Hostinger",
+  "summary": "Manage websites, hosting, and domains in Hostinger.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "89c780ddd7a76f48657a118ffaec4767f83e3caa893cc0fdf8431f2814ec9b23",
+      "bytes": 10732
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "0c253c5e9809111d77ef20d81a17e1fafb3fafaec3ec0dbee3c66f609d113556",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e58dfc40e6ba775af20011ffc3eff2135890351b47765cfc7e6da8199f4303d4",
+      "bytes": 245
+    },
+    {
+      "path": "skills/hostinger-guide/SKILL.md",
+      "sha256": "9f21df1151d4dbf1e09acc42b7ac2ad03154b0dc2556d62255f675f3542948fd",
+      "bytes": 287
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.hostinger/v1",
+      "guide": "skills/hostinger-guide/SKILL.md"
+    }
+  }
+}

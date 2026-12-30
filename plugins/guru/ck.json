@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-guru",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Guru",
+  "summary": "Find company answers and update knowledge cards.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "b7dd99e1937e38049c21536c84aaf45bacf7b78b18cd935bc77b511085f63f83",
+      "bytes": 43555
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "b3b5215862a030b82b8b96aac5baf0a9dd1dba383868926bff41a0853365af65",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f1158ff510a23a4e8b50ec0442b00c41efa54c6152073790f14414fb80736032",
+      "bytes": 232
+    },
+    {
+      "path": "skills/guru-guide/SKILL.md",
+      "sha256": "f00f3e7a97e6e971b4cd0ce3d58ed05bc8f929aefd194d7d2e692814010c80ff",
+      "bytes": 237
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.guru/v1",
+      "guide": "skills/guru-guide/SKILL.md"
+    }
+  }
+}

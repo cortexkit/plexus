@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-taplio",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Taplio",
+  "summary": "Draft, schedule, and review LinkedIn posts in Taplio.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "eaf2310fe86ca0da09e45580a8f80bf0eb1dbcbf8070aa014fa1962f5594351a",
+      "bytes": 28924
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "9bc2e1901b44e5fe69e59863298c564ab887efdb6b0684ef951233a6778f4a5b",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "9d869b852288581d08f3f4bd817800c69ad3335bac7f33e10e0cabadbd38d116",
+      "bytes": 241
+    },
+    {
+      "path": "skills/taplio-guide/SKILL.md",
+      "sha256": "0b2a978351bd20ab8182cc89acd190ccfefece0f88084153fb964a428db7d6a5",
+      "bytes": 343
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.taplio/v1",
+      "guide": "skills/taplio-guide/SKILL.md"
+    }
+  }
+}

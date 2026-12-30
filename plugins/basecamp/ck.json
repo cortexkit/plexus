@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-basecamp",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Basecamp",
+  "summary": "Find project updates and manage work in Basecamp.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "40a3bb805a0862286fa7b1d5b155faa334cab69bf88e4e979c52cd67d8edc9cf",
+      "bytes": 127994
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "d12fd9b3c76be2ddcb411e4f524f064f0953a757c129173e1f099e3f1b9e80ec",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2cc14028eddfbec58d84fe36da2ca4de4a1cfc637b776c51f15c605db3399bc7",
+      "bytes": 241
+    },
+    {
+      "path": "skills/basecamp-guide/SKILL.md",
+      "sha256": "b43562ff6a93771c22900f6e56bda30a3b4940b8dea517a63da86dcdd18412b9",
+      "bytes": 282
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.basecamp/v1",
+      "guide": "skills/basecamp-guide/SKILL.md"
+    }
+  }
+}

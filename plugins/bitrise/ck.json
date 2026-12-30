@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-bitrise",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Bitrise",
+  "summary": "Inspect Bitrise builds and workflows.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "7b6d0542ed215c66c3f791af584315e37a8e624b67a7104320292e315d9462ef",
+      "bytes": 5237
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "9473694381297839ad894dbb210819786dc5ae4b15f7b1d2dc08fc1f3dae054b",
+      "bytes": 435
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "46dc16a6bdfa25ef746b9fb112a3d323a02d1e37d79d4f2790fbeb614e50389c",
+      "bytes": 227
+    },
+    {
+      "path": "skills/bitrise-guide/SKILL.md",
+      "sha256": "07a222fab49d3102f933dfaaeeeb93d79b7f212552b94093deb6aec67b55ef2d",
+      "bytes": 229
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.bitrise/v1",
+      "guide": "skills/bitrise-guide/SKILL.md"
+    }
+  }
+}

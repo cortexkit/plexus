@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mem0",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mem0",
+  "summary": "Search and manage saved memories in Mem0.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "ee0a5175c02cf66aae7ed42dcd403ef32a3c2d513171da02eaf0fb5be5f9048f",
+      "bytes": 98354
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "a47ea2dd06c3314efa19e28c506320a2ca9b0e8b3ae8f8f7ec94c22afc8c2d5b",
+      "bytes": 355
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0188c6f0aed1d6cb1682b20343936c7c106c8a8bd4bf9de3e74cf583d954ea96",
+      "bytes": 225
+    },
+    {
+      "path": "skills/mem0-guide/SKILL.md",
+      "sha256": "36e9e7dd4e8219fcd785502c23972c9925b7f22b49ba0cfb37d502a7770b5640",
+      "bytes": 309
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mem0/v1",
+      "guide": "skills/mem0-guide/SKILL.md"
+    }
+  }
+}

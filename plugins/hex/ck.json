@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-hex",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Hex (US)",
+  "summary": "Find analytics projects and ask questions about your data in Hex.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "8252fbc881391068fa8650b5f8cfb28265087c80167d09b0e0f4071c21c35fc2",
+      "bytes": 5841
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "a736afdc7792e672f79a34461ae65d239a023ccabef7dbf03f70e88ca4453802",
+      "bytes": 355
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ba2432f37cfa2ffb438c204547285a54d46db3007e0579481de0bc5ab7c0f80a",
+      "bytes": 252
+    },
+    {
+      "path": "skills/hex-guide/SKILL.md",
+      "sha256": "99453e309bcd80d57c76798490c2db3ae613c589d4557940cefe231b54fe2182",
+      "bytes": 377
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.hex/v1",
+      "guide": "skills/hex-guide/SKILL.md"
+    }
+  }
+}

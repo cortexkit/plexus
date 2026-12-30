@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fulcra",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Fulcra",
+  "summary": "Search personal records and files in Fulcra.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "9616b228a5c749aa01d5165fdf7a1c1d923584e9b8b8c05cce8abb03137dad78",
+      "bytes": 33893
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "91ca4f0e64e29057a6e73bed814ea5dfed540fa2b69f32b3acfbcf6b79d61415",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "88c940ccdfb452aa69414c77e0b3b695a19359311e9de6dc099971c6a8e9c586",
+      "bytes": 232
+    },
+    {
+      "path": "skills/fulcra-guide/SKILL.md",
+      "sha256": "c00794ad749131c677e7ad47479d6596d55641468d70d201b4a36e71d737969f",
+      "bytes": 360
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fulcra/v1",
+      "guide": "skills/fulcra-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "browserless",
+  "displayName": "Browserless",
+  "description": "Open web pages and capture their contents or screenshots.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

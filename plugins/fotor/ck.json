@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fotor",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Fotor",
+  "summary": "Create and edit images and video in Fotor.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "365b36d54aefa606561a1e1f50169754841479fb9eb4595935b616d0f9fd47c6",
+      "bytes": 30275
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "b29fce68c9216d9f06ea6b953ebe683afd14e72d77f27d23377e9a2945025d9d",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d8ecb84ba2c0ae0b64b894cdac7a0ee47ef06bc958ce3de7cf658e696603c27a",
+      "bytes": 228
+    },
+    {
+      "path": "skills/fotor-guide/SKILL.md",
+      "sha256": "3fbf6168e789b05561b884cc1957e0a5bdac7f7bd9f3707bb794195d95097cdb",
+      "bytes": 325
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fotor/v1",
+      "guide": "skills/fotor-guide/SKILL.md"
+    }
+  }
+}

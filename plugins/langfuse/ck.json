@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-langfuse",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Langfuse (EU)",
+  "summary": "Review traces, manage prompts, and run evaluations in Langfuse.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "f850e0f709035c1f1c092c2ae43333b050155299aa96107ea7670cf8ac3dea60",
+      "bytes": 22419
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "7ff89c67721b960c094316a61e1d5d638d20ccc1609f4e1cbeccd81f36f72baf",
+      "bytes": 455
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "540281b5cafafed2469da970b81b1e159c4e89f2dea6ed3a00de2d816b8b4824",
+      "bytes": 260
+    },
+    {
+      "path": "skills/langfuse-guide/SKILL.md",
+      "sha256": "8370c073ed565f272132f4eb8533fd191049494d2f84aaa5f1048584f04b7032",
+      "bytes": 420
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.langfuse/v1",
+      "guide": "skills/langfuse-guide/SKILL.md"
+    }
+  }
+}
