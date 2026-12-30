@@ -92,11 +92,14 @@ impl Setup {
 }
 
 fn rule(from: &[&str], subject: Option<&str>) -> Rule {
-    Rule::filtered(
-        (!from.is_empty()).then(|| from.iter().map(|address| (*address).into()).collect()),
-        subject.map(Into::into),
-    )
-    .unwrap()
+    let mut rule = json!({});
+    if !from.is_empty() {
+        rule["from"] = json!(from);
+    }
+    if let Some(subject) = subject {
+        rule["subject_contains"] = json!(subject);
+    }
+    serde_json::from_value(rule).unwrap()
 }
 
 fn version(revision: &str, effective_ms: i64, until_ms: Option<i64>, rule: Rule) -> Version {

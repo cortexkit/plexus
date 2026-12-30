@@ -1,7 +1,7 @@
 //! The operator's one-page check. The report can hold counts and member names,
 //! but not provider values. Neither the report nor its inputs go to the mail store.
 
-use super::{Value, object, parse_message, search_parts, thread_parts};
+use super::{Address, Value, object, parse_message, search_parts, thread_parts};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -155,9 +155,11 @@ fn conversation(reply: Value, unclear: &mut BTreeSet<Member>) -> Option<Conversa
         ] {
             if fields.get(name).is_some_and(|value| {
                 value.as_array().is_none_or(|entries| {
-                    entries
-                        .iter()
-                        .any(|entry| !entry.as_str().is_some_and(crate::rule::bare_address))
+                    entries.iter().any(|entry| {
+                        !entry
+                            .as_str()
+                            .is_some_and(|text| Address::parse(text).is_ok())
+                    })
                 })
             }) {
                 unclear.insert(member);
@@ -188,7 +190,7 @@ fn conversation(reply: Value, unclear: &mut BTreeSet<Member>) -> Option<Conversa
         counts.addresses_with_uppercase += message
             .recipients
             .iter()
-            .map(String::as_str)
+            .map(Address::as_str)
             .chain(sender)
             .filter(|address| address.bytes().any(|byte| byte.is_ascii_uppercase()))
             .count();

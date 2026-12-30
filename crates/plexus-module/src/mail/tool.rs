@@ -133,6 +133,7 @@ fn provided_string<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<
 
 #[derive(Clone, Copy)]
 pub(super) enum ToolError {
+    Request,
     Message,
     Assignment,
     Source,
@@ -153,6 +154,7 @@ impl From<Refusal> for ToolError {
 impl ToolError {
     pub(super) fn body(self, contacted: bool) -> Value {
         let (code, message) = match self {
+            Self::Request => ("invalid_request", "This call isn't valid. Check the tool's description and try again."),
             Self::Message => ("message_unavailable", "This message can't be opened. It may have been moved or deleted, or it no longer matches the user's rule."),
             Self::Assignment => ("assignment_not_current", "This address is no longer assigned to you, or the user changed its rule. Use the latest notice for this address, if there is one."),
             Self::Source => ("source_unavailable", "Gmail can't be read right now. Try again in a few minutes."),
@@ -205,7 +207,7 @@ pub(crate) fn call_tool(
 impl Service {
     fn read(&self, agent_id: &str, arguments: Value) -> Result<Value, Value> {
         let request: Request =
-            serde_json::from_value(arguments).map_err(|_| ToolError::Assignment.body(false))?;
+            serde_json::from_value(arguments).map_err(|_| ToolError::Request.body(false))?;
         let (id, revision) = match &request {
             Request::List {
                 assignment_id,
@@ -219,7 +221,7 @@ impl Service {
             } => (assignment_id, revision),
         };
         if !reference(id) || !counter(revision) {
-            return Err(ToolError::Assignment.body(false));
+            return Err(ToolError::Request.body(false));
         }
         let (binding, generation) = self
             .locate(id, revision, Some(agent_id))

@@ -558,6 +558,14 @@ async fn wire_refuses_other_callers_and_serves_a_cancelable_local_watch() {
         assert_eq!(denied["errorCode"], "assignment_not_current");
     }
 
+    let mut without_revision = list();
+    without_revision["arguments"]
+        .as_object_mut()
+        .unwrap()
+        .remove("revision");
+    let denied = body(&rig.call(3, without_revision).await);
+    assert_eq!(denied["errorCode"], "invalid_request");
+
     let catalog = json!({"name":"tool.catalog","arguments":{"preset":"head","params":{"tools":["mail_gmail"]}}});
     let offered = body(&rig.call(8, catalog.clone()).await);
     assert_eq!(offered["tools"][0]["capabilities"], json!(["mail.read/v1"]));

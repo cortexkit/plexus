@@ -3,9 +3,8 @@
 
 use std::fmt;
 
+use cortexkit_mail_source::Address;
 use serde_json::{Map, Value};
-
-use crate::{compare::address_eq, rule::bare_address};
 
 pub mod check;
 
@@ -30,8 +29,8 @@ pub struct Message {
     id: Option<String>,
     received_at_ms: Option<i64>,
     mailbox: Mailbox,
-    recipients: Vec<String>,
-    sender: Option<String>,
+    recipients: Vec<Address>,
+    sender: Option<Address>,
     sender_name: Option<String>,
     subject: Option<String>,
     text: Option<String>,
@@ -66,7 +65,7 @@ impl Message {
         self.mailbox == Mailbox::Gone
     }
     pub fn sender_address(&self) -> Option<&str> {
-        self.sender.as_deref()
+        self.sender.as_ref().map(Address::as_str)
     }
     pub fn sender_name(&self) -> Option<&str> {
         self.sender_name.as_deref()
@@ -78,8 +77,11 @@ impl Message {
         self.text.as_deref()
     }
 
-    pub(crate) fn has_recipient(&self, address: &str) -> bool {
-        self.recipients.iter().any(|a| address_eq(a, address))
+    pub(crate) fn sender(&self) -> Option<&Address> {
+        self.sender.as_ref()
+    }
+    pub(crate) fn recipients(&self) -> &[Address] {
+        &self.recipients
     }
 }
 
@@ -240,12 +242,9 @@ fn parse_message(mut fields: Object, keep_text: bool) -> Message {
         .into_iter()
         .filter_map(|field| array(fields.remove(field)).ok())
         .flatten()
-        .filter_map(|value| match value {
-            Value::String(address) if bare_address(&address) => Some(address),
-            _ => None,
-        })
+        .filter_map(|value| Address::parse(value.as_str()?).ok())
         .collect();
-    let sender = string(&mut fields, "sender").filter(|address| bare_address(address));
+    let sender = string(&mut fields, "sender").and_then(|address| Address::parse(&address).ok());
     // Display names are never authority. Take only the one belonging to the
     // parsed sender, if Google supplied an unambiguous name for that address.
     let sender_name = sender.as_ref().and_then(|sender| {
@@ -254,7 +253,7 @@ fn parse_message(mut fields: Object, keep_text: bool) -> Message {
             entry
                 .get("emailAddress")
                 .and_then(Value::as_str)
-                .is_some_and(|a| address_eq(sender, a))
+                .is_some_and(|a| Address::parse(a).is_ok_and(|a| &a == sender))
         });
         let name = entries.next()?.get("displayName")?.as_str()?;
         (entries.next().is_none() && !name.chars().any(char::is_control)).then(|| name.to_owned())

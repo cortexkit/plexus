@@ -733,6 +733,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "cortexkit-mail-source"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "aaee3f55acac0dc2cee829892507a85ae75de09c695f5e55d8e4983778545fa1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "unicode-normalization",
+]
+
+[[package]]
 name = "cortexkit-paths"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2336,6 +2347,7 @@ version = "0.1.22"
 dependencies = [
  "chrono",
  "chrono-tz",
+ "cortexkit-mail-source",
  "cortexkit-store",
  "cortexkit-store-types",
  "httpdate",
@@ -2343,7 +2355,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "unicode-normalization",
  "uuid",
 ]
 

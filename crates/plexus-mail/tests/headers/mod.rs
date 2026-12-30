@@ -1,5 +1,6 @@
 use super::*;
-use plexus_mail::{compare, google};
+use cortexkit_mail_source::{Address, SubjectFilter};
+use plexus_mail::google;
 use serde_json::Value;
 
 #[test]
@@ -8,7 +9,8 @@ fn shared_matching_fixture() {
     let address = data["address"].as_str().unwrap();
     for pair in data["addresses"].as_array().unwrap() {
         assert_eq!(
-            compare::address_eq(address, pair[0].as_str().unwrap()),
+            Address::parse(pair[0].as_str().unwrap())
+                .is_ok_and(|other| other == Address::parse(address).unwrap()),
             pair[1].as_bool().unwrap(),
             "{pair}"
         );
@@ -26,7 +28,9 @@ fn shared_matching_fixture() {
     }
     for pair in data["subjects"].as_array().unwrap() {
         assert_eq!(
-            compare::subject_contains(pair[0].as_str().unwrap(), pair[1].as_str().unwrap()),
+            SubjectFilter::parse(pair[1].as_str().unwrap())
+                .unwrap()
+                .matches(pair[0].as_str()),
             pair[2].as_bool().unwrap(),
             "{pair}"
         );
@@ -424,10 +428,14 @@ fn unclear_required_facts_do_not_become_defaults() {
 #[test]
 fn refusing_limits_never_widens_a_rule() {
     let mut addresses: Vec<_> = (0..32).map(|i| format!("p{i}@example.org")).collect();
-    assert!(Rule::filtered(Some(addresses.clone()), Some("é".repeat(256))).is_some());
+    let accepted = |rule: Value| serde_json::from_value::<Rule>(rule).is_ok();
+    assert!(accepted(
+        json!({"from":addresses,"subject_contains":"é".repeat(256)})
+    ));
     addresses.push("extra@example.org".into());
-    assert!(Rule::filtered(Some(addresses), None).is_none());
-    assert!(Rule::filtered(None, Some("é".repeat(257))).is_none());
-    assert!(Rule::filtered(Some(vec![format!("{}@example.org", "a".repeat(89))]), None).is_none());
+    assert!(!accepted(json!({"from":addresses})));
+    assert!(!accepted(json!({"subject_contains":"é".repeat(257)})));
+    let too_long = format!("{}@example.org", "a".repeat(89));
+    assert!(!accepted(json!({"from":[too_long]})));
     assert!(serde_json::from_str::<Rule>(r#"{"all_new":true,"all_new":true}"#).is_err());
 }
