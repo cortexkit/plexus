@@ -696,6 +696,7 @@ fn disabled_manifest_and_missing_owner_do_not_open_a_mail_store() {
         "mail.source_state_watch",
         "mail.next_batch",
         "mail.gap_seen",
+        "mail_gmail",
     ] {
         assert!(!off.contains(omitted));
         assert!(on.contains(omitted));

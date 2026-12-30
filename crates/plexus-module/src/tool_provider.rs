@@ -186,8 +186,10 @@ pub(crate) fn is_metadata_op(name: &str) -> bool {
     )
 }
 
+/// The tools that every reader's catalog lists. The mail tool isn't among them: the manifest
+/// declares it, because a program takes no other tool, but only an assigned Fonso gets it listed.
 fn advertised_tools() -> Vec<Tool> {
-    manifest::build(crate::DEFAULT_MODULE_ID)
+    manifest::build_with_mail(crate::DEFAULT_MODULE_ID, None, false)
         .provides
         .into_iter()
         .flat_map(|role| match role {

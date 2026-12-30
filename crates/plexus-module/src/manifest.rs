@@ -382,7 +382,10 @@ pub(crate) fn build_with_mail(
                 events_tool(),
                 web_search_tool(),
                 code_search_tool(),
-            ],
+            ]
+            .into_iter()
+            .chain(mail_enabled.then(crate::mail::tool_declaration))
+            .collect(),
             identity_scope: vec![IdentityScope::Session, IdentityScope::Project],
             concurrency: Concurrency::ModuleManaged,
             emits_push: false,
