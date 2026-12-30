@@ -566,7 +566,7 @@ fn recorded_key_books_are_read_as_they_are_meant() {
 fn a_computer_removed_from_the_account_has_no_group() {
     let folder = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/tests/fixtures/callosum-key-book-removed-v2/cases.json"
+        "/tests/fixtures/callosum-key-book-removed-v3/cases.json"
     );
     let recorded: Value = serde_json::from_slice(&std::fs::read(folder).unwrap()).unwrap();
     let seen: Vec<_> = recorded["cases"]
@@ -585,9 +585,60 @@ fn a_computer_removed_from_the_account_has_no_group() {
         [
             ("before_the_removal", group.clone()),
             ("removed", None),
-            ("back_in_the_account", group),
+            ("back_in_the_account", group.clone()),
+            ("account_move_before_yes", None),
+            ("account_move_after_yes", group),
         ]
     );
+}
+
+/// Signing in to another account often keeps the group, because the hub is the same. While the
+/// person hasn't said yes there's no group, and nothing for several computers counts. Afterwards
+/// it counts again as soon as all records are here, also what came from another computer.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn moving_to_another_account_in_the_same_group_waits_for_the_records() {
+    let recorded: Value = serde_json::from_slice(
+        &std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/fixtures/callosum-key-book-removed-v3/cases.json"
+        ))
+        .unwrap(),
+    )
+    .unwrap();
+    let book = |name: &str| {
+        let cases = recorded["cases"].as_array().unwrap();
+        let case = cases.iter().find(|case| case["name"] == name).unwrap();
+        // The devices of this test's records, with the group and membership as recorded.
+        let mut book = key_book();
+        let members = book.as_object_mut().unwrap();
+        members.remove("membership");
+        for member in ["fleet_id", "membership"] {
+            match case["reply"][member].as_str() {
+                Some("fixture-fleet") => members.insert(member.into(), json!(FLEET)),
+                _ => case["reply"]
+                    .get(member)
+                    .and_then(|value| members.insert(member.into(), value.clone())),
+            };
+        }
+        book
+    };
+    let (_scratch, state) = ready("fleet-account-move");
+    install(state.store());
+    follow(&state, &book("before_the_removal"));
+    call(&state, RECORD_DELIVER, container(&grant(1).sign()));
+    assert!(has_access(&state));
+    follow(&state, &book("account_move_before_yes"));
+    assert!(!has_access(&state));
+    follow(&state, &book("account_move_after_yes"));
+    assert!(
+        !has_access(&state),
+        "a removal can have passed this computer by"
+    );
+    let fake = Fake::default();
+    assert!(carrier::send_all(&state, &fake).await);
+    assert_eq!(fake.take_calls()[0], (RESYNC, json!({})));
+    assert_eq!(call(&state, RECORDS_CAUGHT_UP, caught_up_now()), done());
+    assert!(has_access(&state));
 }
 
 /// The key books of a computer whose group is being restored: the hold comes with the group, and
