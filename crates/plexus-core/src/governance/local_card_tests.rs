@@ -243,13 +243,18 @@ fn card_option_ids_effects_labels_and_complete_preview() {
 /// The service marks such a tool as destructive, and it still runs under write
 /// risk. The person has to read what the label says, not "Changes data".
 #[test]
-fn a_tool_labelled_destructive_says_that_it_can_delete() {
+fn a_card_says_what_the_label_of_a_tool_says() {
     let (engine, cards) = setup(false);
     for (label, prompt, effect) in [
         (
             "write",
             "This tool changes data in Mail fixture.",
             "Changes data",
+        ),
+        (
+            "unclassified",
+            "Mail fixture doesn't say whether this tool changes data.",
+            "Not known",
         ),
         (
             "destructive",

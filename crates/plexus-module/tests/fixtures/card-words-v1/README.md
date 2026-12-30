@@ -14,6 +14,7 @@ List placeholders stand for the full list, including quotes around each permissi
 | `secret_is_hidden` | `sentence` |  | Something that looks like a password or key will be sent. It's only hidden here. |
 | `reads_only` | `sentence` |  | This tool reads data from {plugin} and changes nothing. |
 | `changes_data` | `sentence` |  | This tool changes data in {plugin}. |
+| `may_change_data` | `sentence` |  | {plugin} doesn't say whether this tool changes data. |
 | `can_delete_data` | `sentence` |  | This tool can delete or overwrite data in {plugin}. That can't always be undone. |
 | `service_asks_too` | `sentence` |  | {plugin} asks for your confirmation before it answers this. |
 | `action` | `label` |  | Action |
@@ -21,6 +22,7 @@ List placeholders stand for the full list, including quotes around each permissi
 | `effect` | `label` |  | Effect |
 | `effect_reads` | `value` |  | Reads only |
 | `effect_changes` | `value` |  | Changes data |
+| `effect_unknown` | `value` |  | Not known |
 | `effect_deletes` | `value` |  | Can delete data |
 | `allow_once` | `button` |  | Allow once |
 | `do_not_allow` | `button` |  | Don't allow |

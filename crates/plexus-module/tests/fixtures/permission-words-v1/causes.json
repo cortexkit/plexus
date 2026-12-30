@@ -1471,6 +1471,11 @@
       "code": "effect_reads"
     },
     {
+      "about": "The service doesn't say what the action does.",
+      "as": "value",
+      "code": "effect_unknown"
+    },
+    {
       "about": "Heading above the email that will be sent.",
       "as": "label",
       "code": "email"
@@ -1491,6 +1496,18 @@
       "about": "Reassure the person that the update keeps existing grants.",
       "as": "sentence",
       "code": "keep_their_access"
+    },
+    {
+      "about": "The service doesn't mark this tool, so nobody knows whether it changes data.",
+      "as": "sentence",
+      "code": "may_change_data",
+      "values": [
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        }
+      ]
     },
     {
       "about": "Heading above the list of missing permissions or tools.",

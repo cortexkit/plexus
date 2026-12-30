@@ -237,6 +237,12 @@ fn local_request_body(
             },
             Phrase::EffectDeletes,
         ),
+        "unclassified" => (
+            Phrase::MayChangeData {
+                plugin: plugin.clone(),
+            },
+            Phrase::EffectUnknown,
+        ),
         _ => (
             Phrase::ChangesData {
                 plugin: plugin.clone(),
@@ -377,6 +383,7 @@ pub(crate) fn request_body(
             {"label": "Effect", "value": match parked.risk {
                 "read" => "Reads only",
                 "destructive" => "Can delete data",
+                "unclassified" => "Not known",
                 _ => "Changes data",
             }},
     ]);
@@ -1562,7 +1569,12 @@ mod tests {
     #[test]
     fn material_damage_follows_risk() {
         let args = json!({});
-        for (risk, damage) in [("read", false), ("write", true), ("destructive", true)] {
+        for (risk, damage) in [
+            ("read", false),
+            ("write", true),
+            ("unclassified", true),
+            ("destructive", true),
+        ] {
             assert_eq!(body(&args, risk)["material_damage"], damage, "{risk}");
         }
     }
@@ -1574,6 +1586,7 @@ mod tests {
             ("read", "Reads only"),
             ("write", "Changes data"),
             ("destructive", "Can delete data"),
+            ("unclassified", "Not known"),
             ("unrecognized", "Changes data"),
         ] {
             assert_eq!(

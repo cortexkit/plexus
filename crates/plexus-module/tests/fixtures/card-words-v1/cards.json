@@ -2413,6 +2413,148 @@
         }
       }
     },
+    "tool-its-service-does-not-mark": {
+      "args_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "dedup_key": "reserved:broca:call-cedar",
+      "default": "deny",
+      "expires_in_ms": 300000,
+      "facts": [
+        {
+          "label": "Action",
+          "value": "use “Cedar” for Read events"
+        },
+        {
+          "label": "Effect",
+          "value": "Not known"
+        }
+      ],
+      "kind": "consent",
+      "late_execution": "notify_only",
+      "material_damage": true,
+      "on_expiry": "deny",
+      "options": [
+        {
+          "effect": "grant",
+          "id": "approve",
+          "label": "Allow once"
+        },
+        {
+          "effect": "decline",
+          "id": "deny",
+          "label": "Don't allow"
+        }
+      ],
+      "prompt": "Allow Read events to run once on Cedar with what is shown here? Cedar doesn't say whether this tool changes data.",
+      "requester_ref": "req-cedar",
+      "target": {
+        "kind": "service",
+        "label": "Cedar"
+      },
+      "title": "Read events on Cedar",
+      "transient_preview": {
+        "complete": true,
+        "label": "What it sends",
+        "text": "(nothing is sent)"
+      },
+      "urgency": "normal",
+      "words": {
+        "facts": [
+          {
+            "label": {
+              "code": "action",
+              "module": "plexus"
+            },
+            "value": {
+              "code": "use_plugin_for",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "@cortexkit/plugin-cedar",
+                  "name": "Cedar"
+                },
+                "tool": "Read events"
+              }
+            }
+          },
+          {
+            "label": {
+              "code": "effect",
+              "module": "plexus"
+            },
+            "value": {
+              "code": "effect_unknown",
+              "module": "plexus"
+            }
+          }
+        ],
+        "options": {
+          "approve": {
+            "label": {
+              "code": "allow_once",
+              "module": "plexus"
+            }
+          },
+          "deny": {
+            "label": {
+              "code": "do_not_allow",
+              "module": "plexus"
+            }
+          }
+        },
+        "preview_notes": [
+          {
+            "code": "sends_nothing",
+            "module": "plexus"
+          }
+        ],
+        "prompt": {
+          "join": "sentences",
+          "of": [
+            {
+              "code": "allow_tool_once",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "@cortexkit/plugin-cedar",
+                  "name": "Cedar"
+                },
+                "tool": "Read events"
+              }
+            },
+            {
+              "code": "may_change_data",
+              "module": "plexus",
+              "values": {
+                "plugin": {
+                  "id": "@cortexkit/plugin-cedar",
+                  "name": "Cedar"
+                }
+              }
+            }
+          ]
+        },
+        "target": {
+          "label": "as_written"
+        },
+        "title": {
+          "code": "tool_on_plugin",
+          "module": "plexus",
+          "values": {
+            "plugin": {
+              "id": "@cortexkit/plugin-cedar",
+              "name": "Cedar"
+            },
+            "tool": "Read events"
+          }
+        },
+        "transient_preview": {
+          "label": {
+            "code": "what_it_sends",
+            "module": "plexus"
+          }
+        }
+      }
+    },
     "tool-read": {
       "args_digest": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "dedup_key": "reserved:broca:call-cedar",

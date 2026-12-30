@@ -63,6 +63,7 @@ fn tool_samples() -> Vec<(&'static str, Value)> {
     let no_args = json!({});
     let old = CardPreview::build(preview::UNSTORED_LABEL, &no_args, &[]).unwrap();
     let read = captured(&parked(&old, &no_args, "read"), &offer, None);
+    let unmarked = captured(&parked(&old, &no_args, "unclassified"), &offer, None);
 
     offer = offer.local_card("direct", CONNECTION, "read_events", std::iter::empty());
     let args =
@@ -125,6 +126,7 @@ fn tool_samples() -> Vec<(&'static str, Value)> {
     vec![
         ("tool-read", read),
         ("tool-cut-secret-service-asked", named),
+        ("tool-its-service-does-not-mark", unmarked),
         ("tool-unnamed-local-label", no_name),
     ]
 }

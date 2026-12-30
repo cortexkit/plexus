@@ -384,10 +384,11 @@ impl CatalogAction {
     /// The risk that a card words the call by. A server-listed tool labelled
     /// destructive runs under write risk, so that grants and limits treat it
     /// like the service's other changes, but the person has to read that it can
-    /// delete.
+    /// delete. One that its service doesn't mark runs under write risk, too, but
+    /// nobody knows whether it changes anything.
     pub(crate) fn risk_shown(&self) -> &str {
         match self.tool_label.as_deref() {
-            Some("destructive") => "destructive",
+            Some(label @ ("destructive" | "unclassified")) => label,
             _ => &self.risk,
         }
     }

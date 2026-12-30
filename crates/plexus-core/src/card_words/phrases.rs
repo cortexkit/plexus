@@ -20,6 +20,9 @@ phrases! {
     ChangesData { plugin: Thing => "plugin": plugin = cedar() }
         => "changes_data", "sentence", "The effect of a tool that changes data.";
         format!("This tool changes data in {plugin}.");
+    MayChangeData { plugin: Thing => "plugin": plugin = cedar() }
+        => "may_change_data", "sentence", "The service doesn't mark this tool, so nobody knows whether it changes data.";
+        format!("{plugin} doesn't say whether this tool changes data.");
     CanDeleteData { plugin: Thing => "plugin": plugin = cedar() }
         => "can_delete_data", "sentence", "The effect of a tool that can delete data.";
         format!("This tool can delete or overwrite data in {plugin}. That can't always be undone.");
@@ -37,6 +40,8 @@ phrases! {
         "Reads only".into();
     EffectChanges => "effect_changes", "value", "The action can make changes.";
         "Changes data".into();
+    EffectUnknown => "effect_unknown", "value", "The service doesn't say what the action does.";
+        "Not known".into();
     EffectDeletes => "effect_deletes", "value", "The action can delete data.";
         "Can delete data".into();
     AllowOnce => "allow_once", "button", "Allow this call to run once.";
