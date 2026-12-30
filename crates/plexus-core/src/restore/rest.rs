@@ -8,13 +8,14 @@ use crate::{federated_journal, grant_journal, label_journal, paired_deny_journal
 use crate::{restriction_journal, rule_journal, shared_deny_journal, shared_removal_journal};
 use github_store::agent_move::restored;
 
-pub(crate) const JOURNALS: [&str; 9] = [
+pub(crate) const JOURNALS: [&str; 10] = [
     grant_journal::NAME,
     federated_journal::NAME,
     label_journal::NAME,
     rule_journal::NAME,
     restriction_journal::NAME,
     limits_journal::NAME,
+    mail_limits::JOURNAL,
     shared_deny_journal::NAME,
     paired_deny_journal::NAME,
     shared_removal_journal::NAME,
@@ -28,6 +29,7 @@ pub(crate) fn journal_parser(name: &str) -> fn(&[u8]) -> Result<(), String> {
         rule_journal::NAME => |line| rule_journal::parse_record(line).map(drop),
         restriction_journal::NAME => |line| restriction_journal::parse(line).map(drop),
         limits_journal::NAME => |line| limits_journal::parse(line).map(drop),
+        mail_limits::JOURNAL => |line| mail_limits::parse(line).map(drop),
         shared_deny_journal::NAME => |line| shared_deny_journal::parse(line).map(drop),
         paired_deny_journal::NAME => |line| paired_deny_journal::parse(line).map(drop),
         shared_removal_journal::NAME => |line| shared_removal_journal::parse(line).map(drop),

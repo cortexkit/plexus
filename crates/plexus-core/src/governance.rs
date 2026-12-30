@@ -164,9 +164,8 @@ pub struct AuthorizationRequest {
     /// attribution only: no gate, key or lookup reads it.
     relay_origin: Option<RelayOrigin>,
     /// The agent a worker scope says it is working for (the stamp's
-    /// `on_behalf_of_agent`). Written on the call's audit rows, for
-    /// attribution only: no gate, grant or credential lookup reads it, and it
-    /// never becomes `attributed_agent_id` or an acting agent.
+    /// `on_behalf_of_agent`). Records attribution and can only narrow Gmail
+    /// access. It never gives the worker that agent's grants or credentials.
     on_behalf_of_agent: Option<String>,
     origin: RequestOrigin,
     receipt_approval: Option<ReceiptApproval>,
@@ -330,6 +329,9 @@ impl AuthorizationRequest {
         let mut routing = serde_json::json!({"repository": self.resolved_repository, "tool": self.diagnostic_tool, "supports_per_call_approval": self.supports_per_call_approval});
         if let Some(run_id) = &self.plugin_run_id {
             routing["plugin_run_id"] = serde_json::json!(run_id);
+        }
+        if let Some(agent) = &self.on_behalf_of_agent {
+            routing["on_behalf_of_agent"] = serde_json::json!(agent);
         }
         routing
     }
@@ -552,7 +554,7 @@ impl AuthorizationRequest {
     }
 
     /// Record the agent a worker scope works for on this call's audit rows.
-    /// Attribution only: it grants nothing and is never the acting agent.
+    /// This can restrict mail access, but grants nothing and is never the acting agent.
     pub fn with_on_behalf_of_agent(mut self, agent: impl Into<String>) -> Self {
         self.on_behalf_of_agent = Some(agent.into());
         self
@@ -838,6 +840,8 @@ pub enum Denial {
     RequestDeadlineExceeded,
     Connection(ConnectionDenial),
     PluginToolUnavailable,
+    LimitedToAssignedMail,
+    MailLimitsUnknown,
     AgentMove(crate::storage::github_store::agent_move::BotMoveGate),
     AgentResidenceUnavailable,
     AgentScopeRequired,
@@ -988,6 +992,8 @@ impl Denial {
             Self::GithubWatchNotHeld { .. } => GITHUB_WATCH_NOT_HELD,
             Self::RequestDeadlineExceeded => "request_deadline_exceeded",
             Self::PluginToolUnavailable => "plugin_tool_unavailable",
+            Self::LimitedToAssignedMail => crate::mail_limit::LIMITED_CODE,
+            Self::MailLimitsUnknown => crate::mail_limit::UNKNOWN_CODE,
             Self::AgentMove(gate) => gate.code(),
             Self::AgentResidenceUnavailable => "stale_authority",
             Self::AgentScopeRequired => "agent_scope_required",
@@ -1077,7 +1083,7 @@ impl Denial {
     /// as bounded-retryable only by the dispatch outcome, never by replaying a
     /// previously denied reservation.
     pub fn terminal(&self) -> bool {
-        true
+        !matches!(self, Self::MailLimitsUnknown)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1099,6 +1105,7 @@ impl Denial {
         match self {
             Self::AfterSavedEmailRule { denial, .. } => denial.clears_by_waiting(),
             Self::StoreFailure
+            | Self::MailLimitsUnknown
             | Self::FederatedLivenessUnavailable
             | Self::Resolver(ResolverDenial::StoreFailure)
             | Self::GithubWatchNotHeld { .. }
@@ -1628,6 +1635,9 @@ pub fn pipeline_denial(denial: &Denial, gate: &str) -> String {
         Denial::GithubWatchNotHeld { .. } => GITHUB_WATCH_NOT_HELD,
         Denial::RequestDeadlineExceeded => "request_deadline_exceeded",
         Denial::PluginToolUnavailable => "plugin_tool_unavailable",
+        Denial::LimitedToAssignedMail | Denial::MailLimitsUnknown => {
+            return denial.reason_code().into()
+        }
         Denial::PluginAccessNotCheckedYet { .. } => "access_not_checked_yet",
         Denial::AgentMove(gate) => return gate.code().into(),
         Denial::AgentResidenceUnavailable => return "stale_authority".into(),
@@ -2221,6 +2231,17 @@ where
                 }
             }
         }
+    }
+
+    /// Apply the assignment owner's facts before acknowledging any restriction.
+    /// Cards are closed after the store has ended their requests and waiting calls.
+    pub fn apply_mail_limits(
+        &self,
+        snapshot: crate::mail_limit::OwnerSnapshot<'_>,
+    ) -> Result<(), cortexkit_store::StoreError> {
+        self.store.apply_mail_limits(snapshot)?;
+        self.close_cards_of_ended_requests(&|| false);
+        Ok(())
     }
 
     pub fn consent_card_client(&self) -> Option<&ConsentCards> {
@@ -3497,6 +3518,12 @@ where
                 .connection_for_invoke(&request.principal, &request.connection_id)
                 .map_err(|_| Denial::StoreFailure)?
             {
+                self.check_mail_for_call(
+                    &request,
+                    &connection.principal,
+                    request.approved_request_id.as_deref(),
+                )
+                .map_err(|denial| self.audited_refusal(&request, denial))?;
                 self.check_bot_dispatch(&connection.principal, &connection.connection_id, true)
                     .map_err(|denial| self.audited_refusal(&request, denial))?;
                 if let Ok(declaration) = self
@@ -3564,6 +3591,8 @@ where
                     !(finished_read && RequestStatus::of(&held.status) == RequestStatus::Consumed)
                 });
                 if let Some(held) = held {
+                    self.check_mail_for_call(&request, &held.principal, Some(&held.request_id))
+                        .map_err(|denial| self.audited_refusal(&request, denial))?;
                     if request
                         .expected_schema_hash
                         .as_deref()
@@ -4152,6 +4181,7 @@ fn gate_for_denial(denial: &Denial) -> &'static str {
         Denial::RequestDeadlineExceeded => "request_deadline",
         Denial::AgentMove(_) | Denial::AgentResidenceUnavailable => "agent_residence",
         Denial::StoreFailure => "store",
+        Denial::LimitedToAssignedMail | Denial::MailLimitsUnknown => "mail_limit",
     }
 }
 

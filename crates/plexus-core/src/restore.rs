@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use crate::storage::{plexus_store_descriptor, restore_data};
 
 mod carry;
-mod exchange;
+pub(crate) mod exchange;
 mod prepare;
 #[cfg(test)]
 #[path = "restore/tests.rs"]

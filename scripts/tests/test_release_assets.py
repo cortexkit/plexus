@@ -259,6 +259,7 @@ class ReleaseAssetsTests(Scratch):
                     "binaries": {binary: {"reports": revision} for binary in BINARIES},
                     "stores": {"store.db": 9},
                     "requires_core": floor,
+                    "formats": {"mail-restriction": 1},
                     "restore": {
                         "how": "command",
                         "after": ["entorhinal"],

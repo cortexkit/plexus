@@ -123,6 +123,9 @@ pub(super) fn card_key(
 /// The refusal of a call whose request was ended here, with the change that ended it when the
 /// next call would be refused for the same reason.
 pub(super) fn ended_here(request: &ActionRequestRecord) -> Denial {
+    if request.scope_outcome.as_deref() == Some(crate::mail_limit::LIMITED_NOT_RUN) {
+        return Denial::LimitedToAssignedMail;
+    }
     if request.is_outdated() {
         return Denial::ConsentRefused {
             code: CONSENT_OUTDATED,
@@ -424,6 +427,11 @@ where
     pub(super) fn withdrawal_code(&self, request: &ActionRequestRecord) -> &'static str {
         match self.reload(request) {
             Ok(current) if current.is_outdated() => CONSENT_OUTDATED,
+            Ok(current)
+                if current.scope_outcome.as_deref() == Some(crate::mail_limit::LIMITED_NOT_RUN) =>
+            {
+                crate::mail_limit::LIMITED_CODE
+            }
             _ => "consent_withdrawn",
         }
     }

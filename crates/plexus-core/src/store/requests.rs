@@ -151,6 +151,7 @@ pub(crate) enum EnsuredRequest {
     /// The open request was shown to the person with other routing than this
     /// call has.
     OtherRouting,
+    MailRefused(crate::mail_limit::Refusal),
 }
 
 #[cfg(test)]
@@ -243,9 +244,9 @@ fn insert_action_request_on_conn(
              schema_hash, requester, status, expires_at, created_at_ms, agent_id,
               scope_owner, scope_ref, scope_epoch, scope_delegates, scope_owner_authorized,
               call_key, origin_carrier, origin_call_key, scope_flow_id, offered_rules_json, usage_owner_json,
-              routing_context, transient_preview_refiles)
+              routing_context, transient_preview_refiles, mail_scope_recorded)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', ?9, ?10, ?11, ?12, ?13, ?14,
-                  ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24)",
+                   ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, 1)",
         rusqlite::params![
             row.request_id,
             row.principal,
@@ -359,6 +360,7 @@ pub(crate) enum AuthorityLoss {
     TargetDenied(String),
     /// A standing denial now forbids this paired computer's call.
     FederatedDenied,
+    Mail(crate::mail_limit::Refusal),
 }
 
 /// What a reservation is judged against beyond the rows it pinned.
@@ -378,6 +380,7 @@ pub(crate) struct ClaimTerms<'a> {
     /// The call of a code program that this send is for. The claim fails when
     /// that call was taken back or its program has ended.
     pub held_call: Option<&'a HeldCallKey>,
+    pub mail_agents: &'a [String],
 }
 
 /// Which side of its claim a reservation is judged on.
@@ -732,6 +735,13 @@ impl PlexusStore {
         )?;
         race_point("action_request_insert");
         self.inner.with_conn_fenced(|conn| {
+            let agents =
+                crate::mail_limit::agents(scope, routing["on_behalf_of_agent"].as_str(), None);
+            if let Some(refusal) =
+                self.mail_refusal_on_conn(conn, principal, connection_id, &agents, None)?
+            {
+                return Ok(EnsuredRequest::MailRefused(refusal));
+            }
             if let Some(existing) = find_action_request_by_shape_on_conn(
                 conn,
                 principal,
@@ -801,6 +811,10 @@ impl PlexusStore {
             temporary,
         )?;
         self.inner.with_conn_fenced(|conn| {
+            let agents = crate::mail_limit::agents(scope, routing["on_behalf_of_agent"].as_str(), None);
+            if let Some(refusal) = self.mail_refusal_on_conn(conn, principal, connection_id, &agents, None)? {
+                return Ok(EnsuredRequest::MailRefused(refusal));
+            }
             let existing = conn
                 .query_row(
                     &format!(
@@ -2016,6 +2030,17 @@ impl PlexusStore {
             }
             ClaimPhase::Claimed => status == "dispatched",
         };
+        if judge_rules {
+            if let Some(refusal) = self.mail_refusal_on_conn(
+                conn,
+                &reservation.principal,
+                &reservation.connection_id,
+                terms.mail_agents,
+                approval_request_id.as_deref(),
+            )? {
+                return judged(Some(AuthorityLoss::Mail(refusal)));
+            }
+        }
         let mut covered = true;
         if let Some(check) = terms
             .target_rules
@@ -2119,6 +2144,14 @@ impl PlexusStore {
                     loss = Some(AuthorityLoss::Stale);
                 }
                 match &loss {
+                    Some(AuthorityLoss::Mail(crate::mail_limit::Refusal::Limited)) => {
+                        super::open_questions::end_question_on_conn(
+                            conn,
+                            &reservation.principal,
+                            approval_request_id,
+                            crate::mail_limit::LIMITED_NOT_RUN,
+                        )?;
+                    }
                     Some(AuthorityLoss::TargetDenied(_)) => {
                         retire_target_denied_on_conn(
                             conn,
@@ -2157,7 +2190,11 @@ impl PlexusStore {
                             loss = Some(AuthorityLoss::Stale);
                         }
                     }
-                    Some(AuthorityLoss::Stale | AuthorityLoss::FederatedDenied) => {}
+                    Some(
+                        AuthorityLoss::Stale
+                        | AuthorityLoss::FederatedDenied
+                        | AuthorityLoss::Mail(crate::mail_limit::Refusal::Unknown),
+                    ) => {}
                 }
             }
             let next_status = if loss.is_none() {
@@ -2231,6 +2268,7 @@ impl PlexusStore {
         attempt_request_id: &str,
         args: &Value,
         target_denied: bool,
+        mail_limited: bool,
     ) -> Result<(), StoreError> {
         let args = (!target_denied)
             .then(|| serde_json::to_string(args))
@@ -2266,6 +2304,14 @@ impl PlexusStore {
             }
             if restored == 1 && target_denied {
                 retire_target_denied_on_conn(conn, principal, &approval)?;
+            }
+            if restored == 1 && mail_limited {
+                super::open_questions::end_question_on_conn(
+                    conn,
+                    principal,
+                    &approval,
+                    crate::mail_limit::LIMITED_NOT_RUN,
+                )?;
             }
             Ok(())
         })

@@ -655,10 +655,13 @@ fn facade_tool_reply_inner(
         } else if name == cortexkit_role_tool_provider::ops::TOOL_CATALOG && flow_install {
             tool_provider::flow_catalog_reply(arguments, &plugins, state.store(), None)
         } else {
-            let fonso = route_scope
-                .as_ref()
-                .and_then(|scope| scope.agent_id.as_deref());
-            tool_provider::reply_for_snapshot(name, arguments, &plugins, fonso)
+            let fonso = on_behalf_of_agent.as_deref().or_else(|| {
+                route_scope
+                    .as_ref()
+                    .filter(|scope| scope.owner_authorized)
+                    .and_then(|scope| scope.agent_id.as_deref())
+            });
+            tool_provider::reply_for_snapshot(name, arguments, &plugins, fonso, Some(state.store()))
         };
         return Ok(answer.unwrap_or_else(|error| json!({"error": error})));
     }
@@ -1270,6 +1273,9 @@ fn facade_tool_reply_inner(
                 } else {
                     request.with_scope(scope)
                 };
+            }
+            if let Some(agent) = on_behalf_of_agent.as_deref() {
+                request = request.with_on_behalf_of_agent(agent);
             }
             if let Some(caller) = federated_caller.clone() {
                 request = request

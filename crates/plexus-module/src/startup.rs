@@ -147,6 +147,12 @@ pub(super) fn spawn(
                 check_cancelled()?;
                 let state = ModuleState { health, runtime };
 
+                // Until the assignment owner is wired in, keep ordinary Gmail
+                // access as it was. Any restriction recovered from disk still wins.
+                state.runtime.engine
+                    .apply_mail_limits(plexus_core::mail_limit::OwnerSnapshot::NoFeature)
+                    .map_err(|error| ModuleError::Message(format!("mail restrictions: {error}")))?;
+
                 // Before any call can be served: a restored store may still hold
                 // permissions that were removed since.
                 crate::fleet_guard::opened(&state)

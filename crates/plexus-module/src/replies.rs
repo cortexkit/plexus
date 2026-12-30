@@ -100,6 +100,17 @@ pub(super) fn denial_response(denial: &plexus_core::Denial) -> Value {
     if let plexus_core::Denial::AfterSavedEmailRule { address, denial } = denial {
         return with_saved_email_rule(denial_response(denial), address);
     }
+    if let Some((message, retryable, why)) =
+        plexus_core::mail_limit::refusal_details(denial.reason_code())
+    {
+        return crate::app_causes::RefusalCause::before_change(why).reply(
+            json!({"error": {
+                "code": denial.reason_code(), "message": message, "retryable": retryable,
+                "transmission": "not_sent"
+            }}),
+            None,
+        );
+    }
     if let plexus_core::Denial::AgentMove(gate) = denial {
         return crate::facade::bot_move_refusal(gate);
     }
@@ -293,6 +304,16 @@ pub(super) fn dispatch_response(outcome: DispatchOutcome) -> Value {
             "response": result
         }
     });
+    if transmission == "not_sent" {
+        if let Some((_, _, why)) = body["result"]["response"]["code"]
+            .as_str()
+            .and_then(plexus_core::mail_limit::refusal_details)
+        {
+            if let Some(causes) = crate::app_causes::RefusalCause::before_change(why).causes(None) {
+                body["result"]["response"]["detail"] = causes.add_to_detail(None);
+            }
+        }
+    }
     if let Some(reconciliation) = outcome.reconciliation {
         body["result"]["reconciliation"] = json!(reconciliation);
     }

@@ -1570,6 +1570,7 @@ fn verify_denial_audit(
         Denial::RequestDeadlineExceeded => "request_deadline",
         Denial::AgentMove(_) | Denial::AgentResidenceUnavailable => "agent_residence",
         Denial::StoreFailure => "store",
+        Denial::LimitedToAssignedMail | Denial::MailLimitsUnknown => "mail_limit",
         Denial::OwnershipProofMissing => "facade",
         Denial::CredentialMaterialForbidden => "credential",
     };

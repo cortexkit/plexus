@@ -77,6 +77,7 @@ pub use cortexkit_lease::sync_dir as sync_directory;
 pub mod instance_url;
 pub mod jcs;
 pub mod logging;
+pub mod mail_limit;
 pub mod manifest;
 mod mcp_payload;
 /// Test seam: what the MCP transports hand Plexus for a vendor's

@@ -14,6 +14,9 @@ use plexus_core::storage::catalog_plugins::{PluginGrantOutcome, PLUGIN_CARRIER};
 use plexus_core::{TransmissionState, TransportOutcome};
 use std::path::Path;
 
+#[path = "mail_limit_tests.rs"]
+mod mail_limit_tests;
+
 /// What the stand-in does when a call needs the person's approval.
 #[derive(Clone, Copy, PartialEq)]
 enum Question {
@@ -102,12 +105,24 @@ struct Google {
     cards: Arc<Cards>,
     store: Arc<PlexusStore>,
     engine: crate::composition::FacadeEngine,
+    transport: Arc<McpRemoteTransport>,
+    endpoint: String,
     _server: FixedRequestServer,
     _scratch: Scratch,
 }
 
 impl Google {
     fn new(slug: &str, tools_file: &str, choice: &'static str, question: Question) -> Self {
+        Self::with_ready_owner(slug, tools_file, choice, question, true)
+    }
+
+    fn with_ready_owner(
+        slug: &str,
+        tools_file: &str,
+        choice: &'static str,
+        question: Question,
+        ready: bool,
+    ) -> Self {
         crate::test_support::assert_loopback_is_not_proxied();
         let root = Path::new(env!("CARGO_MANIFEST_DIR"));
         let listed: Value = serde_json::from_slice(
@@ -204,7 +219,7 @@ impl Google {
                 property: "approval_choice".into(),
                 allow_once: "ALLOW_ONCE".into(),
             });
-        registered.config.endpoint = url;
+        registered.config.endpoint.clone_from(&url);
         transport.register_config(registered.connection_id, registered.config);
         assert!(matches!(
             store
@@ -231,17 +246,24 @@ impl Google {
         let engine = GovernanceEngine::new(
             store.clone(),
             credentials,
-            transport as Arc<dyn plexus_core::Transport>,
+            transport.clone() as Arc<dyn plexus_core::Transport>,
         )
         .with_machine_id(Some(COMPUTER.into()))
         .with_scope_reader(crate::consent_test_support::live_reader(scope()))
         .with_consent_cards(Arc::new(ConsentCards::new(cards.clone())));
+        if ready {
+            engine
+                .apply_mail_limits(plexus_core::mail_limit::OwnerSnapshot::NoFeature)
+                .unwrap();
+        }
         Self {
             connection,
             received,
             cards,
             store,
             engine,
+            transport,
+            endpoint: url,
             _server: server,
             _scratch: scratch,
         }
