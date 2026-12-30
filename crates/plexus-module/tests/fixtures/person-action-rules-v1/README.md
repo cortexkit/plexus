@@ -87,6 +87,12 @@ allowed, one whose card ran out without an answer (`consent_expired`) and one
 whose card was withdrawn (`consent_withdrawn`). Nobody refused the last two,
 although their `verdict_code` is `refused`: show their `reason`.
 
+A call that asked reads `held` only while its request is open. After that it
+reads `allowed` with `approved_by_person`, or `refused` with `consent_denied`,
+`approval_expired` or `approval_withdrawn`. The call sent after a yes has no
+entry of its own. Versions before 0.1.23 kept `held` for good and added that
+second entry.
+
 The captures normalize generated rule IDs and the audit entries' timestamps.
 All other fields come from the handlers unchanged.
 

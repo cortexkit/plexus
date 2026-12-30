@@ -1012,6 +1012,385 @@
       ]
     },
     {
+      "about": "Accept the reviewed version of a changed local program no Fonso uses.",
+      "as": "system_reason",
+      "code": "ask_accept_program",
+      "values": [
+        {
+          "name": "command",
+          "type": "name"
+        },
+        {
+          "name": "plugin",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Accept a changed program as part of approving its held tools.",
+      "as": "system_reason",
+      "code": "ask_accept_program_and_tools",
+      "values": [
+        {
+          "name": "command",
+          "type": "name"
+        },
+        {
+          "name": "count",
+          "type": "count"
+        },
+        {
+          "name": "plugin",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Accept the reviewed version of a changed local program for its current Fonsos.",
+      "as": "system_reason",
+      "code": "ask_accept_program_for",
+      "values": [
+        {
+          "name": "command",
+          "type": "name"
+        },
+        {
+          "name": "fonsos",
+          "type": "names"
+        },
+        {
+          "name": "plugin",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Add an MCP server without giving a Fonso access yet.",
+      "as": "system_reason",
+      "code": "ask_add_server",
+      "values": [
+        {
+          "name": "place",
+          "type": "name"
+        },
+        {
+          "name": "plugin",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Add an MCP server and give the listed Fonsos access.",
+      "as": "system_reason",
+      "code": "ask_add_server_for",
+      "values": [
+        {
+          "name": "fonsos",
+          "type": "names"
+        },
+        {
+          "name": "place",
+          "type": "name"
+        },
+        {
+          "name": "plugin",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Approve the named tools that were held for review.",
+      "as": "system_reason",
+      "code": "ask_approve_tools",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "name"
+        },
+        {
+          "name": "tools",
+          "type": "names"
+        }
+      ]
+    },
+    {
+      "about": "Let every Fonso using the plugin read unasked; tools that change data still ask by default.",
+      "as": "system_reason",
+      "code": "ask_let_all_read",
+      "values": [
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        }
+      ]
+    },
+    {
+      "about": "Always allow a named tool for every Fonso that uses the plugin.",
+      "as": "system_reason",
+      "code": "ask_let_all_use_tool",
+      "values": [
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Always allow one Fonso to send mail to an address using a named plugin.",
+      "as": "system_reason",
+      "code": "ask_let_email",
+      "values": [
+        {
+          "name": "address",
+          "type": "name"
+        },
+        {
+          "name": "fonso",
+          "of": "fonso",
+          "type": "thing"
+        },
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        }
+      ]
+    },
+    {
+      "about": "Give one Fonso access to an installed plugin.",
+      "as": "system_reason",
+      "code": "ask_let_use_plugin",
+      "values": [
+        {
+          "name": "fonso",
+          "of": "fonso",
+          "type": "thing"
+        },
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        }
+      ]
+    },
+    {
+      "about": "Give the listed Fonsos access to the named local program.",
+      "as": "system_reason",
+      "code": "ask_let_use_program",
+      "values": [
+        {
+          "name": "command",
+          "type": "name"
+        },
+        {
+          "name": "fonsos",
+          "type": "names"
+        },
+        {
+          "name": "plugin",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Always allow one Fonso to use a named tool.",
+      "as": "system_reason",
+      "code": "ask_let_use_tool",
+      "values": [
+        {
+          "name": "fonso",
+          "of": "fonso",
+          "type": "thing"
+        },
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Lift the denial that prevents one Fonso from using a tool, without promising approval-free use.",
+      "as": "system_reason",
+      "code": "ask_lift_deny",
+      "values": [
+        {
+          "name": "fonso",
+          "of": "fonso",
+          "type": "thing"
+        },
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Lift the denial that prevents a Fonso from emailing an address.",
+      "as": "system_reason",
+      "code": "ask_lift_deny_email",
+      "values": [
+        {
+          "name": "address",
+          "type": "name"
+        },
+        {
+          "name": "fonso",
+          "of": "fonso",
+          "type": "thing"
+        }
+      ]
+    },
+    {
+      "about": "Classify an enabled tool as read-only, which does not ask by default.",
+      "as": "system_reason",
+      "code": "ask_mark_read",
+      "values": [
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Remove an added MCP server and the permissions attached to it.",
+      "as": "system_reason",
+      "code": "ask_remove_server",
+      "values": [
+        {
+          "name": "plugin",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Remove a permission whose effect could not be read.",
+      "as": "system_reason",
+      "code": "ask_remove_unreadable"
+    },
+    {
+      "about": "Take away one Fonso's access to an installed plugin.",
+      "as": "system_reason",
+      "code": "ask_stop_plugin",
+      "values": [
+        {
+          "name": "fonso",
+          "of": "fonso",
+          "type": "thing"
+        },
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        }
+      ]
+    },
+    {
+      "about": "Remove a standing allow for one Fonso to send email to one address.",
+      "as": "system_reason",
+      "code": "ask_take_back_email",
+      "values": [
+        {
+          "name": "address",
+          "type": "name"
+        },
+        {
+          "name": "fonso",
+          "of": "fonso",
+          "type": "thing"
+        }
+      ]
+    },
+    {
+      "about": "Remove a standing allow for one Fonso and one tool.",
+      "as": "system_reason",
+      "code": "ask_take_back_tool",
+      "values": [
+        {
+          "name": "fonso",
+          "of": "fonso",
+          "type": "thing"
+        },
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Enable a tool and classify it as read-only in the same change.",
+      "as": "system_reason",
+      "code": "ask_turn_on_and_mark_read",
+      "values": [
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Enable a tool that was turned off.",
+      "as": "system_reason",
+      "code": "ask_turn_on_tool",
+      "values": [
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
+      "about": "Change a named tool's policy from block to ask first.",
+      "as": "system_reason",
+      "code": "ask_unblock_tool",
+      "values": [
+        {
+          "name": "plugin",
+          "of": "plugin",
+          "type": "thing"
+        },
+        {
+          "name": "tool",
+          "type": "name"
+        }
+      ]
+    },
+    {
       "about": "Name the remote service host used by the plugin.",
       "as": "label",
       "code": "calls_service",

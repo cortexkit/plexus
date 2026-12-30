@@ -561,17 +561,16 @@ fn audit_shows_a_distinct_claim_outcome_on_both_attempts_that_held_the_call() {
         .unwrap()
         .render(&InvokeAuditNames::default())
         .entries;
-    let [claim, second, first] = rows.as_slice() else {
-        panic!("expected three decisions: {rows:?}")
+    // The sending has no row of its own: both questions already say how it ended.
+    let [second, first] = rows.as_slice() else {
+        panic!("expected the two attempts: {rows:?}")
     };
     for row in [first, second] {
         assert_eq!(row.request_id.as_deref(), Some(id.as_str()));
+        assert_eq!(row.verdict_code, "allowed");
         assert_eq!(row.outcome, "completed");
         assert!(row.rule_id.is_none());
     }
-    assert!(claim.request_id.is_none());
-    assert!(claim.rule_id.is_none());
-    assert_eq!(claim.outcome, "completed");
 }
 
 #[test]
