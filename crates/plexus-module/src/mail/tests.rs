@@ -980,3 +980,56 @@ fn registry_recordings_decode_current_history_and_residence() {
     assert_eq!(away.assignments[0].history().unwrap().revision(), "2");
     assert!(peer.0.lock().unwrap().is_empty());
 }
+
+/// The person gave this Fonso all mail again, then assigned an address anew.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_recorded_lift_ends_the_limit_until_the_next_assignment() {
+    let rig = Rig::new();
+    let limit = || {
+        let row = rig
+            .state
+            .store()
+            .catalog_mail_limit(AGENT)
+            .unwrap()
+            .unwrap();
+        (row.revision, row.limited)
+    };
+    let reply = |recording: &str| -> Value {
+        serde_json::from_str::<Value>(recording).unwrap()["reply"].clone()
+    };
+    assert!(rig.mail().refresh_once());
+    assert_eq!(limit(), ("1".to_owned(), true));
+
+    let lifted = reply(include_str!(
+        "../../tests/fixtures/mail-source-v1/registry/restrictions-after-lift.json"
+    ));
+    let mut stale = lifted.clone();
+    stale["result"]["sync_state"] = json!("behind");
+    *rig.owner.restrictions.lock().unwrap() = stale;
+    *rig.owner.access.lock().unwrap() = reply(include_str!(
+        "../../tests/fixtures/mail-source-v1/registry/access-after-lift.json"
+    ));
+    rig.mail().refresh_once();
+    assert_eq!(
+        limit(),
+        ("1".to_owned(), true),
+        "only a current reply lifts"
+    );
+
+    *rig.owner.restrictions.lock().unwrap() = lifted;
+    assert!(rig.mail().refresh_once());
+    assert_eq!(limit(), ("2".to_owned(), false));
+    assert!(rig.owner.calls.lock().unwrap().contains(&(
+        "mail.restriction_ack".into(),
+        json!({"agent_id":AGENT,"restriction_revision":"2"})
+    )));
+
+    *rig.owner.restrictions.lock().unwrap() = reply(include_str!(
+        "../../tests/fixtures/mail-source-v1/registry/restrictions-re-restricted.json"
+    ));
+    rig.owner.state("restriction_revision", json!("3"));
+    rig.owner.state("broad_access_restricted", json!(true));
+    rig.owner.state("log_position", json!("11"));
+    assert!(rig.mail().refresh_once());
+    assert_eq!(limit(), ("3".to_owned(), true));
+}

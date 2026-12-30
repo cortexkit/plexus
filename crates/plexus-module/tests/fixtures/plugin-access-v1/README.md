@@ -22,6 +22,10 @@ refusals.
 a Direct revoke of that grant, and the refusal for a list that names a package.
 Each row has the plugin's `title`, the name for people from its package. An
 install from before packages had one leaves `title` and `tag` out.
+`list-mail-limit.json` shows Gmail's row for a Fonso that a person limited to assigned mail:
+`limited` stands beside `state`, which stays the Fonso's ordinary permission. The service that
+assigned mail comes from is switched off in every version up to 0.1.23, so no row has it yet.
+
 `list-two-grants.json` pins two grants for one Fonso and plugin collapsing to
 one `permission_id` that `permissions.revoke` uses to remove both grants. The
 plugin stays listed with `state: "none"` and no `permission_id` after the revoke.

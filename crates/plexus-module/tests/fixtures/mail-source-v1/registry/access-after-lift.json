@@ -1,0 +1,21 @@
+{
+  "caller": "reserved:plexus",
+  "reply": {
+    "result": {
+      "assignments": [],
+      "broad_access_restricted": false,
+      "log_position": "8",
+      "residence": "here",
+      "residence_revision": "0",
+      "restriction_revision": "2",
+      "sync_state": "current"
+    }
+  },
+  "request": {
+    "method": "mail.access",
+    "params": {
+      "agent_id": "agent_0123456789abcdef",
+      "fresh": true
+    }
+  }
+}

@@ -187,7 +187,7 @@ fn state_reply(state: PluginAccessState) -> Value {
     json!({"result":{"state":state_name(state)}})
 }
 
-fn list_reply(entries: &[PluginAccessEntry]) -> Value {
+pub(crate) fn list_reply(entries: &[PluginAccessEntry]) -> Value {
     json!({"result":{"plugins":entries.iter().map(|entry| {
         let mut row = serde_json::Map::new();
         row.insert("package".into(), json!(entry.package));

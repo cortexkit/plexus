@@ -1,0 +1,20 @@
+{
+  "caller": "reserved:plexus",
+  "reply": {
+    "result": {
+      "log_position": "8",
+      "restrictions": [
+        {
+          "agent_id": "agent_0123456789abcdef",
+          "broad_access_restricted": false,
+          "restriction_revision": "2"
+        }
+      ],
+      "sync_state": "current"
+    }
+  },
+  "request": {
+    "method": "mail.restrictions",
+    "params": {}
+  }
+}

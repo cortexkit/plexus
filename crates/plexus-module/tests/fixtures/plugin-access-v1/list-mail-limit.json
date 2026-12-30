@@ -1,0 +1,42 @@
+{
+  "limited": {
+    "result": {
+      "plugins": [
+        {
+          "limited": true,
+          "package": "@cortexkit/plugin-google-gmail",
+          "permission_id": "plx_55efc1d562d290c90e5c99dc",
+          "state": "granted",
+          "tag": "plugin:cortexkit.google_gmail/v1",
+          "title": "Gmail"
+        }
+      ]
+    }
+  },
+  "limited_without_permission": {
+    "result": {
+      "plugins": [
+        {
+          "limited": true,
+          "package": "@cortexkit/plugin-google-gmail",
+          "state": "none",
+          "tag": "plugin:cortexkit.google_gmail/v1",
+          "title": "Gmail"
+        }
+      ]
+    }
+  },
+  "not_limited": {
+    "result": {
+      "plugins": [
+        {
+          "package": "@cortexkit/plugin-google-gmail",
+          "permission_id": "plx_55efc1d562d290c90e5c99dc",
+          "state": "granted",
+          "tag": "plugin:cortexkit.google_gmail/v1",
+          "title": "Gmail"
+        }
+      ]
+    }
+  }
+}

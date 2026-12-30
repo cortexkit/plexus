@@ -512,3 +512,49 @@ fn catalog_and_access_list_hide_gmail_and_catalog_pins_follow_the_revision() {
     assert_eq!(access().len(), 1);
     assert!(!operator()[0].limited);
 }
+
+/// What the Abilities page gets for a limited Fonso: the limit and the ordinary permission are
+/// two facts, so the page can say what comes back when the person ends the limit.
+#[test]
+fn the_access_list_says_the_limit_beside_the_permission() {
+    let google = Google::gmail("approve");
+    let list = || {
+        let entries = google
+            .store
+            .catalog_plugin_access_for_operator(AGENT)
+            .unwrap();
+        crate::plugin_access::list_reply(&entries)
+    };
+    let not_limited = list();
+    snapshot(&google, "9", true);
+    let limited = list();
+    let package = google.store.catalog_plugin_installs().unwrap()[0]
+        .package
+        .clone();
+    google
+        .store
+        .revoke_catalog_plugin_access(AGENT, &package, "operator")
+        .unwrap();
+    let limited_without_permission = list();
+    snapshot(&google, "10", false);
+    let row = |reply: &Value| reply["result"]["plugins"][0].clone();
+    assert_eq!(row(&limited)["limited"], true);
+    assert_eq!(row(&limited)["state"], "granted");
+    assert_eq!(row(&limited_without_permission)["limited"], true);
+    assert_eq!(row(&limited_without_permission)["state"], "none");
+    assert!(row(&list()).get("limited").is_none());
+
+    let recorded = json!({
+        "limited": limited,
+        "limited_without_permission": limited_without_permission,
+        "not_limited": not_limited,
+    });
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/plugin-access-v1/list-mail-limit.json");
+    let text = format!("{}\n", serde_json::to_string_pretty(&recorded).unwrap());
+    if std::env::var("PLEXUS_REGENERATE_PLUGIN_ACCESS_FIXTURES").as_deref() == Ok("1") {
+        std::fs::write(path, text).unwrap();
+    } else {
+        assert_eq!(text, std::fs::read_to_string(path).unwrap());
+    }
+}
