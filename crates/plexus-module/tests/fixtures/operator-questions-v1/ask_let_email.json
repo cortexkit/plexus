@@ -4,7 +4,7 @@
   "operation": "rules.add",
   "route_channel": 17,
   "route_epoch": 3,
-  "summary": "let the Fonso agent-a email cedar@example.com with Test Mail without asking",
+  "summary": "let agent-a email cedar@example.com with Test Mail without asking",
   "words": {
     "code": "ask_let_email",
     "module": "plexus",
@@ -12,7 +12,7 @@
       "address": "cedar@example.com",
       "fonso": {
         "id": "agent-a",
-        "name": "the Fonso agent-a"
+        "name": "agent-a"
       },
       "plugin": {
         "id": "app_ops",

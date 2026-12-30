@@ -1150,6 +1150,11 @@ impl RuleQuestion {
         names: &BTreeMap<String, String>,
     ) -> Question {
         let holder = rule_check_holder(&rule.holder, names);
+        let fonso = |id: &String| {
+            // A name isn't translated, so a Fonso without one is named by its id alone.
+            let name = names.get(id).filter(|name| !name.trim().is_empty());
+            Thing::new(id, name.unwrap_or(id))
+        };
         let Self {
             tool,
             plugin,
@@ -1158,7 +1163,7 @@ impl RuleQuestion {
         match (&rule.holder, &rule.target) {
             (RuleHolder::Agent(id), RuleTarget::Action) if rule.action != "*" => {
                 QuestionPhrase::LetUseTool {
-                    fonso: Thing::new(id, holder),
+                    fonso: fonso(id),
                     tool,
                     plugin,
                 }
@@ -1175,7 +1180,7 @@ impl RuleQuestion {
                     value,
                 },
             ) if sends_email => QuestionPhrase::LetEmail {
-                fonso: Thing::new(id, holder),
+                fonso: fonso(id),
                 address: value.clone(),
                 plugin,
             }

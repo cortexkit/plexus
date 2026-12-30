@@ -177,7 +177,8 @@ fn invoke_audit_sql(one_connection: bool, one_agent: bool) -> String {
                       AND sent.ts BETWEEN d.ts - {DISPATCH_SKEW_MS} AND d.ts + {DISPATCH_WINDOW_MS}
                       AND sent.gate='dispatch' AND sent.outcome IS NOT NULL
                       AND sent.request_id=d.request_id
-                    ORDER BY sent.journal_id LIMIT 1) END), m.manifest_json
+                    ORDER BY sent.journal_id LIMIT 1) END), m.manifest_json,
+                COALESCE(held.status, card.state)
          FROM audit_journal d {index}
          LEFT JOIN action_requests held ON held.principal=d.principal AND held.request_id=d.held_request_id
          LEFT JOIN federated_card_records card ON card.owner_principal=d.principal AND card.id=d.held_request_id
@@ -189,6 +190,14 @@ fn invoke_audit_sql(one_connection: bool, one_agent: bool) -> String {
            AND {agent}
            AND d.journal_id < ?4 AND d.outcome IS NULL
            AND d.gate IN ({gates})
+           -- An answered call has a row for the question and one for the sending.
+           -- The first says it all, so the second is left out.
+           AND NOT (d.decision='allow' AND d.request_id IS NOT NULL AND EXISTS (
+                SELECT 1 FROM action_requests asked INDEXED BY idx_action_requests_claimed_request
+                WHERE asked.principal=d.principal AND asked.claimed_request_id=d.request_id))
+           -- Without its request nobody knows how a question ended, only that it did.
+           AND NOT (d.held_request_id IS NOT NULL AND held.request_id IS NULL AND card.id IS NULL
+                AND d.reason_code IN ('action_request_created','access_pending'))
          ORDER BY d.journal_id DESC LIMIT ?6"
     )
 }
@@ -269,13 +278,22 @@ fn candidate_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditCandidat
         words.as_ref().map(|words| words.to.as_str()),
     );
     let decision: String = row.get(10)?;
-    let code: String = row.get(11)?;
+    let mut code: String = row.get(11)?;
     let summary: Option<String> = row.get(12)?;
     let request_id: Option<String> = row.get(15)?;
     let outcome_code = bound_id(row.get(16)?);
     let (verdict_code, verdict) = match (decision.as_str(), request_id.is_some(), code.as_str()) {
         ("allow", _, _) => ("allowed", "Allowed"),
-        (_, true, "action_request_created" | "access_pending") => ("held", "Held for approval"),
+        (_, true, "action_request_created" | "access_pending") => {
+            let answer: Option<String> = row.get(18)?;
+            match answer.as_deref().and_then(answered) {
+                Some((verdict, answer)) => {
+                    code = answer.into();
+                    verdict
+                }
+                None => ("held", "Held for approval"),
+            }
+        }
         _ => ("refused", "Refused"),
     };
     let (targets, targets_omitted) = read_targets(summary.as_deref().unwrap_or_default());
@@ -307,6 +325,19 @@ fn candidate_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<AuditCandidat
             outcome_code,
         },
     })
+}
+
+/// What the journal's "held" became, by the state of its request or of a paired
+/// computer's card. The journal row itself never changes, so a call that was
+/// answered long ago would otherwise still read as waiting.
+fn answered(state: &str) -> Option<((&'static str, &'static str), &'static str)> {
+    match state {
+        "approved" | "consumed" => Some((("allowed", "Allowed"), "approved_by_person")),
+        "denied" | "declined" => Some((("refused", "Refused"), "consent_denied")),
+        "expired" => Some((("refused", "Refused"), "approval_expired")),
+        "cancelled" | "withdrawn" => Some((("refused", "Refused"), "approval_withdrawn")),
+        _ => None,
+    }
 }
 
 fn action_words(manifest: Option<&str>, action: Option<&str>) -> Option<ActionWords> {
@@ -488,6 +519,7 @@ fn reason(code: &str) -> String {
         }
         "credential_resolved_by_approvals.remote_reads" => "Your settings allowed this paired read",
         "action_request_created" | "access_pending" => "Approval is required for this call",
+        "approved_by_person" => "You allowed this call",
         "policy_blocked" => "Your policy blocks this call",
         "target_denied" => "A standing rule blocks this call",
         "policy_ask_first" => "Your policy requires approval for this call",

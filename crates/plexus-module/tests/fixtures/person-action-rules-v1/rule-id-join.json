@@ -147,7 +147,7 @@
       "operation": "permissions.unblock",
       "route_channel": 17,
       "route_epoch": 3,
-      "summary": "let a Fonso (agent-a) email join-agent@example.com again. You had forbidden it"
+      "summary": "let agent-a email join-agent@example.com again. You had forbidden it"
     },
     "reply": {
       "body": {

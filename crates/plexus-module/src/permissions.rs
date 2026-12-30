@@ -437,10 +437,11 @@ async fn revoke_check(state: &ModuleState, id: &str, now: i64) -> Result<RevokeC
                         Some(id) => operator_confirmation::fleet_label(state, id).await,
                         None => None,
                     };
-                    let holder = rule.holder_label(fleet.as_deref(), None);
-                    if let Some(question) = target_rule_question(store, &rule, &holder) {
+                    let name = fleet.as_deref().or(rule.agent_id()).unwrap_or_default();
+                    if let Some(question) = target_rule_question(store, &rule, name) {
                         return Ok(RevokeCheck::Device(question));
                     }
+                    let holder = rule.holder_label(fleet.as_deref(), None);
                     let scope = rule.scope_label(fleet.as_deref(), None);
                     Ok(RevokeCheck::Device(Question::plain(denial_summary(
                         &scope,

@@ -223,9 +223,9 @@ fn joins_held_and_direct_outcomes_by_their_distinct_attempt_ids() {
         ]
     );
     let held = serde_json::to_value(&entries[5]).unwrap();
-    assert_eq!(held["verdict"], "Held for approval");
-    assert_eq!(held["verdict_code"], "held");
-    assert_eq!(held["reason_code"], "action_request_created");
+    assert_eq!(held["verdict"], "Allowed");
+    assert_eq!(held["verdict_code"], "allowed");
+    assert_eq!(held["reason_code"], "approved_by_person");
     assert_eq!(held["outcome_code"], "not_sent");
     let allowed = serde_json::to_value(&entries[1]).unwrap();
     assert_eq!(allowed["outcome_code"], "failed");
@@ -474,5 +474,56 @@ fn a_card_without_an_answer_and_a_missing_sign_in_have_their_own_words() {
         ("connection_disabled", "The connection is turned off"),
     ] {
         assert_eq!(reason(code), words, "{code}");
+    }
+}
+
+/// Catches one answered call listed twice, as a question and as a sending, and a
+/// question that reads as waiting although its request was cleared long ago.
+#[test]
+fn an_answered_call_has_one_row() {
+    let (_scratch, store, db) = fixture();
+    db.execute_batch(
+        "INSERT INTO action_requests (principal,request_id,connection_id,action,args_snapshot,schema_hash,requester,status,expires_at,created_at_ms,claimed_request_id,settled_outcome)
+            VALUES ('owner','held','mail','send','{}','hash','owner','consumed',10,1,'claim','completed');
+         INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,action,decision,reason_code,gate,request_id,held_request_id,outcome)
+            VALUES (1,'owner','owner','owner','mail','send','deny','action_request_created','policy','attempt','held',NULL),
+                   (2,'owner','owner','owner','mail','send','allow','credential_resolved','credential','claim',NULL,NULL),
+                   (2,'owner','owner','owner','mail','send','allow','sent','dispatch','claim',NULL,'completed'),
+                   (3,'owner','owner','owner','mail','send','deny','action_request_created','policy','cleared','gone',NULL);",
+    )
+    .unwrap();
+    let entries = page(&store, InvokeAuditFilter::default()).entries;
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].request_id.as_deref(), Some("held"));
+    assert_eq!(entries[0].verdict_code, "allowed");
+    assert_eq!(entries[0].outcome, "completed");
+}
+
+/// Catches a call that still reads as waiting after its card was answered or ended.
+#[test]
+fn a_held_call_says_how_its_card_ended() {
+    let (_scratch, store, db) = fixture();
+    for (status, verdict, reason) in [
+        ("pending", "held", "action_request_created"),
+        ("approved", "allowed", "approved_by_person"),
+        ("consumed", "allowed", "approved_by_person"),
+        ("denied", "refused", "consent_denied"),
+        ("expired", "refused", "approval_expired"),
+        ("cancelled", "refused", "approval_withdrawn"),
+    ] {
+        db.execute_batch(&format!(
+            "DELETE FROM action_requests;
+             INSERT INTO action_requests (principal,request_id,connection_id,action,args_snapshot,schema_hash,requester,status,expires_at,created_at_ms)
+                VALUES ('owner','{status}','mail','send','{{}}','hash','owner','{status}',10,1);
+             INSERT INTO audit_journal (ts,principal,actor,acting_principal,connection_id,action,decision,reason_code,gate,request_id,held_request_id,outcome)
+                VALUES (1,'owner','owner','owner','mail','send','deny','action_request_created','policy','attempt','{status}',NULL);",
+        ))
+        .unwrap();
+        let entry = &page(&store, InvokeAuditFilter::default()).entries[0];
+        assert_eq!(
+            (entry.verdict_code, entry.reason_code.as_str()),
+            (verdict, reason),
+            "{status}"
+        );
     }
 }

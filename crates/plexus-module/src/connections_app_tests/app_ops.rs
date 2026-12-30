@@ -550,13 +550,13 @@ async fn allow_check_summaries_use_the_reviewed_connection_label() {
         "holder": {"kind": "agent", "agent_id": "agent-a"},
     });
     for (params, summary) in [
-        (whole_action, "let the Fonso agent-a use the tool Send mail in Test Mail (work) without asking"),
+        (whole_action, "let agent-a use the tool Send mail in Test Mail (work) without asking"),
         (add_params("navigate", "web.host", "domain", "EXAMPLE.COM", "allow"),
          "Let any Fonso navigate to example.com and its subdomains with Test Mail (work) without asking"),
     ] {
         let (id, check, request) = begin_check(&mut rig, ADD, params).await;
         assert_eq!(request["summary"], summary);
-        if summary.starts_with("let the Fonso") {
+        if summary.starts_with("let agent-a") {
             crate::operator_question_tests::record(&request, "ask_let_use_tool");
         } else {
             assert!(request.get("words").is_none());
@@ -576,7 +576,7 @@ async fn operator_question_for_one_fonso_to_email_an_exact_address() {
     let (id, check, request) = begin_check(&mut rig, ADD, params).await;
     assert_eq!(
         request["summary"],
-        "let the Fonso agent-a email cedar@example.com with Test Mail without asking"
+        "let agent-a email cedar@example.com with Test Mail without asking"
     );
     crate::operator_question_tests::record(&request, "ask_let_email");
     answer_check(
