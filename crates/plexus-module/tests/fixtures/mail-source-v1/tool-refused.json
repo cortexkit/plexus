@@ -1,0 +1,28 @@
+{
+  "reply": {
+    "body": {
+      "content": [
+        {
+          "text": "This address is no longer assigned to you, or the user changed its rule. Use the latest notice for this address, if there is one.",
+          "type": "text"
+        }
+      ],
+      "errorCode": "assignment_not_current",
+      "isError": true,
+      "structuredContent": {
+        "code": "assignment_not_current",
+        "message": "This address is no longer assigned to you, or the user changed its rule. Use the latest notice for this address, if there is one.",
+        "transmission": "not_sent"
+      }
+    },
+    "type": "Response"
+  },
+  "request": {
+    "arguments": {
+      "action": "list",
+      "assignment_id": "00000000000000000000000000000004",
+      "revision": "6"
+    },
+    "name": "mail_gmail"
+  }
+}

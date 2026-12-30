@@ -155,6 +155,27 @@ async fn wire_recordings() {
             open(&listed["structuredContent"]["messages"][0]["message_ref"]),
         )
         .await;
+    let long = "A line of a long email.\n".repeat(4_000);
+    rig.gmail.mailbox.lock().unwrap().replace_reply(
+        0,
+        json!({
+            "id":archived,"threadId":"thread-1","internalDate":rig.clock.now_ms().to_string(),
+            "labelIds":["INBOX"],"sender":SENDER,"toRecipients":[ADDRESS],
+            "subject":SUBJECT,"plaintextBody":long,
+        }),
+    );
+    let shortened = samples
+        .call(
+            &mut rig,
+            3,
+            "open-shortened.json",
+            open(&listed["structuredContent"]["messages"][0]["message_ref"]),
+        )
+        .await;
+    assert_eq!(shortened["structuredContent"]["text_shortened"], true);
+    let mut stale = list();
+    stale["arguments"]["revision"] = json!("6");
+    samples.call(&mut rig, 3, "tool-refused.json", stale).await;
 
     rig.gmail
         .mailbox
