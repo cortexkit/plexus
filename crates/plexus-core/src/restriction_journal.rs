@@ -279,9 +279,9 @@ pub(crate) struct LastWords {
 }
 
 impl LastWords {
-    pub(crate) fn read(path: &Path) -> Result<Self, String> {
+    pub(crate) fn read(path: &Path) -> Result<Self, crate::grant_journal::ScanError> {
         let mut last = Self::default();
-        scan(path, |entry| {
+        crate::grant_journal::scan_records(path, parse, |entry| {
             last.add(entry);
             Ok(())
         })?;

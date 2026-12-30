@@ -2,7 +2,7 @@ use super::*;
 use plexus_core::{CredentialSource, GovernanceEngine, RestTransport, Transport};
 use std::pin::Pin;
 use std::task::{Context, Poll};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use subc_protocol::session::{HealthStatus, ModuleControlCommand};
 use subc_protocol::{BindIdentity, Principal, RouteTarget};
 use subc_transport::write_frame;
@@ -90,13 +90,15 @@ async fn warming_ignores_upgrade_and_unknown_control_pushes() {
     );
     let unknown = frame(FrameType::Push, 0, 0, json!({"op": "module.future"}));
     for notice in [upgrade, unknown] {
-        assert!(startup::handle_warming_frame(notice, &writer, &health)
-            .await
-            .unwrap());
+        assert!(
+            startup::handle_warming_frame(notice, &writer, &health, None)
+                .await
+                .unwrap()
+        );
         assert_eq!(responses.try_recv(), Err(mpsc::error::TryRecvError::Empty));
     }
     assert!(
-        !startup::handle_warming_frame(stop_notice(), &writer, &health)
+        !startup::handle_warming_frame(stop_notice(), &writer, &health, None)
             .await
             .unwrap()
     );
@@ -714,6 +716,299 @@ async fn failed_startup_never_sends_ready() {
         .unwrap_err();
     assert!(error.to_string().contains("omitted the storage descriptor"));
     assert_writer_closed(&mut responses).await;
+}
+
+type TestStartup = (
+    tokio::io::DuplexStream,
+    mpsc::Receiver<Frame>,
+    tokio::task::JoinHandle<Result<(), ModuleError>>,
+    ModuleHelloBody,
+);
+
+async fn start_with_database(path: &Path) -> TestStartup {
+    let (mut input, mut reader) = tokio::io::duplex(8192);
+    let (writer, mut responses) = mpsc::channel(8);
+    let module = tokio::spawn(async move {
+        module_loop_with_composition(
+            &mut reader,
+            writer,
+            &config(),
+            Arc::new(health::HealthState::new()),
+            Arc::new(RouteBindings::new()),
+            |store, _| Ok(runtime_for_test(store)),
+        )
+        .await
+    });
+    let sent = reply(&mut responses, HELLO_CORRELATION).await;
+    assert_eq!(sent.header.ty, FrameType::Hello);
+    let hello: ModuleHelloBody = serde_json::from_slice(&sent.body).unwrap();
+    assert_eq!(hello.manifest.ready, Some(false));
+    hello_ack(
+        &mut input,
+        Some(serde_json::to_value(store_descriptor_for_test(path)).unwrap()),
+    )
+    .await;
+    (input, responses, module, hello)
+}
+
+fn store_descriptor_for_test(path: &Path) -> StorageDescriptor {
+    plexus_core::storage::plexus_store_descriptor(path.to_str().unwrap())
+}
+
+fn startup_files(path: &Path) -> std::collections::BTreeMap<PathBuf, Vec<u8>> {
+    std::fs::read_dir(path.parent().unwrap())
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            (path.clone(), std::fs::read(path).unwrap())
+        })
+        .collect()
+}
+
+async fn assert_damage_blocks_start(path: &Path, summary: &str, journal: bool) {
+    let (mut input, mut responses, module, _) = start_with_database(path).await;
+    let deadline = Instant::now() + RESPONSE_DEADLINE;
+    for corr in 40.. {
+        assert!(Instant::now() < deadline, "damage never reported in health");
+        write_frame(
+            &mut input,
+            &frame(FrameType::Request, 0, corr, json!({"op":"health.check"})),
+        )
+        .await
+        .unwrap();
+        let response = reply(&mut responses, corr).await;
+        assert_eq!(response.header.ty, FrameType::Response);
+        let report: Value = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(report["metrics"]["ready"], false);
+        if report["status"] == "degraded" {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+            continue;
+        }
+        assert_eq!(report["status"], "failing", "{report}");
+        assert_eq!(report["summary"], summary);
+        if journal {
+            assert_eq!(report["causes"][0]["code"], "list_damaged");
+            assert_eq!(
+                report["causes"][0]["values"]["files"]["names"],
+                json!(["grant-revocations.jsonl"])
+            );
+        } else {
+            assert!(report["causes"].is_null(), "{report}");
+        }
+        break;
+    }
+    let after_detection = startup_files(path);
+    for request in [
+        bind(100),
+        frame(
+            FrameType::Request,
+            2,
+            101,
+            json!({"name":"connections", "arguments":{"op":"list"}}),
+        ),
+    ] {
+        write_frame(&mut input, &request).await.unwrap();
+        let response = reply(&mut responses, request.header.corr).await;
+        assert_eq!(response.header.ty, FrameType::Error);
+        let refusal: ErrorBody = serde_json::from_slice(&response.body).unwrap();
+        assert_eq!(refusal.code, subc_protocol::error_codes::MODULE_WARMING);
+        assert_eq!(refusal.message, summary);
+        assert_eq!(refusal.detail, Some(json!({"expected_back": false})));
+        assert!(!subc_protocol::error_codes::is_retryable_route_open_refusal(&refusal));
+    }
+    stop_test_startup(&mut input, &mut responses, module).await;
+    assert_eq!(startup_files(path), after_detection);
+}
+
+async fn stop_test_startup(
+    input: &mut tokio::io::DuplexStream,
+    responses: &mut mpsc::Receiver<Frame>,
+    module: tokio::task::JoinHandle<Result<(), ModuleError>>,
+) {
+    write_frame(input, &stop_notice()).await.unwrap();
+    tokio::time::timeout(RESPONSE_DEADLINE, module)
+        .await
+        .expect("module stops")
+        .unwrap()
+        .unwrap();
+    assert_writer_closed(responses).await;
+}
+
+const DATABASE_DAMAGE_SUMMARY: &str = "Your connections and permissions can't be read, because Service Connections' database is damaged. Run `ck doctor`.";
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn rubbish_header_reports_damage_without_replacing_database() {
+    let directory = Scratch::directory("rubbish-header");
+    let path = directory.join("store.db");
+    let bytes = b"not an SQLite database";
+    std::fs::write(&path, bytes).unwrap();
+    assert_damage_blocks_start(&path, DATABASE_DAMAGE_SUMMARY, false).await;
+    assert_only_original_database(&path, bytes);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn half_database_reports_damage_without_replacing_database() {
+    let directory = Scratch::directory("half-database");
+    let path = directory.join("store.db");
+    drop(PlexusStore::open(&store_descriptor_for_test(&path)).unwrap());
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.truncate(bytes.len() / 2);
+    std::fs::write(&path, &bytes).unwrap();
+    assert_damage_blocks_start(&path, DATABASE_DAMAGE_SUMMARY, false).await;
+    assert_only_original_database(&path, &bytes);
+}
+
+fn assert_only_original_database(path: &Path, original: &[u8]) {
+    assert_eq!(std::fs::read(path).unwrap(), original);
+    let files = startup_files(path);
+    assert_eq!(
+        files
+            .keys()
+            .filter(|file| file
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .starts_with("store.db"))
+            .collect::<Vec<_>>(),
+        vec![path]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn broken_catalog_page_reports_damage_after_store_open() {
+    let directory = Scratch::directory("broken-catalog-page");
+    let path = directory.join("store.db");
+    let descriptor = store_descriptor_for_test(&path);
+    drop(PlexusStore::open(&descriptor).unwrap());
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let root_page: u32 = connection
+        .query_row(
+            "SELECT rootpage FROM sqlite_schema WHERE name='app_manifests'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let page_size: u32 = connection
+        .pragma_query_value(None, "page_size", |row| row.get(0))
+        .unwrap();
+    drop(connection);
+    let mut bytes = std::fs::read(&path).unwrap();
+    let offset = (root_page as usize - 1) * page_size as usize;
+    assert!(offset > 0 && offset + (page_size as usize) < bytes.len());
+    bytes[offset] = 0;
+    std::fs::write(&path, bytes).unwrap();
+    // Schema and migrations open successfully. Catalog ingest must read this page.
+    drop(PlexusStore::open(&descriptor).expect("the damaged page isn't read at open"));
+    assert_damage_blocks_start(&path, DATABASE_DAMAGE_SUMMARY, false).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn malformed_permission_journal_reports_damage_before_opening_sqlite() {
+    let directory = Scratch::directory("damaged-permission-journal");
+    let path = directory.join("store.db");
+    let journal = directory.join("grant-revocations.jsonl");
+    std::fs::write(&journal, b"this is not a revocation record\n").unwrap();
+    // A readable database must not be used when the journal that protects it is damaged.
+    drop(rusqlite::Connection::open(&path).unwrap());
+    let before = startup_files(&path);
+    assert_damage_blocks_start(
+        &path,
+        "A list of removed permissions is damaged, so Service Connections can't start. Run `ck doctor`.",
+        true,
+    ).await;
+    assert_eq!(startup_files(&path), before);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn zero_bytes_still_initialize_even_beside_a_valid_revocation_journal() {
+    let valid_record =
+        b"{\"principal\":\"direct\",\"grant_id\":\"old-grant\",\"revoked_at_ms\":1}\n";
+    for existing_journal in [false, true] {
+        let directory = Scratch::directory("empty-database");
+        let path = directory.join("store.db");
+        std::fs::write(&path, []).unwrap();
+        let journal = directory.join("grant-revocations.jsonl");
+        if existing_journal {
+            std::fs::write(&journal, valid_record).unwrap();
+        }
+        let (mut input, mut responses, module, hello) = start_with_database(&path).await;
+        let update = ready_update(&mut responses, &hello).await;
+        ready_ack(&mut input, &update).await;
+        stop_test_startup(&mut input, &mut responses, module).await;
+        assert!(std::fs::metadata(&path).unwrap().len() > 0);
+        assert_eq!(
+            std::fs::read(journal).unwrap(),
+            if existing_journal {
+                &valid_record[..]
+            } else {
+                &[][..]
+            }
+        );
+    }
+}
+
+async fn assert_database_refused(path: &Path) -> ModuleError {
+    let (_input, mut responses, module, _) = start_with_database(path).await;
+    let error = tokio::time::timeout(RESPONSE_DEADLINE, module)
+        .await
+        .expect("refused start ends instead of staying registered")
+        .unwrap()
+        .unwrap_err();
+    assert_writer_closed(&mut responses).await;
+    error
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn incompatible_newer_database_still_ends_startup() {
+    use plexus_core::storage::MIGRATIONS;
+
+    let directory = Scratch::directory("newer-database");
+    let path = directory.join("store.db");
+    drop(PlexusStore::open(&store_descriptor_for_test(&path)).unwrap());
+    let newer = MIGRATIONS.last().unwrap().version + 1;
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute(
+            "INSERT INTO cortexkit_schema_version VALUES ('plexus', ?1, 0)",
+            [newer],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "UPDATE cortexkit_schema_needed SET version = ?1 WHERE namespace = 'plexus'",
+            [newer],
+        )
+        .unwrap();
+    drop(connection);
+    let error = assert_database_refused(&path).await;
+    assert!(
+        error
+            .to_string()
+            .contains("a newer version of Service Connections changed the database"),
+        "{error}"
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn database_without_read_permission_still_ends_startup() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let directory = Scratch::directory("unreadable-database");
+    let path = directory.join("store.db");
+    drop(PlexusStore::open(&store_descriptor_for_test(&path)).unwrap());
+    let bytes = std::fs::read(&path).unwrap();
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
+    // Root can read anyway; the test needs a process that honors the file mode.
+    let Err(unreadable) = std::fs::File::open(&path) else {
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        return;
+    };
+    assert_eq!(unreadable.kind(), std::io::ErrorKind::PermissionDenied);
+    let error = assert_database_refused(&path).await;
+    assert!(error.to_string().contains("open plexus store:"), "{error}");
+    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+    assert_only_original_database(&path, &bytes);
 }
 
 /// Nothing that needs a key works without the connections to the daemon, and

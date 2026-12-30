@@ -24,6 +24,7 @@ pub(crate) mod restore_data;
 use crate::actor_attribution::ActorAttribution;
 #[cfg(any(test, feature = "test-support"))]
 use crate::actor_attribution::{served_actor_fields, ActorUnknown};
+use crate::grant_journal;
 use crate::manifest::{AppManifest, CursorKind, PollShape, Risk};
 use crate::scope::CallScope;
 use crate::withdraw::{
@@ -53,11 +54,112 @@ pub struct JournalIssue {
     pub malformed_line: Option<usize>,
 }
 
+/// A malformed record is different from a journal that could not be opened or read.
+#[derive(Debug)]
+pub enum OpenError {
+    Store(StoreError),
+    DamagedJournal { path: PathBuf, message: String },
+}
+
+impl std::fmt::Display for OpenError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Store(error) => error.fmt(formatter),
+            Self::DamagedJournal { message, .. } => formatter.write_str(message),
+        }
+    }
+}
+
+impl From<StoreError> for OpenError {
+    fn from(error: StoreError) -> Self {
+        Self::Store(error)
+    }
+}
+
+impl From<OpenError> for StoreError {
+    fn from(error: OpenError) -> Self {
+        match error {
+            OpenError::Store(error) => error,
+            OpenError::DamagedJournal { message, .. } => Self::Backend(message),
+        }
+    }
+}
+
+fn journal_open_error(path: &Path, error: crate::grant_journal::ScanError) -> OpenError {
+    if error.malformed_line.is_some() {
+        OpenError::DamagedJournal {
+            path: path.to_owned(),
+            message: error.message,
+        }
+    } else {
+        StoreError::Backend(error.message).into()
+    }
+}
+
+fn read_startup_journal<T: Default>(
+    path: Option<&Path>,
+    read: impl FnOnce(&Path) -> Result<T, crate::grant_journal::ScanError>,
+) -> Result<T, OpenError> {
+    match path {
+        Some(path) => read(path).map_err(|error| journal_open_error(path, error)),
+        None => Ok(T::default()),
+    }
+}
+
+fn count_journal<T>(
+    path: Option<&Path>,
+    parse: impl Fn(&[u8]) -> Result<T, String>,
+) -> Result<usize, OpenError> {
+    read_startup_journal(path, |path| {
+        grant_journal::scan_records(path, parse, |_| Ok(()))
+    })
+}
+
+struct ReplayJournal<'a> {
+    path: &'a Path,
+    error: Option<OpenError>,
+}
+
+impl ReplayJournal<'_> {
+    fn scan<T>(
+        &mut self,
+        parse: impl Fn(&[u8]) -> Result<T, String>,
+        visit: impl FnMut(T) -> rusqlite::Result<()>,
+    ) -> rusqlite::Result<usize> {
+        use crate::grant_journal::ScanFailure;
+        grant_journal::try_scan_records(self.path, parse, visit).map_err(|error| match error {
+            ScanFailure::Visit(error) => error,
+            ScanFailure::Read(error) => {
+                let rollback =
+                    rusqlite::Error::ToSqlConversionFailure(error.message.clone().into());
+                // Roll back SQL, but keep the journal error outside SQLite's error mapping.
+                self.error = Some(journal_open_error(self.path, error));
+                rollback
+            }
+        })
+    }
+}
+
+fn replay_journal<T>(
+    path: Option<&Path>,
+    work: impl FnOnce(&mut ReplayJournal<'_>) -> Result<T, StoreError>,
+) -> Result<T, OpenError> {
+    let mut journal = ReplayJournal {
+        path: path.expect("journal was scanned"),
+        error: None,
+    };
+    let result = work(&mut journal);
+    match journal.error {
+        Some(error) => Err(error),
+        None => result.map_err(OpenError::from),
+    }
+}
+
 /// Run the startup parsers without applying records or creating sidecars.
 pub fn check_revocation_journals(directory: &Path) -> Vec<JournalIssue> {
     use crate::{
-        federated_journal, grant_journal, label_journal, paired_deny_journal, restriction_journal,
-        rule_journal, shared_deny_journal, shared_removal_journal,
+        federated_journal, label_journal, paired_deny_journal, restriction_journal, rule_journal,
+        shared_deny_journal, shared_removal_journal,
     };
 
     fn check<T>(
@@ -505,13 +607,17 @@ impl PlexusStore {
     }
 
     pub fn open(descriptor: &StorageDescriptor) -> Result<Self, StoreError> {
+        Self::open_for_startup(descriptor).map_err(StoreError::from)
+    }
+
+    pub fn open_for_startup(descriptor: &StorageDescriptor) -> Result<Self, OpenError> {
         Self::open_with(grant_journal_path(descriptor), || open_sqlite(descriptor))
     }
 
     fn open_with(
         grant_journal: Option<PathBuf>,
         open: impl FnOnce() -> Result<SqliteStore, StoreError>,
-    ) -> Result<Self, StoreError> {
+    ) -> Result<Self, OpenError> {
         let federated_journal = grant_journal
             .as_ref()
             .map(|path| path.with_file_name(crate::federated_journal::NAME));
@@ -522,75 +628,49 @@ impl PlexusStore {
             .as_ref()
             .map(|path| path.with_file_name(crate::rule_journal::NAME));
         // Parse before opening SQLite: malformed restore evidence must cause no writes.
-        let revocations = grant_journal
-            .as_deref()
-            .map(|path| crate::grant_journal::scan(path, |_| Ok(())))
-            .transpose()
-            .map_err(StoreError::Backend)?
-            .unwrap_or_default();
-        let deletions = federated_journal
-            .as_deref()
-            .map(|path| crate::federated_journal::scan(path, |_| Ok(())))
-            .transpose()
-            .map_err(StoreError::Backend)?
-            .unwrap_or_default();
-        let label_narrowings = label_journal
-            .as_deref()
-            .map(|path| crate::label_journal::scan(path, |_| Ok(())))
-            .transpose()
-            .map_err(StoreError::Backend)?
-            .unwrap_or_default();
-        let rule_revocations = rule_journal
-            .as_deref()
-            .map(|path| crate::rule_journal::scan(path, |_| Ok(())))
-            .transpose()
-            .map_err(StoreError::Backend)?
-            .unwrap_or_default();
+        let revocations =
+            count_journal(grant_journal.as_deref(), crate::grant_journal::parse_record)?;
+        let deletions = count_journal(
+            federated_journal.as_deref(),
+            crate::federated_journal::parse_record,
+        )?;
+        let label_narrowings =
+            count_journal(label_journal.as_deref(), crate::label_journal::parse)?;
+        let rule_revocations =
+            count_journal(rule_journal.as_deref(), crate::rule_journal::parse_record)?;
         let restriction_journal = grant_journal
             .as_ref()
             .map(|path| path.with_file_name(crate::restriction_journal::NAME));
-        let restrictions = restriction_journal
-            .as_deref()
-            .map(crate::restriction_journal::LastWords::read)
-            .transpose()
-            .map_err(StoreError::Backend)?
-            .unwrap_or_default();
+        let restrictions = read_startup_journal(
+            restriction_journal.as_deref(),
+            crate::restriction_journal::LastWords::read,
+        )?;
         let limits_journal = grant_journal
             .as_ref()
             .map(|path| path.with_file_name(limits_journal::NAME));
-        let limits = limits_journal
-            .as_deref()
-            .map(limits_journal::LastWords::read)
-            .transpose()
-            .map_err(StoreError::Backend)?
-            .unwrap_or_default();
+        let limits =
+            read_startup_journal(limits_journal.as_deref(), limits_journal::LastWords::read)?;
         let shared_deny_journal = grant_journal
             .as_ref()
             .map(|path| path.with_file_name(crate::shared_deny_journal::NAME));
-        let shared_denies = shared_deny_journal
-            .as_deref()
-            .map(crate::shared_deny_journal::read)
-            .transpose()
-            .map_err(StoreError::Backend)?
-            .unwrap_or_default();
+        let shared_denies = read_startup_journal(
+            shared_deny_journal.as_deref(),
+            crate::shared_deny_journal::read,
+        )?;
         let paired_deny_journal = grant_journal
             .as_ref()
             .map(|path| path.with_file_name(crate::paired_deny_journal::NAME));
-        let paired_denies = paired_deny_journal
-            .as_deref()
-            .map(crate::paired_deny_journal::read)
-            .transpose()
-            .map_err(StoreError::Backend)?
-            .unwrap_or_default();
+        let paired_denies = read_startup_journal(
+            paired_deny_journal.as_deref(),
+            crate::paired_deny_journal::read,
+        )?;
         let shared_removal_journal = grant_journal
             .as_ref()
             .map(|path| path.with_file_name(crate::shared_removal_journal::NAME));
-        let shared_removals = shared_removal_journal
-            .as_deref()
-            .map(crate::shared_removal_journal::read)
-            .transpose()
-            .map_err(StoreError::Backend)?
-            .unwrap_or_default();
+        let shared_removals = read_startup_journal(
+            shared_removal_journal.as_deref(),
+            crate::shared_removal_journal::read,
+        )?;
         let store = open()?;
         #[cfg(any(test, feature = "test-support"))]
         if crate::test_scratch::opening_test_store() {
@@ -637,22 +717,21 @@ impl PlexusStore {
                 .position(|migration| migration.version == 63)
                 .expect("the chain carries migration 63");
             if store.migrate("plexus", &MIGRATIONS[..rename])?.recorded < 63 {
-                let path = grant_journal.as_deref().expect("journal was scanned");
-                revoked_copies = store.with_read(|conn| {
-                    let mut copy_id = conn.prepare(PREFRONTAL_GRANT_COPY_ID)?;
-                    let mut copies = Vec::new();
-                    crate::grant_journal::scan(path, |entry| {
-                        let id: Option<String> = copy_id
-                            .query_row((&entry.principal, &entry.grant_id), |row| row.get(0))
-                            .optional()
-                            .map_err(|e| e.to_string())?;
-                        if let Some(grant_id) = id {
-                            copies.push(crate::grant_journal::Revocation { grant_id, ..entry });
-                        }
-                        Ok(())
+                revoked_copies = replay_journal(grant_journal.as_deref(), |journal| {
+                    store.with_read(|conn| {
+                        let mut copy_id = conn.prepare(PREFRONTAL_GRANT_COPY_ID)?;
+                        let mut copies = Vec::new();
+                        journal.scan(crate::grant_journal::parse_record, |entry| {
+                            let id: Option<String> = copy_id
+                                .query_row((&entry.principal, &entry.grant_id), |row| row.get(0))
+                                .optional()?;
+                            if let Some(grant_id) = id {
+                                copies.push(crate::grant_journal::Revocation { grant_id, ..entry });
+                            }
+                            Ok(())
+                        })?;
+                        Ok(copies)
                     })
-                    .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
-                    Ok(copies)
                 })?;
             }
         }
@@ -667,7 +746,8 @@ impl PlexusStore {
                     .needed
                     .map_or_else(|| "unknown".into(), |step| step.to_string()),
                 outcome.migrated.chain_max,
-            )));
+            ))
+            .into());
         }
         if store.with_read(allowlist_upgrade::has_allowlist)? {
             store.with_conn_fenced(allowlist_upgrade::finish_open_upgrade)?;
@@ -698,62 +778,53 @@ impl PlexusStore {
         // store can record a higher writer epoch than its new lease file, and
         // opening it must not take the writer role when there is nothing to apply.
         if revocations != 0 {
-            store.with_conn_fenced(|conn| {
-                crate::grant_journal::scan(
-                    grant_journal.as_deref().expect("journal was scanned"),
-                    |entry| {
+            replay_journal(grant_journal.as_deref(), |journal| {
+                store.with_conn_fenced(|conn| {
+                    journal.scan(crate::grant_journal::parse_record, |entry| {
                         crate::grant_journal::apply(conn, &entry)
                             .and_then(|_| default_github::remember_handle_revocation(conn, &entry))
-                            .map_err(|e| e.to_string())
-                    },
-                )
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
-                // Revoke each copy as replay revokes any journal entry: the
-                // deleted row is kept in grant_revocations, and no audit row
-                // is written.
-                for copy in &revoked_copies {
-                    crate::grant_journal::apply(conn, copy)?;
-                }
-                access_requests::follow_grants_on_conn(conn)?;
-                Ok(())
+                    })?;
+                    // Revoke each copy as replay revokes any journal entry: the
+                    // deleted row is kept in grant_revocations, and no audit row
+                    // is written.
+                    for copy in &revoked_copies {
+                        crate::grant_journal::apply(conn, copy)?;
+                    }
+                    access_requests::follow_grants_on_conn(conn)?;
+                    Ok(())
+                })
             })?;
         }
         if deletions != 0 {
-            store.with_conn_fenced(|conn| {
-                crate::federated_journal::scan(
-                    federated_journal.as_deref().expect("journal was scanned"),
-                    |entry| {
-                        crate::federated_journal::apply(conn, &entry)
-                            .map(|_| ())
-                            .map_err(|e| e.to_string())
-                    },
-                )
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
-                Ok(())
+            replay_journal(federated_journal.as_deref(), |journal| {
+                store.with_conn_fenced(|conn| {
+                    journal.scan(crate::federated_journal::parse_record, |entry| {
+                        crate::federated_journal::apply(conn, &entry).map(|_| ())
+                    })?;
+                    Ok(())
+                })
             })?;
         }
         if label_narrowings != 0 {
-            store.with_conn_fenced(|conn| {
-                crate::label_journal::scan(
-                    label_journal.as_deref().expect("journal was scanned"),
-                    |entry| entry.apply(conn).map(|_| ()).map_err(|e| e.to_string()),
-                )
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
-                Ok(())
+            replay_journal(label_journal.as_deref(), |journal| {
+                store.with_conn_fenced(|conn| {
+                    journal.scan(crate::label_journal::parse, |entry| {
+                        entry.apply(conn).map(|_| ())
+                    })?;
+                    Ok(())
+                })
             })?;
             connections_store::revoke_restored_connections(&store)?;
             web_search_auto::restore_removed_search_keys(&store)?;
         }
         if rule_revocations != 0 {
-            store.with_conn_fenced(|tx| {
-                crate::rule_journal::scan(
-                    rule_journal.as_deref().expect("journal was scanned"),
-                    |entry| {
-                        target_rules::replay_rule_revocation(tx, &entry).map_err(|e| e.to_string())
-                    },
-                )
-                .map_err(|e| rusqlite::Error::ToSqlConversionFailure(e.into()))?;
-                Ok(())
+            replay_journal(rule_journal.as_deref(), |journal| {
+                store.with_conn_fenced(|tx| {
+                    journal.scan(crate::rule_journal::parse_record, |entry| {
+                        target_rules::replay_rule_revocation(tx, &entry)
+                    })?;
+                    Ok(())
+                })
             })?;
         }
         if replays {
@@ -789,9 +860,7 @@ impl PlexusStore {
             Ok(invalid)
         })?;
         if !invalid.is_empty() {
-            return Err(StoreError::Backend(removed_binding_error(
-                &invalid.join(", "),
-            )));
+            return Err(StoreError::Backend(removed_binding_error(&invalid.join(", "))).into());
         }
         fleet_watches::repair_local_watch_suspensions(&store)?;
         let removals =

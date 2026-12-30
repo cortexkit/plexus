@@ -26,8 +26,8 @@ pub(super) fn initialize_store(
         )));
     }
     let data_directory = engram_catalog::data_directory(&descriptor);
-    let store = PlexusStore::open(&descriptor)
-        .map_err(|error| ModuleError::Message(format!("open plexus store: {error}")))?;
+    let store = PlexusStore::open_for_startup(&descriptor)
+        .map_err(|error| startup::store_error("open plexus store", error))?;
     Ok((store, data_directory))
 }
 
@@ -265,10 +265,7 @@ pub(super) fn ingest_catalog_from(
     for (path, ingested) in &manifests {
         // The store records a content change in the upsert's own transaction.
         store.upsert_manifest("system", ingested).map_err(|error| {
-            ModuleError::Message(format!(
-                "store catalog manifest {}: {error}",
-                path.display()
-            ))
+            startup::store_error(format!("store catalog manifest {}", path.display()), error)
         })?;
         reviewed.push(ingested.manifest.key.clone());
     }
@@ -286,7 +283,7 @@ pub(super) fn ingest_catalog_from(
     // Each retirement's audit row is written in the retirement's transaction.
     store
         .retire_absent_manifests("system", &reviewed)
-        .map_err(|error| ModuleError::Message(format!("retire absent manifests: {error}")))?;
+        .map_err(|error| startup::store_error("retire absent manifests", error))?;
 
     // GitHub handle rows seeded before the seeder pinned reviewed argument
     // schemas still hold the open placeholder, which leaves the
@@ -297,7 +294,7 @@ pub(super) fn ingest_catalog_from(
     // one. A store error fails the boot, as a retirement error does.
     let pins = store
         .pin_handle_placeholder_schemas()
-        .map_err(|error| ModuleError::Message(format!("pin handle schemas: {error}")))?;
+        .map_err(|error| startup::store_error("pin handle schemas", error))?;
     tracing::info!(
         target: "catalog",
         pinned_count = pins.pinned.len(),

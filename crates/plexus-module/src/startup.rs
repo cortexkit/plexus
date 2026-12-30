@@ -1,6 +1,7 @@
 //! Synchronous initialization, isolated from the daemon connection reader.
 
 use super::*;
+use plexus_core::storage::OpenError;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,6 +10,43 @@ use std::time::Instant;
 use subc_protocol::manifest::ProviderRole;
 use subc_protocol::session::{ModuleControlRequestFromModule, ModuleControlResponseToModule};
 use tokio::sync::oneshot;
+
+pub(super) enum Outcome<T> {
+    Ready(T),
+    Blocked(Blocked),
+}
+
+pub(super) enum Blocked {
+    Database,
+    Journal(PathBuf),
+}
+
+impl Blocked {
+    pub(super) fn from_error(error: &ModuleError) -> Option<Self> {
+        let ModuleError::StartupStore { error, .. } = error else {
+            return None;
+        };
+        match error.as_ref() {
+            OpenError::Store(error) if error.is_damaged() => Some(Self::Database),
+            OpenError::DamagedJournal { path, .. } => Some(Self::Journal(path.clone())),
+            _ => None,
+        }
+    }
+
+    fn summary(&self) -> String {
+        match self {
+            Self::Database => "Your connections and permissions can't be read, because Service Connections' database is damaged. Run `ck doctor`.".into(),
+            Self::Journal(_) => format!("{} Run `ck doctor`.", doctor::DAMAGED_JOURNAL),
+        }
+    }
+}
+
+pub(super) fn store_error(phase: impl Into<String>, error: impl Into<OpenError>) -> ModuleError {
+    ModuleError::StartupStore {
+        phase: phase.into(),
+        error: Box::new(error.into()),
+    }
+}
 
 pub(super) struct Initialized {
     pub state: Arc<ModuleState>,
@@ -131,7 +169,7 @@ pub(super) fn spawn(
                 }
                 ingest_catalog_from(&store, &catalog_dir)?;
                 store.ensure_default_grants()
-                    .map_err(|error| ModuleError::Message(format!("built-in grants: {error}")))?;
+                    .map_err(|error| store_error("built-in grants", error))?;
                 let store_elapsed = store_started.elapsed();
                 check_cancelled()?;
 
@@ -150,12 +188,12 @@ pub(super) fn spawn(
                 // Before any call can be served: a restored store may still hold
                 // permissions that were removed since.
                 crate::fleet_guard::opened(&state)
-                    .map_err(|error| ModuleError::Message(format!("shared permissions: {error}")))?;
+                    .map_err(|error| store_error("shared permissions", error))?;
 
                 // For the same reason: a server that the person removed since goes
                 // again, before it's asked for its tools.
                 let removed = state.store().remove_restored_servers().map_err(|error| {
-                    ModuleError::Message(format!("removed servers: {error}"))
+                    store_error("removed servers", error)
                 })?;
                 for connection_id in &removed {
                     tracing::info!(
@@ -172,11 +210,16 @@ pub(super) fn spawn(
                     state.store(),
                 )
                 .map_err(|error| {
-                    ModuleError::Message(format!("plugin sign-ins: {error}"))
+                    store_error("plugin sign-ins", error)
                 })?;
 
                 let discovery_started = Instant::now();
-                let principals = health_probe_principals(&state);
+                let principals = match state.store().poll_and_probe_principals() {
+                    Err(error) if error.is_damaged() => {
+                        return Err(store_error("health probe principals", error));
+                    }
+                    owners => background::health_probe_principals_from(owners),
+                };
                 let discovery_elapsed = discovery_started.elapsed();
                 check_cancelled()?;
                 // Endpoint configuration is process-local. Register every stored
@@ -185,7 +228,8 @@ pub(super) fn spawn(
                 let registration_started = Instant::now();
                 for principal in principals {
                     check_cancelled()?;
-                    let registered = state.runtime.reconciler.register_transports(&principal);
+                    let registered = state.runtime.reconciler.register_startup_transports(&principal)
+                        .map_err(|error| store_error("register transports", error))?;
                     if registered > 0 {
                         tracing::info!(
                             target: "transport",
@@ -396,6 +440,7 @@ pub(super) async fn handle_warming_frame(
     frame: Frame,
     writer: &mpsc::Sender<Frame>,
     health: &health::HealthState,
+    blocked: Option<&Blocked>,
 ) -> Result<bool, ModuleError> {
     if is_stop_notice(&frame)
         || (frame.header.channel == 0 && frame.header.ty == FrameType::Goodbye)
@@ -421,7 +466,10 @@ pub(super) async fn handle_warming_frame(
                 match serde_json::from_slice::<ModuleControlRequest>(&frame.body) {
                     Ok(ModuleControlRequest::HealthCheck {}) => {
                         let metrics = health.report_with_transports(None).report.metrics;
-                        let body = warming_report(metrics);
+                        let body = match blocked {
+                            Some(blocked) => blocked_report(metrics, blocked),
+                            None => warming_report(metrics),
+                        };
                         let response = Frame::build_with_version(
                             frame.header.ver,
                             FrameType::Response,
@@ -450,12 +498,18 @@ pub(super) async fn handle_warming_frame(
                     }
                 }
             }
-            // Use the protocol's retryable code and ErrorBody, not a tool
-            // result: no bind is accepted and no tool side effect has run.
+            // No bind is accepted and no tool side effect has run. The same
+            // code applies to either state, but damage won't clear by waiting.
             let body = ErrorBody {
                 code: subc_protocol::error_codes::MODULE_WARMING.into(),
-                message: "Plexus is initializing; retry shortly".into(),
-                detail: Some(json!({"reason": "module_initializing"})),
+                message: match blocked {
+                    Some(blocked) => blocked.summary(),
+                    None => "Plexus is initializing; retry shortly".into(),
+                },
+                detail: Some(match blocked {
+                    Some(_) => json!({"expected_back": false}),
+                    None => json!({"reason": "module_initializing"}),
+                }),
             };
             (
                 FrameType::Error,
@@ -496,4 +550,29 @@ pub(super) fn warming_report(
         metrics: Some(metrics),
     };
     crate::health::answer(report, &[finding])
+}
+
+fn blocked_report(
+    metrics: Option<Value>,
+    blocked: &Blocked,
+) -> subc_protocol::session::HealthAnswer {
+    use subc_protocol::session::{HealthAnswer, HealthReport, HealthStatus};
+
+    let mut metrics = metrics.unwrap_or_else(|| json!({}));
+    metrics["ready"] = json!(false);
+    let summary = blocked.summary();
+    let report = HealthReport {
+        status: HealthStatus::Failing,
+        detail: None,
+        summary: Some(summary.clone()),
+        metrics: Some(metrics),
+    };
+    match blocked {
+        Blocked::Database => HealthAnswer::new(report),
+        Blocked::Journal(path) => {
+            let files = path.file_name().and_then(|name| name.to_str());
+            let finding = health::Finding::degrades(summary, doctor::damaged_journal_reason(files));
+            health::answer(report, &[finding])
+        }
+    }
 }

@@ -943,8 +943,14 @@ fn effective_ci_cadence_from_store(
 /// come from the two bounded tables that represent work the scheduler can act
 /// on; audit history can remain after that work disappears.
 pub(super) fn health_probe_principals(state: &ModuleState) -> Vec<String> {
+    health_probe_principals_from(state.store().poll_and_probe_principals())
+}
+
+pub(super) fn health_probe_principals_from(
+    owners: Result<Vec<String>, cortexkit_store::StoreError>,
+) -> Vec<String> {
     let mut principals = vec!["direct".to_string()];
-    match state.store().poll_and_probe_principals() {
+    match owners {
         Ok(rows) => {
             for principal in rows {
                 if !principals.iter().any(|value| value == &principal) {

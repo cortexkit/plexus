@@ -726,6 +726,88 @@ async fn live_daemon_federated_consent_denial_worker_run_and_unpair() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn damaged_database_keeps_real_module_registered_until_stopped() {
+    let bytes = b"not an SQLite database";
+    let (daemon, connection) = start_live_daemon_with_store(
+        shipped_catalog_dir(),
+        NonceHandoff::RegistrationChannel,
+        &[],
+        Some(bytes),
+    )
+    .await;
+    let mut client = connect_client(&connection).await;
+    let bound = crate::bounded::HANG_GUARD;
+    timeout(bound, async {
+        for corr in (200..).step_by(2) {
+            let entries = supervisor_entries(&mut client, corr, bound).await;
+            assert_fixture_has_not_failed(&entries, MODULE_ID);
+            if entries.iter().any(|entry| entry.module_id == MODULE_ID && entry.live) {
+                let frame = send_control_request(
+                    &mut client, corr + 1,
+                    ClientControlRequest::SupervisorHealthProbe { module_id: MODULE_ID.into() },
+                ).await;
+                if let Ok(ClientControlResponse::SupervisorHealthProbe {
+                    status: HealthStatus::Failing, metrics, summary, ..
+                }) = serde_json::from_slice(&frame.body) {
+                    assert_eq!(frame.header.ty, FrameType::Response);
+                    assert_eq!(metrics.unwrap()["ready"], false);
+                    assert_eq!(summary.as_deref(), Some("Your connections and permissions can't be read, because Service Connections' database is damaged. Run `ck doctor`."));
+                    break;
+                }
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    }).await.expect("the installed module answers health without becoming ready");
+
+    // The daemon must not open a tool route to a module that is not ready.
+    let frame = send_control_request(&mut client, 15, tool_provider_route_request()).await;
+    assert_eq!(frame.header.ty, FrameType::Error);
+    let refusal: subc_protocol::ErrorBody = serde_json::from_slice(&frame.body).unwrap();
+    assert_eq!(refusal.code, subc_protocol::error_codes::MODULE_WARMING);
+
+    let frame = send_control_request(
+        &mut client,
+        16,
+        ClientControlRequest::SupervisorSetEnabled {
+            module_id: MODULE_ID.into(),
+            enabled: false,
+        },
+    )
+    .await;
+    assert_eq!(
+        frame.header.ty,
+        FrameType::Response,
+        "{}",
+        String::from_utf8_lossy(&frame.body)
+    );
+    timeout(bound, async {
+        for corr in 17.. {
+            let entries = supervisor_entries(&mut client, corr, bound).await;
+            let module = entries
+                .iter()
+                .find(|entry| entry.module_id == MODULE_ID)
+                .unwrap();
+            if !module.live && module.last_exit_ms.is_some() {
+                assert_eq!(
+                    module.last_exit_code,
+                    Some(0),
+                    "module did not stop cleanly: {module:?}"
+                );
+                assert!(module.last_exit_signal.is_none(), "{module:?}");
+                break;
+            }
+            sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the module stops when asked");
+    assert_eq!(
+        fs::read(live_store_path(&daemon.directory.join("home"))).unwrap(),
+        bytes
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_daemon_proves_hello_empty_connections_health_and_deny() {
     let (mut daemon, connection) = start_live_daemon().await;
     let mut client = connect_client(&connection).await;
@@ -1953,6 +2035,26 @@ async fn start_live_daemon_with_fixtures(
     nonce_handoff: NonceHandoff,
     fixtures: &[&str],
 ) -> (LiveDaemonGuard, subc_transport::ConnectionInfo) {
+    start_live_daemon_with_store(catalog, nonce_handoff, fixtures, None).await
+}
+
+fn live_store_path(home: &Path) -> PathBuf {
+    let storage = subc_daemon::daemon_config::StorageConfig::Sqlite {
+        data_home: home.to_owned(),
+    };
+    PathBuf::from(
+        storage.descriptor_for(MODULE_ID)["backend"]["path"]
+            .as_str()
+            .unwrap(),
+    )
+}
+
+async fn start_live_daemon_with_store(
+    catalog: PathBuf,
+    nonce_handoff: NonceHandoff,
+    fixtures: &[&str],
+    store_bytes: Option<&[u8]>,
+) -> (LiveDaemonGuard, subc_transport::ConnectionInfo) {
     let serialized = LIVE_DAEMON.lock().await;
     // A wall-clock nonce alone is not unique enough. These tests run in
     // parallel, and two that start within the same clock tick derive the SAME
@@ -1963,6 +2065,11 @@ async fn start_live_daemon_with_fixtures(
     let directory = Scratch::directory("conformance-daemon");
     let home = directory.join("home");
     fs::create_dir_all(&home).expect("create isolated data home");
+    if let Some(bytes) = store_bytes {
+        let path = live_store_path(&home);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
     let connection_file_path = directory.join("subc-connection.json");
     let confirmation_file = directory.join("confirmation-peer.json");
     let confirmation_listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -2340,24 +2447,23 @@ async fn wait_for_module_catalog(stream: &mut TcpStream) -> ClientControlRespons
     }
 }
 
-async fn open_live_route(stream: &mut TcpStream) -> (u16, u32) {
-    let frame = send_control_request(
-        stream,
-        15,
-        ClientControlRequest::RouteOpen {
-            busy_refusals: None,
-            scope: None,
-            role_versions: None,
-            target: RouteTarget::ToolProvider {
-                module_id: MODULE_ID.to_string(),
-            },
-            identity: BindIdentity::new("conformance".to_string(), "live-session".to_string()),
-            consumer_identity: None,
-            consumer_capabilities: None,
-            admission_facts: None,
+fn tool_provider_route_request() -> ClientControlRequest {
+    ClientControlRequest::RouteOpen {
+        busy_refusals: None,
+        scope: None,
+        role_versions: None,
+        target: RouteTarget::ToolProvider {
+            module_id: MODULE_ID.to_string(),
         },
-    )
-    .await;
+        identity: BindIdentity::new("conformance".to_string(), "live-session".to_string()),
+        consumer_identity: None,
+        consumer_capabilities: None,
+        admission_facts: None,
+    }
+}
+
+async fn open_live_route(stream: &mut TcpStream) -> (u16, u32) {
+    let frame = send_control_request(stream, 15, tool_provider_route_request()).await;
     assert_eq!(
         frame.header.ty,
         FrameType::Response,

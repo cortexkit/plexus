@@ -54,13 +54,6 @@ pub(crate) fn parse(line: &[u8]) -> Result<Entry, String> {
     Ok(entry)
 }
 
-pub(crate) fn scan(
-    path: &Path,
-    visit: impl FnMut(Entry) -> Result<(), String>,
-) -> Result<usize, String> {
-    crate::grant_journal::scan_records(path, parse, visit).map_err(|error| error.message)
-}
-
 pub(crate) fn append(path: &Path, entries: &[Entry]) -> rusqlite::Result<()> {
     if !entries.iter().all(valid) {
         return Err(rusqlite::Error::ToSqlConversionFailure(
@@ -73,9 +66,9 @@ pub(crate) fn append(path: &Path, entries: &[Entry]) -> rusqlite::Result<()> {
 /// The last recorded state by record; `None` marks one that ended.
 pub(crate) type LastWords = BTreeMap<String, Option<SharedRestriction>>;
 
-pub(crate) fn read(path: &Path) -> Result<LastWords, String> {
+pub(crate) fn read(path: &Path) -> Result<LastWords, crate::grant_journal::ScanError> {
     let mut last = LastWords::new();
-    scan(path, |entry| {
+    crate::grant_journal::scan_records(path, parse, |entry| {
         last.insert(entry.deny_id, entry.restriction);
         Ok(())
     })?;

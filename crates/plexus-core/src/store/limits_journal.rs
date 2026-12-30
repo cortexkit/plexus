@@ -89,7 +89,7 @@ pub(super) struct LastWords {
 }
 
 impl LastWords {
-    pub(super) fn read(path: &Path) -> Result<Self, String> {
+    pub(super) fn read(path: &Path) -> Result<Self, crate::grant_journal::ScanError> {
         let mut last = Self::default();
         crate::grant_journal::scan_records(path, parse, |entry| {
             match entry {
@@ -113,8 +113,7 @@ impl LastWords {
                 }
             }
             Ok(())
-        })
-        .map_err(|error| error.message)?;
+        })?;
         Ok(last)
     }
 

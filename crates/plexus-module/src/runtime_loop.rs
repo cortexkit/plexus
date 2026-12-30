@@ -283,7 +283,7 @@ where
                     safety: initialized.state.runtime.engine.safety_settings().clone(),
                     pending_report,
                 };
-                Ok((initialized, Some(live)))
+                Ok(startup::Outcome::Ready((initialized, Some(live))))
             }
             // Settings that a start reports as refused are replaced by the ones
             // before them. A failed connection says nothing about the settings,
@@ -291,6 +291,11 @@ where
             // again.
             Err(error @ ModuleError::DaemonUnavailable(_)) => Err(error),
             Err(error) => {
+                // Damage says nothing about the settings, and there is no runtime
+                // to apply them. Leave the report for the next start.
+                if let Some(blocked) = startup::Blocked::from_error(&error) {
+                    return Ok(startup::Outcome::Blocked(blocked));
+                }
                 if let (Some(managed), Some(report)) = (managed, pending_report) {
                     managed.nack_startup(report).await;
                 }
@@ -333,7 +338,10 @@ where
         Arc::clone(&state.health),
         route_bindings,
         control_replies,
-        std::future::ready(Ok((startup::Initialized::existing(state), None))),
+        std::future::ready(Ok(startup::Outcome::Ready((
+            startup::Initialized::existing(state),
+            None,
+        )))),
         None,
     )
     .await
@@ -352,7 +360,10 @@ pub(super) async fn dispatch_loop_starting<R>(
     route_bindings: Arc<RouteBindings>,
     control_replies: Arc<PendingControlReplies>,
     startup: impl std::future::Future<
-        Output = Result<(startup::Initialized, Option<LiveSettings>), ModuleError>,
+        Output = Result<
+            startup::Outcome<(startup::Initialized, Option<LiveSettings>)>,
+            ModuleError,
+        >,
     >,
     settings: Option<DispatchSettings<'_>>,
 ) -> Result<(), ModuleError>
@@ -366,6 +377,7 @@ where
     let mut reviews = tokio::task::JoinSet::new();
     let mut watch = None;
     let mut state = None;
+    let mut blocked = None;
     let mut background = None;
     let result = async {
       loop {
@@ -383,8 +395,15 @@ where
             let mut idle_wake = std::pin::pin!(tokio::time::sleep(IDLE_HEARTBEAT_WAKE));
             tokio::select! {
                 biased;
-                result = &mut startup, if state.is_none() => {
-                    let (initialized, live) = result?;
+                result = &mut startup, if state.is_none() && blocked.is_none() => {
+                    let (initialized, live) = match result? {
+                        startup::Outcome::Ready(ready) => ready,
+                        startup::Outcome::Blocked(damage) => {
+                            blocked = Some(damage);
+                            reviews = tokio::task::JoinSet::new();
+                            continue;
+                        }
+                    };
                     initialized.log_timings(dispatch_entered);
                     // The registered connection's startup future includes the
                     // readiness ACK. Until then health and stray requests use
@@ -432,12 +451,12 @@ where
             }
             continue;
         }
-        if managed.is_some_and(|managed| managed.handle_frame(&frame, &mut reviews)) {
+        if blocked.is_none() && managed.is_some_and(|managed| managed.handle_frame(&frame, &mut reviews)) {
             continue;
         }
         let keep_reading = match &state {
             Some(state) => handle_frame(frame, &writer, state, &route_bindings).await?,
-            None => startup::handle_warming_frame(frame, &writer, &health).await?,
+            None => startup::handle_warming_frame(frame, &writer, &health, blocked.as_ref()).await?,
         };
         if !keep_reading {
             return Ok(());

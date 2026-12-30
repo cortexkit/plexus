@@ -73,6 +73,7 @@ pub enum CatalogError {
     /// tables, columns and SQL failures, and binding decryption reports fixed
     /// strings, so no credential byte can reach this text.
     Store(String),
+    DamagedStore(String),
     /// The connection is absent, inactive or stopping and cannot take calls.
     ConnectionNotRoutable,
     StaleWrite,
@@ -125,6 +126,11 @@ impl std::fmt::Display for CatalogError {
             // was discarding a cause it was holding.
             Self::Transport(error) => write!(formatter, "MCP catalog refresh failed: {error}"),
             Self::Store(cause) => write!(formatter, "catalog store operation failed: {cause}"),
+            Self::DamagedStore(cause) => write!(
+                formatter,
+                "catalog store operation failed: {}",
+                StoreError::Damaged(cause.clone())
+            ),
             Self::ConnectionNotRoutable => formatter.write_str("connection is not routable"),
             Self::StaleWrite => formatter.write_str("catalog is stale and writes are blocked"),
             Self::EmptyDiscovery => formatter.write_str(
@@ -240,7 +246,7 @@ fn check_local_server_entry_inner(
         LocalServer::Record(recorded) => recorded,
         LocalServer::NotLocal => return Err(CatalogError::Manifest),
         LocalServer::Unreadable => {
-            mark_refresh_failed(store, principal, connection_id, None, None, None);
+            mark_refresh_failed(store, principal, connection_id, None, None, None)?;
             return Err(CatalogError::LocalServer("record_unreadable".into()));
         }
     };
@@ -256,16 +262,16 @@ fn check_local_server_entry_inner(
             address.as_deref(),
             start_error,
             None,
-        );
+        )
     };
     let settings = match route.server_settings(&recorded.server) {
         Ok(settings) => settings,
         Err(ServerEntryError::NotConfigured) => {
-            fail(Some(("server_not_configured", None)));
+            fail(Some(("server_not_configured", None)))?;
             return Err(CatalogError::LocalServer("server_not_configured".into()));
         }
         Err(ServerEntryError::Unavailable) => {
-            fail(None);
+            fail(None)?;
             return Err(CatalogError::LocalServer("adapter_unavailable".into()));
         }
         Err(ServerEntryError::Protocol(reason)) => {
@@ -275,7 +281,7 @@ fn check_local_server_entry_inner(
                 error = %reason,
                 "local MCP adapter entry is invalid"
             );
-            fail(None);
+            fail(None)?;
             return Err(CatalogError::LocalServer("adapter_protocol_error".into()));
         }
     };
@@ -335,8 +341,8 @@ fn mark_refresh_failed(
     listing_address: Option<&str>,
     start_error: Option<(&str, Option<&str>)>,
     problem: Option<ConnectProblem>,
-) {
-    mark_reading_failed(
+) -> Result<(), StoreError> {
+    mark_reading_failed_or_damaged(
         store,
         principal,
         connection_id,
@@ -344,7 +350,8 @@ fn mark_refresh_failed(
         None,
         start_error,
         problem,
-    );
+    )
+    .map(|_| ())
 }
 
 /// [`mark_refresh_failed`] for a reading that began with `access`. Returns
@@ -359,6 +366,27 @@ fn mark_reading_failed(
     start_error: Option<(&str, Option<&str>)>,
     problem: Option<ConnectProblem>,
 ) -> bool {
+    mark_reading_failed_or_damaged(
+        store,
+        principal,
+        connection_id,
+        listing_address,
+        access,
+        start_error,
+        problem,
+    )
+    .unwrap_or(true)
+}
+
+fn mark_reading_failed_or_damaged(
+    store: &PlexusStore,
+    principal: &str,
+    connection_id: &str,
+    listing_address: Option<&str>,
+    access: Option<&ListAccess>,
+    start_error: Option<(&str, Option<&str>)>,
+    problem: Option<ConnectProblem>,
+) -> Result<bool, StoreError> {
     let mut health = serde_json::json!({"reason": "catalog_refresh_failed"});
     if let Some(problem) = problem {
         health["problem"] = serde_json::json!(problem.code());
@@ -371,7 +399,7 @@ fn mark_reading_failed(
     }
     let marked =
         store.mark_tool_listing_failed(principal, connection_id, listing_address, access, &health);
-    marked.unwrap_or_else(|error| {
+    marked.or_else(|error| {
         tracing::warn!(
             target: "catalog",
             %principal,
@@ -379,7 +407,11 @@ fn mark_reading_failed(
             %error,
             "mark degraded health failed"
         );
-        true
+        if error.is_damaged() {
+            Err(error)
+        } else {
+            Ok(true)
+        }
     })
 }
 
@@ -673,16 +705,23 @@ impl CatalogReconciler {
 
     /// Load routes before the first scheduler pass, without resolving
     /// credentials or contacting vendors. Local routes check the program
-    /// settings through the MCP adapter. One failure doesn't stop other routes.
+    /// settings through the MCP adapter.
     pub fn register_transports(&self, principal: &str) -> usize {
+        self.register_startup_transports(principal)
+            .unwrap_or_default()
+    }
+
+    /// A damaged database stops startup; other failures don't stop unrelated routes.
+    pub fn register_startup_transports(&self, principal: &str) -> Result<usize, StoreError> {
         let connections = match self.store.list_connections(principal) {
             Ok(connections) => connections,
+            Err(error) if error.is_damaged() => return Err(error),
             Err(_) => {
                 tracing::warn!(
                     target: "catalog",
                     "transport registration skipped: connection store read failed"
                 );
-                return 0;
+                return Ok(0);
             }
         };
         let mut registered = 0;
@@ -694,6 +733,7 @@ impl CatalogReconciler {
             }
             match self.load_connection(principal, &summary.connection_id, None) {
                 Ok(_) => registered += 1,
+                Err(CatalogError::DamagedStore(cause)) => return Err(StoreError::Damaged(cause)),
                 Err(error) => {
                     tracing::warn!(
                         target: "catalog",
@@ -705,7 +745,7 @@ impl CatalogReconciler {
                 }
             }
         }
-        registered
+        Ok(registered)
     }
 
     /// Add or replace one route from the stored connection and its reviewed
@@ -1083,7 +1123,7 @@ impl CatalogReconciler {
         };
         let address = record.tool_listing_address();
         let fail = |start_error| {
-            mark_refresh_failed(
+            let _ = mark_refresh_failed(
                 &self.store,
                 principal,
                 id,
@@ -1488,7 +1528,7 @@ impl CatalogReconciler {
     }
 
     fn mark_degraded_id(&self, principal: &str, connection_id: &str) {
-        mark_refresh_failed(&self.store, principal, connection_id, None, None, None);
+        let _ = mark_refresh_failed(&self.store, principal, connection_id, None, None, None);
     }
 
     fn staleness_bound(&self, manifest: &AppManifest, severity: Severity) -> Duration {
@@ -1684,7 +1724,10 @@ use crate::storage::now_ms;
 
 impl From<StoreError> for CatalogError {
     fn from(error: StoreError) -> Self {
-        Self::Store(error.to_string())
+        match error {
+            StoreError::Damaged(cause) => Self::DamagedStore(cause),
+            error => Self::Store(error.to_string()),
+        }
     }
 }
 

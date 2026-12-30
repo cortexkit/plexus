@@ -31,6 +31,8 @@ macro_rules! data_folder {
 
 // `ck upgrade` leaves the catalog alone while the version is current.
 const CATALOG_UNREADABLE: &str = "Service Connections can't start because it can't read its catalog files. Run `ck setup plexus` to put them back.";
+pub(crate) const DAMAGED_JOURNAL: &str =
+    "A list of removed permissions is damaged, so Service Connections can't start.";
 const JOURNAL_AFTER: &str = "Move them away only if you haven't put back an older store.db. Otherwise permissions that you removed since then count again.";
 const STORE_IN_USE: &str = "Service Connections is running, so this check skipped its database. To check it, run `ck doctor --full`.";
 const STORE_NEWER_THAN_PROGRAM: &str = "A newer version of Service Connections changed the database, so this version can't start. Run `ck upgrade` to install the newest version.";
@@ -46,7 +48,17 @@ fn journal_unreadable(files: &[&str]) -> String {
         [file] => *file,
         _ => "the damaged files",
     };
-    format!("A list of removed permissions is damaged, so Service Connections can't start. Run `ck module stop plexus`, move {files} out of {}, then start it.", data_folder!())
+    format!(
+        "{DAMAGED_JOURNAL} Run `ck module stop plexus`, move {files} out of {}, then start it.",
+        data_folder!()
+    )
+}
+
+pub(crate) fn damaged_journal_reason<'a>(files: impl IntoIterator<Item = &'a str>) -> Why {
+    Why::ListDamaged {
+        files: Names::from_names(files),
+        folder: data_folder!().into(),
+    }
 }
 
 pub fn run(args: &[impl AsRef<OsStr>]) -> ExitCode {
@@ -187,11 +199,7 @@ fn check_journals(data_dir: &Path, findings: &mut Vec<Finding>) -> Result<(), Ch
         Severity::Error,
         &journal_unreadable(&files),
         evidence,
-        Why::ListDamaged {
-            files: Names::from_names(files.iter().copied()),
-            folder: data_folder!().into(),
-        }
-        .cause(),
+        damaged_journal_reason(files.iter().copied()).cause(),
     )?;
     let detail = format!("Damaged: {}.\n{JOURNAL_AFTER}", files.join(", "));
     findings.push(with_steps(damaged, &detail)?);

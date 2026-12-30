@@ -21,6 +21,7 @@ pub(crate) fn parse_record(line: &[u8]) -> Result<Revocation, String> {
     Ok(entry)
 }
 
+#[cfg(test)]
 pub(crate) fn scan(
     path: &Path,
     visit: impl FnMut(Revocation) -> Result<(), String>,

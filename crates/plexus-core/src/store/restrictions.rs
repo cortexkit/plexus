@@ -95,7 +95,7 @@ impl PlexusStore {
         carried
             .iter()
             .try_for_each(|item| item.put_back(conn, now))?;
-        let recorded = LastWords::read(&path).map_err(unreadable)?;
+        let recorded = LastWords::read(&path).map_err(|error| unreadable(error.message))?;
         record(Some(&path), &unrecorded(conn, &recorded, now)?)?;
         tracing::info!(
             target: "governance",
