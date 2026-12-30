@@ -3,6 +3,6 @@
   "name": "timelinesai-whatsapp",
   "displayName": "TimelinesAI for WhatsApp",
   "description": "Find, organize, and reply to WhatsApp chats in TimelinesAI.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

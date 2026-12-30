@@ -8,6 +8,11 @@
         "io.cortexkit": {
           "auth": {
             "method": "none"
+          },
+          "tools": {
+            "search_astro_docs": {
+              "risk": "read"
+            }
           }
         }
       }

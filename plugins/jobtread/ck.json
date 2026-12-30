@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-jobtread",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "JobTread",
   "summary": "Review construction jobs, estimates, and budgets.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "951167fbe0c6dab727545f2ec6fe19ec2f8e2a244c1f6243047d742023acf36c",
+      "bytes": 3193
+    },
+    {
       "path": "mcp.json",
       "sha256": "6324c77834209ddd573a0d1eaafedb0d77d2d203daa3cdb96f9736db73f999cd",
       "bytes": 364
     },
     {
       "path": "plugin.json",
-      "sha256": "e964d99c33fcbac53a7d97c4c0bec3634835e7848639426ec47fc545197a2191",
+      "sha256": "bbaf7bc27716de5ed92feed06ae4c5629597b4de0b65f30f164a9a9dd343e048",
       "bytes": 241
     },
     {

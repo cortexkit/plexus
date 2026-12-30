@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-postsider",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "PostSider",
   "summary": "Draft, schedule, and publish posts in PostSider.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "e646d177998152b7e3fd557cc5a44df034aca1f6538a42517a86a5fbdb265e35",
+      "bytes": 175106
+    },
+    {
       "path": "mcp.json",
       "sha256": "f60d063067d940f7e621afda07b0c0d836c12f2bd4ee8af78cfaf2f35c32b98a",
       "bytes": 366
     },
     {
       "path": "plugin.json",
-      "sha256": "6d89a1d69a37b3138072fee5a985498ef0d163c11593a807bfea0996955c07da",
+      "sha256": "0e99331ffeefcac71888d9632ddc3ab69bb919f67f6ca86c0d7ef229b4f5a0a8",
       "bytes": 242
     },
     {

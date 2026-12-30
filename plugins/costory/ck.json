@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-costory",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Costory",
   "summary": "Investigate cloud costs and manage Costory reports and alerts.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "39ecaa2d4054731acba2252cf5ce0229ec8afaa1673bd7b5b27be97da10cec7f",
+      "bytes": 46049
+    },
+    {
       "path": "mcp.json",
       "sha256": "a25b991232fadd308ba71841cfce309adf8e6ce4a461af1eaea82a28ce7388cc",
       "bytes": 365
     },
     {
       "path": "plugin.json",
-      "sha256": "a7987595141058e574918ab4f17a755f559c64b8de1d41d3c1cb53c9146c5cd1",
+      "sha256": "66f9db8d9add64bca64393908be0187e0cf36f9c1014e6d2ab2b748096ebb906",
       "bytes": 252
     },
     {

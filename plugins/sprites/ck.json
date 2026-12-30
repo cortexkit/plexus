@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-sprites",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Sprites",
   "summary": "Review campaigns and prepare or publish marketing changes in Sprites.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "b14bb754c8a753192b252356a135b3fd65bfbdea3ad2dc6945f79259925b0f08",
+      "bytes": 40694
+    },
+    {
       "path": "mcp.json",
       "sha256": "89fe96ed46c8ba204d25e10096f6ab86c7cdbcadd2eb0c1221ed767dd3e96dd3",
       "bytes": 361
     },
     {
       "path": "plugin.json",
-      "sha256": "85610c6ba8d1d8f4700d17b9c76a7cc64a306567d5ccda56eb7f4c04f4343618",
+      "sha256": "e733b5f9a9d289e8221c2c0525519d14b707cc8776f721924f18a3265fa92bd6",
       "bytes": 259
     },
     {

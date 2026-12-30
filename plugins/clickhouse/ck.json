@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-clickhouse",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "ClickHouse Cloud",
   "summary": "Explore schemas and query data in ClickHouse Cloud.",
@@ -13,9 +13,9 @@
   },
   "files": [
     {
-      "path": "assets/icon.png",
-      "sha256": "70525f469ab731824e096e55df27ac0b1ebe9d4437a6598980dd6f0ca3c0d04d",
-      "bytes": 3139
+      "path": "CHANGELOG.md",
+      "sha256": "5ce6c36358fa5ed3301c4d78e5d9aeffc93d735b978713681de6605855b2db7d",
+      "bytes": 99
     },
     {
       "path": "mcp.json",
@@ -24,7 +24,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "2adf390de9b27d87d2a174a2e8c3b01cffbcd81984d7f961f1c1adc46fba95a0",
+      "sha256": "171711d73e094726997422be8312bb65d863d164d2d1b52d9b0732f909d8f1fa",
       "bytes": 253
     },
     {

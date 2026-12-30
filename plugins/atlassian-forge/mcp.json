@@ -8,6 +8,50 @@
         "io.cortexkit": {
           "auth": {
             "method": "none"
+          },
+          "tools": {
+            "atlassian-design-tokens": {
+              "risk": "read"
+            },
+            "confluence-macro-developer-guide": {
+              "risk": "read"
+            },
+            "diagnose-forge-error": {
+              "risk": "read"
+            },
+            "fetch-api-operation": {
+              "risk": "read"
+            },
+            "forge-app-manifest-guide": {
+              "risk": "read"
+            },
+            "forge-backend-developer-guide": {
+              "risk": "read"
+            },
+            "forge-development-guide": {
+              "risk": "read"
+            },
+            "forge-ui-kit-developer-guide": {
+              "risk": "read"
+            },
+            "get-api-required-scopes": {
+              "risk": "read"
+            },
+            "get-ui-kit-component-reference": {
+              "risk": "read"
+            },
+            "jira-service-management-assets-guide": {
+              "risk": "read"
+            },
+            "list-forge-modules": {
+              "risk": "read"
+            },
+            "list-ui-kit-components": {
+              "risk": "read"
+            },
+            "search-forge-docs": {
+              "risk": "read"
+            }
           }
         }
       }

@@ -3,6 +3,6 @@
   "name": "meshy",
   "displayName": "Meshy",
   "description": "Create, texture, rig, and download 3D models in Meshy.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }
