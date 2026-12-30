@@ -368,6 +368,32 @@ impl SubcPrefrontalRoutePeer {
             .map(|catalog| catalog.modules)
     }
 
+    /// Signal `changed` each time the daemon's list of modules may have changed, for example when a
+    /// module stopped, came back or became ready. Several changes can bring one signal. A lost
+    /// connection counts as a change, because nobody knows what was missed. Runs as long as this
+    /// peer's runtime.
+    pub fn signal_module_changes(&self, changed: Arc<tokio::sync::Notify>) {
+        const RETRY: std::time::Duration = std::time::Duration::from_secs(2);
+        let Some(runtime) = self.runtime.as_ref() else {
+            return;
+        };
+        let consumer = Arc::clone(&self.consumer);
+        runtime.spawn(async move {
+            let mut is_first = true;
+            loop {
+                if let Ok(mut feed) = consumer.catalog_watch().await {
+                    while let Ok(Some(_)) = feed.next().await {
+                        // A new watch begins with the present state.
+                        if !std::mem::take(&mut is_first) {
+                            changed.notify_one();
+                        }
+                    }
+                }
+                tokio::time::sleep(RETRY).await;
+            }
+        });
+    }
+
     /// What one module declares while it's present and verified, read without
     /// the rest of the daemon's catalog, which is half a megabyte. None when the
     /// daemon didn't answer or has no such entry.

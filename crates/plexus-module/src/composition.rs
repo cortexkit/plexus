@@ -490,6 +490,10 @@ impl ModuleRuntime {
         catalog_plugin_wakes.skills_sink =
             OnceLock::from(crate::plugin_skills::bus_sink(route_facts.clone()));
         let usage_peer = peers.routing;
+        let late_calls = crate::late_calls::LateCalls::default();
+        if let Some(peer) = &usage_peer {
+            peer.signal_module_changes(Arc::clone(&late_calls.modules_changed));
+        }
         let web_search = web_search_through(usage_peer.as_ref(), &store);
         if let Err(error) = web_search.recover_spending_cards(&store) {
             tracing::warn!(target: "wire", %error, "could not recover unsettled search cards");
@@ -534,7 +538,7 @@ impl ModuleRuntime {
             manifest_binding_wake: Default::default(),
             access_card_settled: Default::default(),
             keep_card_settled: Default::default(),
-            late_calls: Default::default(),
+            late_calls,
             app_import_wake: Default::default(),
             github_control_reader: None,
             endpoint_override: None,

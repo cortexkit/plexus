@@ -586,6 +586,42 @@ async fn a_program_goes_on_waiting_while_approvals_is_not_ready_for_a_card() {
     assert!(rig.late().is_empty());
 }
 
+/// Approvals sends no notice about a card that it lost in a restart. The daemon's list of modules
+/// changes then, first when Approvals goes and again when it's back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_that_a_restart_lost_is_back_within_seconds() {
+    let rig = rig();
+    rig.hold("program-1", "run-1/save", "Garden plan").await;
+    let (_stop, stopped) = tokio::sync::mpsc::channel(1);
+    let task = crate::late_calls::spawn(Arc::clone(&rig.state), stopped);
+    let reads = || {
+        let calls = rig.desk.calls.lock().unwrap();
+        let is_read = |call: &&Value| call["request"]["method"] == CONSENT_GET;
+        calls.iter().filter(is_read).count()
+    };
+    let before_the_next_look = Duration::from_secs(45);
+    let done = tokio::time::timeout(before_the_next_look, async {
+        // The first look at everything. The next one is a minute away.
+        while reads() == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        rig.desk.restart();
+        rig.desk.is_listed.store(false, Ordering::Relaxed);
+        rig.state.runtime.late_calls.modules_changed.notify_one();
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        rig.desk.is_listed.store(true, Ordering::Relaxed);
+        rig.state.runtime.late_calls.modules_changed.notify_one();
+        while rig.desk.cards.lock().unwrap().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    });
+    done.await
+        .expect("the new card is there before the next look at everything");
+    task.abort();
+    assert_eq!(rig.desk.state("card-2"), "pending");
+    assert!(rig.late().is_empty(), "the program still waits");
+}
+
 /// The notice about a card can come before Approvals can be asked for it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_settled_card_that_cannot_be_read_yet_is_read_again_soon() {
