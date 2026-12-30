@@ -15,8 +15,8 @@ use cortexkit_bus_client::{
     BusClientOptions, Error as BusClientError, HubClient, HubUnavailableReason,
 };
 use cortexkit_bus_naming::federation::{
-    hub_plexus_events_stream, module_deliver_prefix, BoxId, HUB_PLEXUS_EVENTS_STREAM,
-    HUB_PLEXUS_EVENTS_SUBJECT,
+    hub_plexus_events_consumer_name, hub_plexus_events_stream, module_deliver_prefix, BoxId,
+    HUB_PLEXUS_EVENTS_STREAM, HUB_PLEXUS_EVENTS_SUBJECT,
 };
 use futures_util::{stream::FuturesUnordered, StreamExt};
 use plexus_core::{
@@ -210,7 +210,7 @@ pub(super) async fn requeue_unreturned(
 }
 
 fn consumer_config(box_id: &BoxId, ack_wait: Duration) -> jetstream::consumer::push::Config {
-    let name = format!("plexus-github-{box_id}");
+    let name = hub_plexus_events_consumer_name(box_id);
     let prefix = module_deliver_prefix(box_id, MODULE).expect("fixed module id is valid");
     jetstream::consumer::push::Config {
         durable_name: Some(name),

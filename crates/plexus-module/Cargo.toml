@@ -2,7 +2,7 @@
 # migrations, and storage queries live in plexus-core.
 [package]
 name = "plexus-module"
-version = "0.1.23"
+version = "0.1.24"
 edition = "2021"
 publish = false
 license = "MIT"
@@ -64,9 +64,9 @@ required-features = ["test-support"]
 cortexkit-causes = { workspace = true }
 # Printing that survives a reader who stops early, as in `ck plexus-admin … | head -1`.
 cortexkit-cli-output = "=0.1.1"
-cortexkit-doctor = "=0.7.7"
+cortexkit-doctor = "=0.7.9"
 cortexkit-log = { workspace = true }
-cortexkit-restore = "=0.1.16"
+cortexkit-restore = "=0.1.20"
 # `tokio` opens the relay's connection, through the computer's proxy where one is set.
 cortexkit-tls = { workspace = true, features = ["tokio"] }
 cortexkit-role-agent-data = "0.5.1"
@@ -100,7 +100,7 @@ subc-control = { workspace = true }
 subc-os = { workspace = true }
 zeroize = { workspace = true }
 cortexkit-bus-trait = "=0.3.2"
-cortexkit-bus-naming = "=0.5.36"
+cortexkit-bus-naming = "=0.5.41"
 cortexkit-bus-nats = "=0.5.12"
 cortexkit-bus-client = "=0.7.5"
 # Keep the bus adapter's ring feature for local NATS; internet TLS uses the
@@ -127,8 +127,8 @@ cortexkit-windows-program-info = "=0.1.2"
 cortexkit-windows-program-info = "=0.1.2"
 
 [dev-dependencies]
-cortexkit-doctor-conformance = "=0.7.7"
-subc-config = "=0.2.19"
+cortexkit-doctor-conformance = "=0.7.9"
+subc-config = "=0.2.21"
 plexus-core = { path = "../plexus-core", features = ["test-support"] }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 # Sign records with made-up keys, in the versions that cortexkit-fleet-records uses.
