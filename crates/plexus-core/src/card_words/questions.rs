@@ -303,6 +303,7 @@ mod tests {
             let words = question.words.unwrap();
             list.allows_phrase(&words).unwrap();
             assert_eq!(english_from_words(&words).unwrap(), question.summary);
+            assert!(!question.summary.contains('\''), "{}", question.summary);
             assert!(rows
                 .iter()
                 .any(|(code, position, _, _)| *code == words.code && *position == "system_reason"));
@@ -310,6 +311,8 @@ mod tests {
     }
 }
 
+// The service compares this English with the translators' list letter for letter, and
+// that list writes the typographic apostrophe.
 questions! {
     LetUsePlugin { fonso: Thing => "fonso": fonso = juniper(), plugin: Thing => "plugin": plugin = linear() }
         => "ask_let_use_plugin", "Give one Fonso access to an installed plugin.";
@@ -358,7 +361,7 @@ questions! {
         format!("turn the tool {tool} in {plugin} on again");
     MarkRead { tool: String => "tool": Name = search_tool(), plugin: Thing => "plugin": plugin = linear() }
         => "ask_mark_read", "Classify an enabled tool as read-only, which does not ask by default.";
-        format!("mark the tool {tool} in {plugin} as one that only reads. It doesn't ask first then");
+        format!("mark the tool {tool} in {plugin} as one that only reads. It doesn’t ask first then");
     TurnOnAndMarkRead { tool: String => "tool": Name = search_tool(), plugin: Thing => "plugin": plugin = linear() }
         => "ask_turn_on_and_mark_read", "Enable a tool and classify it as read-only in the same change.";
         format!("turn the tool {tool} in {plugin} on again and mark it as one that only reads");
@@ -378,5 +381,5 @@ questions! {
         => "ask_lift_deny_email", "Lift the denial that prevents a Fonso from emailing an address.";
         format!("let {fonso} email {address} again. You had forbidden it");
     RemoveUnreadable => "ask_remove_unreadable", "Remove a permission whose effect could not be read.";
-        "remove a permission that Service Connections couldn't read".into();
+        "remove a permission that Service Connections couldn’t read".into();
 }

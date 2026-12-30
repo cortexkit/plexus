@@ -4,7 +4,7 @@
   "operation": "connections.tools.set",
   "route_channel": 17,
   "route_epoch": 3,
-  "summary": "mark the tool Search in Demo Service as one that only reads. It doesn't ask first then",
+  "summary": "mark the tool Search in Demo Service as one that only reads. It doesn’t ask first then",
   "words": {
     "code": "ask_mark_read",
     "module": "plexus",
