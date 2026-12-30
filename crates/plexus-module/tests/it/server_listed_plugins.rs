@@ -281,8 +281,10 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
         let files = ck["files"].as_array().unwrap();
         let paths: BTreeSet<_> = files.iter().map(|f| f["path"].as_str().unwrap()).collect();
         let mut own = BTreeSet::from(["plugin.json", "mcp.json", guide]);
-        if dir.join("assets/icon.png").exists() {
-            own.insert("assets/icon.png");
+        for optional in ["assets/icon.png", "CHANGELOG.md"] {
+            if dir.join(optional).exists() {
+                own.insert(optional);
+            }
         }
         assert!(paths.is_superset(&own), "{}: {paths:?}", dir.display());
         if !dir.join("upstream.json").exists() {
