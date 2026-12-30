@@ -117,7 +117,7 @@ tracing-subscriber = { version = "0.3", features = ["fmt"] }
 # Connector::Rustls, so neither webpki-roots nor native roots are read by the crate.
 tokio-tungstenite = { version = "=0.28.0", default-features = false, features = ["connect", "__rustls-tls"] }
 rustls = { workspace = true }
-rusqlite = { workspace = true }
+rusqlite = { workspace = true, features = ["hooks"] }
 futures-util = { version = "0.3", features = ["sink"] }
 
 [build-dependencies]

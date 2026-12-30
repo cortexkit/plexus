@@ -248,7 +248,7 @@ fn doctor_checks_the_store_that_an_ended_program_left_behind() {
 }
 
 #[test]
-fn doctor_reports_store_corruption_only_in_full_mode() {
+fn doctor_names_a_damaged_database_in_either_mode() {
     let homes = Homes::new();
     let store = homes.store();
     let sqlite = Connection::open(&store).unwrap();
@@ -271,7 +271,7 @@ fn doctor_reports_store_corruption_only_in_full_mode() {
     let mut damaged = fs::read(&store).unwrap();
     damaged[((root_page - 1) * page_size) as usize] = 0xff;
     fs::write(&store, &damaged).unwrap();
-    assert!(homes.check(Mode::Quick).findings().is_empty());
+    expect_finding(&homes.check(Mode::Quick), "store.corrupt");
     let output = homes.check(Mode::Full);
     let finding = expect_finding(&output, "store.corrupt");
     expect_path(finding, "store_file", &store);
@@ -285,6 +285,10 @@ fn doctor_reports_store_corruption_only_in_full_mode() {
     assert_eq!(fs::read(&store).unwrap(), damaged);
     assert!(!store.with_file_name("store.db-wal").exists());
     assert!(!store.with_file_name("store.db-shm").exists());
+
+    // The damage that stops the module with the first page that it reads.
+    fs::write(&store, [b'x'; 4096]).unwrap();
+    expect_finding(&homes.check(Mode::Quick), "store.corrupt");
 }
 
 #[test]

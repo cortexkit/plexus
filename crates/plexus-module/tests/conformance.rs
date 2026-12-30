@@ -767,6 +767,25 @@ async fn damaged_database_keeps_real_module_registered_until_stopped() {
     assert_eq!(refusal.code, "store_damaged");
     assert!(!subc_protocol::error_codes::is_retryable_route_open_refusal(&refusal));
 
+    // Both send the person to `ck doctor`, and the module still runs then.
+    let store = live_store_path(&daemon.directory.join("home"));
+    let options = cortexkit_doctor::runner::Options::new()
+        .with_data_home(store.ancestors().nth(3).unwrap())
+        .with_config_home(&*daemon.directory.join("home"));
+    let program = ckdev_binary(env!("CARGO_BIN_EXE_ck-plexus"));
+    let checked = tokio::task::block_in_place(|| {
+        cortexkit_doctor::runner::check(program, cortexkit_doctor::Mode::Quick, &options)
+    })
+    .expect("the doctor answers");
+    assert!(
+        checked
+            .findings()
+            .iter()
+            .any(|finding| finding.id().as_str() == "store.corrupt"),
+        "{:?}",
+        checked.findings()
+    );
+
     let frame = send_control_request(
         &mut client,
         16,

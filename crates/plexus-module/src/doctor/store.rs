@@ -44,7 +44,7 @@ pub(super) fn check(
             Some(cortexkit_store::causes::database_newer(DEFAULT_MODULE_ID)),
         )?);
     }
-    if let Some(problem) = inspected.damage.filter(|_| full) {
+    if let Some(problem) = inspected.damage {
         let damaged = finding(
             "store.corrupt",
             Severity::Error,
@@ -96,7 +96,7 @@ fn inspect(uri: &str, full: bool) -> rusqlite::Result<Inspected> {
 
 fn read(uri: &str, full: bool) -> rusqlite::Result<Inspected> {
     let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
-    let connection = Connection::open_with_flags(uri, flags)?;
+    let mut connection = Connection::open_with_flags(uri, flags)?;
     connection.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
     connection.execute_batch(READ_PRAGMAS)?;
     let steps = CHAIN
@@ -110,16 +110,30 @@ fn read(uri: &str, full: bool) -> rusqlite::Result<Inspected> {
         })?;
     // cortexkit-store has its own list of steps and leaves user_version at 0.
     let header: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0))?;
-    let damage = if full {
-        let result: String = connection.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
-        (result != "ok").then_some(result)
-    } else {
-        None
-    };
+    let damage = first_damage(&mut connection, full)?;
     let version = header.max(i64::from(steps.migrated.recorded));
     Ok(Inspected {
         version: u64::try_from(version).unwrap_or(0),
         can_serve: header <= i64::from(steps.migrated.chain_max) && steps.can_serve(),
         damage,
     })
+}
+
+/// Health sends a person with a damaged database to the plain `ck doctor`, which runs the quick
+/// check. So that one looks, too, but only as long as its time limit allows. What it doesn't
+/// reach by then is left to the full check.
+fn first_damage(connection: &mut Connection, full: bool) -> rusqlite::Result<Option<String>> {
+    const QUICK: Duration = Duration::from_secs(5);
+    if !full {
+        let started = std::time::Instant::now();
+        connection.progress_handler(10_000, Some(move || started.elapsed() > QUICK))?;
+    }
+    let result: rusqlite::Result<String> =
+        connection.query_row("PRAGMA quick_check(1)", [], |row| row.get(0));
+    match result {
+        Err(error) if error.sqlite_error_code() == Some(ErrorCode::OperationInterrupted) => {
+            Ok(None)
+        }
+        result => result.map(|said| (said != "ok").then_some(said)),
+    }
 }
