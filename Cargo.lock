@@ -850,9 +850,9 @@ dependencies = [
 
 [[package]]
 name = "cortexkit-role-tool-provider"
-version = "0.15.47"
+version = "0.15.49"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c54919d68eb5e86905391e379aaafa782b674f72039c4fc04b61c28a80f09c1c"
+checksum = "d263b4422bb818f856b5336659622bf0f658a7a1dd7e35f596a31b04084984f4"
 dependencies = [
  "cortexkit-bus-naming",
  "cortexkit-role-tool-display",

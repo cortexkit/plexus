@@ -73,7 +73,7 @@ cortexkit-role-agent-data = "0.5.1"
 # The tool-provider role crate defines tool.catalog, capability tags, call
 # modes and the tool-result/v1 result shape. Its protocol range must include the
 # workspace's exact subc-protocol pin so the build shares one set of wire types.
-cortexkit-role-tool-provider = "=0.15.47"
+cortexkit-role-tool-provider = "=0.15.49"
 # DisplayWrite and the record validators share the provider crate's exact pin.
 cortexkit-role-tool-display = "=0.1.19"
 plexus-core = { path = "../plexus-core" }

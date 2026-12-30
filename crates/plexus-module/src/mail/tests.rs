@@ -569,6 +569,8 @@ async fn wire_refuses_other_callers_and_serves_a_cancelable_local_watch() {
     let catalog = json!({"name":"tool.catalog","arguments":{"preset":"head","params":{"tools":["mail_gmail"]}}});
     let offered = body(&rig.call(8, catalog.clone()).await);
     assert_eq!(offered["tools"][0]["capabilities"], json!(["mail.read/v1"]));
+    // Every reader of a catalog refuses a tag that the shared contract doesn't define.
+    cortexkit_role_tool_provider::check_capability_tag("mail.read/v1").unwrap();
     assert!(offered["capability_guides"]["mail.read/v1"].is_object());
     let whole = json!({"name":"tool.catalog","arguments":{"preset":"head","params":{}}});
     let found = body(&rig.call(3, whole).await);
