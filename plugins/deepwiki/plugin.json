@@ -3,6 +3,6 @@
   "name": "deepwiki",
   "displayName": "DeepWiki",
   "description": "Explore and ask questions about public code repositories.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }

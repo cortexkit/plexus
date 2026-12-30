@@ -8,6 +8,17 @@
         "io.cortexkit": {
           "auth": {
             "method": "none"
+          },
+          "tools": {
+            "ask_wiki_question": {
+              "risk": "read"
+            },
+            "read_wiki_contents": {
+              "risk": "read"
+            },
+            "read_wiki_structure": {
+              "risk": "read"
+            }
           }
         }
       }

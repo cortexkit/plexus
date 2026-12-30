@@ -14,8 +14,8 @@
   "files": [
     {
       "path": "mcp.json",
-      "sha256": "1f96f29b1b2f618b22d0258e1ab7dc1a05a68e755e10f974d7a064956b76b9a2",
-      "bytes": 344
+      "sha256": "5861a0f386d1f74bc92e9e4f7af14d0e7ccdd405bcbb66cde48fed45ae8dfa26",
+      "bytes": 1589
     },
     {
       "path": "plugin.json",

@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-deepwiki",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "DeepWiki",
   "summary": "Explore and ask questions about public code repositories.",
@@ -13,13 +13,18 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "ff2cd45d6fd7bb534a7efec4fa29f2c11b4ed30ce07cf0cbd24dd8ce6ea6b97c",
+      "bytes": 94
+    },
+    {
       "path": "mcp.json",
-      "sha256": "e69e0e703c53a8daeccbf8e5d8c261ffabb2a2f1f5cc802d9c7d65b936bee11a",
-      "bytes": 327
+      "sha256": "1c56192d4317b84f90814485e52e48e2322805ad7b36724079e436d2e311d0ce",
+      "bytes": 600
     },
     {
       "path": "plugin.json",
-      "sha256": "344d275d2b2530de7ad77adb68aabcd4fad90f04e1054744a5605fee12af86e8",
+      "sha256": "ca2089eb9e8808fb69668422e6b73071aab9cb5b3d8756e6d3a59a7af1254044",
       "bytes": 249
     },
     {

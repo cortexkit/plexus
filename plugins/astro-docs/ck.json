@@ -19,8 +19,8 @@
     },
     {
       "path": "mcp.json",
-      "sha256": "063f6495ec9ecd44b0381fd90222d64ec025a070b3250c479d6e3f22babc1e97",
-      "bytes": 333
+      "sha256": "ed9802db16d757fb2608128e8256f16f128cf70819a6a61b7c75b00772200a36",
+      "bytes": 445
     },
     {
       "path": "plugin.json",
