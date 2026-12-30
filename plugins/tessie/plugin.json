@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "tessie",
+  "displayName": "Tessie",
+  "description": "Check vehicle status and history with Tessie.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

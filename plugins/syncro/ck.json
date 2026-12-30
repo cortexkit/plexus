@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-syncro",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Syncro",
+  "summary": "Work with support tickets and service records in Syncro.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e8872127580bb45d800415b7b362d9687a79e026bb4e4b325b535bee61e3ee96",
+      "bytes": 75614
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "867744aee5d19a64a8765a204c554c4d759587f9576c834f3f772b612d833ec2",
+      "bytes": 379
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "dbb5489a03fa168887a97c2ee399a09401ab7c15f99177e6eaa76500bc6ddcf5",
+      "bytes": 244
+    },
+    {
+      "path": "skills/syncro-guide/SKILL.md",
+      "sha256": "7b6397f1691d0d44c43fc85b9b2004773ec90a71dc23332bb3ce386cb7d984ee",
+      "bytes": 327
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.syncro/v1",
+      "guide": "skills/syncro-guide/SKILL.md"
+    }
+  }
+}

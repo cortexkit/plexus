@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-cobrain",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Cobrain",
+  "summary": "Find and update shared Markdown notes in Cobrain.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "63333e345d513a1f381173a2e704c9e9eb519a4a24b12b028f7a3a126c0c67a6",
+      "bytes": 11707
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "a6bbc1236836a9f4be47a2ec031b0d42936ec6395f807dc073c267c5b8b8489d",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "99331f27a715a2bed237d85a840287fc617e2f7ca16f7d76c3a83109322e6155",
+      "bytes": 239
+    },
+    {
+      "path": "skills/cobrain-guide/SKILL.md",
+      "sha256": "c6efadad7dfd9fc675a4aa830a2065edcc6e5e01e3368a43b5c9affd9df18e2b",
+      "bytes": 263
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.cobrain/v1",
+      "guide": "skills/cobrain-guide/SKILL.md"
+    }
+  }
+}

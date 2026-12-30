@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-elastic",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Elastic",
+  "summary": "Find and query your Elastic Cloud Serverless projects.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e15f8083261c69013e00c62ab23adcaa412808e55864a413a4594da8707d6c14",
+      "bytes": 29154
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "ebfad58d10a75d7087137e755026c8cd4684448d64d41291184fba7c7ade53c8",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "161429d91a66913963dbc4ade502f678effffeb445d0f625def22271976ca6fb",
+      "bytes": 244
+    },
+    {
+      "path": "skills/elastic-guide/SKILL.md",
+      "sha256": "cd045d0a5edc38ee123e0b017769532a9f817e2c10c7167ac173e1b7ecdf9599",
+      "bytes": 339
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.elastic/v1",
+      "guide": "skills/elastic-guide/SKILL.md"
+    }
+  }
+}

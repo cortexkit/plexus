@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-opsera",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Opsera DevSecOps",
+  "summary": "Review code and deployment readiness with Opsera.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "35f7cf7db87497e8da63bbb9024a7fca1b40b7a7206b27a03664afe4f24e354e",
+      "bytes": 49577
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "7f75993622b94b17f2e3c68bbe1f8b5e14e2b7b471ee9666869ec99adcc4a7b5",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cd309fee0388d36938f3d41539aad3eccb777541961c817347fbfa7801abd49c",
+      "bytes": 247
+    },
+    {
+      "path": "skills/opsera-guide/SKILL.md",
+      "sha256": "384d826b41b5392d7631ad383f58e25931f8aac9a229a7ac9c0d1ba0b0483f9e",
+      "bytes": 330
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.opsera/v1",
+      "guide": "skills/opsera-guide/SKILL.md"
+    }
+  }
+}

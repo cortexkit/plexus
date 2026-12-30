@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-windsor",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Windsor.ai",
+  "summary": "Query marketing and analytics data with Windsor.ai.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "efbdb1a384b15722b40355001f124ea9726674db02c98fef493cbe244f44a07d",
+      "bytes": 140834
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "ec8e7b337f7290147e6a10d5919f5f3c262e1f01d34a65d059d0ab39e6c6470c",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b2b0209493c44e514ba926d7b21cfd59f65f32ed0f2e3ee37540222728d50f14",
+      "bytes": 244
+    },
+    {
+      "path": "skills/windsor-guide/SKILL.md",
+      "sha256": "03ca76c2f33439b2c37313ce298ecf1881cd7ac580a0217dc99cd2d03d9bfac1",
+      "bytes": 328
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.windsor/v1",
+      "guide": "skills/windsor-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-clay",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Clay",
+  "summary": "Find and enrich company and contact records in Clay.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "2f70b03b3623761d08cc08934ecfed7587310a0c6d5a0073e4bdda8d5ebce49f",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "91022a558b019528e5a995e5192714b332ef4cb1753cbdaa6447b0195f653bf9",
+      "bytes": 236
+    },
+    {
+      "path": "skills/clay-guide/SKILL.md",
+      "sha256": "a44ffa25ea48b653430cb4c436e43a48bec6cbe43903c8a383931e4a08c0fbca",
+      "bytes": 316
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.clay/v1",
+      "guide": "skills/clay-guide/SKILL.md"
+    }
+  }
+}

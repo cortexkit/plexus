@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-upwork",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Upwork",
+  "summary": "Find work and manage hiring tasks in Upwork.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "798d58a51346142c5580485cfbba13d0c6ae61051636f8e0d474b552cd50a427",
+      "bytes": 67672
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "61bad66a75b50a42fcf76431ab5b0f956ac0b71b8a926f45958229c4fba5242d",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ba432ec1e81d22842090542c74224deccb36607b62153082d4ed2461b8bb0dba",
+      "bytes": 232
+    },
+    {
+      "path": "skills/upwork-guide/SKILL.md",
+      "sha256": "1089d4f15ae44d042a0e960b14328974c10d1f9e2ccc70ae78249e8e69d612be",
+      "bytes": 349
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.upwork/v1",
+      "guide": "skills/upwork-guide/SKILL.md"
+    }
+  }
+}

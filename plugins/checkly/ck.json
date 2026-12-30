@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-checkly",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Checkly",
+  "summary": "Check monitoring results and investigate incidents in Checkly.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "298d64c89225d28858e8c645767d7ee29b6b1cf5fec3e3d3a216015ce23bbde9",
+      "bytes": 9880
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "64f03e7d0e146f24d61534bd9e64aa1d6eed0590c3b635a05c346f76ea7d8583",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0900de212a6517cb271493ba6c78445414ea5c0a8f48b2470fb023708db861ac",
+      "bytes": 252
+    },
+    {
+      "path": "skills/checkly-guide/SKILL.md",
+      "sha256": "680cdd58541415c738691935a52ed65ecd0bce212494f2953274fd7365b7012c",
+      "bytes": 271
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.checkly/v1",
+      "guide": "skills/checkly-guide/SKILL.md"
+    }
+  }
+}

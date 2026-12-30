@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-call4me",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "call4me",
+  "summary": "Make phone calls and review call outcomes with call4me.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "24fd078750951aef4a4f30a79562207487a2fdb0d86ab1ad724be11c0a147a26",
+      "bytes": 10037
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "68e533cec05f9c77009a02a061e0c6c1cac7861e898965600d05c4f6cb1403dd",
+      "bytes": 355
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e8507a2724897fb35ee1f8ba2712f2ee30e3481c3584c204c8d81622d3acb897",
+      "bytes": 245
+    },
+    {
+      "path": "skills/call4me-guide/SKILL.md",
+      "sha256": "5f117c11a80d67ec42a93b5178b59adb9f83bc087018bac750916c95d7e49653",
+      "bytes": 361
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.call4me/v1",
+      "guide": "skills/call4me-guide/SKILL.md"
+    }
+  }
+}

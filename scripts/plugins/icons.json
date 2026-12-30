@@ -1,14 +1,182 @@
 {
+  "1inch": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "31d2c9bcba8cf567d800013433cf52cafbc96530af3d7dd5a4b777ac83cab0dd",
+    "source": "https://github.com/1inch.png?size=512",
+    "source_sha256": "d7ee79ac1da51a967bdc77e3f54ff8b165d630e0afc729e1ea3304f334c0cb41"
+  },
+  "21st": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "bf837fd00a713c87f0c309eccfc799da8169d0554fa5c65db9f39be9de769dee",
+    "source": "https://github.com/21st-dev.png?size=512",
+    "source_sha256": "e0aa3d8084234440af441e4d97ee4a388f68efe22c5cc29e5695a5267c06fd86"
+  },
+  "2chat": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "94f3da3508171b93bea97c4818985bd0acd8d7b4b72991be8cd34e436d032ced",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/77/13/6c/77136c6c-deac-8398-ff95-5e0b22a844ff/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "4ad5a32feee2eacf15f0499be0e88cbc142493135de64b28af6375d3a0f7a8a0"
+  },
+  "aave": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "62e15ef8cf4ff712d6bdfbb11b4e4776f83a0067da074523fbced8ef011cf77b",
+    "source": "https://aave.com/docs/icon.svg",
+    "source_sha256": "5be94a25ef1f52db57fc1056696bcfd0a9df9840570ac63504304393b5f7ae23"
+  },
+  "adaptlypost": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://adaptlypost.com"
+    }
+  },
+  "adobe-analytics": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "96a0599a9e561a28ce850c0122d2eeca277e117e416d93f45387da94fd7ae934",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/53/e3/df/53e3df8e-ec72-e852-57c0-d1afb3599573/AppIcon-0-0-1x_U007emarketing-0-6-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "39185649d43d908c84118077226ca071643bfbb7988c8bab8a8025c18c333d97"
+  },
+  "adobe-brand-intelligence": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://developer.adobe.com/adobe-brand-intelligence/guides/mcp-integration/"
+    }
+  },
+  "adspirer": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://adspirer.com/docs/ai-clients/chatgpt"
+    }
+  },
+  "adwave": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "beccfc8a3c580fd0cffae5fe9a4d354b7eb08604684c89d983ea33f192760048",
+    "source": "https://adwave.com/assets/images/favicon-342e25587aacdba6e504af3d103f54e5.svg",
+    "source_sha256": "8aafd7973b7c11e359aa117fde9b7dd00f94422fa2a00f0a8ec447d472f13b21"
+  },
+  "affinity": {
+    "note": "Icon from the service vendor’s Google Play app; proportions preserved.",
+    "sha256": "4ef17081802677df7407b92869d99c8ceba87cdee4ea48780acb535334b7f62f",
+    "source": "https://play-lh.googleusercontent.com/DNDiPNHH3qIZOySVzHDrP1gqsFCrnprNb-DUFwqXNTP3FEXsjyOSY0RDc-PxN1G4kXHEuJ9-I8K7pYe_KABtag=s512",
+    "source_sha256": "6bfe73dc171f02e4c60d86abb88f674487806f2e058155c34ca10dae5f2d288b"
+  },
+  "agentmail": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "ac95c6dd6a665e1aa1da5e9a798761ede90974170986a9a792df0543e944c85a",
+    "source": "https://github.com/agentmail-to.png?size=512",
+    "source_sha256": "d83380ccb61b3a17f198e7076926b6d3f5e66c9bf057ae0c482d980f0cd28f49"
+  },
+  "airbyte": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "042e9a51076ed672ec85e78c6126b4e405d835a699485c60a532c1e8cce23cbe",
+    "source": "https://github.com/airbytehq.png?size=512",
+    "source_sha256": "71df5e8b8fb83de8ececc370243198de38f5469735e36b9c0a05e2783941735a"
+  },
   "airtable": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "d2509a0d798cbde422f1c89ebf61c80f462b240a1a9f96b871f0d6637422fdc8",
     "source": "https://raw.githubusercontent.com/Airtable/skills/812ee67f1fd3d76fb45ff8df40afaa0448602ba8/plugins/airtable/assets/icon.svg",
     "source_sha256": "1875d18bf33291f53d2c78e9e9485551ab45d998a5cef8ad25c966f518e57d45"
   },
+  "airwallex": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "08ce44150c972f7db2fec655f3b347aa64941721a30b784b15c5c0f331cd7dd2",
+    "source": "https://github.com/airwallex.png?size=512",
+    "source_sha256": "4921c7c514e82dd386c568af0039b5cb067f5444108e393064882bbce357312b"
+  },
+  "akiflow": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "1f609dbea4b684d6a5e0bd774f66c3060119b5c3e2c744f37fd588b9c621ee36",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/4b/57/bf/4b57bf1b-ce06-c14c-8eeb-174eae93ed44/AppIcon-0-0-1x_U007epad-0-9-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "ee2080a901f5480ba24c1f33a5910c0b43decb78ba7f4075c60c38417cc06ea2"
+  },
+  "aleph": {
+    "none": {
+      "reason": "The available official touch icon was too small for a useful catalog image without enlargement.",
+      "link": "https://www.getaleph.com/mcp"
+    }
+  },
+  "algolia": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "2a1c510f906f9325abae8276b456fbd2d967e426b39589b07a2ec258f2b76bd7",
+    "source": "https://github.com/algolia.png?size=512",
+    "source_sha256": "1508025018c9c7143bc8a735075fc443f3e78029ac0cd89ac88af8dff257cc00"
+  },
+  "allo": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "739f8e59b4b7569570bbd709a12a827664c656c40458e8e5c23870c1559d4603",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/d3/3e/fe/d33efeca-4d6a-4b0a-3853-50543e8606cf/AppIcon-0-0-1x_U007ephone-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "03b2575e0a4f25e4e2629eb1fc401005650c682dcd78717730b98bcbf87b15f6"
+  },
+  "alltrails": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "6c617d4ee8ed1e06e937f076abea92a098a6a8e0093fee24c6fbf0277266321a",
+    "source": "https://github.com/alltrails.png?size=512",
+    "source_sha256": "2053bf6736fa8b18252956a6561a9810f100e5b68b2ae139b08649e49da85386"
+  },
+  "alphavantage": {
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "42e639bab577840536b97b5b4d4cb924e627fbabd85e3525b452a71b0f12cffa",
+    "source": "https://github.com/alphavantage.png?size=512",
+    "source_sha256": "2572744b8645f7ddbb43ad0602d318b4a4a2f92a077dcb749995eba7601cd4a6"
+  },
+  "amplemarket": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://knowledge.amplemarket.com/articles/8022685319-connecting-to-the-amplemarket-mcp-server"
+    }
+  },
   "amplitude": {
     "sha256": "cf66eaba6c9d11aaa0307a148acb2bdd73bfc523ab47fc31519c96f8cce609fe",
     "source": "https://raw.githubusercontent.com/amplitude/mcp-marketplace/58e9d33c2867dff69ff834c566a0e320e8a06677/plugins/amplitude/assets/logo.svg",
     "source_sha256": "66539980eb1c77ab911987e3f017608eaab1e7124140677529b41c75d5cc6bed"
+  },
+  "ando": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "635f565b48e9bb56017bc626e2ce1fe043db01ba55c29f1b1a9772ddc2f41227",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/01/f0/5a/01f05a5d-611d-62cf-6d28-4f26c70201ea/production-0-0-1x_U007epad-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "dc57fa37399b90367f250f7ba4b7916280675c24bf727515b58308d1fd17aef5"
+  },
+  "apify": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "f5158503b7f7103edecf17757273eab95a993659f2dbb510d70c3d694be7d7b5",
+    "source": "https://docs.apify.com/img/favicon.svg",
+    "source_sha256": "07c9f60868ad0f2688a563e076a785a4aace1404f83ed211278835e7afd558ba"
+  },
+  "apollo": {
+    "none": {
+      "reason": "The vendor terms require prior written permission to use its logos.",
+      "link": "https://www.apollo.io/terms"
+    }
+  },
+  "appsignal": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "8ccd58d19a53b7298a9a3d276578051dd5cf204f9b952c1a94037e1bb4048a49",
+    "source": "https://github.com/appsignal.png?size=512",
+    "source_sha256": "170f67acce64a8ef67c2167016521e23cf4c9d0c1a780a82d1c1c1885ece4b8f"
+  },
+  "artie": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "94f1813bdcf679a489a3834f2b1456ecfb33e9ccbdb320738ef949deb1d7f495",
+    "source": "https://github.com/artie-labs.png?size=512",
+    "source_sha256": "cf4ac86879ba0965b88c926a0521b5382ba736f2dd629ae79dfdbd943ab94cab"
+  },
+  "ashby": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "8e57bf9c7e64cc12cebaf970e3ad335e094c3902f99fe31de8dd0e3d860ce2ce",
+    "source": "https://github.com/ashbyhq.png?size=512",
+    "source_sha256": "f466a02dd5cdd8d4bc59dca80a44985badbd25337f1ec7afe6eb7d6dc3f76893"
+  },
+  "astro-docs": {
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "8c0ff922a1844ac7263287e1cba16d36e0a8632de38fa6d4106e1c7c63c5458f",
+    "source": "https://docs.astro.build/favicon.svg",
+    "source_sha256": "776f997a32a7b273e81de9f60db925ed79b1c6bbbe766ad707cdba3c9ba5573d"
+  },
+  "atlan": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "3d2b327e8e6074c6aad51ef725767bce97bf53995201456366c33bffc2af29a6",
+    "source": "https://atlan.com/favicon.svg",
+    "source_sha256": "ea90d1603cba2d5c816801630f6d6ddc6bbe26fe4dbf2e038e47c12957ad2350"
   },
   "atlassian": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -16,11 +184,149 @@
     "source": "https://raw.githubusercontent.com/atlassian/atlassian-mcp-server/e7b96a35085bcfcf1f7e62368b2069caee492fa4/assets/logo.svg",
     "source_sha256": "0ab515fcad8b2a4104871a672211ac7bc9bcec0236808918fb29b0f322fcf4f5"
   },
+  "atlassian-forge": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://developer.atlassian.com/platform/forge/ai-development-toolkit/forge-mcp/"
+    }
+  },
   "attio": {
     "note": "Archive member: attio-logo-pack/png/attio-app-icon-dark.png. Tiled app icon from Attio's brand kit; the untiled logomark is weak on dark backgrounds.",
     "sha256": "bfcf476487ddc8080800de691e1015e83e3548a413d43e714b0f26e1413c5b00",
     "source": "https://a.storyblok.com/f/234930/cc1430be9f/attio-logo-pack.zip",
     "source_sha256": "f2a55cbfd8705514b266aea70580452465f1977962a1f34501443b0d23e8db6d"
+  },
+  "audionotes": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "f826f1545708affa9f86630c80eb7c039ba3f461bfa2955f0caa44e6293edffa",
+    "source": "https://www.audionotes.app/logo.png",
+    "source_sha256": "1e32c9b3b050d195888c8b1e1c88b5634a77eb8d0a7e173e07f76105e69bb632"
+  },
+  "aws-account": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "1b7adcf905cf5bbcdbe14ee3bf8b55dbcdcea4f1c08eef56f6c9984498e5cef1",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ce/af/d4/ceafd467-6625-be01-9017-324048d159ed/AppIcon-0-0-1x_U007epad-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "7a5ccd176e154dca0d045023dace87ef25801410cddd1b6cfade9ab18e9a75ba"
+  },
+  "aws-knowledge": {
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "89f4548c719bfa463a3daaad61cbc8c126717c9925d80b6cf1c9fcde96eaad57",
+    "source": "https://awslabs.github.io/mcp/img/aws-logo.svg",
+    "source_sha256": "9e6e1d697ce8200b5c5a7bac19f23d75865d59bfbfea4a444a72be048f821543"
+  },
+  "axiom": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "8af5801f2fc8fc8a7787273c87f7ce6a26921f71f08d94706cf4bb84ce280482",
+    "source": "https://github.com/axiomhq.png?size=512",
+    "source_sha256": "fdcf6de365e4d4684af4bbec4578d1ca02a93b30c5954f7f0e5cef9ca58bcf4d"
+  },
+  "base44": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "1a757a9c2e72eac22ccce4cc98f1710554d8a6ab1002c8e1164e8ce91256025e",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/23/69/fe/2369fea8-6ef0-4d8c-f5df-ef12023eb00a/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "4af9b8a4f4d199fcb0991f72be49e156a62b4a124942a1e218a0882d46c928ec"
+  },
+  "basecamp": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "40a3bb805a0862286fa7b1d5b155faa334cab69bf88e4e979c52cd67d8edc9cf",
+    "source": "https://basecamp.com/assets/images/general/apple-touch-icon.png",
+    "source_sha256": "645e9c53b0367bb458b5d0144292e912c4a646a66593712c3c4e3440120414e1"
+  },
+  "beehiiv": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c05fa3818498e76cae39505d8d85b8631b1e837d315b30d26562e57f142a0191",
+    "source": "https://github.com/beehiiv.png?size=512",
+    "source_sha256": "98be2a681a6f9f509167c9286f0fc4c51c70d25a161998fb2921bae7ebcc47cc"
+  },
+  "better-stack": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "fd6fe6a48f6ddc2462e14a8980afd2911a3c9488cda5fe7a356ad54b1d68f910",
+    "source": "https://github.com/BetterStackHQ.png?size=512",
+    "source_sha256": "81df1ccc9e0dd81d2dd0aac890267c336ce204ff64e5ad87de9dd00b9f11ae31"
+  },
+  "bird": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "f5703e26f7f8370e30293a1fce544f3456ebcadd299ac85240741909339f4ba3",
+    "source": "https://github.com/messagebird.png?size=512",
+    "source_sha256": "496e55f7b5f32830c1f473d110fec195bdf590b0e8af9b42c8d9802e1894e633"
+  },
+  "bitrise": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "7b6d0542ed215c66c3f791af584315e37a8e624b67a7104320292e315d9462ef",
+    "source": "https://github.com/bitrise-io.png?size=512",
+    "source_sha256": "2811f13affcb76cb900643314793eb82ab2a132d178ef54e0ffe6dab024590c4"
+  },
+  "blotato": {
+    "none": {
+      "reason": "The available official touch icon was too small for a useful catalog image without enlargement.",
+      "link": "https://help.blotato.com/api/llm"
+    }
+  },
+  "braintrust": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "f67cac78ad2225176672006443780e57e9e23ad315406d99292fbf1302e7e36c",
+    "source": "https://github.com/braintrustdata.png?size=512",
+    "source_sha256": "6fb3db0383dc052237aef190cfbc12ae346051cad5f22da3f9da46d404901cf2"
+  },
+  "brevo": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "8f064e755fc1a8d3a8eacbfbcf89dc3ad8a08273a32ad9e1e806b91df92ea59d",
+    "source": "https://github.com/getbrevo.png?size=512",
+    "source_sha256": "703918d1b1c5f367a5c5e92cfb1ec5e2c5bf494611152ac47b244b313baeb95e"
+  },
+  "brex": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "753b1217ffb79c7eb9a3bdb97522084bf50bb4ffe248786f768ecbad7307f227",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/1a/63/44/1a634459-9651-57ca-0c6d-12368f337e4b/AppIcon-0-0-1x_U007ephone-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "60f59ec297a3a11b3e305b472ea8951ec3cef02b4825d12e83133441e99091ab"
+  },
+  "brightdata": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "166ffefe4afcc43af0e53da845aab4960bfee42fab61bb80fa3535796a6c0175",
+    "source": "https://github.com/luminati-io.png?size=512",
+    "source_sha256": "1aa49705f0e2dd3333c835a00baccd1777395c346d56e95ebbf9e0be28263b60"
+  },
+  "browserless": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "edc69e5a12cb93795735b6a046ee91967cfc9e2fa636ec0dd90b0fed7c577f25",
+    "source": "https://github.com/browserless.png?size=512",
+    "source_sha256": "aa60670477b36b664ea3e6a1b23041a20c795744bb78b2858964b055f69fc29b"
+  },
+  "buffer": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "5b1b22673279b86789b1c367c9c9773e3cb13a3782cc28ac47995bedd611ff1b",
+    "source": "https://github.com/bufferapp.png?size=512",
+    "source_sha256": "67e00ca70cf6ce1daee66db0c2c09d9b005df62f9e41560ddb328f090b692bf8"
+  },
+  "buildkite": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "926c8c2a203e1890d199096ffabdaeecf28e0c35523d82cbf95b5bbf6b6afc62",
+    "source": "https://buildkite.com/icon-512.png",
+    "source_sha256": "9f8d2fb213cd9b16e0fb15a90fa90ca5ab1ce593fd88f361a86fa21a0f9d4f0e"
+  },
+  "bulkpublish": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "5cc5d3992db3f4e1252ce57910b16a15527790cca4917e1e2f7b10d848566392",
+    "source": "https://www.bulkpublish.com/favicon.svg",
+    "source_sha256": "4400e56f4253f524d818bbe9f400b1e417dfe929b743f464913244d7f6e496df"
+  },
+  "cal-com": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "45d0a217c850ee689f9e11f774bad6f464e3d79a00a9e6e0a6a2d0ca3ff54e1f",
+    "source": "https://github.com/calcom.png?size=512",
+    "source_sha256": "74be0fd7dc9d93ec31df54161d5487b3ead45fbced4ac186c5b1ca43001a4728"
+  },
+  "calendly": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "4fe25dc0c13678e8c171ffaae8ba937d28c8765d6046628d7a1b62e99fc22185",
+    "source": "https://github.com/calendly.png?size=512",
+    "source_sha256": "daa54e435331d9a252a12944f534d000d3703039305aa965bc3698e7c2a3f206"
+  },
+  "call4me": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "24fd078750951aef4a4f30a79562207487a2fdb0d86ab1ad724be11c0a147a26",
+    "source": "https://call4.me/favicon.svg",
+    "source_sha256": "39dca379a3685a09d9cd3a8609cba819e3c3856c115336292aa0bfab4a2e4a49"
   },
   "canva": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -28,10 +334,94 @@
     "source": "https://raw.githubusercontent.com/canva-sdks/canva-skills/ffc3ebd735436f53bd6c5bf2e4cb2dc188b613cf/plugins/canva/assets/logo-canva.svg",
     "source_sha256": "49512b474d4df654125019c73231f171215ff6e4a3ae86e6fa47ce73d0e2b4b1"
   },
+  "cartesia": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "547470e347dc8bdcc52bc86c6197573ce286210f322a98d1d524315843b5b4d5",
+    "source": "https://github.com/cartesia-ai.png?size=512",
+    "source_sha256": "17d1b03bde63167ceba2ef006d746e4ad113854b6ce859a3bf49a15a24333d07"
+  },
+  "chatway": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "9f1ffc5bffa09209af35999094d81e5605c2de55c410c84e57ed0b2b2163f3bf",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/6d/5b/07/6d5b070b-8f38-0853-98db-cf8ccd525c83/AppIcon-0-0-1x_U007ephone-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "8da4992b4cdaae5b273785327dff76c2154a5f680f3d73ace852210e7d77c1a7"
+  },
+  "checkly": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "298d64c89225d28858e8c645767d7ee29b6b1cf5fec3e3d3a216015ce23bbde9",
+    "source": "https://github.com/checkly.png?size=512",
+    "source_sha256": "711fc65ec907bfb4207583cf1db19874fefaf763272751264b9255ddf854d075"
+  },
+  "circle": {
+    "none": {
+      "reason": "The public logo guidelines specify a 120-pixel minimum width; a suitable smaller icon was not verified.",
+      "link": "https://www.circle.com/pressroom"
+    }
+  },
+  "circleback": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "7606956596bcc9541f9a6f8c99fe192cb873d68ea602900b1125c0d125dcdb44",
+    "source": "https://circleback.ai/logos/circleback_square.png",
+    "source_sha256": "dd858dae1efd29d95d46cb3b99a9e27603d50840bf9e3bdac109eb38dc80e3ac"
+  },
+  "circleci": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "3498c148df8152cb695a0af94be97e26da3af035987c8ba7bc1b112eab565f9d",
+    "source": "https://d2qm0z2kzhiwa.cloudfront.net/assets/android-chrome-512x512-b0a3962c7ec90ae60cb31f99a3fc37b5.png",
+    "source_sha256": "636549fcf54150d3184aa6e8395d79ca9bcdc9278210e947ce093372cc2004a4"
+  },
+  "clarify": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "58693d579f353f14a51f9049ccc8587bb2283c7fea60d38dc132337431c1ce5a",
+    "source": "https://github.com/clarifyhq.png?size=512",
+    "source_sha256": "aa61fbb6907970008756465ef483246efbb98e5f4c998adb7cd1c88ec2df3e7f"
+  },
+  "claude-platform-docs": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "9ee5b0c09030f11b5fa3afe2b41ace9b16748346101b6a5b34db64dda7239935",
+    "source": "https://platform.claude.com/images/claude-platform-app-icon-512.png",
+    "source_sha256": "1f14dd3d6feb892078ec99799bcdce87e68b7a6a958d58fee66d968b98b292b3"
+  },
+  "clay": {
+    "none": {
+      "reason": "The vendor restricts its brand assets to editorial use unless permission is granted.",
+      "link": "https://www.clay.com/press"
+    }
+  },
+  "clerk": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "1ddc86575fe8b5febcf74e0128c94052ed1e9054f2ea5710dd8ed949ac84e875",
+    "source": "https://github.com/clerk.png?size=512",
+    "source_sha256": "80084ba464bf984f18424d5b8cdf5a23134d8528062ff2bfd45fd405fe91b271"
+  },
+  "clickhouse": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "70525f469ab731824e096e55df27ac0b1ebe9d4437a6598980dd6f0ca3c0d04d",
+    "source": "https://clickhouse.com/static/favicons/web-app-manifest-512x512.png",
+    "source_sha256": "eff50930c5569e73c32e0b36cc3673406e914ad74185c484a320e17afb5e4e8b"
+  },
+  "clickstack": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://clickhouse.com/docs/clickstack/observability/mcp"
+    }
+  },
   "clickup": {
     "sha256": "5f3d063a98c63f25edd776e316f27e902bbcd5b453443a06a259f83b046ffea8",
     "source": "https://raw.githubusercontent.com/clickup/clickup-plugin/e5d5d9bb8d9e3c2e2d6aa95ca0174fdba8184e95/assets/logo.svg",
     "source_sha256": "a8b08e70df4a7d7c949a423b4f3caa04671e209617c8b73bc24cff846ae2e017"
+  },
+  "close": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "469e3942554e443846ad2dbadb72e7b126030e95d73b9eba6b97a60ee7e9c8d9",
+    "source": "https://cdn.prod.website-files.com/61717799a852418a278cfa9b/68793d8479790aec5ed95512_close-logo-color-atom.svg",
+    "source_sha256": "5524b4e4d3fd456106c148bc76d2ec304496fb9019eec43b757c0043db03e0f4"
+  },
+  "cloud66": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "2fd5e5396889a3a259e23847e9104cccedca59efd4354405a77d8cfc33a4289b",
+    "source": "https://help.cloud66.com/favicons/android-chrome-512x512.png",
+    "source_sha256": "2f9ca57cfd4fd4a4b89477de6984af4690c59f9f2602e7bb380e9f0488faa017"
   },
   "cloudflare": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -39,10 +429,298 @@
     "source": "https://raw.githubusercontent.com/cloudflare/skills/632f781b4a1f889050af7dbf70e83375135ba1ad/icon.png",
     "source_sha256": "eb43399c9b12ba3d8e5635482c2b86d9c303fac1c2a749271f86e6bfa936d290"
   },
+  "cloudinary": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "b3f1e55255dfff69574ee0f96558dba80f32f843fc677a66381db17efcc2bcd9",
+    "source": "https://github.com/cloudinary.png?size=512",
+    "source_sha256": "3a52e6cbb4dd37b1558baec28b6ba986c79d2d6ad435ef68f93e106ff1edf8b6"
+  },
+  "cobrain": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "63333e345d513a1f381173a2e704c9e9eb519a4a24b12b028f7a3a126c0c67a6",
+    "source": "https://cobrain.space/icon.svg?icon.23sj7c6rg7gco.svg",
+    "source_sha256": "d27c7d6dd3533bf93243c5058e7a3791f5c3c613899759aac0fabe9dc0ccd71a"
+  },
+  "cockroachdb": {
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "871f6ef8db00b45cc5af5614db6f5838d3e9330e12e5dc38eeaaec8e2b351e55",
+    "source": "https://github.com/cockroachdb.png?size=512",
+    "source_sha256": "e7f5c1c48ea749f6a8846839dc1e1a8626c5aeb8d6158f5e26b5d1d5c27d570c"
+  },
+  "coda": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "5e3ac48e595aec34847700fd7024cb11ce6e3bf90af8ccd36a528f2ba7ad71e4",
+    "source": "https://github.com/coda.png?size=512",
+    "source_sha256": "bf6f0fa5fabfb110d6e08b4a000d444364fef50d124047d0409f25b9c7759c97"
+  },
+  "coderabbit": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "ff37eee376db37d9e1eff15bc72f3ec8b8e6036e1ebbc297735e0261fcf6bc8e",
+    "source": "https://github.com/coderabbitai.png?size=512",
+    "source_sha256": "bc9c01d254ca9dfd474162ca8dec3a1d1f5642d2f207032385f8a14ef8275643"
+  },
+  "coingecko": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "1964d5f3462ad3badbaa1f18b968846c52a3db142dd111da010084312c9f0ca4",
+    "source": "https://github.com/coingecko.png?size=512",
+    "source_sha256": "8789950b4572c2c9b895780707464a16af362d1ec16cb838ec18d66e157b715c"
+  },
+  "coinmarketcap": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "58f5de384544f84235dab13a9b166300726de73a6ba1135feac4727038bb5f9d",
+    "source": "https://s2.coinmarketcap.com/static/cloud/img/logo_512x512_1.png",
+    "source_sha256": "e11192723ac59733aa7b0b98bf26fd4a1d0598ebb2978537b8224b30e4b61497"
+  },
+  "composio": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c2a1c449924c1c1f89b5643b152e4be4ea024207e04e866b8430ef3397a26c7c",
+    "source": "https://github.com/ComposioHQ.png?size=512",
+    "source_sha256": "94c8cd0239f17f4b896f97aace10f499b266da1a67d17c5d95673ffe08cc9309"
+  },
+  "confidence": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "55f89ae5764dbb3b96f0bffe22a0ed4bfc4e7614dce7fa6fc2ebe9ab381bc3b8",
+    "source": "https://confidence.spotify.com/icon.svg?icon.3notwjog9eg3y.svg",
+    "source_sha256": "5dccf8019f024bb84ac605f40d421a95ffffdf614369cd420b92de5683a71ede"
+  },
+  "confluent": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "0934a76adfb705267e9e67f933f3594d1043e3ad6e474b88fcc979f91619862b",
+    "source": "https://github.com/confluentinc.png?size=512",
+    "source_sha256": "f5a1d38c80159415fd619f8f09156e57c8f1d5f2ad5a67a47da1532df6cad27c"
+  },
+  "consensus": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c59d497b6007cfb59de2e757c765fed92710dfea0651f10301b36d156da12145",
+    "source": "https://github.com/Consensus-NLP.png?size=512",
+    "source_sha256": "a0dd26985d5df65fb45e8fa316bb253c31e67ca79253921096d5c1a95c6b46d3"
+  },
+  "constant-contact": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "96c6ec12b38dd21b425da08a72c84279eccb18ae9227b5d3ca1f421735fdee47",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/97/9d/f8/979df894-c315-bf9a-ab65-e9bf935152ac/ic_app-0-0-1x_U007emarketing-0-8-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "3ade17fe52a57032bc3348d3f21a5b705628155eb7f90fb992a398d05afee210"
+  },
+  "contentful": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "283083afb65d9e0bafda6895afa8aa2f97072667ba58ed4e91e557f537b64267",
+    "source": "https://github.com/contentful.png?size=512",
+    "source_sha256": "e8f717d314444c48d123b991e8e086c23f70f509241eed2325851a16e6954bd9"
+  },
+  "context7": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "60d06600c1eefe60950672be2550d3e761274d38278582f4b9d5acfc68e6abd7",
+    "source": "https://context7.com/brand/context7-icon-green.svg",
+    "source_sha256": "564d9a8c5cb5e8851dff9caed7e9fc9420753c9360b743d279e86627e21d855d"
+  },
+  "copilot-money": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "6156b5f3630aca11098e144e39b75b7e3f8f236519dad2fdcaacc2500bb25b34",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/e6/1f/6b/e61f6bc3-7dba-f6cd-2cec-f3ffc00843f7/AppIcon-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "7434fd1df540f59fa6148eccdce56dadc1db268539fb51351b92433fcc23db6f"
+  },
+  "coralogix": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "8ac29ad0162d3b342897d7b1f35d764a31ed5a6f0a3a054d3ac62ddd2687c143",
+    "source": "https://coralogix.com/favicon.svg?v=1",
+    "source_sha256": "ad2a32621dc66267d7594ac4f52d5d93df2f29bced5c5f30d4e54064b501c742"
+  },
+  "costory": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://docs.costory.io/features/mcp"
+    }
+  },
+  "courier-by-autolane": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://docs.goautolane.com/courier/courier-mcp"
+    }
+  },
+  "craft": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "9af92ce810d8d3e70496c14f4d49c0b3d46c0efe357df58f6b0cbf432c06d4af",
+    "source": "https://github.com/craftdocs.png?size=512",
+    "source_sha256": "4f57a6fc72a8511389d0c15730dce65f8729fa6dfac174b689e029a7549aa087"
+  },
+  "creem": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "c71f6f48e947ef3f590fc017e35885a2171cf59e213eaa55aed01105c1fc9cd8",
+    "source": "https://docs.creem.io/favicon.svg",
+    "source_sha256": "f27e6589faf39e1de6e2233ea2fba18a6a5276ef2dc59b181078cde95a4105d8"
+  },
+  "crustdata": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://mcp.crustdata.com/mcp"
+    }
+  },
+  "customerio": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "8fabfe84e10a1cbe730b5f3fdd159971c6b95a35ee14d717445d546cd1f55b59",
+    "source": "https://customer.io/web-app-manifest-512x512.png",
+    "source_sha256": "6b124aaf2af1ff759460761147db060c9effa00ddeef56add7c7ae79cb13cc20"
+  },
+  "dart": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "4a221b16e6fe58a6d600202ff5d65c820ce6e8746aa9e05d620be18a6bebb118",
+    "source": "https://github.com/its-dart.png?size=512",
+    "source_sha256": "6e0efa2a524181d8385753e89f74170cb227b29b118ba78b903813fdbbf6defe"
+  },
   "datadog": {
     "sha256": "675b0e04fac5a0026f38e23e04e43201eaee4f1918a73cf65eb3c36f842267b8",
     "source": "https://play-lh.googleusercontent.com/Q5ICznddz5-D3K2Cp_QgoSAbdAnqqWGQw2GYajAF4BrBE3ev_7qW3eb7y5LwpQak1dyYg_ovn5YSkGKeg5aX=w512-h512",
     "source_sha256": "fb4a81e22f45af8deb6150401f2668364c063d33b2795a5e219660f03de7586b"
+  },
+  "dataforseo": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "3f0922d1deb764b9246fec558979131522fb3c72e6af974deee873df2fc9c02c",
+    "source": "https://github.com/dataforseo.png?size=512",
+    "source_sha256": "2fd4c5982ca27ecdca6a78840e30642751e0d13386d37190df1a2956fcccca10"
+  },
+  "dealroom": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://mcp.dealroom.co/mcp"
+    }
+  },
+  "deepledger": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "5e6d98520cc9734af9ba8a1ef01f36a8de7333d21d4ad17b3d3f2a0992397030",
+    "source": "https://deepledger.ai/android-chrome-512x512.png",
+    "source_sha256": "bb095d86cd19baa76ca482813a8e6b6981274043aa8feaacd99a1c59aaddb361"
+  },
+  "deepwiki": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://docs.devin.ai/work-with-devin/deepwiki-mcp"
+    }
+  },
+  "devcycle": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "8969a49c8665d548993c3ae7fd0696ab6b5936a5bdf6ba7b36d61c5908fbc6e1",
+    "source": "https://github.com/devcyclehq.png?size=512",
+    "source_sha256": "46ed3be142cceb1668fd04dd547a0341e90e5eeeda7b9bae0560c9402d91a37c"
+  },
+  "devin": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "fe5c3ff2dacfc76991ecad98fb7ea756f1e792ba0109027a0038b78f186da35f",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/c5/31/98/c5319816-764b-f5b0-0f65-6f9245af713b/devin-ios-app-icon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "e9a5cacbf6b5b0f4419476961fb23521a61e5a7d64c49cae949ac67d4bfb5aae"
+  },
+  "dida365": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "cb044b4cbf528db2a6b03d7adb383518d70656692af023a4f66febe75ef69768",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/1b/13/32/1b13327d-ef98-4ec3-d844-01a14ed75409/AppIcon-0-0-1x_U007epad-0-0-0-1-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "9b1b6ed14c5100a27d2b1c86d8b0509db7d54d9913b61480f7659d99c33375cb"
+  },
+  "digitalocean": {
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "b177dd0022920025160133c686c8a058c7f7b7b691e3aede6d2229eb59f69ce7",
+    "source": "https://docs.digitalocean.com/favicon.svg",
+    "source_sha256": "3c70e37aff2456ab3976163ac49b2ec0db36b95ea0f919413b5bab51ee69ac9e"
+  },
+  "edamam": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://developer.edamam.com/mcp-edamam-food"
+    }
+  },
+  "eden": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "a474496f4fd07b1b65939ebc49f864766d57b6976affbc0a265420eafa6605ac",
+    "source": "https://eden.so/icon-512.png",
+    "source_sha256": "0b3ad79bb65541821b0c3ac6d198cbf60f6fca14cb3c2c5a206b5dd43ae20030"
+  },
+  "elastic": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "e15f8083261c69013e00c62ab23adcaa412808e55864a413a4594da8707d6c14",
+    "source": "https://www.elastic.co/docs/_static/favicon.svg?v=893182b0afe1dea1",
+    "source_sha256": "893182b0afe1dea1c98209ea9da4cdcb8fa26ed59924e07e1b7f52a60445f149"
+  },
+  "elevenlabs": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c2dcc7727d499aa2780bd805ce10a17c8c6180be3f479327ede01450e75f6e16",
+    "source": "https://github.com/elevenlabs.png?size=512",
+    "source_sha256": "53d06b745f629bbfca9db24bbea7cdaf50daabc4d10089a0b62ed423565a2f8d"
+  },
+  "endless": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "eb729c6ebb56fb0c894c2f8a1f5f70f548dbd4bcc87ecd6c44193a7bf0c8f603",
+    "source": "https://endless.app/icon-512.png",
+    "source_sha256": "1fa21d87369ed7995aba8bc053072897ec74cef68072a8a7c2ff1b3235e223cc"
+  },
+  "equibles": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "31eca986b5f92602ca174d2502f56a516502708630d4817a53bcf822c7516632",
+    "source": "https://equibles.com/favicon/favicon/android-chrome-512x512.png",
+    "source_sha256": "7d7802eed42a5180e74b6eedb976da43b3b1aecfdbdbbf5c45e0e40ba9ea3e6c"
+  },
+  "era": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "6a48ae688789b0e87f940277678c692f364f27917665275e572c18d1a2849e5f",
+    "source": "https://era.app/img/era-app-icon-512.png",
+    "source_sha256": "abf1bd0d67dba058962c3955fbac526d054ee85e7ee9b4b8e99f262e31ccf7ad"
+  },
+  "etoro": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "70f75a21efd4e1a7f7a854e1160c23a911a3e019562fbc980f1004aa57df6402",
+    "source": "https://github.com/eToro.png?size=512",
+    "source_sha256": "2b9b9ac1bbea386ccc0180a8fdc5ccd8c46fc55fc665871c0f49c533cb4e9dbd"
+  },
+  "evernote": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "bd0c8612058510e2bd24fa10abd472a695906178460344f0549cc4bc1d83899c",
+    "source": "https://github.com/Evernote.png?size=512",
+    "source_sha256": "d5b4924ad3e2549a199404c6f49cf10465aba625cb18a2eee0f6319a962b0185"
+  },
+  "exa": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "eaaa163e4a77c78e0c8212f279e7be6e2c6537449976f1235afc4635eff0b213",
+    "source": "https://github.com/exa-labs.png?size=512",
+    "source_sha256": "276ee27957fa0022c1c6e4158b98c5930f33426ca463ca4cf88f75fab5eeb62f"
+  },
+  "expo": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "ed25b973079091bdf7393eb793612dd348ef2669c74c9b99294ef4dd94a4a562",
+    "source": "https://static.expo.dev/static/brand/app-icon-512x512.png",
+    "source_sha256": "d4e7fddf65a27109120b4c1c2ba66741ad9974dcbee3be65244b27b794c20f70"
+  },
+  "fal": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "547e7a664a800d032e5b1c3f772b730ad4c1e4310f8204d4555e8bd249b5f91d",
+    "source": "https://github.com/fal-ai.png?size=512",
+    "source_sha256": "830067f18c8a2818db936c14971a633a99c39172d2b720d580a543494ccd740b"
+  },
+  "fastmail": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "a42341a0ec53e9902e8af9802963b804a152614c024fd295f8955f4542518065",
+    "source": "https://www.fastmail.com/android-chrome-512x512.png",
+    "source_sha256": "06ba65252827d9d0202b3986fd90315004c8fc09d94cb13350bb3dc75e36e2c1"
+  },
+  "fathom": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "e36502e80a8fc474153467358a4ab79e3f48a4547e58b06c1590fb381907841c",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/c0/47/79/c04779da-d4b9-97b7-faec-03bac53e8312/AppIcon-0-0-1x_U007ephone-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "40ba815bdeb30731f160196cd1eac2721e6c09a4ec9f2c03f529f22ef0871588"
+  },
+  "fathom-finance": {
+    "note": "Official glyph on a green-black tile from the vendor’s brand palette.",
+    "sha256": "c9b89c2cce0e0c25059c98bd87fc5b4abaf8f50d7a15d515f9f8740d52e69777",
+    "source": "https://cdn.prod.website-files.com/5fbe9eea37575d6196a6d157/692795e20686c740049ee4d0_Fathom%20Logo%20Thumbnail.svg",
+    "source_sha256": "435241da3f9602e479e6b4fb33a6975edfb055b6914252ecced7d2a5974685c1"
+  },
+  "feishu": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "4ab36a5c4ce6c06d95ac408a9fd1121e95d83372ded9fb67fc4fb131b37eff78",
+    "source": "https://lf-package-cn.feishucdn.com/obj/feishu-static/lark/open/doc/frontend/favicon-logo.svg",
+    "source_sha256": "247c4e35716c3263d04b697ad19ff1868cb8ed321a12454e27224d34ee11f1eb"
+  },
+  "fellow": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "972274f331baa056500195fd674ff0d7a8a3cb7c005a4715327e99623c14627e",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/42/4d/6f/424d6f6a-acd6-b49f-fda8-1b8ef29d6740/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "16b9e7c71793d254b5730aa056222cd49082e2d9282f569dedbb473f9d6cbe2e"
   },
   "figma": {
     "note": "Archive member: Figma Brand Assets/Figma Icon (Full-color)/Figma Icon (Full-color).svg.",
@@ -50,10 +728,94 @@
     "source": "https://static.figma.com/uploads/4fbf4d754dbbc027ba1530205f8747cd97d532e5",
     "source_sha256": "79615c11b3a407d978753ce79359a7f1f765cd3332066a61f49ea637031298a0"
   },
+  "firecrawl": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "4382734bf5eac8c96ec4b607bb345ad4b0fa38a81f382bdd0043d8451d43fa03",
+    "source": "https://github.com/firecrawl.png?size=512",
+    "source_sha256": "f78c230213f635999601c562611ee0385ba224e0e68d756f49f2e0da88667383"
+  },
+  "fireflies": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "11003b2e30b0eee44c0e15f42ebcdf1bfd37191415f8b42517d8a639a518e31e",
+    "source": "https://github.com/firefliesai.png?size=512",
+    "source_sha256": "62e123d92bc59975c45293e33e1a703b770d9a86e21f58e9b0db97091c7e77e5"
+  },
+  "fish-audio": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "9592c8d5e0453622bdfea87b3415761646e93f29ab07de3fa86d7c365666c667",
+    "source": "https://github.com/fishaudio.png?size=512",
+    "source_sha256": "c9084a0116941c01c8edd8c61892c8d7b2f57a23764b9776542c35e11d2f8315"
+  },
+  "fivetran": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "b2c008f5e83cbdf0957ac0f6fef9fae69aa91a609bf78e9f70882832fe70b83e",
+    "source": "https://github.com/fivetran.png?size=512",
+    "source_sha256": "9ea4373972b31ce0f9a2736785cc755d59081e62e390999d2506260da7d292cd"
+  },
+  "floot": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://floot.com/docs/integrations/other-mcp-clients"
+    }
+  },
+  "fly-io": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "75a39b21ceaa4f31149c6feb74545b14dcdc8fffe68135a953b70adf733fc1f4",
+    "source": "https://github.com/superfly.png?size=512",
+    "source_sha256": "805c6642bf782a6781dd8739bcff968008060461a005550e5d8a23030eca5096"
+  },
+  "folk": {
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "de1f26c9db8fcd4e5157c7187d1d7f7b739a767805e888858ac68a7e1db4cb0c",
+    "source": "https://mintcdn.com/folk-cf968f5e/HcSGFJR-HRVkFe3E/assets/logo-icon-light.svg?fit=max&auto=format&n=HcSGFJR-HRVkFe3E&q=85&s=4d65a04018fb70dc2a45cb37fab9620b",
+    "source_sha256": "43eacc6093f921cade3527f3db51b7434cba75f65d7236037c893057bfc36078"
+  },
+  "fotor": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "365b36d54aefa606561a1e1f50169754841479fb9eb4595935b616d0f9fd47c6",
+    "source": "https://mobile.fotor.com/mobile_website/_nuxt/img/logo.cc6b003.png",
+    "source_sha256": "22055b91cb406911cee7d3d7b7172075825b4e23f5c5517657496447f1f756d2"
+  },
+  "freee": {
+    "note": "Icon from the service vendor’s Google Play app; proportions preserved.",
+    "sha256": "8a2e1fa00f2e94ea47038e13c57c77e75e90df30f7dea718f5da24e50fd6aab9",
+    "source": "https://play-lh.googleusercontent.com/1sM8-xa2aloJupxqT7AhNCnZEpb7HyTLF3IAH5m5PV1XZtew__cuxbQDuH1NT-vMMEaQXQZb7HUDJpEbpKEk=s512",
+    "source_sha256": "6328b138af900b7bcbe9044b4b34ec419daed5d77e0d844e7df1b40e9f7e60ed"
+  },
+  "frihet": {
+    "none": {
+      "reason": "The available official touch icon reduces to an indistinct black dot at catalog sizes.",
+      "link": "https://docs.frihet.io/en/desarrolladores/ai-agent"
+    }
+  },
+  "fulcra": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "9616b228a5c749aa01d5165fdf7a1c1d923584e9b8b8c05cce8abb03137dad78",
+    "source": "https://docs.fulcradynamics.com/assets/logo.svg",
+    "source_sha256": "87539aa2aa6349702c65a007622941586f033db8fc7854ee1c9382d16b1453c6"
+  },
+  "futu": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "8f8a94a8fb6733b9c66fad359348a39e510c6f8cab5f5d0206ebe16eb9e27a4c",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/8c/62/b5/8c62b5d4-a69f-ead8-c111-2af983a4d31f/AppIcon-NiuNiu-Universal-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "5a2112c4e1cc00555a592276eb05a35a03d7852afad81924e1688f90255f293a"
+  },
+  "gitbook": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "8d45fd1fd98ce8acdcb0fffe110b1904583fb08b0d1279871d05dbc7827dcb6e",
+    "source": "https://github.com/GitBookIO.png?size=512",
+    "source_sha256": "f2a6c12aed159675e69d2980e84dd26a3d545e77fc974a2429dd6e2f217a796b"
+  },
   "gitlab": {
     "sha256": "40993c812004f7c1d4fdc5f3b6cf8b038aa3955ad1a5e0d4a03aad8f81c71959",
     "source": "https://raw.githubusercontent.com/gitlabhq/gitlabhq/d7b9a6176ab4e279465ba3ee09922cde2b74de47/app/assets/images/logo.svg",
     "source_sha256": "911de323fa0def29aaf817fca33916653fc92f3ff31647ac41d2c39bbe243edb"
+  },
+  "gojiberry": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://dev.gojiberry.ai/mcp-server.md"
+    }
   },
   "google-calendar": {
     "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
@@ -91,6 +853,12 @@
     "source": "https://ssl.gstatic.com/images/branding/productlogos/gmail_2026/v1/web-512dp/logo_gmail_2026_color_2x_web_512dp.png",
     "source_sha256": "da5ae5d407f9401a96dbdce773bb9a46192d16e8753321e9c36a5f251b159791"
   },
+  "google-maps": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "77a2ecc1a58f8149a128144a0383127b9cf4db4497b4846d4f38c5129e9abc52",
+    "source": "https://github.com/googlemaps.png?size=512",
+    "source_sha256": "36de749570ff561b73e751d7e751ed6fe1b9f7fc1b2b6288fce9537f667ebc38"
+  },
   "google-sheets": {
     "note": "Google's own transparent product icon; replaces the Play Store icon, which has a white square.",
     "sha256": "7c2ace2e31dd971f9550094d93f121941bce7b3cafbb1fa4919bee4add75b22d",
@@ -109,15 +877,237 @@
     "source": "https://ssl.gstatic.com/images/branding/productlogos/tasks_2026/v1/web-512dp/logo_tasks_2026_color_2x_web_512dp.png",
     "source_sha256": "96ffc5fadaceabe17a3ee3c879bc5937b9a3743071e9d2dd11f4b3db3df0c7cc"
   },
+  "gorgias": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "6f082a6fffe5e74f823ddb14696f2f531d8cb92542bba907df80f2bb34cd68bd",
+    "source": "https://github.com/gorgias.png?size=512",
+    "source_sha256": "40b8941898b69def78b933897593cd5e989337b9d155197b1c30d633aeb23a60"
+  },
+  "grafana": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "e636128ffd4ab7359f89ed13d48d61c42f22ccf15549712ddb01eff580fc4a26",
+    "source": "https://github.com/grafana.png?size=512",
+    "source_sha256": "db9ee73bf093ecba0ca538b6b14f11c0b6f65a0e61e8bda4e161c6f05a5c7a75"
+  },
   "granola": {
     "sha256": "ef50c7f9ff3e3bfec672094999a51b4eb63600aa23414483618ff5675061fbf3",
     "source": "https://www.granola.ai/favicon/favicon.svg",
     "source_sha256": "c42653671d2257bd9605d1794456734012bcfc1632a344fed638116839c8e7a9"
   },
+  "guru": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "b7dd99e1937e38049c21536c84aaf45bacf7b78b18cd935bc77b511085f63f83",
+    "source": "https://developer.getguru.com/icon-512.png?v=977a851f2d44",
+    "source_sha256": "fa056790e238e6211171ac334ee3dc8db865a90836eb5a1725874940822fa0d6"
+  },
+  "harmonic": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "e88971f5f393e76c6a964bab43986dde4032b28b1a0a2d19d2de1056c97eaa47",
+    "source": "https://support.harmonic.ai/assets/favicon",
+    "source_sha256": "c93039d723ea4a5c0727a7902a059163bf5d390fdeeb597dba3afdbedc88d34e"
+  },
+  "help-scout": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c2f29c23125db843f48b9c98f54bb8e88698b36597ba9723aa16f84439efecbd",
+    "source": "https://github.com/helpscout.png?size=512",
+    "source_sha256": "7605e638744301c388fc010f58e20c0094feeeb9181838a82325eadfa16a1d2f"
+  },
+  "heroku": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "ba3a992ed8decf93a5b4c784389163c904fbe252ee2ba566c81db5a8cb0c40e6",
+    "source": "https://github.com/heroku.png?size=512",
+    "source_sha256": "a6f396ba1fa8f032b817b267c0d162d5aa571d83e6af2253c97e116b53dee0f5"
+  },
+  "hevy": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "4cb26c381eee3f31711fffc9a39539fb57835080e6bca9f2d2bee9f3e667cccf",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/3a/9c/57/3a9c5738-27af-58f6-1f63-97e77a9dd59d/AppIcon-0-0-1x_U007emarketing-0-7-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "09b17c43733583fe24669c07d0ca0f2ea489c0512fb7bab7342dd14ac84daf22"
+  },
+  "hex": {
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "8252fbc881391068fa8650b5f8cfb28265087c80167d09b0e0f4071c21c35fc2",
+    "source": "https://learn.hex.tech/img/logo.svg",
+    "source_sha256": "1a260a671dcfaa9664e4bff5d754ea393f4ee2045b76422e8308619e811fcfce"
+  },
+  "higgsfield": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "d2f86e11417c7a10645505f51c84ecf89711606eb57ef48526f8c28ea450e491",
+    "source": "https://higgsfield.ai/pwa/icon-512.png",
+    "source_sha256": "e9147c17143940f6ac46cf6334e205fb367f57af416cab2f2d9a0994143196b5"
+  },
+  "highlevel": {
+    "note": "Icon from the service vendor’s Google Play app; proportions preserved.",
+    "sha256": "800961b4614e86edad7d9b9b8949cc93b1b153cc40685780cd1ce36aaa0c483f",
+    "source": "https://play-lh.googleusercontent.com/c-ohjy3Tk-jw9x1VsKC3BLCzQd5S3UOYiUfODbHD3IB03qmgi2hdsyCvM7kHGbeHPg7P9J3HXPLiaZ7XY-mMx38=s512",
+    "source_sha256": "58d914aac9dbaf151e7a236e202ef5a2deab745093b5076302057f36862229c1"
+  },
+  "hindsight": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://docs.hindsight.ai/cloud/mcp/"
+    }
+  },
+  "honcho": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "a96a2a5d442eac3c71aca564e778ee468be836ed602c04c234656587bef8d057",
+    "source": "https://honcho.dev/Honcho_Pixel-05.svg",
+    "source_sha256": "09af766548ab6ef3e65cac27641b8163e11184d782a2a3643f6b643946045084"
+  },
+  "honeycomb": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "a02dbed6acf214a385475f2d68ba9a6cc33c28cbf833088c885b8704c14e5a25",
+    "source": "https://github.com/honeycombio.png?size=512",
+    "source_sha256": "0a2da001d9c602220f39fed25cc0068d662f6301a8244bac5b000aa6597c0a0b"
+  },
+  "hospitable": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "2248e21a8b9819b243eceecf2e653fd5346f3690d77ea8daad0a3cdb2b682137",
+    "source": "https://help.hospitable.com/assets/favicon",
+    "source_sha256": "a8693100f7f4fe29a3c5f4cd3826b39fee78b8ca43841b38a240dc6ec5991c7b"
+  },
+  "hostinger": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "89c780ddd7a76f48657a118ffaec4767f83e3caa893cc0fdf8431f2814ec9b23",
+    "source": "https://www.hostinger.com/web-app-manifest-512x512.png",
+    "source_sha256": "e2688db82baa7dad75d7b6755f4612599df6d6c6450eb61567ebafba19deb72b"
+  },
   "hugging-face": {
     "sha256": "ef371483345601110709b9a1189ecb824567c8dc2364a4a3061e7f752b301c9e",
     "source": "https://huggingface.co/datasets/huggingface/brand-assets/resolve/233827f481bf0f0f413795f1f3cd1b131f77e55a/hf-logo.svg",
     "source_sha256": "942cad1ccda905ac5a659dfd2d78b344fccfb84a8a3ac3721e08f488205638a0"
+  },
+  "ibkr": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "0fe2fb9dd1456e931a839f46a5852f1cc8725e9c96ba15469e3b374af4b81667",
+    "source": "https://github.com/InteractiveBrokers.png?size=512",
+    "source_sha256": "215b4e3215309ae96ce0df4ea67c13ebc2e75113fa3f2494412b506a27c84fed"
+  },
+  "ifttt": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "9e6535de30b3f885f32a827ca21802fd79624414aeb2760af1bbab53750812dd",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/0f/92/bd/0f92bd02-dbf6-c934-0154-56fb84c6346c/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "0f4b0fbf2eb4e9bc027f2df1c6cc595eb68fec83fa801a94e44ad6146e65472d"
+  },
+  "incident-io": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "3628afba3078cd685ed49ce9faa1725757d019ca7db070b3100ed48dcedbec34",
+    "source": "https://github.com/incident-io.png?size=512",
+    "source_sha256": "1482fcb7f32a5776e6d80fd0c7f9af6ba6f6268c5a5135387d5d4b933736d146"
+  },
+  "instantly": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "8ea4835b1848264d844dacbccd3173b5b842f54b101890ab854e0797f59956f1",
+    "source": "https://mintcdn.com/instantly/aoSGQvl9yr_5YX7k/logo/light.svg?fit=max&auto=format&n=aoSGQvl9yr_5YX7k&q=85&s=a9f93adc358108dac81b506c4a3b4f22",
+    "source_sha256": "ed2dc9afc16f1c0a9e055b78ba2e30707a7b6c785369aa59d4fd236962222c4a"
+  },
+  "intercom": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "7614dfa54a15964330568b04262db8251fb0755c8f029bc8b38074100fafd01c",
+    "source": "https://github.com/intercom.png?size=512",
+    "source_sha256": "9c8c9e791147180bebbfea17ecb39d07277f07adfdfcac9b9ab7263f688b67b5"
+  },
+  "invideo": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "fab1093a84017889ce21afd65250ddb2ea0fa93388505345df741611789f06ba",
+    "source": "https://docs.invideo.io/logos/invideo-symbol-sun-lemon-square-512w.png",
+    "source_sha256": "513559e312c2b2ade9aa11130a42ab0dce54fbc6938c09daa8e7c60ba62b72d2"
+  },
+  "jam": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "2867a4ebf4b6211bd4a8193544d46ae98c39f35841797f45962a80d1e0a20dfb",
+    "source": "https://github.com/jamdotdev.png?size=512",
+    "source_sha256": "b03544197838de79e8a25bb8b33002791d42c07d2e0fb86e6d90eb17c1eda289"
+  },
+  "jina-ai": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "29087fd8aa2b62a71fedd8bf63e88035498d14e95f78aeba260d5434813244b5",
+    "source": "https://github.com/jina-ai.png?size=512",
+    "source_sha256": "aa77f6402a9e8ecc7e7b616be439d7b211f0385fa5c3c301109bcea19888e141"
+  },
+  "jobtread": {
+    "none": {
+      "reason": "A suitable, service-specific official icon was not verified during source review.",
+      "link": "https://www.jobtread.com/blog/the-jobtread-ai-connector-what-it-is-and-how-it-works"
+    }
+  },
+  "jotform": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "c9e24eef0d13ff817f2dc5415b68e9bcd6470f7999aae853bffea89745beb808",
+    "source": "https://github.com/jotform.png?size=512",
+    "source_sha256": "0e460694347572855e79a7c16502c2b06a59679800750aea333e48b2b7d48c38"
+  },
+  "kajabi": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "a8afc7ed160d21bebc775682ef995d9c91ff9378cb3baf22ddf9c44163681fe7",
+    "source": "https://help.kajabi.com/assets/favicon",
+    "source_sha256": "57f5e082851f0d83be0ebfc20f2df91532ffd32b340cf356aba77be583a7c851"
+  },
+  "keiki": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "2ad03884d991880eeb792ea2d950f8cd4fe8bb0b2782891d6aa7ba001d9ef0b4",
+    "source": "https://onkeiki.com/favicon.svg",
+    "source_sha256": "ab4e5ff1434a17ce8c553bfea072072f2ae0d9eef8bfad1a2cbee2c7b6a5d707"
+  },
+  "kit": {
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "42e7bb2ec44c957482d18fbcc94aa5b7aec88510bdabc6fce2d9e370b09a6a6a",
+    "source": "https://media.kit.com/images/logos/kit-logo-soft-black.svg",
+    "source_sha256": "5af1b83a71fbcb67bbd0b25cb16e809429f12476afb6e04bb3a8e491884df0ac"
+  },
+  "kiwi-com": {
+    "note": "Official mark centered on a white tile, the background used by the service.",
+    "sha256": "ebfd156739bb16d1ee4be10271099af8c0904f715550d3805b38accae32a6bba",
+    "source": "https://images.kiwi.com/common/kiwicom-logo-mobile-no-whitespace.svg",
+    "source_sha256": "d140bb990a969c4fb5d90adf28299e96328a996fcf140626e2204de909a0631b"
+  },
+  "klaviyo": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "880a59ea084138321c7d512f7b045581639f2be83212247cd04d506f00a6a768",
+    "source": "https://www.klaviyo.com/icons/icon-512x512.png",
+    "source_sha256": "03be517d341f8f1422f42ffbe226fa8fb1b4345531b330f74c915290db826bb6"
+  },
+  "knowify": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "d7ff6b7ceee7ae704f7839f76cd4e50203af787f4c6a51caa1ba67ab9524724d",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/42/5d/25/425d2589-5880-6df6-5518-16ac90776a97/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "24cd03c54448839b83526d6943d154981c8df3be9bb32df42b97c3cfc007b488"
+  },
+  "krisp": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "fd267da03325de1177501e4c9c503b6e202ad1de437155be0bca081f8173f8ea",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/65/65/e1/6565e1e7-d79a-6a87-b8df-bed3aa85d304/AppIcon-0-0-1x_U007epad-0-0-0-1-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "4b946b46c020371f0b9ed2ee46436c31a22db4a6782b54a45cd6228ab2d600a2"
+  },
+  "langchain-docs": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "a68f7dda64a9513e51114800f580f01f52d4d95c6132e72e5d43c0eebc0819d9",
+    "source": "https://github.com/langchain-ai.png?size=512",
+    "source_sha256": "fa8b78e0087ad1b4bb32e2bbb67b06ee36ab9b9cb357dd6d63bee33ade4f45a9"
+  },
+  "langfuse": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "f850e0f709035c1f1c092c2ae43333b050155299aa96107ea7670cf8ac3dea60",
+    "source": "https://langfuse.com/brand-assets/icon/color/langfuse-icon.svg",
+    "source_sha256": "daeef880d58644fab4fd9ba5d292086c6d69756a39cff94d510f8ddc35312bf3"
+  },
+  "lark": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "4ab36a5c4ce6c06d95ac408a9fd1121e95d83372ded9fb67fc4fb131b37eff78",
+    "source": "https://lf-package-sg.larksuitecdn.com/obj/lark-static-sgsaas/lark/open/doc/frontend/favicon-logo.svg",
+    "source_sha256": "247c4e35716c3263d04b697ad19ff1868cb8ed321a12454e27224d34ee11f1eb"
+  },
+  "launchdarkly": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "14663fa66d01eee90378c2c16bb4f4ab8ae56801f55b298b895b2a1fbad92c41",
+    "source": "https://github.com/launchdarkly.png?size=512",
+    "source_sha256": "23a2f0de1573f5eb6604f22796f38d1f1b837ee47dbeea20badfbd8417b8c20c"
+  },
+  "lemlist": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "2de6241da590b23dd5a516048919d698cc6e128c18b9d650bffa044af3f32bc8",
+    "source": "https://www.lemlist.com/brand/lemlist-icon.svg",
+    "source_sha256": "fe2280a8d4340f34a9d70cd63c80d9d4a39a62a8f5c4579cb1396affc21b0a78"
   },
   "linear": {
     "note": "Archive member: linear-icon.svg. Official tiled app icon from Linear's brand kit; the untiled black mark is weak on dark backgrounds.",
@@ -125,17 +1115,215 @@
     "source": "https://static.linear.app/design-assets/Linear-Brand-Assets.zip?v=3",
     "source_sha256": "94e12fb9c93933e85e2e81cfeb535636ae535a82303fe9ee355e93cd35cc920a"
   },
+  "listen-notes": {
+    "note": "Icon linked by the official service website; proportions preserved.",
+    "sha256": "4890eeb11affa87a6240751a411177fd3d5c5a0eb885e3c750a035a8c0aa0cbf",
+    "source": "https://brand-assets-cdn.listennotes.com/brand-assets-listennotes-com/production/media/image-ece73e470ed4d5e236c43b7c851e2025.png",
+    "source_sha256": "64de781fbf68f87666dcedb2f8e681efd418e920042e2d79574972eb1bb36cfa"
+  },
+  "littlebird": {
+    "note": "Icon from the service vendor’s iOS app; proportions preserved.",
+    "sha256": "95370628b37da047d1f75513630167c944666b6b9a0003a7bfbc6b3b3a9e7776",
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/23/83/7c/23837c8b-e684-9140-0587-df0b4a2de661/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "43de9a32f26cb7e2bdfcc4532bfe5b136b646750b66601e050243cb59f195be0"
+  },
+  "logfire": {
+    "note": "Icon supplied by the vendor's official plugin; proportions preserved.",
+    "sha256": "8167b29e588e69c432882dc9c772d6d64ba7bd5876db85a539a08638c283b2f9",
+    "source": "https://raw.githubusercontent.com/pydantic/skills/4de843281f5c2799548c39162b248141db03d39d/plugins/logfire/assets/logfire-icon.svg",
+    "source_sha256": "fa1ea08c2cf370851a0dda31a8eb09c2bfec6ad392eb7e771f20ca155de6fd1c"
+  },
+  "logrocket": {
+    "note": "Official organization avatar, centered without enlargement.",
+    "sha256": "9692610340338c2e26489b0bd1326515228993a14b74219baea9b259a4f7ed49",
+    "source": "https://github.com/LogRocket.png?size=512",
+    "source_sha256": "44c2dc3913862afd13e26470d84b83b3738ec12de92b99cf417ea4f2a1739e66"
+  },
+  "longbridge": {
+    "source": "https://github.com/longbridge.png?size=512",
+    "source_sha256": "887bdabe04a216b95bc5a6b403f776231eb8f9946f64f0444a8bcdab618d9474",
+    "sha256": "1b328cbf7cc787331f2f00ab17bc354b51f4e2780e2f342bc91980ecdd759829",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "lovable": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/b6/46/7b/b6467b0a-91eb-c92b-c9dc-46abffa7cd6c/app-icon-0-0-1x_U007epad-0-0-0-1-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "95051e34337f421356370d8fcbe0051e292caa672a82b0c4aa12a8351801d905",
+    "sha256": "e50ce418e71d3f919713581d081698e1097ffc5e5a321fc35b7fbead259a9db7",
+    "note": "Official App Store icon for Lovable: Build Apps With AI."
+  },
+  "lusha": {
+    "source": "https://docs.lusha.com/mintlify-assets/_mintlify/favicons/lusha-14097d0b/bbZyyWQ78WmZY57w/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "6672a4dd488f5a4864a194cb11f7163635473144cfd5e94cf314a3841e787696",
+    "sha256": "7f4267a07ce69dba15deeabd9b1879fb1c8531c66c4983362504356bf977cf96",
+    "note": "Icon linked from the service website."
+  },
+  "magicpath": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://www.magicpath.ai/documentation/features/external-agents"
+    }
+  },
+  "magicpatterns": {
+    "source": "https://github.com/magicpatterns.png?size=512",
+    "source_sha256": "46eeef5fd31c6953c02c354e049fe462fcc049226fad7957a6c56f096873b581",
+    "sha256": "0de56ec4200a97eff8a3fb8f195920c41beb735ffdc12295add4336f42f7622b",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "magnific": {
+    "source": "https://docs.magnific.com/mintlify-assets/_mintlify/favicons/magnific/Wip97Ky32re5bOqN/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "f17f2892401dced2b394a0f89f1158ec4179d07cc62f8b12105e24b6b3f804a2",
+    "sha256": "6cbf591a18c110fa841159722f46cfa518ed5cd9c7c328f72f735897b452ee93",
+    "note": "Icon linked from the service website."
+  },
+  "mailchimp": {
+    "source": "https://github.com/mailchimp.png?size=512",
+    "source_sha256": "63631a9c4adb792138ef5ab63edcb658e84bc9785bd44f299ab9e2c10962cd6f",
+    "sha256": "c426c4201c42a9c1694b32e75c70e3c48a023581ff7f397b8cd2abda95fff434",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "mailerlite": {
+    "source": "https://github.com/mailerlite.png?size=512",
+    "source_sha256": "0c930668975c54ac6cffa4cb5ba54d695ae0ac45b906eb32a18c2abc133574fd",
+    "sha256": "b8e9c4519ea16e247201477911018917d6016321ffe32920f69548eedf80e47a",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "make": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/54/20/7e/54207e94-740b-20c7-9a53-a6884784f42f/AppIcon-0-0-1x_U007emarketing-0-6-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "483164f89e302c566aa9ac7f9966b84a1096f76d0c4e988a059c33ef252e28ae",
+    "sha256": "94bee959e53a651ba49dcdc20f2e9d1f6f65ac57eb8010521cb0abf1532c2c03",
+    "note": "Official App Store icon for Make for iOS."
+  },
+  "mapbox": {
+    "source": "https://github.com/mapbox.png?size=512",
+    "source_sha256": "3c56dbef8ebda7a4d462205682a4be3f9832d8ac10207917244a2cd9ed0bcc92",
+    "sha256": "f0780a9c6059fa30318b05a7b431f2e4aea2a03bb05625fb283fd891c535a8d0",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "massive": {
+    "source": "https://github.com/massive-com.png?size=512",
+    "source_sha256": "daecfb9219f3952ce760a46beb3e17a9b89a2eb2260d619f829a35a415c07a41",
+    "sha256": "31a7026fe00d815c1c17c5210a410eadd626d747152239c208b03f5fcd106309",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "maven-bio": {
+    "source": "https://mavenbio.com/android-chrome-512x512.png",
+    "source_sha256": "fc472e351d2ccf9754d7e2b62b6210ba7851f6da2916420715fbda29612c8928",
+    "sha256": "4b019a59917df7b32063c7f9d623dc9568b5310149aae67e74532f2335b652f9",
+    "note": "Icon linked from the service website."
+  },
+  "mayar": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://mcp.mayar.id"
+    }
+  },
+  "mem": {
+    "source": "https://docs.mem.ai/mintlify-assets/_mintlify/favicons/mem/YlDIdVjHL79F2fo4/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "dac5435192aa2269e807674a3cd8b69919db176a8d90c344806cb03d91645f52",
+    "sha256": "03eec032931363166900f7cbbc12e5d6cfbc60f5cee169b02ea18410e8042397",
+    "note": "Icon linked from the service website."
+  },
+  "mem0": {
+    "source": "https://docs.mem0.ai/mintlify-assets/_mintlify/favicons/mem0/d_RkXckv7cNYdok2/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "38202735c09dd40a4ab3de7ac40d1535dce8e3159b7a25cc68ffb4a376b3af75",
+    "sha256": "ee0a5175c02cf66aae7ed42dcd403ef32a3c2d513171da02eaf0fb5be5f9048f",
+    "note": "Icon linked from the service website."
+  },
+  "mercury": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/07/dd/68/07dd6803-2c9b-a035-5eda-da25d2fc76af/AppIcon-Release-0-0-1x_U007ephone-0-1-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "1701a1180c5161aedc22e11ed8292a423cacef6f4a41ba6c22a02115f46a60a4",
+    "sha256": "1219bafc3cad1babb52248c8287c4e5e678f42e2de50b33e0cac11200e1dfded",
+    "note": "Official App Store icon for Mercury | Bank Differently."
+  },
+  "mermaid-chart": {
+    "source": "https://github.com/Mermaid-Chart.png?size=512",
+    "source_sha256": "54a0357bc36aae8d748843cd95e223caafe6acb15858b83871f69dcc58ef4da8",
+    "sha256": "a97ffc98384f1c00d229144fb0b781ab3ef57049cfe81d55f0920bdbf231eebe",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "meshy": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://docs.meshy.ai/en/api/remote-mcp"
+    }
+  },
+  "metricool": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/cd/fe/56/cdfe5606-a818-95af-3408-e2af0a8b8f6a/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "9ca2323ca44a9775afce0eaf88a063f4fb686ee11d531c9e1ca36f7a44aa7fc9",
+    "sha256": "e067d403658e4f7b7524defaef4f36cc905d4b272c30c0f7be64c77a28713042",
+    "note": "Official App Store icon for Metricool."
+  },
+  "microsoft-learn": {
+    "source": "https://github.com/MicrosoftDocs.png?size=512",
+    "source_sha256": "da6356b043c92dc591f7e52bbbca34c3e28bdd1d52644a18ea3729494b75562f",
+    "sha256": "bf9df8eb6d1b128ce92606c0461e659dea1837c185e74aae03113097f75ae2b1",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "mintlify": {
+    "source": "https://github.com/mintlify.png?size=512",
+    "source_sha256": "5bf346651aca4780eff06e94d894e86cbb484e7c5f5aaf01c6a06b1430f87b9b",
+    "sha256": "b1f6fc61f504d839399752b1da2a2fc804a203b4f061c42b725de098e579aeeb",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
   "miro": {
     "note": "Miro's official Google Play icon; the pinned plugin bitmap is 192×192.",
     "sha256": "e862c5f71d1b60e39d16d047e22fe1901324b18d761bdc11cc19121b8e7126da",
     "source": "https://play-lh.googleusercontent.com/iiWQLoknGzEwrau3skf-X5P8mEfjLvABFGT9Jz6YuZ9FLWCvTqrgfUpIa53sXWYh2cfOWtvRQj8GzPFL5FUl=w512-h512",
     "source_sha256": "82bff259eb346bc1f2aee558d0d6cc08b83ef2b3246a93a8c281ba97f7935270"
   },
+  "mixpanel": {
+    "source": "https://github.com/mixpanel.png?size=512",
+    "source_sha256": "3dc807f93e0c3daa6fdacbc76b701ed13d8e674ea93bbbf336afb6d1c7316073",
+    "sha256": "196ce4a5f9bdb3c4c5a750fc30cd5db720f4261a99f1f522944e0ac965056fe8",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "mobbin": {
+    "source": "https://docs.mobbin.com/mintlify-assets/_mintlify/favicons/mobbin-552e5a20/XL1DcIPhOVyi8MlG/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "f5a177ea78d72ea88eceef69ebcb8cc7ec9d8a1a7bf6fe1f3b0d9d15179aa377",
+    "sha256": "b9f74c501715dc43932334fa9c9fd106ffeabed099a48bdb502da45031cdcca8",
+    "note": "Icon linked from the service website."
+  },
+  "monarch": {
+    "source": "https://www.monarch.com/apple-touch-icon.png",
+    "source_sha256": "e85cda4b93663dd12b200821d57cfb4704198fc8a85a07af760380736511e365",
+    "sha256": "7bfc34b88a313695632aeae31e92c95441b156a70f8a751b61b6582f1a5bea89",
+    "note": "Icon linked from the service website."
+  },
   "monday": {
     "note": "The mark from monday.com's own plugin repository, on a transparent background. Its app-store icon has a white square behind it.",
     "sha256": "198d4ecc6fcb33bf18e1da84b215d69f902b32ff907ad813b65a1bfa55b7f635",
     "source": "https://raw.githubusercontent.com/mondaycom/mcp/c3034ec0ad1cd5c90f5863535543ad955bacbb2b/assets/logo.svg",
     "source_sha256": "b9f6c653091c78d3ea7f09446f0983799ebd2fdefd6f60780091e1ffc6f2b87a"
+  },
+  "monid": {
+    "source": "https://monid.ai/apple-icon-120x120.png",
+    "source_sha256": "3541e282f379e08973475bc35f878b3b161a21fa3742039f0d3c84cce3b6991a",
+    "sha256": "f745305d4298a3372d5863e70c15a466740452f194b026139def3dffd65ccdc4",
+    "note": "Icon linked from the service website."
+  },
+  "moomoo": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/ef/c4/2d/efc42d21-5214-1ae6-5c53-39bdd38897f0/AppIcon-MooMoo-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "522d4779b2ef7cf7fcc0b6b5e32369595d63cac73cadcf33019eb2ddde8a2367",
+    "sha256": "c4f245db60f1d0ce2657c24fd571563c45619564b6721c21dbc3a97b05308345",
+    "note": "Official App Store icon for moomoo: Investing & Trading."
+  },
+  "motherduck": {
+    "source": "https://motherduck.com/apple-touch-icon.png",
+    "source_sha256": "ff5203442f0da13122fd95d64e68f6949d10f7686aaf2ee9a04f39a8b9e61da1",
+    "sha256": "f5d323f5e432fa553583a8bfb4be3dd37e172d43d7c0cea1e002111a426b359b",
+    "note": "Icon linked from the service website."
+  },
+  "mural": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/3d/f8/b8/3df8b8e7-1d71-bf63-0bb2-c1d56562481a/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "ae885b22915eb9899b0386144e2c4a8cb89c8620a4ece12a9337a9b95e9e24d0",
+    "sha256": "57305b3e879a66e01ad58c74f15b7403b94e147f200a4d4d586d03b20f110d00",
+    "note": "Official App Store icon for Mural - Visual Collaboration."
+  },
+  "navan": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/db/7d/c3/db7dc334-7146-14a3-7ce8-d054d5e930c1/AppIcon-0-0-1x_U007ephone-0-1-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "1e0fc7b78e354757fe666c23f5f54f82a8870689637f0758056ad9ac20fd67e8",
+    "sha256": "b9e63364ff90679d6e5429b0848d437dcf74689b5ef60c14ab23f0b8b1434482",
+    "note": "Official App Store icon for Navan."
   },
   "neon": {
     "sha256": "aec2925272fac1a7498e9d159422b504332decb4e4d12a7cd0f92ca0b5055b4a",
@@ -148,15 +1336,129 @@
     "source": "https://raw.githubusercontent.com/netlify/context-and-tools/ad0f24fd0e373f67a7db9d28b9dea81c6ca67aa6/assets/logo.svg",
     "source_sha256": "648078f838c6b1cd3e1db940120f32834bb02ce0fc777973ad963e84c5edb5d2"
   },
+  "new-relic": {
+    "source": "https://github.com/newrelic.png?size=512",
+    "source_sha256": "7be98338c5209cd3f090f39e9e6157029ca21d7b98aeba43dea5adb9e52f5a18",
+    "sha256": "ce658183121184683fb63f0ce2d3ae98f3c9af71ee610c2dc9e8fea2abd9bdd8",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "ngrok": {
+    "source": "https://ngrok.com/docs/mintlify-assets/_mintlify/favicons/ngrok/EDFj7szN2_Vn64sM/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "d1e07de98ca5785040764bbf510e2ffe04e756fdc45d924615bde0219a15bfbe",
+    "sha256": "1d38c24ec1351670d9e948a90a52e45b4df9a31a34ffb699b01ae27d06bd40f1",
+    "note": "Icon linked from the service website."
+  },
+  "northbeam": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/cd/95/fb/cd95fbe8-891b-ca95-9af5-e9acb7ff0ef0/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "5cd4e2e96aaeae2dd7b4134e9a60fc7e9f8b8fd6460f4b448c2dc9963c15ce2c",
+    "sha256": "bcfb9eee33ba28676e64109f3256ae918208f4cfecf2215ceee50870c010ed04",
+    "note": "Official App Store icon for Northbeam."
+  },
   "notion": {
     "sha256": "9d807d2a34fcbe7ef991c6a9d2a96ea0b017a4ac0331ca7a9e3ae0af81813eab",
     "source": "https://www.notion.com/front-static/logo-ios-v2.png",
     "source_sha256": "c5f36638af616579948b2255d14762cbf5d529f160db0710a791943da09d65a6"
   },
+  "nuxt": {
+    "source": "https://github.com/nuxt.png?size=512",
+    "source_sha256": "5606275f7a80a0ddd4f4a699f46690785ca2088c42dce1eafe7d937900820f9f",
+    "sha256": "92f44a00901ccac201041d88417f8d4f446fd80aa14644ea3973edc47ecb2675",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "omneky": {
+    "source": "https://www.omneky.com/apple-icon.png?d8a84d4718fb7002",
+    "source_sha256": "ed199c5ccea843ed37aea698169357449bc854c4123d0f582416d2667aca6891",
+    "sha256": "2f673b6ddafb62bdc6e8523af8d7beb10136eae062ec4eb48d05908ba1e0b0e1",
+    "note": "Icon linked from the service website."
+  },
+  "omni-analytics": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://docs.omni.co/ai/mcp/claude-code"
+    }
+  },
+  "omnisend": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://api-docs.omnisend.com/reference/mcp-server"
+    }
+  },
+  "onehaus": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/76/7d/72/767d72a9-9d1c-60dc-976f-3390b7bdc977/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "22720417a839c00d17d208def8d56a3ba42aad1ac760408a57c900345802de7d",
+    "sha256": "ee91f1f67a341aa3cc6abd1d2eeff797592e239c33f79e23bd6ab06fb2ed1b3c",
+    "note": "Official App Store icon for OneHaus: Household Organizer."
+  },
+  "openai-docs": {
+    "source": "https://openai.com/apple-icon.png?apple-icon.3o0tf8iy4mx7y.png",
+    "source_sha256": "20e104394082ee2d501a2bd118ec36b8ae8bcf75c8ab5dee51c3a361e34f6837",
+    "sha256": "bc0a57bccaf0c605abe8a807abe8084c3b4b6b484600a61f4c3dd1476ced3c6d",
+    "note": "Icon linked from the service website."
+  },
+  "openalex": {
+    "source": "https://help.openalex.org/favicon.png",
+    "source_sha256": "dfb2cd7139197fdfb98507802d762d4f9df8c363feb41adb38ab315a26e91a29",
+    "sha256": "5fbf726d13cf490ad6e73a606214bf6a1a76808dde4e4528f91543dc059228af",
+    "note": "Icon linked from the service website."
+  },
+  "openart": {
+    "source": "https://github.com/OpenArt-AI.png?size=512",
+    "source_sha256": "73097689937fd7bad8ed2a269d9cbe94a375c63590ec88766eea5db8fc6aee39",
+    "sha256": "f6a7e00fb72b15701de3778923089a6f176dd6a300c02dc9b70dd25334949387",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "opsera": {
+    "source": "https://docs.agents.opsera.ai/~gitbook/image?url=https%3A%2F%2F962082859-files.gitbook.io%2F%7E%2Ffiles%2Fv0%2Fb%2Fgitbook-x-prod.appspot.com%2Fo%2Forganizations%252FxAKF3SnUM9mmjVhb3C0l%252Fsites%252Fsite_otbN7%252Ficon%252FWBPs2fmoJGhdloNyvCJO%252FHummingBird%2520Logo.png%3Falt%3Dmedia%26token%3D0ddff258-1548-4762-8a7b-aa219312e6cd&width=180&height=180&sign=93a59bc2763c97d28cfdbebb13db0aac&sv=3",
+    "source_sha256": "7d6d86df8eb848f363c4b83a8afe983b1847a3f553c7b0fbaea822dfd13ba46c",
+    "sha256": "35f7cf7db87497e8da63bbb9024a7fca1b40b7a7206b27a03664afe4f24e354e",
+    "note": "Icon linked from the service website."
+  },
+  "opusclip": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/4d/3b/ea/4d3bea85-e49c-4976-2994-d9e28adc7639/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "578aa4b317a8272537719a2a0d3b90b283584aeb80da6aacc2b5f4611e18341f",
+    "sha256": "318beaabef711f5fcc73a348d9e8dcae2c384313e3c72646986cf558426e25d8",
+    "note": "Official App Store icon for OpusClip - AI video clipping."
+  },
+  "oreilly": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/97/bd/9a/97bd9a58-42ee-08fb-61b3-31cc9e028acb/AppIcon-0-0-1x_U007epad-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "932d10aa790c967424783264317592265cc1d87c5829a2e7833d047ae562a385",
+    "sha256": "20a5de2d394111fcfb6e71539980a151095c3b9718c1ae343003d359340ff064",
+    "note": "Official App Store icon for O'Reilly."
+  },
+  "otter": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/a2/0c/35/a20c35c2-89b3-5cf7-fcd5-9a76892c4bfd/otter-logo-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "47cccabf4ed647cef7894f6fc300169afbaeb88a671303b5cf8e1dd0c4e68908",
+    "sha256": "6be53bf046623d787f71fd98c7e27a543f40e96487a8c257939542bf49c8e27e",
+    "note": "Official App Store icon for Otter Transcribe Voice Notes."
+  },
+  "outer": {
+    "source": "https://outer.now/apple-touch-icon.png",
+    "source_sha256": "75643afb2ad79021755b26501c87c1b173380e5a3f700aa82ee1dc512c3046d9",
+    "sha256": "9d0c8d7f25a0046bb99cb5bd1de285f9f2ba20f232a960e2302d58f7c4e9b236",
+    "note": "Icon linked from the service website."
+  },
   "pagerduty": {
     "sha256": "53a2f7c704c8dea25ecef50a7505ca7adebb23196b18b336fe2d8f97df3706af",
     "source": "https://www.pagerduty.com/favicon/prod/icon.svg",
     "source_sha256": "cd5e1aab481e30ae9b874aa652011560aae097e411b38c76426743caf0518291"
+  },
+  "pandadoc": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/41/02/fb/4102fb0a-e77a-5503-f4d9-e82055ae4843/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "a368cad93b2481a7e4add150de47ac7d67a97c0dece5e18582bb5ae13f73fda6",
+    "sha256": "b9e2c5f3ee58ae5128a2ccb7f8cc87b63e96d7a8e4a22515ba839cfbe6cfdc63",
+    "note": "Official App Store icon for PandaDoc - Create & Send docs."
+  },
+  "paper-cloud": {
+    "source": "https://paper.design/apple-touch-icon.png",
+    "source_sha256": "e8dc40642957fcf5b6f7efd0d7faa94b5a7d4ee9ccd4280a7b1745cf41701b47",
+    "sha256": "9ef3c2860d02f22ac0fc45184d91792ef16bab47baccee3848331215508388d7",
+    "note": "Icon linked from the service website."
+  },
+  "parallel": {
+    "source": "https://docs.parallel.ai/mintlify-assets/_mintlify/favicons/parallel-6fabab31-mtje7p526we/ZNRH8iM_vWv_wJYk/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "11767435749ba5416bc0b4d3455972719983444bd807b6c81ae467dbe165631f",
+    "sha256": "36508ba00351eaa67060d1e924485dcb068d40ae81871e8f045b12d9915b7ab0",
+    "note": "Icon linked from the service website."
   },
   "paypal": {
     "note": "The logo the vendor ships in its own plugin, flattened on white: its last pixel column is transparent.",
@@ -164,11 +1466,167 @@
     "source": "https://raw.githubusercontent.com/paypal/AI-Toolkit/89ac03f4f7fe27a45163ebeae44a61899735cdd4/assets/Avatars-Square-PayPal-RGB.svg",
     "source_sha256": "d1446cb495c57b528ec652faed428227b88f55346a51de0aae8648440d769e75"
   },
+  "peakflo-spaces": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://spaces.peakflo.ai/docs/mcp/"
+    }
+  },
+  "pennylane": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://pennylane-mcp.readme.io/docs/getting-started"
+    }
+  },
+  "perplexity": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/fa/86/09/fa860938-23b7-bed5-670b-f0136908f7a4/AppIcon-0-0-1x_U007epad-0-0-0-1-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "0ed32155e504b405ae17a8e46533e171e5b1d3f92f481ae7d7590b732fa25793",
+    "sha256": "388559fbf96a5a85b1e9e0a51dc5a181cf9ced1e8796125d989fe86487bcdfe2",
+    "note": "Official App Store icon for Perplexity: AI Agent & Search."
+  },
+  "phantom-connect": {
+    "source": "https://github.com/phantom.png?size=512",
+    "source_sha256": "02af9fea9323f7a6cc780b41f77513835541a02570e8aec67f7367970edd9449",
+    "sha256": "4e548667636161c9124c2a1336254d769a67ff1517bdb76b6582c0d86a659ad4",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "photon": {
+    "source": "https://photon.codes/framer/images/USAoq7kC2cVRVRlromUpxkzPw.png",
+    "source_sha256": "28134b6075df65c1ca1a042e7e555704e3eda19a79c17e9b82b7a60920ab4710",
+    "sha256": "f8f90d42ace06cb2e14fef70022bcc6bed63e3b210057c2016393a3f8f4ea25c",
+    "note": "Icon linked from the service website."
+  },
+  "picsart": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/39/42/ab/3942ab53-0880-cd72-7d72-94410d218dad/AppIcon-0-0-1x_U007emarketing-0-8-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "25a6ad42f71ff3f6930792751823e4d58081b966adf01b61db213dc19d616135",
+    "sha256": "139336bc725b149aef49fc2716ebfc0e825fc2d9627fe2ff62eec3d884bcc587",
+    "note": "Official App Store icon for Picsart AI Photo Editor, Video."
+  },
+  "pinecone-docs": {
+    "source": "https://github.com/pinecone-io.png?size=512",
+    "source_sha256": "4f0f4fc86a618739795ab11a8fdaa61f691330044c99deb32324b9602c96672b",
+    "sha256": "d87d07576c039119a1a7975dc171038767fd56e83905595315ca372925e866f5",
+    "note": "Official GitHub organization avatar."
+  },
+  "pipedrive": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/fd/5c/d6/fd5cd688-27c9-efd4-1fa5-f7922792f378/AppIcon-0-0-1x_U007epad-0-1-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "c7ecf2f7cf46e6a260a22f77096ecf7e40bea92a47daa168ba499966a0c37757",
+    "sha256": "1752d549b2e7ea592c7344a3909154b7403cdbc85f430f920a4b0a5add40b9a3",
+    "note": "Official App Store icon for Pipedrive – Sales CRM."
+  },
+  "planetscale": {
+    "source": "https://github.com/planetscale.png?size=512",
+    "source_sha256": "25aae8236b760e95b37bf09461e8de188b84b37ec7976d307ae7fba8df833816",
+    "sha256": "4c311521a7cd1c5195c91a5b52f556e59e04c7ad499221a5d85b6e3e62ef046d",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "planningcenter": {
+    "source": "https://help.planningcenter.com/favicon.ico",
+    "source_sha256": "4e06af81e597a7abceda7d3421050fd904b46c4c9543c6eaeae5d523ddcdd36b",
+    "sha256": "226e5ea78adfb371145fd0ccf3e29eb950c7b8b9f9b85b488001cf16ec8024cd",
+    "note": "Icon linked from the service website."
+  },
+  "plaud": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/7e/c6/21/7ec6216a-e013-8f81-f1c1-35dd929f347c/AppIcon-0-0-1x_U007epad-0-1-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "f5c16bfaa9c588b3cda1a9223864666c3df52fdd96aad67a3ff918e10272ee01",
+    "sha256": "56ffb0e05441fd9c2e57f060a1683a72dd76a0cbd065c8188074d2900a81239c",
+    "note": "Official App Store icon for Plaud: AI Work Companion."
+  },
+  "plunko": {
+    "source": "https://plunko.no/apple-icon",
+    "source_sha256": "fe8e67a155a0a1cdc0ac9f481b4c9119ecfdfa19d33d6d7ad6cd245406e5c3cc",
+    "sha256": "6b220b6f3ebfb2f2da995b5f9e87faf77c297ee4c0c1bb82ad3598dd415620bd",
+    "note": "Icon linked from the service website."
+  },
+  "port": {
+    "source": "https://docs.port.io/img/logos/port-favicon.png",
+    "source_sha256": "6384d8f4996d7609acb6879ea3285d0ee1ce5871f0e2bcbea16a5fc7c88a3fed",
+    "sha256": "1601d15c329df18aa9092cd2a9861665ad5410ddc82e176b6afe8339536f4c40",
+    "note": "Icon linked from the service website."
+  },
   "posthog": {
     "note": "PostHog's rounded tile. The untiled mark has a black part that disappears on dark backgrounds.",
     "sha256": "161c1504caba1f8f6176bc9a3164ddf4d79e69c6e85f78a84d911e0ec2b58f24",
     "source": "https://raw.githubusercontent.com/PostHog/ai-plugin/6e7d8999b73719043ec56d9c066e7093b9a55861/assets/posthog-logomark-antigravity.svg",
     "source_sha256": "c001e52a8f1a66b8526d1824fbce9fe511dc1684d7ec52c73f8b892874700c69"
+  },
+  "postiz": {
+    "source": "https://docs.postiz.com/mintlify-assets/_mintlify/favicons/postiz/7ex-qxyRTSZphJ2G/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "743019f9327aed9a0f715d1c921e0f96251a9a1a0146e0237d0de66417b01036",
+    "sha256": "332a0bad632c4def82f495e7e295f3812bde7284f237d7b2615af74c782c3536",
+    "note": "Icon linked from the service website."
+  },
+  "postman": {
+    "source": "https://github.com/postmanlabs.png?size=512",
+    "source_sha256": "0530b84dbc38496ae24757bf3590ee0ac4d646ed2106f9b569106e959d78f86e",
+    "sha256": "a9cd95db0bb2b33baf0617b973e18ed70376819dc2fc0e35b917dbdf62393468",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "postonce": {
+    "source": "https://docs.postonce.to/mintlify-assets/_mintlify/favicons/postonce-87a0d366/LQL07TSWdk7PF3mo/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "c880132fcfd6a3438073017de06d217284bb87e1c46546e1474eaf6f9ac188b1",
+    "sha256": "25626704038c69be0526c6869d76b0a72e9b9f40e11b9dbaf39f3a52da67929b",
+    "note": "Icon linked from the service website."
+  },
+  "postsider": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://postsider.com"
+    }
+  },
+  "prisma": {
+    "source": "https://www.prisma.io/docs/apple-icon.png?apple-icon.0l3e523qg4j7e.png",
+    "source_sha256": "9bc8c4234fcbc53b17c3e8543195e11dee1e142ea54f7ec25804e41b5cd7e1e9",
+    "sha256": "2bcd651c135b99f35562e8db3c9fb1e4ff668c73cc772e8544cedc6d1c334684",
+    "note": "Icon linked from the service website."
+  },
+  "profound": {
+    "source": "https://docs.tryprofound.com/mintlify-assets/_mintlify/favicons/profound-37face47/Q1dMJpKvzw6s9pGb/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "9c9bd042acc499bcb09457a211f1968ff9c0cbf26d9456e259db37da93df25ed",
+    "sha256": "4fe944efe2d1592ba0b3dc3bc63687648704044a6ca0d39c4fd0d6f647351341",
+    "note": "Icon linked from the service website."
+  },
+  "public": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/11/b5/fc/11b5fc21-2112-d44a-88a6-d8ecd6cca457/AppIconProd-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "132f90c37149735b23e409ac639e24b21e0fe819f985f22c7ac7ad30e3739f4f",
+    "sha256": "6ee8e99eede69dab7b00324a965daedeec9c2aed88119d796387de8ab8b10124",
+    "note": "Official App Store icon for Public: Invest & Trade."
+  },
+  "pulumi": {
+    "source": "https://github.com/pulumi.png?size=512",
+    "source_sha256": "a2f527ec821c7dd0f5f6a5ae05b8401bfb13cc2e18e8e93ebe81db7aecd95333",
+    "sha256": "7d0836ec1532f08a7331cc1aedd59267b38956297a05891db7eb8721061a8fef",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "pylon": {
+    "source": "https://cdn.prod.website-files.com/6a2c6d7ab6674379553c0824/6a2c722c63cfe1af0f3302b7_webclip.png",
+    "source_sha256": "992c08f0be8a53a1ab041e5f284357087aa85ed672c2a65b198b2e3bc3fff722",
+    "sha256": "343961fb1a12a4b67dbe61949f4cc079d563f630d98f5277605086ee23fe403c",
+    "note": "Icon linked from the service website."
+  },
+  "qdrant-cloud": {
+    "source": "https://github.com/qdrant.png?size=512",
+    "source_sha256": "d828304c83ff121f34212a7960c5f86eac715621d972d22965f51cca1ab8770a",
+    "sha256": "32dbab071e3acdb12f47fc02b595dbfc9b484ac4468d68c168f219f332541ec6",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "qdrant-docs": {
+    "source": "https://github.com/qdrant.png?size=512",
+    "source_sha256": "d828304c83ff121f34212a7960c5f86eac715621d972d22965f51cca1ab8770a",
+    "sha256": "32dbab071e3acdb12f47fc02b595dbfc9b484ac4468d68c168f219f332541ec6",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "qonto": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/b7/0e/3f/b70e3fc2-fa7f-6cd9-2e92-4a70c50740bd/AppIcon-0-0-1x_U007ephone-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "4bc2c268f824f4486067d3db57b454c79d718d998ba1b237cf1c1cbc5ac70a53",
+    "sha256": "f64858ae71a9e8f2f37780fa9afd27e7ff65622d09dec0e01bbd33aab262978d",
+    "note": "Official App Store icon for Qonto - Business Finance App."
+  },
+  "quo": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://www.quo.com/docs/mcp/connect"
+    }
   },
   "railway": {
     "sha256": "d88163df31aa8c9fee0566b754b6ccab768f8e93a0696699be975d6fb43fdeb9",
@@ -176,11 +1634,173 @@
     "source_sha256": "b02d5fa9e12d74e6bebbdb771f100c47f64600da89835a742602c530d5ffd6a6",
     "note": "Cropped to the tile, without the source's empty margin."
   },
+  "raindrop": {
+    "source": "https://github.com/raindropio.png?size=512",
+    "source_sha256": "0e4fbceace2c0533e226769c8291dd047482fe40257381ff5a156176871ae184",
+    "sha256": "33ca176312bede929aa832ab03031fb904e5f99d7327a203ca5a82883f357b4c",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "raygun": {
+    "source": "https://raygun.com/documentation/apple-touch-icon.png",
+    "source_sha256": "5fa0d1730bb17e8b16d4bf12031b3ec3bca558a8ec0971253fe9fd7e69436ee6",
+    "sha256": "fa6019a038a332d5aae9a2f5ddd794295ff58b87b1f3a0aa8d58e74b83df823c",
+    "note": "Icon linked from the service website."
+  },
+  "readai": {
+    "source": "https://cdn.prod.website-files.com/614e5e239ea0f25fe5b6a797/615f71de842b191ea061fda6_ReadLogomark_256x256.png",
+    "source_sha256": "12f4e478c92b472b7d0afcb1b9dd02f305e4f27d3b23b8a95b07cc15b1898010",
+    "sha256": "908d0d8f04a7d1b6c9ee62c2723cbf0e375715d4f93a78c6ab57c9a8326e7de3",
+    "note": "Icon linked from the service website."
+  },
+  "readme": {
+    "source": "https://github.com/readmeio.png?size=512",
+    "source_sha256": "e75e89941c5bd966ab6f552ef49a8ab26bc0042f97b07770b4acef563cc17f95",
+    "sha256": "9d367ca27b977ac981b9fe20b4198638f0d1ab311eb115ab480dff89208e781d",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "readwise": {
+    "source": "https://docs.readwise.io/favicon.ico",
+    "source_sha256": "cfd8bc6c75961b9316f43dc0a1e6f638b904e853a8b35a2c3c748e7a7e5b7dc3",
+    "sha256": "b5bd1b510f72aa5cf69d07aed6aeabfa93d864b6c7c107a8bee1b9176a0328c7",
+    "note": "Icon linked from the service website."
+  },
+  "ref": {
+    "source": "https://docs.ref.tools/mintlify-assets/_mintlify/favicons/ref/dS8wJGyZzUbcN0Fx/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "5dd9c24b5979e72ec101974131457ec5b532f2365291be100c307f684e821bda",
+    "sha256": "2dcc15724dbb21584c3860437cf5ee0ba32a983c0ef970e6daf6e9ed0718a20d",
+    "note": "Icon linked from the service website."
+  },
+  "refero": {
+    "source": "https://doc.refero.design/mintlify-assets/_mintlify/favicons/refero/GuKO8ArPChMgtcvp/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "5a2ee5adf01700f25181e439c8ca13a84cd6663422c407c77bce265f41b79396",
+    "sha256": "721b9c4c2426cf6e38d07c62a2ef7a070d56a31eda139bbbcaded57ceddd7e0e",
+    "note": "Icon linked from the service website."
+  },
+  "render": {
+    "source": "https://github.com/renderinc.png?size=512",
+    "source_sha256": "0a46faa1db86aba976ffcab2330d7487958d6ea5a06111eaef002a06ba415889",
+    "sha256": "e226b615b71ca8bb3804e3d958553c65f7ca4a2576643087ff09d53bbd16b799",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "repliqo": {
+    "source": "https://github.com/repliqo.png?size=512",
+    "source_sha256": "62f177274e43c484ceb046cb062f47726b232a122605078cef7b3c0f05a4dabf",
+    "sha256": "cecb777de0e1c31b13310e8a4db812a5d8d4f1b8fd82510f90d6298c1fd51b5c",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "resend": {
+    "source": "https://github.com/resend.png?size=512",
+    "source_sha256": "07ad787b88e754fefd218e12e2ad6d17c57f9851b94c465ab342a29c3aedbdd2",
+    "sha256": "e03a711a2692e4f1c34f691a801e0fcf6502a34a92ab95378da4dee6e8b91540",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "restream": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://restream.io/mcp/docs"
+    }
+  },
+  "retool": {
+    "source": "https://docs.retool.com/apple-touch-icon.png",
+    "source_sha256": "657ca8047ee69fa69423b7adcdf8a2efec86d3be85c01fd1c36778781a99816a",
+    "sha256": "3db31886773f19503f0e9ffb6c758187564754cc9b82dfa1503485a4ae575b7f",
+    "note": "Icon linked from the service website."
+  },
+  "revenuecat": {
+    "source": "https://github.com/RevenueCat.png?size=512",
+    "source_sha256": "114f8b51a4ef8fc816464f3fbb993c72afa578519f0e2fec3fdffd419ac382ee",
+    "sha256": "e9a220d108327a707d160057bd6a963500d98e2712dff90ed78ae2e86b469c3e",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "robinhood": {
+    "source": "https://robinhood.com/us/en/rh_favicon_120.png?v=2024",
+    "source_sha256": "c4ea320d4d98c12839db709b1e7e38630336fc423a2561e609ea5caa42e65cde",
+    "sha256": "1ed21f1d848df872ed8ce36fa74991ec4a4497d4c82427a45555ec7d6363d2fd",
+    "note": "Icon linked from the service website."
+  },
+  "rollstack": {
+    "source": "https://docs.rollstack.com/apple-icon.png?apple-icon.3k48mt1snscbc.png",
+    "source_sha256": "3b28782e6367960ab40ae72b2facfe71708d3a20fdfa1562efada5966944f86e",
+    "sha256": "f6be6ff4e0ab00494e573e846fd3b861b373d6a5f3a9a9e033cb61968553e80e",
+    "note": "Icon linked from the service website."
+  },
+  "rootly": {
+    "source": "https://docs.rootly.com/mintlify-assets/_mintlify/favicons/rootly/aIfj4fuxsr9m1Efg/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "ee487a8c652218a55e0e7e83fd92750e06e7f293ef5953a5551f824a4ddcf957",
+    "sha256": "408c8ab89125e209151cdb72858ed30d08dd8e270ae4749db55091d6428a4526",
+    "note": "Icon linked from the service website."
+  },
+  "runa": {
+    "source": "https://framerusercontent.com/images/iLkdBcHdkzPf8GpmcEGAhJpOJA.png",
+    "source_sha256": "d99dfa734d1132e5be4e1cc4bca4f9fc85002f6fdad81141c76c668efdef0c20",
+    "sha256": "e46b4b9a380f6ff81123b06aac994a354dce3d83c6c7392d68c734982073891c",
+    "note": "Icon linked from the service website."
+  },
+  "runpod": {
+    "source": "https://docs.runpod.io/mintlify-assets/_mintlify/favicons/runpod-b18f5ded/k8sh0AMSciZRKQUO/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "25c2eff483a2be2fd4ca405b9d24ce481e2902cfa884bd781d21f99f1f143f16",
+    "sha256": "751b262146597ed390224e313c0af629a69b8ba2238736a6ecf9b06d61a74a8a",
+    "note": "Icon linked from the service website."
+  },
+  "runway": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://help.runwayml.com/hc/en-us/articles/51931843164691-Connecting-to-Runway-MCP"
+    }
+  },
+  "ryze": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://help.get-ryze.ai/claude/connect"
+    }
+  },
+  "salesloft": {
+    "source": "https://help.salesloft.com/s/sfsites/c/resource/NewCoSalesloftSite/salesloft-signal-mark-full-color.png",
+    "source_sha256": "a09488677a3fdddef58359b270b9c8cf967249d5a408100400e57ea4fd6398aa",
+    "sha256": "561f06e1c652d82da97b76d8c14752a06b0e9c18c675f490d41b2569806a708c",
+    "note": "Icon linked from the service website."
+  },
   "sanity": {
     "note": "The logo the vendor ships in its own plugin.",
     "sha256": "0e97ec12075aa0b86ee7fdcea5f108df3794ce68fa687f2a515f579142cace93",
     "source": "https://raw.githubusercontent.com/sanity-io/agent-toolkit/28fe93318e5017f51b8e867afd8236745be93db5/assets/logo.svg",
     "source_sha256": "6c906e695bfcf004f7fee0b1d7388967da4a7c6a2c2f7935dac2576d04887c4c"
+  },
+  "scrapecreators": {
+    "source": "https://scrapecreators.com/apple-touch-icon.png",
+    "source_sha256": "038a3bedaa96e264eb3882055a24af62c081518ab8f5978948865ace2dc5cfef",
+    "sha256": "cd9b0aab5a392106887ee406c0b3e089a595bc9420b4a0cc5c651cb0ee5a6a04",
+    "note": "Icon linked from the service website."
+  },
+  "searchatlas": {
+    "source": "https://help.searchatlas.com/rails/active_storage/blobs/proxy/eyJfcmFpbHMiOnsibWVzc2FnZSI6IkJBaHBBLzFaQXc9PSIsImV4cCI6bnVsbCwicHVyIjoiYmxvYl9pZCJ9fQ==--1a879332318a0659bcbe6b28dfb4a00d936ba84e/images.jpg",
+    "source_sha256": "a83b258036f4429e1e046ae850ed8d07ce5978883c144848a5d63142aa5c8e5a",
+    "sha256": "6037929c48696d09c4d31f4b62ac50e555d9bb6cc3702619f276745fbddca32f",
+    "note": "Icon linked from the service website."
+  },
+  "seltz": {
+    "source": "https://docs.seltz.ai/mintlify-assets/_mintlify/favicons/seltz-5ef1e800/UnZxSzgmaFIilPTT/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "cd1667e992741e3a7380e7890fdcfbaa0e162cb2cf6bd6b494688402ccb7b15a",
+    "sha256": "d8e57d061a2456469ccd7f42c7f78f270b1e92c550aaf9c29c64cf3d3a4e466d",
+    "note": "Icon linked from the service website."
+  },
+  "semgrep": {
+    "source": "https://github.com/semgrep.png?size=512",
+    "source_sha256": "01f522d51079d9c01607e607bc500b8174f6348984173e488f44ed0885a6a714",
+    "sha256": "5c9378ba58fdb16f13deee8f808cc16ce84d2d349d991aebb2ba201fe5c46282",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "semrush": {
+    "source": "https://www.semrush.com/__static__/apple-touch-icon.fe16ae843d17.png",
+    "source_sha256": "f434313f7ba724388bef8a073327dbd32d71a7d8469c8922abb864dc7b3ca057",
+    "sha256": "6d0944c723b860dce48f0347721511db5be08d0eb2d5e5b565d77012eefc6637",
+    "note": "Icon linked from the service website."
+  },
+  "sendhour": {
+    "source": "https://sendhour.com/static/brand/mark-192.png",
+    "source_sha256": "855a6b6f04fedfb737ab29474a50ecfb0ca471ec4d52f98ba353cc8fe113b45e",
+    "sha256": "86cb7adb18efa34f7a0745484bbcce3e674f3fe14972beab6d13ad18d220d4ca",
+    "note": "Icon linked from the service website."
   },
   "sentry": {
     "note": "Rendered with the background color stated in the SVG itself; the smaller untiled variant disappears on dark backgrounds.",
@@ -188,10 +1808,106 @@
     "source": "https://raw.githubusercontent.com/getsentry/plugin-claude/d2388177a1d6b2726d55befcb829908bda149ed8/assets/logo.svg",
     "source_sha256": "e5935afc31e5084860e5ddafae804b0620d38345bd09250c9ef081edae0ef733"
   },
+  "seranking": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://seranking.com/api/integrations/mcp/"
+    }
+  },
+  "servicem8": {
+    "source": "https://cdn.prod.website-files.com/57d7ef8b3d16a9a554f037bf/57d7ef8c3d16a9a554f03886_webclip.png",
+    "source_sha256": "2f9fcebe6455fda8e56fbae96a0121e993defa33b1295d3dc5bbcf4d2a040061",
+    "sha256": "724e4a2bb25930f7d172aaeab1c6b828e7cb6d38ac38aed8da96784dd5dc1df4",
+    "note": "Icon linked from the service website."
+  },
+  "shipstatic": {
+    "source": "https://github.com/shipstatic.png?size=512",
+    "source_sha256": "3f03bb4f0502b79a34f27f91778f2b3403f1e3215eddde983dfa69dc5c93e397",
+    "sha256": "f18884dfd6b4a26ac045bb480b36e8b0b195018d55fb548d29338b172f162711",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "shop": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/66/8d/82/668d8208-4547-f94d-de07-6f62199c36a3/AppIconProduction-0-0-1x_U007epad-0-1-0-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "88a09bc2230280093a91f8f0d3bd02e493cfefb5842af273d1f790f98111a6e0",
+    "sha256": "4ef614d23c041257da227de6618faa2191e7294aadb9d06f9331eca6423bca48",
+    "note": "Official Shop App Store icon, color-quantized to fit the package size limit."
+  },
   "slack": {
     "sha256": "7735633d19e01d5b3d59c55fb341ad894a2b84b351709b4f5720599c30a1ebc7",
     "source": "https://play-lh.googleusercontent.com/C9w-zv2PzpS-Rr9L8PUveRfv36lfYiB2kPKiEy45ucveIYMCoUW1nKQls5VxXSJyUsNxC_s7nFqpIAbqlLbSKA=w512-h512",
     "source_sha256": "1f4326c20819c5856f1e5146ac91a7ffc17717e3eb01b0729d9b142bf4fdde4e"
+  },
+  "smartlead": {
+    "source": "https://api.smartlead.ai/mintlify-assets/_mintlify/favicons/smartlead/nfHT53KN2IkDRvL7/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "4d23bd2c47b54b1ed585dbc60267007eeb5d5e09870ef7b5a2278c9fe57a45ac",
+    "sha256": "ac1ff96d8a242c41ccd463375a2feff3f952a01e72806af4789384d1c60a96f3",
+    "note": "Icon linked from the service website."
+  },
+  "snaptrade": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://docs.snaptrade.com/docs/mcp-server"
+    }
+  },
+  "snyk-docs": {
+    "source": "https://docs.snyk.io/mintlify-assets/_mintlify/favicons/snyk-user-docs-internal/Z7paITLBomwWtmLz/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "cb23be1b893de5b03935ddd8e06bc92e09e7159bbaf6d4d2a72396953c201308",
+    "sha256": "32fc6b23f7d264435b7b7965d2f98b76e359b9ca2b014417f83799d7387612ed",
+    "note": "Icon linked from the service website."
+  },
+  "snyk-evo": {
+    "source": "https://docs.snyk.io/mintlify-assets/_mintlify/favicons/snyk-user-docs-internal/Z7paITLBomwWtmLz/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "cb23be1b893de5b03935ddd8e06bc92e09e7159bbaf6d4d2a72396953c201308",
+    "sha256": "32fc6b23f7d264435b7b7965d2f98b76e359b9ca2b014417f83799d7387612ed",
+    "note": "Icon linked from the service website."
+  },
+  "sonarqube-cloud": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://docs.sonarsource.com/sonarqube-mcp-server/setup/sonarqube-cloud-hosted"
+    }
+  },
+  "sp-global": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://docs.kensho.com/llmreadyapi/mcp/custom/oauth-authorization-code"
+    }
+  },
+  "spacefast": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://api.spacefast.com/setup.md"
+    }
+  },
+  "speko": {
+    "source": "https://github.com/spekoAI.png?size=512",
+    "source_sha256": "a588a9b96606f45ba1974ae6ba3dad94d4dcd13aa17c3a83e71687d4d18cfc37",
+    "sha256": "1b129cff693661f95737514c8048d1b7e4286c7650d8d7e6aa51505e82318284",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "spottercode": {
+    "source": "https://developers.thoughtspot.com/docs/icons/icon-512x512.png?v=9881abbc204e7b36414a7621edcb1d6a",
+    "source_sha256": "2cf1463280699fce253c653f66a99b5645fc11dbfb30a83e7d9918e582ac4824",
+    "sha256": "67e12170ec2d15ff196173de77f63e42054998af9e867e8c0eadb6db2cc156b3",
+    "note": "Icon linked from the service website."
+  },
+  "sprites": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://sprites.ai/mcp"
+    }
+  },
+  "squarespace-domains": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://developers.squarespace.com/mcp/tools/domains"
+    }
+  },
+  "statsig": {
+    "source": "https://statsig.com/images/favicons/favicon256.png",
+    "source_sha256": "326e420db748304465618e09a827d194c1b56f0dc385441e4bf41b9ebdf1c0da",
+    "sha256": "b8086b2b77558b9d15a7ad8cf9ae74deb54862691954c4e50d5f8d583b26e977",
+    "note": "Icon linked from the service website."
   },
   "stripe": {
     "note": "The logo the vendor ships in its own plugin.",
@@ -199,15 +1915,297 @@
     "source": "https://images.stripeassets.com/fzn2n1nzq965/2phuvRabuaCNWJGPHi7EFY/c74b44260751b74905cf417e5886d757/parallelogram.svg?q=80&w=1082",
     "source_sha256": "7253e3eb4657773723a696a1f4ad9c8f62794191b9f09c1359db74a51d2d3ae5"
   },
+  "sunra": {
+    "source": "https://docs.sunra.ai/mintlify-assets/_mintlify/favicons/sunraai/LRMCLsYjFvskNvgC/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "6c2322525e8efce4c1b1adffae5ae680e571443a385ffff191f1e6272bc5bf0e",
+    "sha256": "42f1707e258648a9387edbbce02d2aff74a9f349d11ba7ed69679292270a3997",
+    "note": "Icon linked from the service website."
+  },
+  "sunsama": {
+    "source": "https://help.sunsama.com/apple-touch-icon.png",
+    "source_sha256": "f866a77d6edc503b6b345bdb9171f0b2d28d4add8b97d7fa0486c6f614b13d4f",
+    "sha256": "727c3c03673d834fbddb46a3b33cc4c55d33dc7f4619160e2dff6ade0a855a96",
+    "note": "Icon linked from the service website."
+  },
   "supabase": {
     "sha256": "d645aa9f649d13cd12b19c1d9c864f0163ad5331da202a68b90d9272a4430278",
     "source": "https://supabase.com/brand-assets/supabase-icon-green-transparent.svg",
     "source_sha256": "eb9ffcd100ad26228a578100ba7cbfc5b383e4995338d122abdc6a3b4d210ed3"
   },
+  "superhuman": {
+    "source": "https://superhumanstatic.com/super-funnel/main/public/images/v4/favicons/superhuman-apple-touch-icon.png",
+    "source_sha256": "424ece9611512e6b6aaa536f64f186bdb5f92d96f8126d1eda137176dbce1122",
+    "sha256": "caf2232ee2fbce32800a8c867b69bcfc9b80708840865bed894d22ee500dcc70",
+    "note": "Icon linked from the service website, placed on white to make its transparent mark visible."
+  },
+  "superlist": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple211/v4/8a/76/61/8a766129-5207-2049-9216-ba0000d23095/AppIcon-0-0-1x_U007epad-0-1-0-P3-85-220.png/512x512bb.jpg",
+    "source_sha256": "16b7da91840778d450dcb490c027a4ea8c2355bb88bc199fac2880c1e6174214",
+    "sha256": "e0610ff2c44c33b340e030823d2a613d77258f7a43ec2e8d779e1227fad4e6ff",
+    "note": "Official App Store icon for Superlist: To Do List & Notes."
+  },
+  "superme": {
+    "source": "https://www.superme.ai/apple-touch-icon.png",
+    "source_sha256": "0cc952270c6089983f0ef4ebbf0a82cfc9297e5728fc820505e42272eafe9e8d",
+    "sha256": "fa72dbc63a4e031d8fc9840b6bc65ed3f9d124dde91c6c8ec0d3a6e7aba07686",
+    "note": "Icon linked from the service website."
+  },
+  "supermemory": {
+    "source": "https://supermemory.ai/docs/mintlify-assets/_mintlify/favicons/supermemory/GrDCAjqJehqOwU42/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "b697197489be355d8fcbc53b3b6f581b2e809a49f9cf43a572f86ae2b7341142",
+    "sha256": "21cec54a7f5d07974fb6c8427ca267a5028b170a33f85f29d0b12aeca3c66c41",
+    "note": "Icon linked from the service website."
+  },
+  "surveymonkey": {
+    "source": "https://prod.smassets.net/assets/static/images/surveymonkey/favicon-512.png",
+    "source_sha256": "c9c9ac0bfc8750f69d07dcc52d14d0d8ffcd8edd99c65b86e9fc6fa126c079f3",
+    "sha256": "ad09783dcbd13f97995efeef523a3e6bf63ad30f14924cacf1469749734ec99b",
+    "note": "Icon linked from the service website."
+  },
+  "svelte": {
+    "source": "https://svelte.dev/images/svelte-android-chrome-512.png",
+    "source_sha256": "d72399d381486765846a5de8c9e5254f69f54e63f2725c7788a77da61bb3c4b7",
+    "sha256": "4aca06ce5011d97cea7a6047de27ef0977cfc7bd5e35e1537e8a7b7fe225bfd0",
+    "note": "Icon linked from the service website."
+  },
+  "syncro": {
+    "source": "https://static.helpjuice.com/helpjuice_production/uploads/upload/image/18776/direct/1734726685460/Syncro_Favicon_O.png",
+    "source_sha256": "b80633c8acd311bf938138a5010ce84bc9dafd8a816f4bc03b47b584aaeb435d",
+    "sha256": "e8872127580bb45d800415b7b362d9687a79e026bb4e4b325b535bee61e3ee96",
+    "note": "Icon linked from the service website."
+  },
+  "tableau": {
+    "source": "https://github.com/tableau.png?size=512",
+    "source_sha256": "521b9dcc129b822bf4433bf4b61addebb94b5a193ec936d54f9c5f59e498f201",
+    "sha256": "723e2165a1b303de3818c9ad6f9d1c97f6ffe904ee5fb24ffe8ad5d2b5a52b4c",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "tally": {
+    "source": "https://developers.tally.so/mintlify-assets/_mintlify/favicons/tally/GwnFY1zAokn6LpcE/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "4b2fc0b6e10d74034003851899462db2130c2d87c6bcacac90f4c7826ce7b6bb",
+    "sha256": "2b6e2fa0e72bba34f822f0378be3d3ba1b3c781d5461cd5474d262a554b302e8",
+    "note": "Icon linked from the service website. Placed on a white tile for visibility."
+  },
+  "taplio": {
+    "source": "https://cdn.prod.website-files.com/6939243f5769a4de787769c3/693fd25c10dab46c2d863cbd_taplio_webclip.png",
+    "source_sha256": "a08331873c0fface31a66ef8cce6a30033f14c2e4284139e50c6dec755081158",
+    "sha256": "eaf2310fe86ca0da09e45580a8f80bf0eb1dbcbf8070aa014fa1962f5594351a",
+    "note": "Icon linked from the service website."
+  },
+  "taskade": {
+    "source": "https://www.taskade.com/static_images/brand/taskade-app-icon-2026-12-04-192.png",
+    "source_sha256": "1abe2d5790a2bc579f3077d2748618b01456798c2d1e865e334418b978470ba9",
+    "sha256": "40b5c0bd0f1526598a710092306a67d99f56a79531e2f62c4795d333a4877cde",
+    "note": "Icon linked from the service website."
+  },
+  "taskaid": {
+    "source": "https://taskaid.ai/icon2",
+    "source_sha256": "0bb5c67b786bacf4f4277fc178a97a7c081256350ab19f0df3704806e4171fc2",
+    "sha256": "51a465fa4584591be0f00d9c67e5c6feae6799cce6dea73c19968d92cf9e9389",
+    "note": "Icon linked from the service website."
+  },
+  "taskrabbit": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/36/ba/37/36ba37ce-ba2a-c336-d3a8-2a6fc0a19ee3/client-ios-icon-0-0-1x_U007epad-0-1-sRGB-85-220.png/512x512bb.jpg",
+    "source_sha256": "38a6fc7d5aada9851d2cfc9250017a745ee477eb5bc9ed3ed3fbc8ea7cf03d44",
+    "sha256": "5421a2d6b71459aa4f5e1ba0b40beab6309094d9e721424253b876379ec31ad5",
+    "note": "Official App Store icon for Taskrabbit - Handyman & more."
+  },
+  "tavily": {
+    "source": "https://github.com/tavily-ai.png?size=512",
+    "source_sha256": "ccb1bdfd32a4ef042da4ec03a2d5a183b5cd34dd1daeb34ff023daa6a913cc04",
+    "sha256": "76cccb9535fc745609edcba284097829844d51a6376ef8b55fe17e4e4f41fb58",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "temporal": {
+    "source": "https://temporal.io/apple-touch-icon.png",
+    "source_sha256": "ff5de513673bf5cae99e336b18d6910abe24ddf1b04b43bbdbf87f845d09a05a",
+    "sha256": "72ae0715b763a98dce573b69caa3811ed2fcbe59317acbc49d4459cea55a36bd",
+    "note": "Icon linked from the service website."
+  },
+  "terraform": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://developer.hashicorp.com/terraform/mcp-server/deploy/remote-mcp"
+    }
+  },
+  "tessie": {
+    "source": "https://github.com/tessietech.png?size=512",
+    "source_sha256": "a3b03bea9fe8399075c01da2d4167ff528a229e86abc3c8000e71e0d109d78af",
+    "sha256": "fd69d61757153ca8af2f8f6ba4df1fbfb2665acc263df4a5a00059ae5b07b504",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "testmu-ai": {
+    "source": "https://www.testmuai.com/apple-touch-icon.png",
+    "source_sha256": "998b9ded992815fcdcc4b44a3920a4e79c17623857597d12304123c843f142ef",
+    "sha256": "e33bbdb54f523ca7cc63009b4936acb518560b3b7286dc6bbf22953828a2e75b",
+    "note": "Icon linked from the service website."
+  },
+  "thousandeyes": {
+    "source": "https://github.com/thousandeyes.png?size=512",
+    "source_sha256": "5d9da5b8c913fdbcc34c0a46db6cc25a6cdb54c44ca50663c769aad72702c3ac",
+    "sha256": "bfdf1c9190606ea7951777b25a6689f0db48f53004f59f39fd09001d21379588",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "ticktick": {
+    "source": "https://d107mjio2rjf74.cloudfront.net/web/static/img/apple-touch-icon-120x120.png",
+    "source_sha256": "7b73844c0e5139d8420b40387a58994997ea00462af19d584af0616195aa2da2",
+    "sha256": "15d60b591a527f37bff0b8c41cb8111b45f9ce2d511bcdeb9a215a9afdaef246",
+    "note": "Icon linked from the service website."
+  },
+  "tidycal": {
+    "source": "https://tidycal.com/apple-touch-icon.png",
+    "source_sha256": "e249d0ee722bce121c2655d428a1b675f331a79345ae1978840f77d8ba32aadc",
+    "sha256": "9caa384c3e11a89e17c207251a709777e00d6cc7b32a37ef05a111055fabbe37",
+    "note": "Icon linked from the service website."
+  },
+  "tiger-data-pg-aiguide": {
+    "source": "https://github.com/timescale.png?size=512",
+    "source_sha256": "d837171f1cb4d734b7202a9aebc96f078d53ebfe09e1c72beae6b38e22f215c9",
+    "sha256": "849d0b70c6ee639cbd608ded814a3ced108d0b8a4289f3f592a8a47ea029fbf0",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "timelinesai-whatsapp": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://timelines.ai/whatsapp-mcp/docs"
+    }
+  },
+  "tinybird": {
+    "source": "https://github.com/tinybirdco.png?size=512",
+    "source_sha256": "2022f66d444c76d3492b55ce2c59ecd7a20b9171b90563f031ce25e9206e2b35",
+    "sha256": "f433718cc4e8fb5388d703764a059aa5808816ed2f6f280aa07c8bb57fce5306",
+    "note": "Official GitHub organization avatar."
+  },
+  "tinyfish": {
+    "source": "https://docs.tinyfish.ai/mintlify-assets/_mintlify/favicons/tinyfish/05k5zsm6ySkMI6wO/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "f35ca19e9bf56cfdf5a08fc7793d2cee8bc2546ea2b4833acf235190206e607f",
+    "sha256": "b3b94eaa4f74c1d64619b18787ad95453f42b6233188231ec09655e7597189a9",
+    "note": "Icon linked from the service website."
+  },
   "todoist": {
     "sha256": "4c4e26a83eb5c78334ae67948764408c62f04d87edacb802b22a1f4a42d45c21",
     "source": "https://raw.githubusercontent.com/todoist/todoist-mcp/ba262902613daae6fa217ffe26ea419fd719cd04/plugins/todoist/.claude-plugin/icon.png",
     "source_sha256": "4c98567d3c74ff2b9d256d97a9dc04284c19d5b5c3894701a0a19b467b2a1830"
+  },
+  "tolstoy": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://developers.gotolstoy.com/agents/connect"
+    }
+  },
+  "tomorrow-weather": {
+    "source": "https://www.tomorrow.io/wp-content/uploads/2023/01/cropped-tm-favicon-new-1-2-192x192.png",
+    "source_sha256": "118689715978c915655b44b655b28c2f32483bad3c282e164f56555e9da8e463",
+    "sha256": "fbba4d1874d80fca664278b259f573a9d47f3e56ab1745cd06a38a2bbab4bcf6",
+    "note": "Icon linked from the service website."
+  },
+  "tomtom": {
+    "source": "https://www.tomtom.com/apple-icon.png?apple-icon.013bot5raqzkq.png",
+    "source_sha256": "d58b1bfb9e94a824a985d046a412f007ec65d11bfeb66ec427441e2113a61c79",
+    "sha256": "d5b10861ea2598197491d079d1e24fa526f398b64b6be2f32b94514d710e642e",
+    "note": "Icon linked from the service website."
+  },
+  "tradingview": {
+    "source": "https://static.tradingview.com/static/images/favicon/android-chrome-512x512.png",
+    "source_sha256": "35999d9930ee30eedf2746b47426cb031c9026afeb4efbcc66ef01f2d7375e83",
+    "sha256": "b501950099095a12b64fe7efa95e2f35d0a9c216fedfa7e06a847bece7ef9681",
+    "note": "Icon linked from the service website."
+  },
+  "transcribe-so": {
+    "source": "https://transcribe.so/icons/apple-touch-icon.png?v=mustang-2026-05",
+    "source_sha256": "d7d25f628c554330909f3bbfb68a904332a39bda8fe30327bb2903408aee8b6f",
+    "sha256": "4b66f50c76801befa25297e80407349219a2cd3e45906950a43bb61349ed143e",
+    "note": "Icon linked from the service website."
+  },
+  "transcriptapi": {
+    "source": "https://transcriptapi.com/brand/android-chrome-512x512.png",
+    "source_sha256": "f155e939808ea3e21a75e334f36500d2ecfbebf6d2a4ceb37fdd2c0c3d681754",
+    "sha256": "cfc7b8c0057e3c2823129ac40a4efb6e654e4702b069ea844091db51130cb78a",
+    "note": "Icon linked from the service website."
+  },
+  "trello": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/99/d5/07/99d5072f-914d-74ee-df82-fc203b986608/AppIcon-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "7d611b489e601ffbfce9531036df0ca81594cbe4da28c049b01fa1475e67d3f2",
+    "sha256": "776d94a2788f098dd379a80cbc12bc6198102df9e328360a2b48036a6d15276d",
+    "note": "Official App Store icon for Trello: Daily Task Tracker."
+  },
+  "tripo": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/0e/3e/7a/0e3e7a82-f8ff-7a5f-e6e6-a58b75af7851/AppIcon-0-0-1x_U007emarketing-0-11-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "31fafae8886b255387e186fe6889b961dc842193fc871f168f7a74bfaa75844b",
+    "sha256": "e1a24f2fed410a3f2c5265352fbd7705c5eac7a884b28d344dbe8614f6f659f1",
+    "note": "Official App Store icon for Tripo AI: 3D Model Generator."
+  },
+  "truthifi": {
+    "source": "https://framerusercontent.com/images/u37AxMviOa9x9r67PQkR35LJQ.png",
+    "source_sha256": "f3d09c7effbfd3b9c1c7200ae5076ca69225c2fc927b598ce97ba796859cd064",
+    "sha256": "f2531b4ad1a1e1a9c44aa8a49ddeb83e3b0ad14b277ca8d338842b4324bfa7e8",
+    "note": "Icon linked from the service website."
+  },
+  "trypost": {
+    "source": "https://docs.trypost.it/mintlify-assets/_mintlify/favicons/trypostit/myPBspfpFdEcFxqM/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "9f0ec2727cd69c80813acf46d5f3d954d21d9de29bb99434f096c72f7ad96726",
+    "sha256": "239907e8127a843499efc13bed6471b87c457cadc05301a77c40515eb7b8b91e",
+    "note": "Icon linked from the service website."
+  },
+  "turso": {
+    "source": "https://docs.turso.tech/mintlify-assets/_mintlify/favicons/turso/Iu9g4qZd-KNb0pxr/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "d133dbf01635b742858d704f929a54adf335bc56cb4e47e5463708620a2804d1",
+    "sha256": "ce8f5476f0768b85d73d5284a49310fb417e7ca495ae87095a88141979312c54",
+    "note": "Icon linked from the service website."
+  },
+  "twilio-docs": {
+    "source": "https://github.com/twilio.png?size=512",
+    "source_sha256": "36d1804718f4acb197e09a8f852979ce01edb88e92f4e125f665b92cceff16fa",
+    "sha256": "01d21a398caa410ed537772945cd0cb08191600fe56fdc17bb8c5858e045d0b2",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "typeform": {
+    "source": "https://public-assets.typeform.com/public/favicon/apple-touch-icon.png",
+    "source_sha256": "5684c80975e96907fa59487e58b691ff509575bc6b8d774eec22875bbf4d9b0f",
+    "sha256": "f016920cb7707c19368e078286110c76b9f7980f5e84ac7857d382e632b596b0",
+    "note": "Icon linked from the service website."
+  },
+  "typefully": {
+    "source": "https://typefully.com/icon/apple-icon.png",
+    "source_sha256": "f39874e63779396a8be98aa5aef6db1e6bff463aa68cd203a26775c3d85ec396",
+    "sha256": "6789b82c8f33b826178db967b33daf3d463eaf50ad68b444dbe3c6ff4960d255",
+    "note": "Icon linked from the service website."
+  },
+  "ubersuggest": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://ubersuggest-mcp.neilpatelapi.com/docs"
+    }
+  },
+  "udemy-business": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/90/44/84/904484fc-453a-f0d1-fcef-ac73a8dfe1ed/UFBIcon-0-0-1x_U007emarketing-0-0-0-8-0-0-85-220.png/512x512bb.jpg",
+    "source_sha256": "14a6d6f1ec6c94a9753f569831df422640d519bf7f3674cb3ec6bb2757d29cf7",
+    "sha256": "6eeeaa956ec1e2002e426a117cebfb2d8f49058470a46dc1f313b7e933047cc7",
+    "note": "Official App Store icon for Udemy Business."
+  },
+  "upload-post": {
+    "source": "https://github.com/Upload-Post.png?size=512",
+    "source_sha256": "78086573e3f1f7d8b3a61115217d2031ad6c67cbc701abf712e073f5baacb090",
+    "sha256": "ef701cfac0516fb9cc6480ca9de7c1b985f848a59db043cef17cc1fd6068de13",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "upstash": {
+    "source": "https://github.com/upstash.png?size=512",
+    "source_sha256": "0cdb5fe6c62dcb9868a16217d8f126c51b49dc7dd2de1fbdbd7091f31f9ed5b8",
+    "sha256": "dda91ccaac196091b049a32bb3f559da72d9173261f5493b4e00abcf4a4f4d8b",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "upwork": {
+    "source": "https://github.com/upwork.png?size=512",
+    "source_sha256": "951a66d45f16b91c84b0f243df783317731325a017906381e26a41ff9384f9a6",
+    "sha256": "798d58a51346142c5580485cfbba13d0c6ae61051636f8e0d474b552cd50a427",
+    "note": "Official GitHub organization avatar."
+  },
+  "val-town": {
+    "source": "https://github.com/val-town.png?size=512",
+    "source_sha256": "99da3f0c8bebc0b08052700c4488569280b7c30cf7e3b91de148b14bd0cd8709",
+    "sha256": "d6dd0e324b3e869e5b6962f34e52c0e9312e063a06ec323aa2c9c68fcb2d6487",
+    "note": "Official GitHub organization avatar linked from the service website."
   },
   "vercel": {
     "note": "Vercel's avatar (white triangle on a black tile) drawn at 512 px; the untiled black mark disappears on dark.",
@@ -215,15 +2213,111 @@
     "source": "https://avatars.githubusercontent.com/u/14985020?s=460&v=4",
     "source_sha256": "b6b2a5a1d17838a1b706ce3022176ff89bf4306b7c6e1fed9808edee6b78d501"
   },
+  "viator": {
+    "source": "https://github.com/viatorinc.png?size=512",
+    "source_sha256": "7e448d5ea96cf5415b2ef5c74c765692f0dfdb769a7271c4268a16d94a6a4c0a",
+    "sha256": "fe731bda7e939af6b24132ac881d48e4bf0c6e3ee0e7119c8ac7606cfd8197ea",
+    "note": "Official GitHub organization avatar."
+  },
+  "videogen": {
+    "source": "https://videogen.io/apple-touch-icon.png",
+    "source_sha256": "a202d7c2fb74422a0da96c69f297f8ec2838247e2ab9e08419be603ebb0fd5be",
+    "sha256": "46501e64c17264cf8a7ab8991b840dcd45bb09ef8b6dbd8f845d51e0a10538d3",
+    "note": "Icon linked from the service website."
+  },
+  "vidiq": {
+    "source": "https://vidiq.com/favicons/apple-icon-120x120.png",
+    "source_sha256": "d30d579ede4c00e216623bad9a2daab4efad0a0890ce3e11d9796bfeb81e88d3",
+    "sha256": "f4aa4ff8118a61af487ebf7cee219f69c1741aadff0a8b30abca3d154f0bf78b",
+    "note": "Icon linked from the service website."
+  },
   "webflow": {
     "sha256": "f502e7852c6902a0897c73a73fefde071ff559ad279929866c8328de235c69e7",
     "source": "https://dhygzobemt712.cloudfront.net/Logo/Social_Square_Blue.svg",
     "source_sha256": "1d0a4b22e94c0c82503a44e2a94e4b993e12ced6c39f482ec04047acbdbd6091"
+  },
+  "webull": {
+    "source": "https://developer.webull.com/apis/img/webull.ico",
+    "source_sha256": "66a5931fcef5590e53c75753aa5ab8ab51135cd517df1865e09d3ebc551584e6",
+    "sha256": "f082ce5b68a93f061873d3417083b0bd978c3f19e15b69347cd1b71a310b7c55",
+    "note": "Icon linked from the service website."
+  },
+  "wellnessproject": {
+    "source": "https://wellnessproject.ai/icon-512.png",
+    "source_sha256": "5572e0c060f78c3065e86d0cdc755eb86272fdb6d0d33994d960e686bc9f2a5c",
+    "sha256": "ec9f2dc612eb0044a191fbfe70af44c7caf29b4fa226080dcacede64f5a81eae",
+    "note": "Icon linked from the service website."
+  },
+  "whop": {
+    "source": "https://docs.whop.com/mintlify-assets/_mintlify/favicons/whop/irI5vADi4GSULhGo/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "ba2554c87806e4f4419a77134aaf6b79f7fb630653318a3b9cf9b0f4b0faf203",
+    "sha256": "33a2a7bbe8bea4d4a5aae7b0a94700ae6fd20836509e271a4be5bc741aeb8b2b",
+    "note": "Icon linked from the service website."
+  },
+  "windsor": {
+    "source": "https://windsor.ai/documentation/apple-touch-icon.png",
+    "source_sha256": "0fd54d0fe1df834bbf86e1f738d7bdf1a26a89da9fc4e7d3b7c61e2ab2d81c57",
+    "sha256": "efbdb1a384b15722b40355001f124ea9726674db02c98fef493cbe244f44a07d",
+    "note": "Icon linked from the service website."
+  },
+  "withings": {
+    "source": "https://is1-ssl.mzstatic.com/image/thumb/Purple221/v4/3f/50/01/3f5001d9-d516-66d6-c715-f17f8fb5bc65/AppIcon-Release-0-0-1x_U007epad-0-1-85-220.png/512x512bb.jpg",
+    "source_sha256": "0c1a2a555dd96babe2bdd8b465d1448bec17254b84b67b479961cbd4a7276243",
+    "sha256": "229cbeb8eb6a5a0487a7af566ab8a8f794da112b6502e095198d3f050bccb0df",
+    "note": "Official App Store icon for Withings."
   },
   "wix": {
     "note": "Wix's own tiled Website Builder app icon. Wix publishes its stylized name as its mark; no separate product glyph was found.",
     "sha256": "4a19e750bda808545f3b84d2d62502aca98a101c58b1f413bd9ab75cea2937fd",
     "source": "https://play-lh.googleusercontent.com/5QoCalg4ySzDncF8lhWUVCYy6UzWnUCBjYB0ouRt8k5QARhiYT78IDcecoa6oGFT_S4UmZBWCaVvJS_Pp-HJqXg=w512-h512",
     "source_sha256": "5a39c1c35a0813ab8925248990100c7d6578d39f3f5de228f9a6e046c9db8251"
+  },
+  "wordpress": {
+    "source": "https://s1.wp.com/i/favicons/apple-touch-icon-120x120.png",
+    "source_sha256": "2378a95aea1482b03a5e6af5d3405624e3255f8f31a033b05ee07aff1fb35dd6",
+    "sha256": "206738217bac8db08eae2357d53a7ca50c5cb012221da709de3348fda70a8d85",
+    "note": "Icon linked from the service website."
+  },
+  "workable": {
+    "source": "https://www.workable.com/static/apple-touch-icon.png",
+    "source_sha256": "59545c504d545dbc7e0bc7e788bbd9dc0e92b5d0f5d26be2d313ad0b42ac7794",
+    "sha256": "f0ade215f92fa50bb4dbd46049ed62dffea44e96ff3256dbf266bb06273d693d",
+    "note": "Icon linked from the service website."
+  },
+  "workos": {
+    "source": "https://github.com/workos.png?size=512",
+    "source_sha256": "516669361a9c81c498262aee26a4033bd48ccf99727d387d418c82d38545cb7b",
+    "sha256": "75f3b574e53029a065404e1d36fd5c06b1ca9167b9ba3f5096722c316e88bcbd",
+    "note": "Official GitHub organization avatar linked from the service website."
+  },
+  "wpvibe": {
+    "source": "https://wpvibe.ai/wp-content/uploads/2026/06/cropped-favicon-transparent-192x192.png",
+    "source_sha256": "2d3100bc2477dbb7bfff4ccf43318e86c6375ce4898d15ed2a5564ae06a90094",
+    "sha256": "26369c7b8ee46f9ad3ddee8453478e53f78b543190123a203a53a12e2a80177f",
+    "note": "Icon linked from the service website."
+  },
+  "xpost": {
+    "source": "https://xpost.to/icon-512.png",
+    "source_sha256": "e3ee1bf0e1b6e189284b7863395734712f4e536171b215e806013fbbfbf44b5d",
+    "sha256": "def74661fa8487e4629bc2a70af8df6811bafebc7dc19876ce34b195e96329fd",
+    "note": "Icon linked from the service website."
+  },
+  "you": {
+    "source": "https://you.com/apple-icon.png?apple-icon.04pft1wem7rx8.png",
+    "source_sha256": "bb5bebdba5718e33604a7d182335ce28cc9db0bed8407dde9804507bace58b15",
+    "sha256": "21602ef44b32827a7f4671d0e13fb7e8e508198c97a3f2f31211bfa0dc5ca0ae",
+    "note": "Icon linked from the service website."
+  },
+  "zapier": {
+    "source": "https://docs.zapier.com/mintlify-assets/_mintlify/favicons/zapier-82f0e938/YBlPOOl2M7kSqqiA/_generated/favicon/apple-touch-icon.png",
+    "source_sha256": "c8df1af966bef38b6c7fd36365791178108cc5a87f0f94412d11195b0933a241",
+    "sha256": "e5aabbc4786cb86d65994710fce191559033f7c861e1476559d0ef1f1aae0f7a",
+    "note": "Icon linked from the service website."
+  },
+  "zoominfo": {
+    "none": {
+      "reason": "No suitable service-specific icon was verified during this research.",
+      "link": "https://docs.zoominfo.com/docs/connect-to-zoominfo-mcp"
+    }
   }
 }

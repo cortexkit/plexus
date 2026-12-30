@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-sendhour",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Sendhour",
+  "summary": "Draft and schedule social posts in Sendhour.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "86cb7adb18efa34f7a0745484bbcce3e674f3fe14972beab6d13ad18d220d4ca",
+      "bytes": 133045
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "04b375828a55504f23d10060ee03a4e956e0d0179cf4a68020c43118b460caa0",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0c8fc1cef2beba683f3c84a23f10891b78c25a6d1a3b3da0c3f2cf6c5dccc570",
+      "bytes": 236
+    },
+    {
+      "path": "skills/sendhour-guide/SKILL.md",
+      "sha256": "38c3cedcc0d939b1888a9130c3c8840e6b89d7e133e1f106034f5f2f52da8eef",
+      "bytes": 342
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.sendhour/v1",
+      "guide": "skills/sendhour-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fathom",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Fathom",
+  "summary": "Find and read Fathom meeting summaries and transcripts.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e36502e80a8fc474153467358a4ab79e3f48a4547e58b06c1590fb381907841c",
+      "bytes": 55353
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "36e7a1131d4a4e1f2b66e00434cad8acda0a80af6ed716570b9508c28bdafb97",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "9ef8e2e89b06a54dd82a5218220d66f970eb602c0d1b30146123dd37a95858ab",
+      "bytes": 243
+    },
+    {
+      "path": "skills/fathom-guide/SKILL.md",
+      "sha256": "dec1064bb83523a580548f7ce8e84beb373fcc247f40670837c4e201790b8719",
+      "bytes": 265
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fathom/v1",
+      "guide": "skills/fathom-guide/SKILL.md"
+    }
+  }
+}

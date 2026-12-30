@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-lusha",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Lusha",
+  "summary": "Look up companies and business contacts in Lusha.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "7f4267a07ce69dba15deeabd9b1879fb1c8531c66c4983362504356bf977cf96",
+      "bytes": 148214
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "c69cc78f71cf8d6301a832d27e9597fa68767e923967d60b7ddc36a749f203d2",
+      "bytes": 418
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "983696e0c89979b1d6232946eff7d36804afa7c8aebfd43c5d8221aaefb4103a",
+      "bytes": 235
+    },
+    {
+      "path": "skills/lusha-guide/SKILL.md",
+      "sha256": "4a1e83a3aff2133c2b2b489fcdb26548782e1578807adc4cb8acf6fa0fd1b0be",
+      "bytes": 302
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.lusha/v1",
+      "guide": "skills/lusha-guide/SKILL.md"
+    }
+  }
+}

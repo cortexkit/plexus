@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "spottercode",
+  "displayName": "SpotterCode",
+  "description": "Work with ThoughtSpot APIs and embedded analytics.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

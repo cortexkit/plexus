@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-transcriptapi",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "TranscriptAPI",
+  "summary": "Find YouTube transcripts, channels and playlists.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "cfc7b8c0057e3c2823129ac40a4efb6e654e4702b069ea844091db51130cb78a",
+      "bytes": 12915
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "9f8b545c879e986b7ed70fe3ab50e7d2952ef947cec1237268b2e9a7d08434d3",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5ff451dbaad7eb48fdaf9085f71ede597cfa9e66d08b316b203606abdabfc8d5",
+      "bytes": 251
+    },
+    {
+      "path": "skills/transcriptapi-guide/SKILL.md",
+      "sha256": "321af4dcdd87995b61a56e16196a575a9d686d917abd63dc3911f306c54e4ad3",
+      "bytes": 278
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.transcriptapi/v1",
+      "guide": "skills/transcriptapi-guide/SKILL.md"
+    }
+  }
+}

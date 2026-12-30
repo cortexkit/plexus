@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-buffer",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Buffer",
+  "summary": "Draft, schedule, and publish posts with Buffer.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "5b1b22673279b86789b1c367c9c9773e3cb13a3782cc28ac47995bedd611ff1b",
+      "bytes": 15432
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "01ec8272addd530f258b6c231a1e3dee79bc8c5d840217738fe9452720e05967",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "688f58e83c02ff4244a421b09e23c8a04c6d859aaa78a1b81dc2361d100ed936",
+      "bytes": 235
+    },
+    {
+      "path": "skills/buffer-guide/SKILL.md",
+      "sha256": "7d60785bb2a149eb0a3415c28f087feafa1a8c4aa097afe1e9bda8255f72ddaa",
+      "bytes": 231
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.buffer/v1",
+      "guide": "skills/buffer-guide/SKILL.md"
+    }
+  }
+}

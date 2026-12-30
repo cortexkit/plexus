@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-bulkpublish",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "BulkPublish",
+  "summary": "Schedule social posts and review their performance.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "5cc5d3992db3f4e1252ce57910b16a15527790cca4917e1e2f7b10d848566392",
+      "bytes": 15090
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "335624b70e8b30581f6be0f0e0853c4c3cd554168c38b0ed6ab038f6bea668ea",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "8f5a4edb2df8f1b99592bfd35d283b9b6927fb7722e1dad0c2070679fe7c3f91",
+      "bytes": 249
+    },
+    {
+      "path": "skills/bulkpublish-guide/SKILL.md",
+      "sha256": "7fbe4b67c129353336ff02a13cf9c90ef2b1226f3985518a6683576b9d3b83e8",
+      "bytes": 265
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.bulkpublish/v1",
+      "guide": "skills/bulkpublish-guide/SKILL.md"
+    }
+  }
+}

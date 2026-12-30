@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-brevo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Brevo",
+  "summary": "Manage contacts and campaigns in Brevo.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "8f064e755fc1a8d3a8eacbfbcf89dc3ad8a08273a32ad9e1e806b91df92ea59d",
+      "bytes": 16249
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "4736067213a184fb89aae9690a77666b5b054289c23a1a65fc2658284ee5824a",
+      "bytes": 442
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "09ae77c0fd26b104658ac74bbba78c369dfd072d7fc60f5ebd3f94c504f51bcd",
+      "bytes": 225
+    },
+    {
+      "path": "skills/brevo-guide/SKILL.md",
+      "sha256": "428ebffa5b46230c5a54370daa646271eb8f1a389ced4c697aa2906a5d2d25ba",
+      "bytes": 274
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.brevo/v1",
+      "guide": "skills/brevo-guide/SKILL.md"
+    }
+  }
+}

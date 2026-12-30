@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mermaid-chart",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mermaid Chart",
+  "summary": "Create and check Mermaid diagrams.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "a97ffc98384f1c00d229144fb0b781ab3ef57049cfe81d55f0920bdbf231eebe",
+      "bytes": 25451
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "955c0fdaf10ef1a3b6879a6bd9b75c7bb5f8fe279e56e6b77062e7b3adcff9da",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2d6b5b5f450e22e54d105d21cbd60358432038d5ded51208d208344e6ec5aee9",
+      "bytes": 236
+    },
+    {
+      "path": "skills/mermaid-chart-guide/SKILL.md",
+      "sha256": "4434886776d2825d41b897326e1ca5ac3ef7fef5a93b9fe6e5888b7712d97c33",
+      "bytes": 277
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mermaid_chart/v1",
+      "guide": "skills/mermaid-chart-guide/SKILL.md"
+    }
+  }
+}

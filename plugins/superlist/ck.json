@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-superlist",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Superlist",
+  "summary": "Find and organize tasks and lists in Superlist.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e0610ff2c44c33b340e030823d2a613d77258f7a43ec2e8d779e1227fad4e6ff",
+      "bytes": 123185
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "88b794e84801f985f655544166c452ecaa1d9eff4aba64a4d4e4d8240c296619",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e164ff62f17573c8f2cf06fef1f64e39a203fbeee82890ebbe85601bb9d79290",
+      "bytes": 241
+    },
+    {
+      "path": "skills/superlist-guide/SKILL.md",
+      "sha256": "580face8cc92eb947f067a491939ac0a2374cd940aaf47fc08089ae110bcaf19",
+      "bytes": 389
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.superlist/v1",
+      "guide": "skills/superlist-guide/SKILL.md"
+    }
+  }
+}

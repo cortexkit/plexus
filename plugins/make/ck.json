@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-make",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Make",
+  "summary": "Find and run your Make scenarios.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "94bee959e53a651ba49dcdc20f2e9d1f6f65ac57eb8010521cb0abf1532c2c03",
+      "bytes": 40848
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "03abe2c29ce1c4d49e8e2fa0a4bc83996cc9063cfc42930196c333cafec8efbb",
+      "bytes": 353
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d5028f83fe37da07e6e88d60055c7edc9b155db66c3b6857f2f012afc6f932ff",
+      "bytes": 217
+    },
+    {
+      "path": "skills/make-guide/SKILL.md",
+      "sha256": "b9753e7a3d7af832ce97e6f7863d138d9bf74714df84d6e2375b702593431672",
+      "bytes": 303
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.make/v1",
+      "guide": "skills/make-guide/SKILL.md"
+    }
+  }
+}

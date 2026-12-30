@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "fish-audio",
+  "displayName": "Fish Audio",
+  "description": "Make speech and audiobooks or transcribe recordings with Fish Audio.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

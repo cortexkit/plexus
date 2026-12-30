@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fastmail",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Fastmail",
+  "summary": "Find and manage messages and calendar events in Fastmail.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "a42341a0ec53e9902e8af9802963b804a152614c024fd295f8955f4542518065",
+      "bytes": 21864
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "4d3d8f001912cab9413d560cdbeeb2bdca048ffc679961897f753b6036069572",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d4c27f2f77953148af23b141a62f818a5ae7ee76fe5bcd8ed90c9bef458fc227",
+      "bytes": 249
+    },
+    {
+      "path": "skills/fastmail-guide/SKILL.md",
+      "sha256": "6b02a8c200dc138c07d3dc86570b465ab022681901772a895b1a811fcb5f3acf",
+      "bytes": 289
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fastmail/v1",
+      "guide": "skills/fastmail-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-rootly",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Rootly",
+  "summary": "Review incidents and on-call information from Rootly.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "408c8ab89125e209151cdb72858ed30d08dd8e270ae4749db55091d6428a4526",
+      "bytes": 40939
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "ac4d3ada88061f2262a96972187b4168a6973e9c77cf6c1fd8ab2f6a13eacf2c",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b0e79aca5aff00b95a05f62fddc5db0b71ad5bd3ccb32f1ac6cddd143b04d193",
+      "bytes": 241
+    },
+    {
+      "path": "skills/rootly-guide/SKILL.md",
+      "sha256": "ab4e2ab724ec1ce231871c188d806ea0b1af4b23109c1ef2b890a23ad1b47a93",
+      "bytes": 243
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.rootly/v1",
+      "guide": "skills/rootly-guide/SKILL.md"
+    }
+  }
+}

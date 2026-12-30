@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-pandadoc",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "PandaDoc (US)",
+  "summary": "Create and track documents in PandaDoc.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "b9e2c5f3ee58ae5128a2ccb7f8cc87b63e96d7a8e4a22515ba839cfbe6cfdc63",
+      "bytes": 46940
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "7349ad6c33e9143f649cb75b899fb25a1971cc86e94c0f269c504ee685d49dbb",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "56621d982cb887b6db87714cea1fbaaf260ff19ead0027b8a502617016403277",
+      "bytes": 236
+    },
+    {
+      "path": "skills/pandadoc-guide/SKILL.md",
+      "sha256": "d9bdc8b3c76105b00356461958770e22151fc9b21c5a17af495e2455644a8611",
+      "bytes": 354
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.pandadoc/v1",
+      "guide": "skills/pandadoc-guide/SKILL.md"
+    }
+  }
+}

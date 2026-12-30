@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-monid",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Monid",
+  "summary": "Find and run services through Monid.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "f745305d4298a3372d5863e70c15a466740452f194b026139def3dffd65ccdc4",
+      "bytes": 77084
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "6d438866297dbb09088814c7e2c1f8719d9b2eeb8baf7cfd00b86a11094be923",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5c6037d073bab45aca09b3a61d3cf7b458d756722548df9048108db0cad9db03",
+      "bytes": 222
+    },
+    {
+      "path": "skills/monid-guide/SKILL.md",
+      "sha256": "438ddb0d8616dca2990c748ccb2c0718e43a519819decd93f9e13478f1e760bd",
+      "bytes": 260
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.monid/v1",
+      "guide": "skills/monid-guide/SKILL.md"
+    }
+  }
+}

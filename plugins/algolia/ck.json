@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-algolia",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Algolia",
+  "summary": "Search and inspect Algolia indexes and search data.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "2a1c510f906f9325abae8276b456fbd2d967e426b39589b07a2ec258f2b76bd7",
+      "bytes": 11395
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "854f5788ffe69642dc51a72c66f75f903e957ba0e1b3f55a361bc7e146fbc34c",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "fc792f20c66a0fc0ef219e05c1650e710937044f78223715aa8016e634a5efdb",
+      "bytes": 241
+    },
+    {
+      "path": "skills/algolia-guide/SKILL.md",
+      "sha256": "7a03139eefe7bc2b825914c5b09c8b9f2f5dc8b9fe27a76c5829e6c3c403ca65",
+      "bytes": 257
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.algolia/v1",
+      "guide": "skills/algolia-guide/SKILL.md"
+    }
+  }
+}

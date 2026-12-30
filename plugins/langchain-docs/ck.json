@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-langchain-docs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "LangChain Docs",
+  "summary": "Find LangChain, LangGraph, and LangSmith guides.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "a68f7dda64a9513e51114800f580f01f52d4d95c6132e72e5d43c0eebc0819d9",
+      "bytes": 10257
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "6a2c9899bc4a2aebac44a335d2356136108f87906967b500104bfabd0fa123b3",
+      "bytes": 335
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ed53e1ae016387716afcf21c81437d7e63cc1dbf0409206033595d1019032733",
+      "bytes": 252
+    },
+    {
+      "path": "skills/langchain-docs-guide/SKILL.md",
+      "sha256": "c11e5c33f4aa4b03babdc12f3e7924ccdc5431e34f950d12a8b22901fa94dcc4",
+      "bytes": 255
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.langchain_docs/v1",
+      "guide": "skills/langchain-docs-guide/SKILL.md"
+    }
+  }
+}

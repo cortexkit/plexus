@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-calendly",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Calendly",
+  "summary": "Check availability and manage Calendly bookings.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "4fe25dc0c13678e8c171ffaae8ba937d28c8765d6046628d7a1b62e99fc22185",
+      "bytes": 40488
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "a3cdbf2b2b9f01624d0a8be0e3595c23c790ac0add1b5ebe361c3e39f8d52efd",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ae547ca8b41c08442014209da9f7f4010f2da0b442d914160badad0d05a3f195",
+      "bytes": 240
+    },
+    {
+      "path": "skills/calendly-guide/SKILL.md",
+      "sha256": "24554effe64d60b3686ba661ae78443ea736479ed7f90211a40aa6e534315393",
+      "bytes": 289
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.calendly/v1",
+      "guide": "skills/calendly-guide/SKILL.md"
+    }
+  }
+}

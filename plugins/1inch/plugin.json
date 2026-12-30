@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "1inch",
+  "displayName": "1inch",
+  "description": "Check token prices and manage swaps and orders with 1inch.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

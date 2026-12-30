@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-customerio",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Customer.io",
+  "summary": "Review and manage Customer.io messaging workflows.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "8fabfe84e10a1cbe730b5f3fdd159971c6b95a35ee14d717445d546cd1f55b59",
+      "bytes": 3291
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "886757b4c046999da3c4a7a8202939f21fc91fe76143dc9ff2776c6b55ac44be",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c84e88f23835e6e8ffe66de432d759de2a08d72a7e7aba63854d4a73fb500594",
+      "bytes": 247
+    },
+    {
+      "path": "skills/customerio-guide/SKILL.md",
+      "sha256": "7d5b02d2cfd4fb31bfbcb0ad2b19bb06f4b9024932c65e6675c294af2c70b136",
+      "bytes": 268
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.customerio/v1",
+      "guide": "skills/customerio-guide/SKILL.md"
+    }
+  }
+}

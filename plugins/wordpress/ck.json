@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-wordpress",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "WordPress.com",
+  "summary": "Read and manage content on your WordPress.com sites.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "206738217bac8db08eae2357d53a7ca50c5cb012221da709de3348fda70a8d85",
+      "bytes": 124014
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "5909c9fbc2615501d210fc82074b0579f6ba24dde2013d8eb04f5ed97adb365a",
+      "bytes": 385
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7db235c7486d6e458d5db24bdc650ba35f7a3565c19b6bdc238c3114a73a8a50",
+      "bytes": 250
+    },
+    {
+      "path": "skills/wordpress-guide/SKILL.md",
+      "sha256": "f1abdd679fee6f1a43e33f6bdedb0e643342fc884f6cdf8eb285f9682dc4eee5",
+      "bytes": 328
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.wordpress/v1",
+      "guide": "skills/wordpress-guide/SKILL.md"
+    }
+  }
+}

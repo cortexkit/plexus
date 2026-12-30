@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "allo",
+  "displayName": "Allo",
+  "description": "Find business calls and manage messages in Allo.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

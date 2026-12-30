@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-profound",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Profound",
+  "summary": "Explore how AI search engines show your brand.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "4fe944efe2d1592ba0b3dc3bc63687648704044a6ca0d39c4fd0d6f647351341",
+      "bytes": 37417
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "8ebfc7bfacf7b0511bff99a471ec5929b2f489b5c2464dce2d28dcdb4d80ebe0",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "541ee4854f72dcd33556382b214972a91e8db2a512d9727d0cd5bb2642162b1b",
+      "bytes": 238
+    },
+    {
+      "path": "skills/profound-guide/SKILL.md",
+      "sha256": "af0ff4eaae006b7af3d7cf0d6711ffdbfa0e3ab20c67f720e8567dc987b8de37",
+      "bytes": 246
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.profound/v1",
+      "guide": "skills/profound-guide/SKILL.md"
+    }
+  }
+}

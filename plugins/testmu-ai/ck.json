@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-testmu-ai",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "TestMu AI",
+  "summary": "Run and review browser and app tests in TestMu AI.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e33bbdb54f523ca7cc63009b4936acb518560b3b7286dc6bbf22953828a2e75b",
+      "bytes": 12149
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "770926f3d4ce52b5d57dcd69dc7e8c372d0e08b7e02e4497291404c4c9079826",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d812a6a71fee3d0114da863a960822b7b25ebab632668445f8df17f55561fceb",
+      "bytes": 244
+    },
+    {
+      "path": "skills/testmu-ai-guide/SKILL.md",
+      "sha256": "1cf8d7eac934e8656273f0220ef92b4f59411221335a96a36deb6e0c16002837",
+      "bytes": 407
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.testmu_ai/v1",
+      "guide": "skills/testmu-ai-guide/SKILL.md"
+    }
+  }
+}

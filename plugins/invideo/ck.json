@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-invideo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Invideo",
+  "summary": "Create, edit, and export Invideo projects.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "fab1093a84017889ce21afd65250ddb2ea0fa93388505345df741611789f06ba",
+      "bytes": 8973
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "3eca687e9b15ab8f4efc30d402bedc3ee9a758565112ca0b638bd9785700187b",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ab7dd15a3fa90572dae27b0da0a89e0c1fe17a947fa7d0817141e13eba0e1d40",
+      "bytes": 232
+    },
+    {
+      "path": "skills/invideo-guide/SKILL.md",
+      "sha256": "5c9f5d8663ae08b1aff0857c3dfd145f03ef6ad1f312c001fe79c82afe75af88",
+      "bytes": 244
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.invideo/v1",
+      "guide": "skills/invideo-guide/SKILL.md"
+    }
+  }
+}

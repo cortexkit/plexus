@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-ticktick",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "TickTick",
+  "summary": "Read and update your TickTick tasks and lists.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "15d60b591a527f37bff0b8c41cb8111b45f9ce2d511bcdeb9a215a9afdaef246",
+      "bytes": 52535
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "16cada5cedc44d52df2da19769305b51bf226d768477eb9ee3571cb3855c3f96",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bb1b64b71d8b8e00435aa840cb9aa10f29277c00cd1c2b7a8d6ddffd5be5b909",
+      "bytes": 238
+    },
+    {
+      "path": "skills/ticktick-guide/SKILL.md",
+      "sha256": "b0df8285a7578b7f0eb8e050d2e4aeff6d68522754eba4973b7436efc2a62e1d",
+      "bytes": 329
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.ticktick/v1",
+      "guide": "skills/ticktick-guide/SKILL.md"
+    }
+  }
+}

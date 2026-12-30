@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-omneky",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Omneky",
+  "summary": "Review and manage your ads in Omneky.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "2f673b6ddafb62bdc6e8523af8d7beb10136eae062ec4eb48d05908ba1e0b0e1",
+      "bytes": 50357
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "887427f81f471e0500b2564883fda99ff07f88b9616fd4b9d75b3461e1548000",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ef79c4ceabc5d424409ccda6449cec234f0ae12a0871aaef1e7aba1b04a5cd1f",
+      "bytes": 225
+    },
+    {
+      "path": "skills/omneky-guide/SKILL.md",
+      "sha256": "89553e91863f4f259be1d109e38006834e1283139659316ee5775557876db98f",
+      "bytes": 254
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.omneky/v1",
+      "guide": "skills/omneky-guide/SKILL.md"
+    }
+  }
+}

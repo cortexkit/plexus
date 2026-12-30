@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-squarespace-domains",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Squarespace Domains",
+  "summary": "Find ideas for domains and check availability and prices.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "acc5b8f8be52b961d97285adbcfa853059e5d6f67b555361f1c8f2a39105f338",
+      "bytes": 341
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6c9b29f538e0f35be3874f01f1ede84fcc31f60a0f91cfc448cf9ae279d15936",
+      "bytes": 271
+    },
+    {
+      "path": "skills/squarespace-domains-guide/SKILL.md",
+      "sha256": "89ac01a435afdc830e038b5259e6a4c2a49834cf08341f5e3fa60013f56122a0",
+      "bytes": 326
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.squarespace_domains/v1",
+      "guide": "skills/squarespace-domains-guide/SKILL.md"
+    }
+  }
+}

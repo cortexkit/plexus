@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-superme",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "SuperMe",
+  "summary": "Work with your SuperMe assistant from other apps.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "fa72dbc63a4e031d8fc9840b6bc65ed3f9d124dde91c6c8ec0d3a6e7aba07686",
+      "bytes": 24535
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "102337cc5ca93533bc61af21d1e098499454471544ac50dcbff1a8a38c9cf205",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f5ae063a60bb42d72dcd6dcecf0e905fcc099ddbf00a4895c365df2267c0fab2",
+      "bytes": 239
+    },
+    {
+      "path": "skills/superme-guide/SKILL.md",
+      "sha256": "5fc613a2b892c0a61ffc8f3e9fc8605170000b68777b00aa847877863259166f",
+      "bytes": 264
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.superme/v1",
+      "guide": "skills/superme-guide/SKILL.md"
+    }
+  }
+}

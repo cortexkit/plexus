@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-composio",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Composio",
+  "summary": "Connect apps and use their tools through Composio.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "c2a1c449924c1c1f89b5643b152e4be4ea024207e04e866b8430ef3397a26c7c",
+      "bytes": 8979
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "04ba71611d7988d738b3395cea82af6ccae073cfaf83a34ae1d8725e52c6a324",
+      "bytes": 444
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6b5b7f84be16add63652b617db3b598c8a360421d6bd76057f1398f3ac3d47bd",
+      "bytes": 242
+    },
+    {
+      "path": "skills/composio-guide/SKILL.md",
+      "sha256": "11c10833e21e841256daf81e7088bf591a3406948ec3272ffcccd5e30733dd74",
+      "bytes": 280
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.composio/v1",
+      "guide": "skills/composio-guide/SKILL.md"
+    }
+  }
+}

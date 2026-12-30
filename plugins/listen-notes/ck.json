@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-listen-notes",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Listen Notes",
+  "summary": "Search podcasts, look up episodes, and read transcripts.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "4890eeb11affa87a6240751a411177fd3d5c5a0eb885e3c750a035a8c0aa0cbf",
+      "bytes": 51608
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "b07cd6ae79901deb8bf21369a37945e19303207d91f870ab8af10361a0f1ebe1",
+      "bytes": 372
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2dcbbc813d4ee1f98f8654c618cd4186f63069e087ffc2dce9bc6616b41ac101",
+      "bytes": 256
+    },
+    {
+      "path": "skills/listen-notes-guide/SKILL.md",
+      "sha256": "fd8640ab8687bc8e2df82930fca836bb286b9e2b3a5ef67615bd64c5f626a9f9",
+      "bytes": 439
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.listen_notes/v1",
+      "guide": "skills/listen-notes-guide/SKILL.md"
+    }
+  }
+}

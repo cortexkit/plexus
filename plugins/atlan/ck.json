@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-atlan",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Atlan",
+  "summary": "Find data assets, owners, and lineage in Atlan.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "3d2b327e8e6074c6aad51ef725767bce97bf53995201456366c33bffc2af29a6",
+      "bytes": 14090
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "68b5ff8fbc28279d0883e5f3aaa0cd8614a5d1ab636945387a3985988be65845",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "70258cba1be7cf0f5844b1e71a351282fa7aaeb70fb209bbfe851c58d22bb52a",
+      "bytes": 233
+    },
+    {
+      "path": "skills/atlan-guide/SKILL.md",
+      "sha256": "2ffac7c39083649177c0c9d156e75fed25d49edee9acae4c5cd05aeb5a3df0fc",
+      "bytes": 269
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.atlan/v1",
+      "guide": "skills/atlan-guide/SKILL.md"
+    }
+  }
+}

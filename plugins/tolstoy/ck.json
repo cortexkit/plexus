@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tolstoy",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Tolstoy",
+  "summary": "Work with shoppable videos, product media, and widgets in Tolstoy.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "0bb211ada66687ac7dd8c3d35036e9716940e81fd1624fccc882dd26217cdb74",
+      "bytes": 373
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b2c82a2ae6f05da007df71e21833a90d4ed63259b6a4ed5cf340792d4b2de36f",
+      "bytes": 256
+    },
+    {
+      "path": "skills/tolstoy-guide/SKILL.md",
+      "sha256": "2a4186e1ce92ae58c991c0e0543735229935fcd8fc57235920453d3442ed5658",
+      "bytes": 407
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tolstoy/v1",
+      "guide": "skills/tolstoy-guide/SKILL.md"
+    }
+  }
+}

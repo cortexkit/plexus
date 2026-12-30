@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-surveymonkey",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "SurveyMonkey",
+  "summary": "Create surveys and review responses in SurveyMonkey.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "ad09783dcbd13f97995efeef523a3e6bf63ad30f14924cacf1469749734ec99b",
+      "bytes": 50778
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "2ca90d71cc4e5825a9f4fedb7601582ccd4c7806ff2c7fab40f8e7ca8afd901a",
+      "bytes": 372
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e1a6a562d236ace3b5563d7fb0d87f14ebf2f6da4c45a3c296cea71fbf92fc31",
+      "bytes": 252
+    },
+    {
+      "path": "skills/surveymonkey-guide/SKILL.md",
+      "sha256": "235d18e3ec4c9b79c3df174b16aaa342c071321885700d58d4ccfd65473dd1d4",
+      "bytes": 283
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.surveymonkey/v1",
+      "guide": "skills/surveymonkey-guide/SKILL.md"
+    }
+  }
+}

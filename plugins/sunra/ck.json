@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-sunra",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Sunra",
+  "summary": "Generate images and videos with Sunra.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "42f1707e258648a9387edbbce02d2aff74a9f349d11ba7ed69679292270a3997",
+      "bytes": 57405
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "da7f46c4fdd461248f4eda0819b5bfed7b92b289dafc595840d57ab86a0733b5",
+      "bytes": 353
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2e93e0e8d61301f5b264fbd71419275cd0dcac89373671001de2330bbc2bf4e1",
+      "bytes": 224
+    },
+    {
+      "path": "skills/sunra-guide/SKILL.md",
+      "sha256": "7b3564d3e2352e13034c544f3106f9680e7d26f1bea51b7e4e7465f5b3172ac9",
+      "bytes": 261
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.sunra/v1",
+      "guide": "skills/sunra-guide/SKILL.md"
+    }
+  }
+}

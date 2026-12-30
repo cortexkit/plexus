@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "taskaid",
+  "displayName": "Taskaid",
+  "description": "Organize Taskaid tasks, lists, and daily plans.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

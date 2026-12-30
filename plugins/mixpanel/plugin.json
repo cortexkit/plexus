@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "mixpanel",
+  "displayName": "Mixpanel (US)",
+  "description": "Query product events, funnels and reports in Mixpanel.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

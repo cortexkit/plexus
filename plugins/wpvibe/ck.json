@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-wpvibe",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "WPVibe",
+  "summary": "Work with WordPress sites through WPVibe.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "26369c7b8ee46f9ad3ddee8453478e53f78b543190123a203a53a12e2a80177f",
+      "bytes": 62318
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "6199f6e6f2e5c521204da8f7f2ab255ba0bf4285247d37480a14807d573a1e62",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "10b4df8e71652567c36a4f6a8432795fd0f62d997c88f31e33c8d825afb86ce7",
+      "bytes": 229
+    },
+    {
+      "path": "skills/wpvibe-guide/SKILL.md",
+      "sha256": "238e979143d4d42602e3ddee7cdcc0965777b5734052ea7d25a3a6b002658248",
+      "bytes": 270
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.wpvibe/v1",
+      "guide": "skills/wpvibe-guide/SKILL.md"
+    }
+  }
+}

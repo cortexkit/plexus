@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "checkly",
+  "displayName": "Checkly",
+  "description": "Check monitoring results and investigate incidents in Checkly.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

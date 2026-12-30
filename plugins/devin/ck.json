@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-devin",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Devin",
+  "summary": "Explore repositories and work with Devin sessions.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "fe5c3ff2dacfc76991ecad98fb7ea756f1e792ba0109027a0038b78f186da35f",
+      "bytes": 63444
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "89245ce61730e672e95149bed1f4e5b3aacce3e9f491333d62d3338c3c01cd13",
+      "bytes": 432
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "bea5c5340e766d519a82a9286f820413c1101d70db9eff8c4d98858aefb7e176",
+      "bytes": 236
+    },
+    {
+      "path": "skills/devin-guide/SKILL.md",
+      "sha256": "0347dd2a13f767c751b3f49f6ec5c10334085d042da8ac134f3a8d916b156178",
+      "bytes": 313
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.devin/v1",
+      "guide": "skills/devin-guide/SKILL.md"
+    }
+  }
+}

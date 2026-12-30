@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mintlify",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mintlify",
+  "summary": "Create and update docs in Mintlify.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "b1f6fc61f504d839399752b1da2a2fc804a203b4f061c42b725de098e579aeeb",
+      "bytes": 17562
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "e33d4c9bfdd75593b649b9aecbb9d90e05ac0e2a5a70557d8a6f7efcaa0f6872",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "676d25e33a8cbcc12250eb89f3f93353df5daa2647d8041f3cd98e8467ffc4b5",
+      "bytes": 227
+    },
+    {
+      "path": "skills/mintlify-guide/SKILL.md",
+      "sha256": "1e1a22b1544852051193779698c849ea54e7012a40ba342874ee406565e0632f",
+      "bytes": 299
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mintlify/v1",
+      "guide": "skills/mintlify-guide/SKILL.md"
+    }
+  }
+}

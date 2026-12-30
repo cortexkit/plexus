@@ -1,0 +1,19 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/mcp.schema.json",
+  "mcpServers": {
+    "qdrant-cloud": {
+      "type": "streamable-http",
+      "url": "https://api.cloud.qdrant.io/mcp",
+      "extensions": {
+        "io.cortexkit": {
+          "auth": {
+            "method": "api_key",
+            "key_provider": "qdrant-cloud",
+            "header": "Authorization",
+            "prefix": "apikey "
+          }
+        }
+      }
+    }
+  }
+}

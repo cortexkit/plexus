@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tomtom",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "TomTom Maps",
+  "summary": "Find places, routes, and traffic information.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "d5b10861ea2598197491d079d1e24fa526f398b64b6be2f32b94514d710e642e",
+      "bytes": 39580
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "2810afc4c8184cd54eda884ee5312bfd905c7f493bfca7ef68ba61c2ba181a74",
+      "bytes": 361
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6f1fa2ce6ab1c0d5bf200027424ae3c56d313bc68ed4be82df52b55251b0fba0",
+      "bytes": 238
+    },
+    {
+      "path": "skills/tomtom-guide/SKILL.md",
+      "sha256": "d18288a1873c88d76db02b3e58241ce6508ff8d5e29d22b54046a1c815679894",
+      "bytes": 265
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tomtom/v1",
+      "guide": "skills/tomtom-guide/SKILL.md"
+    }
+  }
+}

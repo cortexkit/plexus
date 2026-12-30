@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-knowify",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Knowify",
+  "summary": "Look up contractor jobs, billing, and costs in Knowify.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "d7ff6b7ceee7ae704f7839f76cd4e50203af787f4c6a51caa1ba67ab9524724d",
+      "bytes": 67080
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "646c0a9a0d3e454b4d54142da42671aeb8a6c6f84bf927d4085952df34e32bed",
+      "bytes": 375
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "64669788520379b2ad37e36a0f783eb04c8beaa02adf6aad21c015a09c882414",
+      "bytes": 245
+    },
+    {
+      "path": "skills/knowify-guide/SKILL.md",
+      "sha256": "10f2b64dda4107091b9a59cc879e6ac8d83f678de714b5bf2ebeb37fd130b84d",
+      "bytes": 275
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.knowify/v1",
+      "guide": "skills/knowify-guide/SKILL.md"
+    }
+  }
+}

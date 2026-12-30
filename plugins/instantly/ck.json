@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-instantly",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Instantly",
+  "summary": "Review sales email campaigns and organize leads.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "8ea4835b1848264d844dacbccd3173b5b842f54b101890ab854e0797f59956f1",
+      "bytes": 15700
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "3b6118502bdf6b04114372c7a7191fe505fbf92f873656c477af886e36cbbabd",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b8e4d228be219990f8383f6ae1a551efb7b87c6fed702e04492f1c10c28f2500",
+      "bytes": 242
+    },
+    {
+      "path": "skills/instantly-guide/SKILL.md",
+      "sha256": "4d65727be7c0256cc311cf4c616b0c1afef04f2b312fa02b0c74652913183b32",
+      "bytes": 266
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.instantly/v1",
+      "guide": "skills/instantly-guide/SKILL.md"
+    }
+  }
+}

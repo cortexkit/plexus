@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-adwave",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Adwave",
+  "summary": "Manage Adwave campaigns, creative, and performance.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "beccfc8a3c580fd0cffae5fe9a4d354b7eb08604684c89d983ea33f192760048",
+      "bytes": 56780
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "9a659e4c5df929b6ea0d046714908acf90df724ae766250284cf3188581f0dfa",
+      "bytes": 371
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d456342934569a6de808b3591d2f79e50712155446c3ac7d58006bbcc9e923d7",
+      "bytes": 239
+    },
+    {
+      "path": "skills/adwave-guide/SKILL.md",
+      "sha256": "35c3a2140b254123721a2b49a77e853a4bd0bac600967ce0181342500a79f63d",
+      "bytes": 363
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.adwave/v1",
+      "guide": "skills/adwave-guide/SKILL.md"
+    }
+  }
+}

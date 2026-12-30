@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-new-relic",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "New Relic (US)",
+  "summary": "Query metrics, logs and traces in New Relic.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "ce658183121184683fb63f0ce2d3ae98f3c9af71ee610c2dc9e8fea2abd9bdd8",
+      "bytes": 66169
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "3ba66ebd8b70dd9981afe3891593c03df2598ef79ce8a15c33a8adfee6445f6f",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "0c03716250d9fb9f0291eb3d64620c8efae32c587247a9c7c3a10f9f7f887bfd",
+      "bytes": 243
+    },
+    {
+      "path": "skills/new-relic-guide/SKILL.md",
+      "sha256": "f80ebd80502408d062c2866fcca86ba4759b31981722a4ed7522d1c89a88e02b",
+      "bytes": 306
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.new_relic/v1",
+      "guide": "skills/new-relic-guide/SKILL.md"
+    }
+  }
+}

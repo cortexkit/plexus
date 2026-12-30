@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "expo",
+  "displayName": "Expo",
+  "description": "Inspect Expo projects, builds, and update channels.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

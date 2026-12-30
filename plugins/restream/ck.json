@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-restream",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Restream",
+  "summary": "Work with live events and streams in Restream.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "221d1272afa3fe20928c1c97893b839fe291e97609b015f41029e92fa2be438f",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5c235a53abab4e987256d99be076f838aee725801bdef56375d329eb84ceafda",
+      "bytes": 238
+    },
+    {
+      "path": "skills/restream-guide/SKILL.md",
+      "sha256": "efdd1312ff3ac06540188595e775e6afbcfed1152f72be4de198c40e74f6eab8",
+      "bytes": 291
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.restream/v1",
+      "guide": "skills/restream-guide/SKILL.md"
+    }
+  }
+}

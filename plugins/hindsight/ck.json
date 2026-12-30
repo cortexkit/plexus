@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-hindsight",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Hindsight",
+  "summary": "Save and find notes in Hindsight memory banks.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "c5c93dfd3b30a208c64b71312b8ec64e74b7ca75054479e918ea6b28b935aede",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "cfc23636adfef911aebbfa8d1c20bb470212529c7c71fda31ce9a549539193bc",
+      "bytes": 240
+    },
+    {
+      "path": "skills/hindsight-guide/SKILL.md",
+      "sha256": "102a8067678dee5ffb0bcd384898d8be419b50c661ec22025699f19cb5ee4e20",
+      "bytes": 316
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.hindsight/v1",
+      "guide": "skills/hindsight-guide/SKILL.md"
+    }
+  }
+}

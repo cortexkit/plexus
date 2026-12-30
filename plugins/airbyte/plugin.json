@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "airbyte",
+  "displayName": "Airbyte",
+  "description": "Check and manage your Airbyte data connections and syncs.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

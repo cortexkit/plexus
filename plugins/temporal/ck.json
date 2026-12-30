@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-temporal",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Temporal Docs",
+  "summary": "Search Temporal documentation and code examples.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "72ae0715b763a98dce573b69caa3811ed2fcbe59317acbc49d4459cea55a36bd",
+      "bytes": 92620
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "f453272dabeeb41814f60144c7205542184efe481d8f1c715dda2785687a83cc",
+      "bytes": 331
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b13ec6ffdef66a163ab6caddfd9e77884974c79667b34773fa9496c63d868aec",
+      "bytes": 245
+    },
+    {
+      "path": "skills/temporal-guide/SKILL.md",
+      "sha256": "a6afe778b00468dd96eb57819a91e03666d9f87095d8c08c2d66adfc9ba4b52d",
+      "bytes": 263
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.temporal/v1",
+      "guide": "skills/temporal-guide/SKILL.md"
+    }
+  }
+}

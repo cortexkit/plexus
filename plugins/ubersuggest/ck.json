@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-ubersuggest",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Ubersuggest",
+  "summary": "Research keywords and search performance with Ubersuggest.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "6163e2c2330761895a97be1c7e3bfdce6af1e281070d9fdfd100ec0726c3df23",
+      "bytes": 383
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1a10781800cf2063207c0b5e217f25ad1f8520c06e8aa6b1ade0501a9085b1f7",
+      "bytes": 256
+    },
+    {
+      "path": "skills/ubersuggest-guide/SKILL.md",
+      "sha256": "9131310de7f306cd1193321cc79a5630a91e29110806ed6ee9697f7f0d8836be",
+      "bytes": 287
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.ubersuggest/v1",
+      "guide": "skills/ubersuggest-guide/SKILL.md"
+    }
+  }
+}

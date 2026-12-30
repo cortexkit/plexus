@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-elevenlabs",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ElevenLabs",
+  "summary": "Manage ElevenLabs voice agents and create audio and media.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "c2dcc7727d499aa2780bd805ce10a17c8c6180be3f479327ede01450e75f6e16",
+      "bytes": 1832
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "0bde894c3aa573054020ae6f3ba07f95ea9fe4f614c9648d3cad9f63208b4b61",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "36c91a0477a25c5a6da77caffbf4247d850e1f8c938980c536cf65b93ca4e7da",
+      "bytes": 254
+    },
+    {
+      "path": "skills/elevenlabs-guide/SKILL.md",
+      "sha256": "300b895185c6862a80a0c34b8775ada34b2cb3b3c2a8daf7c7e450dca7c5f4e5",
+      "bytes": 406
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.elevenlabs/v1",
+      "guide": "skills/elevenlabs-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-clickstack",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "ClickStack",
+  "summary": "Query logs, metrics, and traces in ClickStack.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "bed0a559b1a37bb26331ab2a7fa1147c1ac02dd22d1d748c323a041c4c8659f3",
+      "bytes": 377
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d78ce326290d24f3c8afc0fa49865ec7f8aec3d2bcd96d511e5e01c3edeb06ab",
+      "bytes": 242
+    },
+    {
+      "path": "skills/clickstack-guide/SKILL.md",
+      "sha256": "57f763651ed090f3912e4cce1d19d0c1f58a7687cf5031033c462f9b7cf54e95",
+      "bytes": 374
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.clickstack/v1",
+      "guide": "skills/clickstack-guide/SKILL.md"
+    }
+  }
+}

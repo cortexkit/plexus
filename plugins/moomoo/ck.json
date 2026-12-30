@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-moomoo",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "moomoo",
+  "summary": "Check moomoo quotes, watchlists and portfolios.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "c4f245db60f1d0ce2657c24fd571563c45619564b6721c21dbc3a97b05308345",
+      "bytes": 104743
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "f1950744d6d938901f75dee2df5d3b57a57289ed3ff5d75a8e2d0a5a5c9b87d8",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "176506276d7a39464ed9fbee81104f0cb790cfa8cbe838ef363334d44adc7ec7",
+      "bytes": 235
+    },
+    {
+      "path": "skills/moomoo-guide/SKILL.md",
+      "sha256": "e7d3a5a2fc3668b9516a89fc7f4133ff74a2f4193a24d331cfd60aee9fcf05b1",
+      "bytes": 284
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.moomoo/v1",
+      "guide": "skills/moomoo-guide/SKILL.md"
+    }
+  }
+}

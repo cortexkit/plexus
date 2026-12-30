@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-zapier",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Zapier",
+  "summary": "Use actions from the apps you connect in Zapier.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e5aabbc4786cb86d65994710fce191559033f7c861e1476559d0ef1f1aae0f7a",
+      "bytes": 32062
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "c6541486581a143cf313c0e24ff4c2255683ceb648e8bef4779b1c2b0c516664",
+      "bytes": 447
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1f9d2e513a12c4f3b7367d58311eac6a1ea5a172719ed01365b67b146a74fb74",
+      "bytes": 236
+    },
+    {
+      "path": "skills/zapier-guide/SKILL.md",
+      "sha256": "91413c3a229fe3872d737a2014faaf25d2db509995b16c215a862b3f81ba1e79",
+      "bytes": 374
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.zapier/v1",
+      "guide": "skills/zapier-guide/SKILL.md"
+    }
+  }
+}

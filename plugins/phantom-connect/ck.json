@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-phantom-connect",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Phantom Developer Docs",
+  "summary": "Look up Phantom wallet integration guides.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "4e548667636161c9124c2a1336254d769a67ff1517bdb76b6582c0d86a659ad4",
+      "bytes": 18765
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "7f0d9baf6528ad381ab3916f54f24f0f5fbb2977cf34dcbc03a13d34a10e4878",
+      "bytes": 334
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1242e4f18d72ad92bdea6e3fa1021f53f639004483a066328a13f1375ccb1a3e",
+      "bytes": 255
+    },
+    {
+      "path": "skills/phantom-connect-guide/SKILL.md",
+      "sha256": "56b2f064c8bf467697a389a3fc3619e1a487971f6844f496a26022170f30895f",
+      "bytes": 291
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.phantom_connect/v1",
+      "guide": "skills/phantom-connect-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-adaptlypost",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "AdaptlyPost",
+  "summary": "Manage social posts and conversations in AdaptlyPost.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "3733b1750fc66d71ac2e9f7fcb650f31c331c37432a77fee294e32ef8e915ba6",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "05d6e63cf01dd2554d688f8464fc0160aa02cf9bca1a39eb1caf87604d9dd3c9",
+      "bytes": 251
+    },
+    {
+      "path": "skills/adaptlypost-guide/SKILL.md",
+      "sha256": "0a19cf0d4de3d73abb77506793beca573727750f66e38f47c01a87453cdf6602",
+      "bytes": 371
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.adaptlypost/v1",
+      "guide": "skills/adaptlypost-guide/SKILL.md"
+    }
+  }
+}

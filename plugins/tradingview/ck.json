@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-tradingview",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "TradingView",
+  "summary": "Look up market data and analysis in TradingView.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "b501950099095a12b64fe7efa95e2f35d0a9c216fedfa7e06a847bece7ef9681",
+      "bytes": 8056
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "d2e0901fb0be8fc56d2a9d7be7f0445966f5d12cd0b254a07ccb1f007a8effab",
+      "bytes": 370
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "a1989143125a89a3c8a06e93a065249fc67b53e30e6dfa95e893d7c0b37757de",
+      "bytes": 246
+    },
+    {
+      "path": "skills/tradingview-guide/SKILL.md",
+      "sha256": "040d209590773db0b35df2984ad679347a5bce16ce8bacc5bb54dfe54d14ca76",
+      "bytes": 267
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.tradingview/v1",
+      "guide": "skills/tradingview-guide/SKILL.md"
+    }
+  }
+}

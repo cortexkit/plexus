@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-cloudinary",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Cloudinary",
+  "summary": "Find and organize images, videos, and other media.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "b3f1e55255dfff69574ee0f96558dba80f32f843fc677a66381db17efcc2bcd9",
+      "bytes": 10655
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "150d0466309b658f79fbfd11367bbc737c3c3eea3138d261265c7768f11a3004",
+      "bytes": 385
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "03d8f4c0286c7522d4e889346dbb30a415fbbd9a5d36e718639b9487b823c08c",
+      "bytes": 246
+    },
+    {
+      "path": "skills/cloudinary-guide/SKILL.md",
+      "sha256": "8d1e2978f714305d65eab9334e8fc6d45840b7f2fffd1150ba29bff6e97b136d",
+      "bytes": 251
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.cloudinary/v1",
+      "guide": "skills/cloudinary-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-raygun",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Raygun",
+  "summary": "Investigate errors and performance in Raygun.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "fa6019a038a332d5aae9a2f5ddd794295ff58b87b1f3a0aa8d58e74b83df823c",
+      "bytes": 92791
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "418d37a8f0e708595e42ec3d69ec29eef81fec9a32769bbce76e8fdc6dc49407",
+      "bytes": 363
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "18d2f1efe1548288c930d3a56e07e0a128b9fb1e5909ac1dee41fdc9ddb36072",
+      "bytes": 233
+    },
+    {
+      "path": "skills/raygun-guide/SKILL.md",
+      "sha256": "855a8e13869128305eb7bae7a0491f754bba25592d70424ab5d30b111b84cc64",
+      "bytes": 279
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.raygun/v1",
+      "guide": "skills/raygun-guide/SKILL.md"
+    }
+  }
+}

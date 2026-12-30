@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-spacefast",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Spacefast",
+  "summary": "Work on and publish Spacefast websites.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "42128292d5e09bb2bc1255d9ef9ee41aafc81cb301a5ea21224e1ba0811e4516",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "a7fdc01acfaac4162ac7e7df7295e5bc1b6bf2518a944f266b1bfadc6359de7e",
+      "bytes": 233
+    },
+    {
+      "path": "skills/spacefast-guide/SKILL.md",
+      "sha256": "10fb38183b9e4a2d3502f35415b9e8cda6e449b9d7a0665412484d6d869bbe71",
+      "bytes": 278
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.spacefast/v1",
+      "guide": "skills/spacefast-guide/SKILL.md"
+    }
+  }
+}

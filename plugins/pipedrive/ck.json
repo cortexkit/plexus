@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-pipedrive",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Pipedrive",
+  "summary": "Work with deals, contacts and activities in Pipedrive.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "1752d549b2e7ea592c7344a3909154b7403cdbc85f430f920a4b0a5add40b9a3",
+      "bytes": 84233
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "c6ff3e6a65ab10f19c51a7b0c4e8cb79ab60ba7bf35a707abbc809cf86957f3f",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6b7a361f7aed81897c4a19e9a95e09b6055bdf4ccf77ca547bd8aa616f39ad68",
+      "bytes": 248
+    },
+    {
+      "path": "skills/pipedrive-guide/SKILL.md",
+      "sha256": "1aa8224fb99d8ddcbebd27f8ce8fd6be5dcd917d05f39481cfde9dd618f7f524",
+      "bytes": 320
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.pipedrive/v1",
+      "guide": "skills/pipedrive-guide/SKILL.md"
+    }
+  }
+}

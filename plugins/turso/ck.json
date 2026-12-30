@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-turso",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Turso",
+  "summary": "Manage Turso Cloud databases and run SQL.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "ce8f5476f0768b85d73d5284a49310fb417e7ca495ae87095a88141979312c54",
+      "bytes": 74853
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "1b2803a76b2beee3d025db95174a636a89372bab671856ce0c0ef1d828b1d406",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b1b648dfb8be521e556c1e9855e7b796154d7e2c7d364432a5e48345639fdb63",
+      "bytes": 227
+    },
+    {
+      "path": "skills/turso-guide/SKILL.md",
+      "sha256": "440858d2b2930c945314ee05f92e985aa11b8e90d10800e68b75ebd9502f766a",
+      "bytes": 265
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.turso/v1",
+      "guide": "skills/turso-guide/SKILL.md"
+    }
+  }
+}

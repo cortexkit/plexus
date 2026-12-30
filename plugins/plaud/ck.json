@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-plaud",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Plaud",
+  "summary": "Find Plaud recordings, transcripts and summaries.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "56ffb0e05441fd9c2e57f060a1683a72dd76a0cbd065c8188074d2900a81239c",
+      "bytes": 26714
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "655935c48e3278606e4827f0e63accbf054270d32c10ace683f426b118a8b133",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "dc79e42b8fb0f76d41da0ca9a6e17c44e0ae83d055bb76a7c36ef8cfc6685711",
+      "bytes": 235
+    },
+    {
+      "path": "skills/plaud-guide/SKILL.md",
+      "sha256": "76f2ab8b583fdd5362d9118f831ffe0feac9c88e8d5fa1366ffee145db77a8ce",
+      "bytes": 291
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.plaud/v1",
+      "guide": "skills/plaud-guide/SKILL.md"
+    }
+  }
+}

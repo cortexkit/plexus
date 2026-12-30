@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-buildkite",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Buildkite",
+  "summary": "Check Buildkite builds, job logs and test failures.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "926c8c2a203e1890d199096ffabdaeecf28e0c35523d82cbf95b5bbf6b6afc62",
+      "bytes": 36066
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "1cf56ca78222629282204541e367cce88a3e6d436e01e45f29c3cdcc23fc7555",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c4db7e3a9417eae7fbfad4ed92112b5e8fdcf0051ba9d5325c9ce750eb27f836",
+      "bytes": 245
+    },
+    {
+      "path": "skills/buildkite-guide/SKILL.md",
+      "sha256": "355116d45a4b8b67401b8341115d5439b69d772fce66f38381580a45a5bdd544",
+      "bytes": 299
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.buildkite/v1",
+      "guide": "skills/buildkite-guide/SKILL.md"
+    }
+  }
+}

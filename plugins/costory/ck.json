@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-costory",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Costory",
+  "summary": "Investigate cloud costs and manage Costory reports and alerts.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "a25b991232fadd308ba71841cfce309adf8e6ce4a461af1eaea82a28ce7388cc",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "a7987595141058e574918ab4f17a755f559c64b8de1d41d3c1cb53c9146c5cd1",
+      "bytes": 252
+    },
+    {
+      "path": "skills/costory-guide/SKILL.md",
+      "sha256": "658b881b3e53cf4665f7b8ef7d3ca56de38df4516744f3b50d96ddf9d6e13ef7",
+      "bytes": 398
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.costory/v1",
+      "guide": "skills/costory-guide/SKILL.md"
+    }
+  }
+}

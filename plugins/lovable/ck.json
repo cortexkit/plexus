@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-lovable",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Lovable",
+  "summary": "Build and manage apps in Lovable.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "e50ce418e71d3f919713581d081698e1097ffc5e5a321fc35b7fbead259a9db7",
+      "bytes": 102581
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "f493d672cd30d03d19b809ea33f7345f5019110e3f085f0f6ace6215c4bb83e5",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7e9a6af0934dd207780d3b9497de1762b187cc15412ec99efdcf50ec38ea0f80",
+      "bytes": 223
+    },
+    {
+      "path": "skills/lovable-guide/SKILL.md",
+      "sha256": "46f6c3fca4f3401e601f0bcf1916c5211b3dc2edf2b35efe2861a9f267fa8690",
+      "bytes": 339
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.lovable/v1",
+      "guide": "skills/lovable-guide/SKILL.md"
+    }
+  }
+}

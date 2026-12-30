@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-nuxt",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Nuxt",
+  "summary": "Look up Nuxt documentation and deployment guides.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "92f44a00901ccac201041d88417f8d4f446fd80aa14644ea3973edc47ecb2675",
+      "bytes": 19421
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "7b0f7a5dca80d82ecc6e48eaab93f21e456ed550eec48c0209c84858f1a7cb80",
+      "bytes": 315
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b662ffb1bebd128c30cffc63ff73090c53dac028cb7a56416d16b43543503e25",
+      "bytes": 233
+    },
+    {
+      "path": "skills/nuxt-guide/SKILL.md",
+      "sha256": "37d447da2749097bbde808d5f40dace9326ed340ddef92967cd8c0f90a088ed6",
+      "bytes": 286
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.nuxt/v1",
+      "guide": "skills/nuxt-guide/SKILL.md"
+    }
+  }
+}

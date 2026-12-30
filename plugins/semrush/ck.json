@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-semrush",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Semrush",
+  "summary": "Research domains and search performance with Semrush.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "6d0944c723b860dce48f0347721511db5be08d0eb2d5e5b565d77012eefc6637",
+      "bytes": 25424
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "e481ac922c0953388c7e744b66950a561e80f57b8747266c9044efe09bed9451",
+      "bytes": 365
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "accf2e2b1741b535d5a6234f2a7fe9851c6f08cf09a1b871d8e16ed9e845c776",
+      "bytes": 243
+    },
+    {
+      "path": "skills/semrush-guide/SKILL.md",
+      "sha256": "5b94593b60b308d788145080a9dd38103ffdd31de65167b98292395f33e9c41a",
+      "bytes": 278
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.semrush/v1",
+      "guide": "skills/semrush-guide/SKILL.md"
+    }
+  }
+}

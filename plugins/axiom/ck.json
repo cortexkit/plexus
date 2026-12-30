@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-axiom",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Axiom (US)",
+  "summary": "Search and query your Axiom logs and events.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "8af5801f2fc8fc8a7787273c87f7ce6a26921f71f08d94706cf4bb84ce280482",
+      "bytes": 7902
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "06600ebee0d4752b8c69a0d4395b8fb5d954078eff934ab6ec6dbabbcfe0770f",
+      "bytes": 357
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "d3cb4b5f2bb9525277d99fc00e39e04723b42d4c2ee0741672f1e39f99c704e9",
+      "bytes": 235
+    },
+    {
+      "path": "skills/axiom-guide/SKILL.md",
+      "sha256": "21ac06535fefca673d26a1561ac0cfdb7f5600fe964e84aa2ab624e2613375cc",
+      "bytes": 337
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.axiom/v1",
+      "guide": "skills/axiom-guide/SKILL.md"
+    }
+  }
+}

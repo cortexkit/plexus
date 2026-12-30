@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-shop",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Shop",
+  "summary": "Find and compare products from Shopify stores.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "4ef614d23c041257da227de6618faa2191e7294aadb9d06f9331eca6423bca48",
+      "bytes": 73258
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "19f591d4b290334b29c6365b8139883d7fb9a113e538e10eea1d5473ce1b6b50",
+      "bytes": 316
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "676ee85cfc5b6e1616b02cb38526c531c1a72578c2399f8813c9100b9dc180d8",
+      "bytes": 230
+    },
+    {
+      "path": "skills/shop-guide/SKILL.md",
+      "sha256": "d5367bde7087f579d44667fd74fcd75968ac62dcd70384f26c61b9e0f9159e9b",
+      "bytes": 347
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.shop/v1",
+      "guide": "skills/shop-guide/SKILL.md"
+    }
+  }
+}

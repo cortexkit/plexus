@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-honcho",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Honcho",
+  "summary": "Find and save context in Honcho memory.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "a96a2a5d442eac3c71aca564e778ee468be836ed602c04c234656587bef8d057",
+      "bytes": 13467
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "ea1d640b37c2a8306fc311f9123b52117d2f18f039296bcf6aed734abb03c492",
+      "bytes": 433
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "647156aff4d46a0ac06c86603cd5dd0a11d58d0d01f7a671c2909e30c23baa16",
+      "bytes": 227
+    },
+    {
+      "path": "skills/honcho-guide/SKILL.md",
+      "sha256": "c8c74e7c3117202379b70aa5d461675f07dc513159aa24109d628c7a08f30e11",
+      "bytes": 261
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.honcho/v1",
+      "guide": "skills/honcho-guide/SKILL.md"
+    }
+  }
+}

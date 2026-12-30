@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-coderabbit",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "CodeRabbit (US)",
+  "summary": "Read CodeRabbit reviews and inspect pull requests.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "ff37eee376db37d9e1eff15bc72f3ec8b8e6036e1ebbc297735e0261fcf6bc8e",
+      "bytes": 19839
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "3f7480543d8a446a36f0c3ee416340b204edf88bc7197b4b184679df01f035e0",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b65e5c12a56a97f78fccd564cd4e14604416b6439a371fa891392c6dfb4016c9",
+      "bytes": 251
+    },
+    {
+      "path": "skills/coderabbit-guide/SKILL.md",
+      "sha256": "fc2f666f045c384ad44bdc6123322c816515a4c047bd056df6d9d5f6fe30b448",
+      "bytes": 277
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.coderabbit/v1",
+      "guide": "skills/coderabbit-guide/SKILL.md"
+    }
+  }
+}

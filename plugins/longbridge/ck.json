@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-longbridge",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Longbridge (Global)",
+  "summary": "Check Longbridge market data, portfolios and orders.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "1b328cbf7cc787331f2f00ab17bc354b51f4e2780e2f342bc91980ecdd759829",
+      "bytes": 38003
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "62730db7b56c468ac5d5e58c34d193624a136d0507591b5e5447e14ee3117c90",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1f14bcd1c729cfa9e64e1d5092c6cc233a851358f7e2a46eb541c16c3971a2e1",
+      "bytes": 257
+    },
+    {
+      "path": "skills/longbridge-guide/SKILL.md",
+      "sha256": "e48e546286f3b5ff1567dfb03e3dd3733da5e4152434fcf7b0a358968db1f0fc",
+      "bytes": 340
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.longbridge/v1",
+      "guide": "skills/longbridge-guide/SKILL.md"
+    }
+  }
+}

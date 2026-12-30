@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-runpod",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Runpod",
+  "summary": "Manage Runpod compute, storage and endpoints.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "751b262146597ed390224e313c0af629a69b8ba2238736a6ecf9b06d61a74a8a",
+      "bytes": 98144
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "46b5735e07804db9920de5019e3b248c98df4000c608382212dace1473d21c74",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "4966c7575fb1a7ed6f6ab4251aaf9d1af020ddf52d5905a2143c6b441afe9d0f",
+      "bytes": 233
+    },
+    {
+      "path": "skills/runpod-guide/SKILL.md",
+      "sha256": "a486ebb63f4e8d52895f2c0212e888f1f987d34864e5ba08262dccb8a68ca29c",
+      "bytes": 350
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.runpod/v1",
+      "guide": "skills/runpod-guide/SKILL.md"
+    }
+  }
+}

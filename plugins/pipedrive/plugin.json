@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "pipedrive",
+  "displayName": "Pipedrive",
+  "description": "Work with deals, contacts and activities in Pipedrive.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

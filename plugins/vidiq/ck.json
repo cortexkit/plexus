@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-vidiq",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "vidIQ",
+  "summary": "Research YouTube content and manage your videos in vidIQ.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "f4aa4ff8118a61af487ebf7cee219f69c1741aadff0a8b30abca3d154f0bf78b",
+      "bytes": 91855
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "8deb83da3210ba92d5ca6d6d33c67d50816cd7488b1dbf72e4dbcacedeae15d6",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "967fa5adc9005d254090be632aa36e8e125b3122e28de2fdcf71293303399721",
+      "bytes": 243
+    },
+    {
+      "path": "skills/vidiq-guide/SKILL.md",
+      "sha256": "aa6e0174fe15b560f405c91a97bc03a56b73ef94fba5ee977b1628f686622987",
+      "bytes": 291
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.vidiq/v1",
+      "guide": "skills/vidiq-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-truthifi",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Truthifi",
+  "summary": "Review linked financial information in Truthifi.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "f2531b4ad1a1e1a9c44aa8a49ddeb83e3b0ad14b277ca8d338842b4324bfa7e8",
+      "bytes": 145135
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "9f6690ae0d352c2e0e5481543d8c545d5c5347c66a90f3d5f6e04a2695e1a7af",
+      "bytes": 364
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e3cb7e437fe4665114ef21f05849a0c981e2675e1b0ad1929efc2b343927c257",
+      "bytes": 240
+    },
+    {
+      "path": "skills/truthifi-guide/SKILL.md",
+      "sha256": "2f75df9d077d0ee641a65ac3ca6b9bf04fd73a5ff21273ffdccecb9bd6b56696",
+      "bytes": 270
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.truthifi/v1",
+      "guide": "skills/truthifi-guide/SKILL.md"
+    }
+  }
+}

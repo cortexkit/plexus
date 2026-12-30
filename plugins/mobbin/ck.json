@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-mobbin",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Mobbin",
+  "summary": "Search real app screens and work with Mobbin collections.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "b9f74c501715dc43932334fa9c9fd106ffeabed099a48bdb502da45031cdcca8",
+      "bytes": 22349
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "a0cfdf82849b78d53d6abbe91c8fbce822f412ad12d37e8ab357f36819f19604",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1a6ab5f7c045f94561e757feecb402e42e8a8a9dffcd991dab1601678f220c4e",
+      "bytes": 245
+    },
+    {
+      "path": "skills/mobbin-guide/SKILL.md",
+      "sha256": "28e5fda84eaad854604bed4d37d6069d3659e16961a554e96a5a7375a615d430",
+      "bytes": 263
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.mobbin/v1",
+      "guide": "skills/mobbin-guide/SKILL.md"
+    }
+  }
+}

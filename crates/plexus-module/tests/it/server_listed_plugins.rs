@@ -130,6 +130,45 @@ async fn next_vendor_packages_pass_catalog_consumer_check() {
     }
 }
 
+/// Every other package without exceptions of its own: Service Connections accepts it, and asks for
+/// exactly the sign-in that its `mcp.json` declares.
+#[tokio::test]
+async fn plain_packages_pass_catalog_consumer_check() {
+    let mut count = 0;
+    for package in fs::read_dir(plugin_dir("")).unwrap() {
+        let dir = package.unwrap().path();
+        let read = |file: &str| -> Value {
+            serde_json::from_slice(&fs::read(dir.join(file)).unwrap()).unwrap()
+        };
+        if !dir.is_dir() || dir.join("upstream.json").exists() {
+            continue;
+        }
+        let plugin = dir.file_name().unwrap().to_str().unwrap();
+        let (ck, mcp) = (read("ck.json"), read("mcp.json"));
+        let server = &mcp["mcpServers"][plugin];
+        let extension = &server["extensions"]["io.cortexkit"];
+        let auth = &extension["auth"];
+        if !extension["tools"].is_null() || auth["scopes"].is_array() {
+            continue;
+        }
+        let (title, url) = (
+            ck["title"].as_str().unwrap(),
+            server["url"].as_str().unwrap(),
+        );
+        match auth["method"].as_str().unwrap() {
+            "oauth" => check_package(plugin, title, url).await,
+            "api_key" => {
+                let needs = json!([{"provider": auth["key_provider"]}]);
+                check_package_with_needs(plugin, title, url, needs).await;
+            }
+            "none" => check_package_with_needs(plugin, title, url, Value::Null).await,
+            other => panic!("{plugin}: {other}"),
+        }
+        count += 1;
+    }
+    assert!(count > 300, "{count}");
+}
+
 #[tokio::test]
 async fn google_workspace_packages_pass_catalog_consumer_check_with_scope_lines() {
     for (plugin, title, url, access) in [
@@ -255,7 +294,7 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             assert_eq!(file["sha256"], sha256_hex(&data));
         }
     }
-    assert_eq!(count, 40);
+    assert_eq!(count, 389);
 }
 
 #[test]
@@ -400,7 +439,7 @@ async fn check_package_review(
             .any(|line| line == tools_line),
         "{plugin}: {reply}"
     );
-    assert_eq!(result["needs"], needs);
+    assert_eq!(result["needs"], needs, "{plugin}");
 
     let member = |path| members.iter().find(|(name, _)| *name == path).unwrap().1;
     let portable: Value = serde_json::from_slice(member("plugin.json")).unwrap();

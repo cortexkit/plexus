@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-dida365",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Dida365",
+  "summary": "Find and organize tasks and lists in Dida365.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "cb044b4cbf528db2a6b03d7adb383518d70656692af023a4f66febe75ef69768",
+      "bytes": 122395
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "f3c9ff76a0dfb8c9a254af7019cbc1e9ec3ec1e23916e3fbb85333c0825b27f3",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "c1dad9e638499762b6df8c2de56bc0574297e10eb6a9824d32e45a4781eeaf7f",
+      "bytes": 235
+    },
+    {
+      "path": "skills/dida365-guide/SKILL.md",
+      "sha256": "a6191c73827081a471af1058ed6c0a359a9264e5c1604bbdf269dd535c4b0f93",
+      "bytes": 249
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.dida365/v1",
+      "guide": "skills/dida365-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-courier-by-autolane",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Courier by Autolane",
+  "summary": "Check, book, and track Autolane courier deliveries in Austin.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "04e999f0fd4f313dedfdd19b2e0c5a4eb486fbd1545baff18d80d07b67ee56f3",
+      "bytes": 385
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "e089de0f9aa59c7d8b505aa59ff7c24364b612d6eb7cddc8ffaa0b4065aa856b",
+      "bytes": 275
+    },
+    {
+      "path": "skills/courier-by-autolane-guide/SKILL.md",
+      "sha256": "891bdb7a825a296b3772583708000ae1fc012af8cbb22778484b2f4d26fb5432",
+      "bytes": 460
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.courier_by_autolane/v1",
+      "guide": "skills/courier-by-autolane-guide/SKILL.md"
+    }
+  }
+}

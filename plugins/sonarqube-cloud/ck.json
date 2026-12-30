@@ -1,0 +1,39 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-sonarqube-cloud",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "SonarQube Cloud",
+  "summary": "Review code quality checks and issues in SonarQube Cloud.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "mcp.json",
+      "sha256": "9d3e5a16cbd5642b09d9a1e76cfd9cc6f0c3e574dbfe4aa55a83a6ed0c08878c",
+      "bytes": 457
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "1d850bcf52c488d344c627cf572e1b1c69fe5d629a98ac223100ce912660cd93",
+      "bytes": 263
+    },
+    {
+      "path": "skills/sonarqube-cloud-guide/SKILL.md",
+      "sha256": "6418747f9ff7b5a694fa7618f4951042d9f40f8a479f734dd5e026f2d7d434f7",
+      "bytes": 397
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.sonarqube_cloud/v1",
+      "guide": "skills/sonarqube-cloud-guide/SKILL.md"
+    }
+  }
+}

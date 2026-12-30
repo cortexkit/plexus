@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-supermemory",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Supermemory",
+  "summary": "Find and save information in Supermemory.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "21cec54a7f5d07974fb6c8427ca267a5028b170a33f85f29d0b12aeca3c66c41",
+      "bytes": 47169
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "66da8829f9285e6a98baa4c3a86871db15fad2bcefa36835de535ea512e7cc6e",
+      "bytes": 369
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "5fcb801c64cf2ba76e43a97b710106fb1058d73d6cb0de89f9d8700d028c83c3",
+      "bytes": 239
+    },
+    {
+      "path": "skills/supermemory-guide/SKILL.md",
+      "sha256": "460f3297806e10877f21f1e83a33fc381e4c0fecedf867d11c5200f00b5cf79a",
+      "bytes": 304
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.supermemory/v1",
+      "guide": "skills/supermemory-guide/SKILL.md"
+    }
+  }
+}

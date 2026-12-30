@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fal",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "fal",
+  "summary": "Find fal models and generate media.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "547e7a664a800d032e5b1c3f772b730ad4c1e4310f8204d4555e8bd249b5f91d",
+      "bytes": 9873
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "93efd2d1b69854c2df1ae5381bed875969f71b47ec443f88a5c208199c3fa77c",
+      "bytes": 359
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "758d9e86a995e08601018c28ab66854fca7cbc2b664c1bec72d8353ae3081a10",
+      "bytes": 217
+    },
+    {
+      "path": "skills/fal-guide/SKILL.md",
+      "sha256": "001515c0907956d037433986417218ad53cf2652c258c0b57263d868b0480b5a",
+      "bytes": 239
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fal/v1",
+      "guide": "skills/fal-guide/SKILL.md"
+    }
+  }
+}

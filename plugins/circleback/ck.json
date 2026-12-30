@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-circleback",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Circleback",
+  "summary": "Find meeting notes, transcripts, and follow-ups.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "7606956596bcc9541f9a6f8c99fe192cb873d68ea602900b1125c0d125dcdb44",
+      "bytes": 24370
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "0e2747fdd2f73227920803513527c0bb2a338c353de1cc509527206a6110c663",
+      "bytes": 367
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "df80dd886411621c864200e970b73844182f5a4937637e1b95bfc4e87e7791b2",
+      "bytes": 244
+    },
+    {
+      "path": "skills/circleback-guide/SKILL.md",
+      "sha256": "ec930a8df151159cd0bda263cff2d4b2825839ee8960181f510d7c3455277877",
+      "bytes": 266
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.circleback/v1",
+      "guide": "skills/circleback-guide/SKILL.md"
+    }
+  }
+}

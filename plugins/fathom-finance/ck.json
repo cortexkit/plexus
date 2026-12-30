@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-fathom-finance",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Fathom Reporting",
+  "summary": "Review financial reports and performance in Fathom.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "c9b89c2cce0e0c25059c98bd87fc5b4abaf8f50d7a15d515f9f8740d52e69777",
+      "bytes": 2580
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "7db61b7f102ff7486335da315ab8d482b0919f327898c5d68ffd47c114f774e7",
+      "bytes": 368
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ee1f3083d0353a681cd19cedeebebc3281cc0ee8ebd7c4bb17853c697a935200",
+      "bytes": 257
+    },
+    {
+      "path": "skills/fathom-finance-guide/SKILL.md",
+      "sha256": "27c8a9bee16f403aba85af18d3d5fdaa6df3aca600158a935e95dfe56aceeb16",
+      "bytes": 294
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.fathom_finance/v1",
+      "guide": "skills/fathom-finance-guide/SKILL.md"
+    }
+  }
+}

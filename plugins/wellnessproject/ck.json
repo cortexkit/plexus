@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-wellnessproject",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Wellness Project",
+  "summary": "Review your health and wellness data in Wellness Project.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "ec9f2dc612eb0044a191fbfe70af44c7caf29b4fa226080dcacede64f5a81eae",
+      "bytes": 136198
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "371130ab08d30d2e4ca7572983fbf0f4bd1875abcccee9afb19356e35e28fd64",
+      "bytes": 377
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "f296bf285a62ad174a4fa81cfdfc5d7f4ef487d63bbd2d81d94aaf4e1a628bed",
+      "bytes": 264
+    },
+    {
+      "path": "skills/wellnessproject-guide/SKILL.md",
+      "sha256": "fbc2857738b2f1888d3a561ac3a7f8eaa76256895eb5232b1f6949a8f7f80b16",
+      "bytes": 345
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.wellnessproject/v1",
+      "guide": "skills/wellnessproject-guide/SKILL.md"
+    }
+  }
+}

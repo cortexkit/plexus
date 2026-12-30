@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-beehiiv",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "beehiiv",
+  "summary": "Review your beehiiv newsletter and audience.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "c05fa3818498e76cae39505d8d85b8631b1e837d315b30d26562e57f142a0191",
+      "bytes": 28397
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "294c2e61af803fb9351915418e79a4462e90efebeb9809e849305d54f3fd4c28",
+      "bytes": 362
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "03f5f81a62da27335771b10a58bd228b294722ba4da3952cc0a138b7ca1bfe85",
+      "bytes": 234
+    },
+    {
+      "path": "skills/beehiiv-guide/SKILL.md",
+      "sha256": "122b3ce3b78f25c4f71bcaa2e295b610b79b137aee4101c88421ced900430bbd",
+      "bytes": 298
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.beehiiv/v1",
+      "guide": "skills/beehiiv-guide/SKILL.md"
+    }
+  }
+}

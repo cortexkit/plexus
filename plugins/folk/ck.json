@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-folk",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "folk",
+  "summary": "Find and update contacts and sales records in folk.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "de1f26c9db8fcd4e5157c7187d1d7f7b739a767805e888858ac68a7e1db4cb0c",
+      "bytes": 23556
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "a9498142088ed68d049ce8546bda95d857d4f96c139c1dff4e479bc6dc03cb32",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "2fea6caf72d1357a7c09e5cd0312a63e0e285ffa528eba4beb6cadc000090473",
+      "bytes": 235
+    },
+    {
+      "path": "skills/folk-guide/SKILL.md",
+      "sha256": "6149e25568437a0613f949c1d076999d258200904d981a48eae6e388e1ec85e2",
+      "bytes": 234
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.folk/v1",
+      "guide": "skills/folk-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-artie",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Artie",
+  "summary": "Check Artie data pipelines and work with approved operations.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "94f1813bdcf679a489a3834f2b1456ecfb33e9ccbdb320738ef949deb1d7f495",
+      "bytes": 6050
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "6528fc5ea62d9b37044bf17df6ef6be3a71afcd63688473bfab70601ebb0adab",
+      "bytes": 358
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "6f88f8c838ac05681574456a5071a9d74bb4fc8d31224beb8c3488ca9fcc5aef",
+      "bytes": 247
+    },
+    {
+      "path": "skills/artie-guide/SKILL.md",
+      "sha256": "a0c47e9ba2a4b26dab1ff7aeccfb1ce86f8567c8122ae6242467269752d9e3e4",
+      "bytes": 311
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.artie/v1",
+      "guide": "skills/artie-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-salesloft",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Salesloft",
+  "summary": "Review Salesloft deals and recent conversations.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "561f06e1c652d82da97b76d8c14752a06b0e9c18c675f490d41b2569806a708c",
+      "bytes": 44537
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "81a565d98b555f8a11d0f0edf319714d81b43568a9be3d2d605dff0602dbaa04",
+      "bytes": 366
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "b68db4c2bf27cd51102e4c73bb5d7aa48c4ce3ad43932be08982d554d53f77b6",
+      "bytes": 242
+    },
+    {
+      "path": "skills/salesloft-guide/SKILL.md",
+      "sha256": "78f62ce702407ec468f785177c99454e2611aa57b17ff21e5ae87065d1c26feb",
+      "bytes": 321
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.salesloft/v1",
+      "guide": "skills/salesloft-guide/SKILL.md"
+    }
+  }
+}

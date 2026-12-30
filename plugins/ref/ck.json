@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-ref",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Ref",
+  "summary": "Search and read technical documentation with Ref.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "2dcc15724dbb21584c3860437cf5ee0ba32a983c0ef970e6daf6e9ed0718a20d",
+      "bytes": 21137
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "4fc1da17515776d78f84c232a376fd25f7e149f15a79868afab4f8f813d11f22",
+      "bytes": 356
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "7cce7ebfceea2a849523f882525b3b8d6f4fff455bc92dda5b9a1c704cedb028",
+      "bytes": 231
+    },
+    {
+      "path": "skills/ref-guide/SKILL.md",
+      "sha256": "ed1a437674bc681e4a89e34d7d9f3c828f098f5ac7ab2e184b39cb3a51548a38",
+      "bytes": 216
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.ref/v1",
+      "guide": "skills/ref-guide/SKILL.md"
+    }
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.1.0/plugin.schema.json",
+  "name": "coda",
+  "displayName": "Coda",
+  "description": "Find and edit pages and tables in Coda docs.",
+  "version": "1.0.0",
+  "license": "MIT"
+}

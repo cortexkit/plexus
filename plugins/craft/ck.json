@@ -1,0 +1,44 @@
+{
+  "schema": "ck-package/v1",
+  "name": "@cortexkit/plugin-craft",
+  "version": "1.0.0",
+  "kind": "plugin",
+  "title": "Craft",
+  "summary": "Work with notes, documents, and tasks in Craft.",
+  "license": "MIT",
+  "source": "https://github.com/cortexkit/plexus",
+  "requires": {
+    "capabilities": [],
+    "packages": {}
+  },
+  "files": [
+    {
+      "path": "assets/icon.png",
+      "sha256": "9af92ce810d8d3e70496c14f4d49c0b3d46c0efe357df58f6b0cbf432c06d4af",
+      "bytes": 9143
+    },
+    {
+      "path": "mcp.json",
+      "sha256": "bafa771900d99286f71e9c0dcdbf8f786677808b3edeb9ddc23e8e644369b4df",
+      "bytes": 360
+    },
+    {
+      "path": "plugin.json",
+      "sha256": "ad2fc0f2dcdca9d6941ff5850957291b2303c340849d78d40d8426ae14af26ab",
+      "bytes": 233
+    },
+    {
+      "path": "skills/craft-guide/SKILL.md",
+      "sha256": "dc2736e877a729319231bfa1bdc591a35c1c249c8c38c619bfbccb96a1bbbe91",
+      "bytes": 246
+    }
+  ],
+  "body": {
+    "skills": [],
+    "flows": [],
+    "capability": {
+      "tag": "plugin:cortexkit.craft/v1",
+      "guide": "skills/craft-guide/SKILL.md"
+    }
+  }
+}
