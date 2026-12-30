@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-spacefast",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Spacefast",
   "summary": "Work on and publish Spacefast websites.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "12b9f89f313c6fad0b7f72bd3bfa7b68429ab01fc8e35ebb8d270fc47506cbe8",
+      "bytes": 9781
+    },
+    {
       "path": "mcp.json",
       "sha256": "42128292d5e09bb2bc1255d9ef9ee41aafc81cb301a5ea21224e1ba0811e4516",
       "bytes": 362
     },
     {
       "path": "plugin.json",
-      "sha256": "a7fdc01acfaac4162ac7e7df7295e5bc1b6bf2518a944f266b1bfadc6359de7e",
+      "sha256": "b040b15b02c7f9b3e07d264714ce0bef239b7329bf26ed314da133d82bc0ac6f",
       "bytes": 233
     },
     {

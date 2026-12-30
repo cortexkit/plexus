@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-magicpath",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "MagicPath",
   "summary": "Work with projects and designs in MagicPath.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "c7d46a0a8f694ba223498cb47207930650b123e4b93c8e89b7b90c323ddebeda",
+      "bytes": 79080
+    },
+    {
       "path": "mcp.json",
       "sha256": "dff810b46bededd5657cdd14e3d183dc31fd8d711be9a0c9b5e473f281dbb1f1",
       "bytes": 365
     },
     {
       "path": "plugin.json",
-      "sha256": "865b646542180a169fd9e35f0152925003559f1bae9fe06e70b6fa506a3896c3",
+      "sha256": "f04eba6845fdad460bb56d4dff7616b76fea4b775672101fe061875be5005f71",
       "bytes": 238
     },
     {

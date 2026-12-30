@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-ubersuggest",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Ubersuggest",
   "summary": "Research keywords and search performance with Ubersuggest.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "8658bdb4384c2750a9a30506fefe06b832fb4767883ee976e95333cda92778ac",
+      "bytes": 4621
+    },
+    {
       "path": "mcp.json",
       "sha256": "6163e2c2330761895a97be1c7e3bfdce6af1e281070d9fdfd100ec0726c3df23",
       "bytes": 383
     },
     {
       "path": "plugin.json",
-      "sha256": "1a10781800cf2063207c0b5e217f25ad1f8520c06e8aa6b1ade0501a9085b1f7",
+      "sha256": "f651d1cd0860a897c1a623f4687d01351094784de38f0eb294892e873bf8635a",
       "bytes": 256
     },
     {

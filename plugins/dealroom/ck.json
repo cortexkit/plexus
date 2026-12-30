@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-dealroom",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Dealroom",
   "summary": "Research startups, investors, and funding rounds.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "6fdd864535a5750b8c4029b7eb87fde4b317582f5f7f635183f0d91a1cb38adb",
+      "bytes": 37941
+    },
+    {
       "path": "mcp.json",
       "sha256": "f6ee6e2bbaa68c066c5fb22755c9f2440d16f7c4ad258d768748cca4595fdfba",
       "bytes": 363
     },
     {
       "path": "plugin.json",
-      "sha256": "f1fda2837fa821a37cbdde9ad7912e3d798a81b9a2a39aed26547a265952c85f",
+      "sha256": "90d1136ddc361aa4e64228e203a921cd1a0c772da3fef7605bfe5ef5aa37f3ab",
       "bytes": 241
     },
     {

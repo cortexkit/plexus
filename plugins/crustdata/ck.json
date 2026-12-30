@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-crustdata",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "kind": "plugin",
   "title": "Crustdata",
   "summary": "Research companies and people with Crustdata.",
@@ -13,13 +13,23 @@
   },
   "files": [
     {
+      "path": "CHANGELOG.md",
+      "sha256": "90e715e06f607778e88c95670aa76b32208c716cf01b43556c118d4e692b4720",
+      "bytes": 36
+    },
+    {
+      "path": "assets/icon.png",
+      "sha256": "db2db463ccc6dd3ef74c13cf512831a83f70854f46a8256753074e83a26f55b8",
+      "bytes": 12073
+    },
+    {
       "path": "mcp.json",
       "sha256": "9ac1582936d391b52c22c5283066bbd268ffe7c6a512ecff77da49e57c4a76c9",
       "bytes": 366
     },
     {
       "path": "plugin.json",
-      "sha256": "5ae58065a5d6071729aecef3aaf2ade10795acf45fd2ffeceb49726f0906f743",
+      "sha256": "33ea8c2e0ac1486f79f44fbed9eea1e6e801adff1409ff492d3acc80e10a40cc",
       "bytes": 239
     },
     {

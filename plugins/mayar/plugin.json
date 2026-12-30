@@ -3,6 +3,6 @@
   "name": "mayar",
   "displayName": "Mayar",
   "description": "Manage Mayar invoices, customers, and payment links.",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "license": "MIT"
 }
