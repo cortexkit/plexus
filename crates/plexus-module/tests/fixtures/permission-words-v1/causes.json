@@ -339,6 +339,11 @@
       "group": "connection"
     },
     {
+      "about": "The person limited this Fonso to assigned mail, so it can't use the ordinary Gmail tools.",
+      "code": "limited_to_assigned_mail",
+      "group": "permission"
+    },
+    {
       "about": "The listed permission journals are damaged. Move them out of the named folder only if you haven't restored an older database.",
       "code": "list_damaged",
       "group": "disk",
@@ -372,6 +377,11 @@
       "about": "The part that starts local programs can't be reached.",
       "code": "local_programs_unavailable",
       "group": "connection"
+    },
+    {
+      "about": "Right after a start, it isn't known yet whether this Fonso is limited to assigned mail.",
+      "code": "mail_limits_unknown",
+      "group": "wait"
     },
     {
       "about": "Update Service Connections to read a Don't allow from another computer.",

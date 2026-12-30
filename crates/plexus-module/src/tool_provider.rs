@@ -1945,15 +1945,21 @@ fn catalog_answer(
         }
         answer = answer.with_capabilities(capabilities);
     }
+    let selected = |tag: &str| {
+        answer
+            .tools
+            .iter()
+            .any(|tool| tool.capabilities.iter().any(|capability| capability == tag))
+    };
+    let mail_guide = selected(crate::mail::TOOL_CAPABILITY).then(|| {
+        (
+            crate::mail::TOOL_CAPABILITY.to_owned(),
+            CapabilityGuide::new(crate::mail::GUIDE.trim_end()),
+        )
+    });
     // Guides are hashed catalog content. Serve them with explicit tool
     // selection so existing callers keep exactly the catalog they pinned.
     if request.params.contains_key("tools") {
-        let selected = |tag: &str| {
-            answer
-                .tools
-                .iter()
-                .any(|tool| tool.capabilities.iter().any(|capability| capability == tag))
-        };
         let guides = CAPABILITY_GUIDES
             .into_iter()
             .filter(|(tag, ..)| selected(tag))
@@ -1964,12 +1970,7 @@ fn catalog_answer(
                     CapabilityGuide::new(guide).with_section(section),
                 )
             })
-            .chain(selected(crate::mail::TOOL_CAPABILITY).then(|| {
-                (
-                    crate::mail::TOOL_CAPABILITY.to_owned(),
-                    CapabilityGuide::new(crate::mail::GUIDE.trim_end()),
-                )
-            }))
+            .chain(mail_guide)
             .chain(
                 plugins
                     .guides
@@ -2002,6 +2003,10 @@ fn catalog_answer(
             });
         }
         answer = answer.with_capability_guides(served);
+    } else if let Some(guide) = mail_guide {
+        // Agent Coordination doesn't know the name of the mail tool before it
+        // has read this list, and it finds the guide by the capability, too.
+        answer = answer.with_capability_guides(BTreeMap::from([guide]));
     }
     if request.preset.is_none() {
         answer = answer.with_presets(PRESETS);

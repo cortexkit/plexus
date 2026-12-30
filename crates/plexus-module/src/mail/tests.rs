@@ -570,6 +570,13 @@ async fn wire_refuses_other_callers_and_serves_a_cancelable_local_watch() {
     let offered = body(&rig.call(8, catalog.clone()).await);
     assert_eq!(offered["tools"][0]["capabilities"], json!(["mail.read/v1"]));
     assert!(offered["capability_guides"]["mail.read/v1"].is_object());
+    let whole = json!({"name":"tool.catalog","arguments":{"preset":"head","params":{}}});
+    let found = body(&rig.call(3, whole).await);
+    let is_mail = |tool: &&Value| tool["capabilities"] == json!(["mail.read/v1"]);
+    let tools = found["tools"].as_array().unwrap();
+    assert_eq!(tools.iter().find(is_mail).unwrap()["name"], "mail_gmail");
+    let guides = found["capability_guides"].as_object().unwrap();
+    assert!(guides.keys().eq(["mail.read/v1"]), "{guides:?}");
     let mut direct = catalog.clone();
     direct["arguments"]["params"]["direct"] = json!(["mail_gmail"]);
     assert!(!body(&rig.call(3, direct).await)["tools"]
@@ -823,6 +830,7 @@ async fn wire_gap_is_exact_and_can_be_acknowledged_when_paused() {
 
 #[test]
 fn wire_keeps_mail_out_of_errors_store_audit_log_and_portable_files() {
+    crate::test_support::hear_events_first_met_on_other_threads();
     thread_local! {
         static LOG: std::cell::RefCell<Option<tracing::dispatcher::DefaultGuard>> = const { std::cell::RefCell::new(None) };
     }

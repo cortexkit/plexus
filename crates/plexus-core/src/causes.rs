@@ -259,8 +259,8 @@ causes! {
     }
 
     REFUSALS {
-    LimitedToAssignedMail => "limited_to_assigned_mail", PERMISSION, "Your person limited your mail to the assigned addresses. Use mail_gmail.";
-    MailLimitsUnknown => "mail_limits_unknown", WAIT, "Mail restrictions are not known yet. Try again shortly.";
+    LimitedToAssignedMail => "limited_to_assigned_mail", PERMISSION, "The person limited this Fonso to assigned mail, so it can't use the ordinary Gmail tools.";
+    MailLimitsUnknown => "mail_limits_unknown", WAIT, "Right after a start, it isn't known yet whether this Fonso is limited to assigned mail.";
     CheckNotCompleted => "check_not_completed", PERMISSION, "Verify it's you didn't complete.";
     ChangedMeanwhile => "changed_meanwhile", OTHER, "What the person read has changed. Open it again.";
     OnlyOnThisComputer => "only_on_this_computer", PERMISSION, "This works only in Alfonso on this computer.";

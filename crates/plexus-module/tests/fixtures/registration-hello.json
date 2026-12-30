@@ -3599,6 +3599,11 @@
             "name": "plexus.admin.github_watch_provision"
           },
           {
+            "description": "Check the connected Gmail inbox and report counts after you verify it's you; Direct only",
+            "kind": "query",
+            "name": "mail.check"
+          },
+          {
             "description": "Read GitHub webhook relay connection status",
             "kind": "query",
             "name": "relay.status"
