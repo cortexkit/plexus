@@ -375,7 +375,7 @@ fn model_delivery(setup: &mut Setup, start: i64, seed: u64) {
         revision: "1",
         position: &old.position,
         batch_ref: &old.batch_ref,
-        disposition: if seed % 2 == 0 {
+        disposition: if seed.is_multiple_of(2) {
             PreviousDisposition::Accepted
         } else {
             PreviousDisposition::Discard
@@ -410,7 +410,7 @@ fn model_delivery(setup: &mut Setup, start: i64, seed: u64) {
             }
         );
         let current = draw(setup, "2", None, Some(settle));
-        if seed % 2 == 0 {
+        if seed.is_multiple_of(2) {
             assert_eq!(current, nothing, "accepted mail replayed in seed {seed}");
         } else {
             let BatchResult::Batch(ref replacement) = current else {
