@@ -788,6 +788,11 @@ const COMMANDS: &[CommandSpec] = &[
         ["--connection", "--label"]
     ),
     command!(
+        "mail-check",
+        "check the connected Gmail inbox and show counts after you verify it's you",
+        []
+    ),
+    command!(
         "grant-label",
         "grant a module named actions for a label after you verify it's you (or --dry-run)",
         [
@@ -979,11 +984,6 @@ const COMMANDS: &[CommandSpec] = &[
             "export" => "print a versioned plan for mirrored GitHub watches, without secrets",
             "provision" => "preview local watch provisioning from the file --plan names; --apply verifies it's you once"
         ]
-    ),
-    command!(
-        "mail-check",
-        "check the connected Gmail inbox and show counts after you verify it's you",
-        []
     ),
 ];
 
