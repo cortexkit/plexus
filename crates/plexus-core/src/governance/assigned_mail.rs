@@ -140,6 +140,14 @@ where
                 before_send_error.is_none()
             },
         );
+        if before_send_error.is_none() && matches!(reply, Err(SignInNeeded)) {
+            // Google refused this credential, not one of our own checks. The
+            // vault renews it or asks the person only when it hears of that.
+            if let Ok(id) = self.mail_credential_id(&pins.connection) {
+                ConnectionCredentialBinding::Reference(id)
+                    .report_auth_failure(self.credential_source.as_ref(), &credential);
+            }
+        }
         let reply = before_send_error.map_or(reply, Err);
         audit.gate = Some("dispatch".into());
         audit.decision = "dispatch".into();

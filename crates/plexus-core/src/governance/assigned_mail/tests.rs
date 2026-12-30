@@ -20,13 +20,18 @@ const DATE: &str = "Wed, 30 Dec 2026 10:11:12 GMT";
 
 struct Vault {
     account: Option<&'static str>,
+    reports: std::sync::mpsc::Sender<Value>,
     during_get: Box<dyn Fn() + Send + Sync>,
 }
 
 impl CkcredRoutePeer for Vault {
     fn call(&self, operation: &str, params: Value) -> Result<Value, CkcredRouteError> {
-        assert_eq!(operation, "credential.get_scoped");
         assert_eq!(params["credential_id"], CREDENTIAL);
+        if operation == "credential.report_auth_failure" {
+            let _ = self.reports.send(params);
+            return Ok(json!({"result": {}}));
+        }
+        assert_eq!(operation, "credential.get_scoped");
         (self.during_get)();
         let mut result = json!({"credential_id": CREDENTIAL, "payload": [65], "record_version": 1});
         if let Some(account) = self.account {
@@ -92,11 +97,22 @@ impl Fixture {
         account: Option<&'static str>,
         during_get: impl Fn() + Send + Sync + 'static,
     ) -> Engine {
+        self.reporting_engine(vendor, account, during_get, std::sync::mpsc::channel().0)
+    }
+
+    fn reporting_engine(
+        &self,
+        vendor: &KeepAliveServer,
+        account: Option<&'static str>,
+        during_get: impl Fn() + Send + Sync + 'static,
+        reports: std::sync::mpsc::Sender<Value>,
+    ) -> Engine {
         let config = McpRemoteConfig::new(format!("http://{}/mcp", vendor.address()));
         GovernanceEngine::new(
             self.store.clone(),
             Arc::new(CkcredCredentialSource::new(Arc::new(Vault {
                 account,
+                reports,
                 during_get: Box::new(during_get),
             }))),
             Arc::new(McpRemoteTransport::for_test(CONNECTION, config)),
@@ -180,6 +196,20 @@ fn assigned_mail_compares_the_account_on_the_actual_scoped_token() {
         }
     }
     assert_eq!(tools.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn the_vault_hears_which_version_google_refused() {
+    let fixture = Fixture::new();
+    let (vendor, _) = server(|_, _| http(401, "{}", ""), || {});
+    let (reports, heard) = std::sync::mpsc::channel();
+    let engine = fixture.reporting_engine(&vendor, Some(ACCOUNT), || {}, reports);
+    let refused = engine.call_assigned_mail(mail());
+    assert_eq!(refused.err(), Some(SignInNeeded));
+    let report = heard
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the vault hears of the refusal");
+    assert_eq!(report["record_version"], 1);
 }
 
 #[test]
