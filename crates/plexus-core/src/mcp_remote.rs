@@ -208,6 +208,8 @@ pub struct McpRemoteConfig {
     /// Set where the tools come from the server: which of their errors reach
     /// the caller in the service's own words.
     pub tool_error_words: Option<ToolErrorWords>,
+    // Set on a call-local copy, after checking the pooled entry's config.
+    assigned_mail: bool,
 }
 
 impl McpRemoteConfig {
@@ -225,6 +227,7 @@ impl McpRemoteConfig {
             approval_challenge: None,
             cortexkit_catalog_approval: false,
             tool_error_words: None,
+            assigned_mail: false,
         }
     }
 
@@ -754,6 +757,7 @@ impl McpRemoteTransport {
                     credential,
                     None,
                     None,
+                    None,
                 )
                 .map(|reply| {
                     if reply.modern {
@@ -904,7 +908,14 @@ impl McpRemoteTransport {
                 "clientInfo": client_info()
             }
         });
-        let reply = self.post_json(state, config, &initialize, credential, WireMode::Legacy)?;
+        let reply = self.post_json(
+            state,
+            config,
+            &initialize,
+            credential,
+            WireMode::Legacy,
+            None,
+        )?;
         if !is_successful_rpc(&reply) {
             if modern::looks_legacy(&reply) {
                 // The server doesn't know the old protocol's first request
@@ -964,7 +975,8 @@ impl McpRemoteTransport {
         body: Value,
         credential: &ResolvedCredential,
         version: &'static str,
-    ) -> Result<(Value, Option<crate::manifest::ErrorSignal>), McpCallError> {
+        mut mail_check: Option<&mut BeforeSend<'_>>,
+    ) -> RpcResult {
         let mut retry = true;
         loop {
             let initialized_reply = match self
@@ -977,7 +989,14 @@ impl McpRemoteTransport {
             let before_call = initialized_reply.is_some();
             let reply = match initialized_reply {
                 Some(reply) => reply,
-                None => match self.post_json(state, config, &body, credential, WireMode::Legacy) {
+                None => match self.post_json(
+                    state,
+                    config,
+                    &body,
+                    credential,
+                    WireMode::Legacy,
+                    mail_check.as_deref_mut(),
+                ) {
                     Ok(reply) => reply,
                     Err(error) => return Err(attempt_error(error)),
                 },
@@ -1002,6 +1021,7 @@ impl McpRemoteTransport {
         body: &Value,
         credential: &ResolvedCredential,
         mode: WireMode<'_>,
+        mail_check: Option<&mut BeforeSend<'_>>,
     ) -> Result<HttpReply, AttemptError> {
         // A short throttle from an earlier response is waited out; a long one
         // refuses this request rather than parking the thread, and the
@@ -1052,7 +1072,10 @@ impl McpRemoteTransport {
             .enter(&state.connection_id)
             .map_err(|message| AttemptError::Local(McpRemoteError::GithubWatchNotHeld(message)))?;
         let deadline = leg.deadline(deadline);
-        let response = self.send_leg(builder, deadline, &config.endpoint)?;
+        if mail_check.is_some_and(|check| !check()) {
+            return Err(AttemptError::MailNotSent);
+        }
+        let response = self.send_leg(builder, deadline, &config.endpoint, config.assigned_mail)?;
         let responder = legacy.then_some(SseResponder {
             client: &state.client,
             connection_id: &state.connection_id,
@@ -1060,8 +1083,11 @@ impl McpRemoteTransport {
             headers,
             deadline,
             transport: self,
+            assigned_mail: config.assigned_mail,
         });
-        let signals = if body.get("method").and_then(Value::as_str) == Some("tools/call") {
+        let signals = if !config.assigned_mail
+            && body.get("method").and_then(Value::as_str) == Some("tools/call")
+        {
             body.pointer("/params/name")
                 .and_then(Value::as_str)
                 .and_then(|action| config.error_signals.get(action))
@@ -1070,10 +1096,17 @@ impl McpRemoteTransport {
         } else {
             &[]
         };
-        let scope_challenge = (response.status().as_u16() == 403)
+        let scope_challenge = (!config.assigned_mail && response.status().as_u16() == 403)
             .then(|| ScopeChallenge::from_headers(response.headers()))
             .flatten();
-        let mut reply = decode_response(response, body.get("id"), responder, signals, mode)?;
+        let mut reply = decode_response(
+            response,
+            body.get("id"),
+            responder,
+            signals,
+            mode,
+            config.assigned_mail,
+        )?;
         reply.sent_session = session_id.is_some();
         reply.scope_challenge = scope_challenge;
         Ok(reply)
@@ -1111,12 +1144,20 @@ impl McpRemoteTransport {
             notification_builder,
             leg.deadline(deadline),
             &config.endpoint,
+            config.assigned_mail,
         )?;
         let status = response.status().as_u16();
         if (200..300).contains(&status) {
             return Ok(None);
         }
-        let mut reply = decode_response(response, None, None, &[], WireMode::Legacy)?;
+        let mut reply = decode_response(
+            response,
+            None,
+            None,
+            &[],
+            WireMode::Legacy,
+            config.assigned_mail,
+        )?;
         reply.sent_session = state.session_id.is_some();
         Ok(Some(reply))
     }
@@ -1126,6 +1167,7 @@ impl McpRemoteTransport {
         builder: reqwest::blocking::RequestBuilder,
         deadline: Instant,
         endpoint: &str,
+        assigned_mail: bool,
     ) -> Result<Response, AttemptError> {
         let target = ConnectTarget::PublicEndpoint(endpoint);
         match with_request_deadline(builder, deadline).send() {
@@ -1138,7 +1180,11 @@ impl McpRemoteTransport {
             Err(error) => {
                 let failure = classify_reqwest_error(&error);
                 let is_connect = error.is_connect();
-                let cause = reqwest_error_cause(error);
+                let cause = if assigned_mail {
+                    "Assigned Gmail request failed".to_owned()
+                } else {
+                    reqwest_error_cause(error)
+                };
                 self.connect_diagnostics.request_failed(
                     target,
                     is_connect,
@@ -1193,6 +1239,82 @@ impl fmt::Debug for McpRemoteTransport {
 }
 
 impl Transport for McpRemoteTransport {
+    fn dispatch_assigned_mail(
+        &self,
+        request: TransportRequest,
+        credential: &ResolvedCredential,
+        before_send: &mut BeforeSend<'_>,
+    ) -> Result<
+        crate::governance::assigned_mail::AssignedMailReply,
+        crate::governance::assigned_mail::AssignedMailRefusal,
+    > {
+        use crate::governance::assigned_mail::{AssignedMailRefusal, GMAIL_ENDPOINT};
+
+        let mut config = self
+            .config_for(&request.connection_id)
+            .map_err(|_| AssignedMailRefusal::Temporary)?
+            .ok_or(AssignedMailRefusal::Temporary)?;
+        let endpoint_allowed = config.endpoint == GMAIL_ENDPOINT;
+        #[cfg(test)]
+        let endpoint_allowed = endpoint_allowed || config.endpoint.starts_with("http://127.0.0.1:");
+        if !endpoint_allowed {
+            return Err(AssignedMailRefusal::PermissionMissing);
+        }
+        // The same entry, session and throttle as an ordinary tool call. Use a
+        // call-local config only after the entry has checked its live config.
+        let entry = self
+            .entry_for(&request.connection_id, &config)
+            .map_err(|_| AssignedMailRefusal::Temporary)?;
+        #[cfg(test)]
+        self.pause_after_lookup_for_test(
+            &request.connection_id,
+            Arc::as_ptr(&entry.entry) as usize,
+        );
+        let mut state = entry.lock().map_err(|_| AssignedMailRefusal::Temporary)?;
+        state
+            .ensure_current(&config)
+            .map_err(|_| AssignedMailRefusal::Temporary)?;
+        config.assigned_mail = true;
+        if !before_send() {
+            return Err(AssignedMailRefusal::Temporary);
+        }
+        let body = json_rpc_request(
+            self.next_request_id.fetch_add(1, Ordering::Relaxed),
+            "tools/call",
+            tools_call_params(request.action.clone(), request.args),
+        );
+        let reply = match catch_unwind(AssertUnwindSafe(|| {
+            self.rpc(
+                &request.connection_id,
+                &mut state,
+                &config,
+                body,
+                credential,
+                request.input_schema.as_deref(),
+                None,
+                Some(before_send),
+            )
+        })) {
+            Ok(result) => result.map_err(assigned_mail_rpc_refusal),
+            Err(_) => {
+                self.panic_recoveries.fetch_add(1, Ordering::Relaxed);
+                reset_session(&mut state);
+                return Err(AssignedMailRefusal::Temporary);
+            }
+        };
+        match reply.and_then(assigned_mail_tool_reply) {
+            Err(AssignedMailRefusal::NotFound) if request.action == "search_threads" => {
+                Err(AssignedMailRefusal::Temporary)
+            }
+            Err(AssignedMailRefusal::Quota) if state.throttle_until.is_none() => {
+                let delay = response_throttle(429, &HeaderMap::new()).unwrap_or_default();
+                state.throttle_until = throttle_deadline(state.clock.now(), delay);
+                Err(AssignedMailRefusal::Quota)
+            }
+            reply => reply,
+        }
+    }
+
     fn dispatch(
         &self,
         request: TransportRequest,
@@ -1270,6 +1392,7 @@ impl Transport for McpRemoteTransport {
                 credential,
                 request.input_schema.as_deref(),
                 Some(&approval),
+                None,
             ))
         }));
         let outcome = match outcome {
@@ -1597,12 +1720,15 @@ struct HttpReply {
     /// The permissions a 403 names as needed. Its headers are gone once the
     /// body is read, so they are read first.
     scope_challenge: Option<ScopeChallenge>,
+    assigned_mail: bool,
+    http_date: Option<String>,
 }
 
 enum AttemptError {
     /// A failure classified at the HTTP send or response boundary.
     Http(HttpAttemptFailure),
     Local(McpRemoteError),
+    MailNotSent,
 }
 
 enum McpCallError {
@@ -1616,6 +1742,7 @@ enum McpCallError {
     /// input_required`). Carries the result while the answer is decided; a
     /// refused request no longer needs it.
     ServerInputRequired(Box<Value>),
+    AssignedMail(crate::governance::assigned_mail::AssignedMailRefusal),
 }
 
 impl McpCallError {
@@ -1631,6 +1758,7 @@ impl McpCallError {
             }
             Self::Http(_) => McpRemoteError::OutcomeUnknown,
             Self::ServerInputRequired(_) => McpRemoteError::Protocol,
+            Self::AssignedMail(_) => McpRemoteError::Vendor,
         }
     }
 }
@@ -1672,10 +1800,22 @@ fn decode_response(
     responder: Option<SseResponder<'_>>,
     signals: &[crate::manifest::ErrorSignalRule],
     mode: WireMode<'_>,
+    assigned_mail: bool,
 ) -> Result<HttpReply, AttemptError> {
     let status = response.status().as_u16();
-    let path = response.url().path().to_owned();
+    let path = if assigned_mail {
+        "/mcp/v1".to_owned()
+    } else {
+        response.url().path().to_owned()
+    };
     let retry_after = response_throttle(status, response.headers());
+    let http_date = if assigned_mail {
+        let mut dates = response.headers().get_all(reqwest::header::DATE).iter();
+        let date = dates.next().and_then(|value| value.to_str().ok());
+        date.filter(|_| dates.next().is_none()).map(str::to_owned)
+    } else {
+        None
+    };
     let session_id = response
         .headers()
         .get("mcp-session-id")
@@ -1703,11 +1843,13 @@ fn decode_response(
             session_id,
             sent_session: false,
             scope_challenge: None,
+            assigned_mail,
+            http_date,
         });
     }
     let headers = response.headers().clone();
     let mirrored = matches!(mode, WireMode::Modern(params) if !params.is_empty());
-    if (300..400).contains(&status) && !mirrored {
+    if (300..400).contains(&status) && !mirrored && !assigned_mail {
         // A redirect the policy declined: another origin, a status that would
         // turn this POST into a GET, or too many hops. The agent sees only the
         // status; where it pointed is for the operator.
@@ -1721,8 +1863,8 @@ fn decode_response(
         );
     }
     if (200..300).contains(&status) && content_type.contains("text/event-stream") {
-        let body =
-            read_matching_sse_response(response, expected_id, responder).inspect_err(|_| {
+        let body = read_matching_sse_response(response, expected_id, responder, assigned_mail)
+            .inspect_err(|_| {
                 tracing::warn!(
                     target: "transport",
                     status,
@@ -1738,6 +1880,8 @@ fn decode_response(
             session_id,
             sent_session: false,
             scope_challenge: None,
+            assigned_mail,
+            http_date,
         });
     }
     let success = (200..300).contains(&status);
@@ -1749,15 +1893,17 @@ fn decode_response(
     let body = match read_body_bounded(response, limit) {
         Ok(body) => body,
         Err(BodyReadFailure { failure, cause }) => {
-            tracing::warn!(
+            if !assigned_mail {
+                tracing::warn!(
                 target: "transport",
                 status,
                 endpoint = %path,
                 ?failure,
                 error = %cause,
                 "MCP response body failed"
-            );
-            if status == 503 && retry_after.is_some() {
+                );
+            }
+            if (status == 503 && retry_after.is_some()) || (assigned_mail && !success) {
                 return Ok(HttpReply {
                     error_signal: crate::error_signals::evaluate(signals, status, &headers, None),
                     status,
@@ -1766,7 +1912,12 @@ fn decode_response(
                     session_id,
                     sent_session: false,
                     scope_challenge: None,
+                    assigned_mail,
+                    http_date,
                 });
+            }
+            if assigned_mail && !matches!(failure, HttpAttemptFailure::Timeout) {
+                return Err(AttemptError::Local(McpRemoteError::Protocol));
             }
             return Err(AttemptError::Http(failure));
         }
@@ -1796,7 +1947,9 @@ fn decode_response(
                 retry_after_ms = duration_ms(delay),
                 "MCP vendor throttle"
             );
-        } else if !(matches!(mode, WireMode::Probe) && matches!(status, 400 | 404 | 405)) {
+        } else if !(assigned_mail
+            || matches!(mode, WireMode::Probe) && matches!(status, 400 | 404 | 405))
+        {
             // These probe statuses can be part of era negotiation, not a
             // failed tool request. Auth and other failures still get logged.
             crate::rest_api::log_vendor_error(
@@ -1825,6 +1978,8 @@ fn decode_response(
             session_id,
             sent_session: false,
             scope_challenge: None,
+            assigned_mail,
+            http_date,
         });
     }
     let parsed = if content_type.contains("text/event-stream") {
@@ -1853,6 +2008,8 @@ fn decode_response(
         session_id,
         sent_session: false,
         scope_challenge: None,
+        assigned_mail,
+        http_date,
     })
 }
 
@@ -1932,6 +2089,7 @@ struct SseResponder<'a> {
     headers: HeaderMap,
     deadline: Instant,
     transport: &'a McpRemoteTransport,
+    assigned_mail: bool,
 }
 
 impl SseResponder<'_> {
@@ -1963,7 +2121,12 @@ impl SseResponder<'_> {
         // transport reports as not sent, says nothing about the original request.
         let response = self
             .transport
-            .send_leg(builder, leg.deadline(self.deadline), self.endpoint)
+            .send_leg(
+                builder,
+                leg.deadline(self.deadline),
+                self.endpoint,
+                self.assigned_mail,
+            )
             .map_err(|error| match error {
                 AttemptError::Http(
                     HttpAttemptFailure::Connect | HttpAttemptFailure::NoConnection(_),
@@ -1981,6 +2144,7 @@ fn read_matching_sse_response(
     response: Response,
     expected_id: Option<&Value>,
     responder: Option<SseResponder<'_>>,
+    assigned_mail: bool,
 ) -> Result<Value, AttemptError> {
     let mut reader = BufReader::new(response.take((MAX_RESPONSE_BODY_BYTES + 1) as u64));
     let mut total = 0;
@@ -1991,13 +2155,15 @@ fn read_matching_sse_response(
         let mut byte = [0u8; 1];
         let read = reader.read(&mut byte).map_err(|error| {
             let failure = crate::http_support::classify_body_io_error(&error);
-            let cause = crate::http_support::body_io_error_cause(error);
-            tracing::warn!(
+            if !assigned_mail {
+                let cause = crate::http_support::body_io_error_cause(error);
+                tracing::warn!(
                 target: "transport",
                 ?failure,
                 error = %cause,
                 "MCP SSE body read failed"
-            );
+                );
+            }
             AttemptError::Http(failure)
         })?;
         total += read;
@@ -2042,13 +2208,14 @@ fn read_matching_sse_response(
     }
 }
 
-type RpcResult = Result<(Value, Option<crate::manifest::ErrorSignal>), McpCallError>;
+type RpcResult = Result<RpcResponse, McpCallError>;
 
 struct RpcResponse {
     body: Value,
     signal: Option<crate::manifest::ErrorSignal>,
     modern: bool,
     mirrored: bool,
+    http_date: Option<String>,
 }
 
 fn finish_rpc_reply(
@@ -2057,13 +2224,29 @@ fn finish_rpc_reply(
     before_call: bool,
 ) -> RpcResult {
     let signal = reply.error_signal;
+    let http_date = reply.http_date.take();
+    if reply.assigned_mail {
+        return assigned_mail_rpc_body(reply, state, before_call).map(|body| RpcResponse {
+            body,
+            signal: None,
+            modern: false,
+            mirrored: false,
+            http_date,
+        });
+    }
     // A throttle says when to come back; it is not the service's last word.
     let scope_challenge = reply
         .scope_challenge
         .take()
         .filter(|_| reply.retry_after.is_none());
     classify_reply(reply, state, before_call)
-        .map(|value| (value, signal))
+        .map(|body| RpcResponse {
+            body,
+            signal,
+            modern: false,
+            mirrored: false,
+            http_date: None,
+        })
         .map_err(|error| {
             let error = McpCallError::Remote(error);
             let error = match signal {
@@ -2080,6 +2263,119 @@ fn finish_rpc_reply(
                 error
             }
         })
+}
+
+fn assigned_mail_rpc_body(
+    reply: HttpReply,
+    state: &mut ConnectionEntry,
+    before_call: bool,
+) -> Result<Value, McpCallError> {
+    use crate::governance::assigned_mail::AssignedMailRefusal::*;
+
+    if let Some(delay) = reply.retry_after {
+        state.throttle_until = throttle_deadline(state.clock.now(), delay);
+    }
+    let failure = match reply.status {
+        401 => SignInNeeded,
+        403 => PermissionMissing,
+        429 => Quota,
+        200..=299 => match reply.body.as_object() {
+            Some(body) => match body.get("error") {
+                None => return Ok(reply.body),
+                Some(error) => {
+                    let data = error.get("data").unwrap_or(error);
+                    let code = assigned_mail_machine_refusal(data);
+                    if before_call && code == NotFound {
+                        Temporary
+                    } else {
+                        code
+                    }
+                }
+            },
+            None => Unreadable,
+        },
+        // A 404 on the MCP URL is not evidence that a message is missing.
+        _ => Temporary,
+    };
+    Err(McpCallError::AssignedMail(failure))
+}
+
+fn assigned_mail_rpc_refusal(
+    error: McpCallError,
+) -> crate::governance::assigned_mail::AssignedMailRefusal {
+    use crate::governance::assigned_mail::AssignedMailRefusal::*;
+
+    match error {
+        McpCallError::AssignedMail(refusal) => refusal,
+        McpCallError::BeforeCall(error) => assigned_mail_rpc_refusal(*error),
+        McpCallError::Remote(McpRemoteError::Protocol | McpRemoteError::ResponseTooLarge) => {
+            Unreadable
+        }
+        _ => Temporary,
+    }
+}
+
+fn assigned_mail_tool_reply(
+    reply: RpcResponse,
+) -> Result<
+    crate::governance::assigned_mail::AssignedMailReply,
+    crate::governance::assigned_mail::AssignedMailRefusal,
+> {
+    use crate::governance::assigned_mail::{AssignedMailRefusal::*, AssignedMailReply};
+
+    let mut result = tool_result_from_response(reply.body).map_err(|_| Unreadable)?;
+    let is_error = match result.get("isError") {
+        None => false,
+        Some(value) => value.as_bool().ok_or(Unreadable)?,
+    };
+    let payload = result
+        .get_mut("structuredContent")
+        .map(Value::take)
+        .filter(|value| !value.is_null())
+        .or_else(|| {
+            let [block] = result.get("content")?.as_array()?.as_slice() else {
+                return None;
+            };
+            if block.get("type")?.as_str()? != "text" {
+                return None;
+            }
+            serde_json::from_str::<Value>(block.get("text")?.as_str()?).ok()
+        });
+    if is_error {
+        return Err(payload
+            .as_ref()
+            .map_or(Temporary, assigned_mail_machine_refusal));
+    }
+    let body = payload.filter(Value::is_object).ok_or(Unreadable)?;
+    Ok(AssignedMailReply {
+        body,
+        http_date: reply.http_date,
+    })
+}
+
+fn assigned_mail_machine_refusal(
+    value: &Value,
+) -> crate::governance::assigned_mail::AssignedMailRefusal {
+    use crate::governance::assigned_mail::AssignedMailRefusal::*;
+
+    // A provider error can be inside an `error` object. Only explicit machine
+    // fields count, even when the vendor's prose happens to use the same word.
+    let value = value.get("error").unwrap_or(value);
+    let classify = |code| match code {
+        "RESOURCE_EXHAUSTED" => Quota,
+        "PERMISSION_DENIED" => PermissionMissing,
+        "UNAUTHENTICATED" => SignInNeeded,
+        "NOT_FOUND" => NotFound,
+        _ => Temporary,
+    };
+    match (
+        value.get("status").and_then(Value::as_str),
+        value.get("code").and_then(Value::as_str),
+    ) {
+        (Some(status), Some(code)) if status != code => Temporary,
+        (Some(code), _) | (_, Some(code)) => classify(code),
+        _ => Temporary,
+    }
 }
 
 fn classify_reply(
@@ -2286,6 +2582,9 @@ fn attempt_error(error: AttemptError) -> McpCallError {
     match error {
         AttemptError::Local(error) => McpCallError::Remote(error),
         AttemptError::Http(failure) => McpCallError::Http(failure),
+        AttemptError::MailNotSent => McpCallError::AssignedMail(
+            crate::governance::assigned_mail::AssignedMailRefusal::Temporary,
+        ),
     }
 }
 

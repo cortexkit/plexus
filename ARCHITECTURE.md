@@ -185,6 +185,14 @@ The assigned Gmail source is off in public builds. When enabled, it learns which
 
 One look can serve several assignments of the same account. Each Google call in a look takes its turn separately so a waiting `mail_gmail` read can go next. `mail-gmail.db` is a separate local store, outside backups. It holds rule history, Google message IDs, and the references and positions needed to check and deliver mail without repeating a notice. Sender, subject, preview and text are never written to it, the audit or the log. They come from a fresh Google reply; what the Fonso reads can remain in the chat. Once new matches commit, a local bus signal tells Automations to check again. It carries only the affected assignment, revision and change ID.
 
+### How assigned mail calls Gmail
+
+Assigned-mail reads use a separate authority, `mail`. It can call only the installed Gmail plugin's three read actions, without a plugin grant or approval. A disabled tool, a block, or an ask-first setting stops the read. The store checks the connection and tool before it claims the call, and the transport checks again after waiting. The account on the actual vault credential must match the assignment's account, including when a credential has been replaced under the same name.
+
+The calls share the ordinary Gmail transport's queue and throttle, but not its error text. Gmail's reply and HTTP Date go back to the reader in memory. The reservation is never written to disk. The audit keeps the action, assignment, fixed outcome, and result count; the main store keeps no message IDs, queries or contents.
+
+`ck plexus-admin mail-check` uses the same authority even when assigned mail is not being served. After the person verifies it's them, it reads up to 20 inbox conversations on the plugin's bound account and prints only counts and fixed names of unclear reply members. It reads a cut conversation once more, but never asks for the next search page. The receipt-to-sender-date difference is omitted if none of the messages has both times.
+
 ## Restoring a backup
 
 `ck-plexus restore` brings a backup back while the module is stopped; core calls it when a lost computer

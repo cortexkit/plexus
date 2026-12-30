@@ -55,6 +55,7 @@ mod grants_would_ask;
 mod local_mcp;
 mod loosening;
 mod mail;
+mod mail_check_admin;
 mod management;
 mod permissions;
 mod plugin_access;

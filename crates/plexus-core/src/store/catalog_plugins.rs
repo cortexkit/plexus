@@ -190,7 +190,10 @@ pub(crate) fn installs_on_conn(conn: &Connection) -> rusqlite::Result<Vec<Instal
     rows.collect()
 }
 
-fn install_for_package(conn: &Connection, package: &str) -> rusqlite::Result<Option<Install>> {
+pub(super) fn install_for_package(
+    conn: &Connection,
+    package: &str,
+) -> rusqlite::Result<Option<Install>> {
     conn.query_row(
         &format!("SELECT {INSTALL_COLUMNS} FROM catalog_plugin_installs WHERE package=?1"),
         [package],
