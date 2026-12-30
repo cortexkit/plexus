@@ -41,6 +41,15 @@ pub(crate) struct SharedAllow {
 }
 
 impl SharedAllow {
+    pub(super) fn note(&self) -> rusqlite::Result<String> {
+        serde_json::to_string(&to_row(self))
+            .map_err(|error| rusqlite::Error::ToSqlConversionFailure(error.into()))
+    }
+
+    pub(super) fn from_note(data: &str) -> Option<Self> {
+        from_row(serde_json::from_str(data).ok()?)
+    }
+
     /// The action is in it because access to the plugin and each of its tools have the same row
     /// key.
     pub fn id(&self) -> String {

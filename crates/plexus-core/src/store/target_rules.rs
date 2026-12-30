@@ -1145,6 +1145,14 @@ pub(crate) fn live_rules_on_conn(
     .collect()
 }
 
+pub(super) fn deny_origin_on_conn(
+    conn: &Connection,
+    owner: &str,
+    id: &str,
+) -> rusqlite::Result<Option<TargetRule>> {
+    conn.query_row(&format!("SELECT {RULE_COLUMNS} FROM target_rules WHERE owner=?1 AND rule_id=?2 AND effect='deny'"), (owner, id), read_rule).optional()
+}
+
 pub(super) fn covering_target_deny_on(
     conn: &Connection,
     owner: &str,

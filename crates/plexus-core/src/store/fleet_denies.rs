@@ -119,7 +119,7 @@ pub(crate) fn readable(deny_id: &str, payload: &str) -> bool {
 }
 
 /// A row of the table without its mark: package, id, digest, payload.
-type StoredRow = (String, String, String, String);
+pub(super) type StoredRow = (String, String, String, String);
 
 fn rows_of(deny_id: &str, digest: &str, payload: &DenyPayload) -> rusqlite::Result<Vec<StoredRow>> {
     let text = String::from_utf8(payload.canonical_bytes().to_vec())
@@ -149,6 +149,41 @@ fn stored_rows_on_conn(conn: &Connection) -> rusqlite::Result<BTreeMap<StoredRow
             ))
         })?
         .collect()
+}
+
+/// What can't be represented by bringing back the rules of this computer.
+pub(super) fn foreign_on_conn(conn: &Connection) -> rusqlite::Result<Vec<StoredRow>> {
+    let mut local = BTreeMap::new();
+    let mut foreign = Vec::new();
+    for (row, restored) in stored_rows_on_conn(conn)? {
+        // A restored row already follows the computer until the guard settles it.
+        if restored {
+            continue;
+        }
+        let (_, id, digest, text) = &row;
+        let fully_local = if let Some(known) = local.get(id) {
+            *known
+        } else {
+            let yes = match decode(id, text.as_bytes()) {
+                Some(payload) => super::fleet_guard::sharing::fully_local_on_conn(
+                    conn,
+                    &SharedDeny {
+                        deny_id: id.clone(),
+                        record_digest: digest.clone(),
+                        payload,
+                        restored,
+                    },
+                )?,
+                None => false,
+            };
+            local.insert(id.clone(), yes);
+            yes
+        };
+        if !fully_local {
+            foreign.push(row);
+        }
+    }
+    Ok(foreign)
 }
 
 fn insert_on_conn(conn: &Connection, row: &StoredRow, restored: bool) -> rusqlite::Result<()> {
@@ -181,6 +216,16 @@ pub(super) fn follow_on_conn(
     denies: &[DenyInForce],
     decided: Decided,
 ) -> rusqlite::Result<()> {
+    follow_with_carried_on_conn(store, conn, denies, decided, Vec::new())
+}
+
+pub(super) fn follow_with_carried_on_conn(
+    store: &PlexusStore,
+    conn: &Connection,
+    denies: &[DenyInForce],
+    decided: Decided,
+    carried: Vec<StoredRow>,
+) -> rusqlite::Result<()> {
     let mut wanted = BTreeMap::new();
     for deny in denies {
         for row in rows_of(&deny.id, &deny.digest, &deny.payload)? {
@@ -188,6 +233,12 @@ pub(super) fn follow_on_conn(
         }
     }
     let known: BTreeSet<&str> = denies.iter().map(|deny| deny.id.as_str()).collect();
+    let carried_ids: BTreeSet<_> = carried.iter().map(|row| row.1.clone()).collect();
+    for row in carried {
+        if !known.contains(row.1.as_str()) && !decided.settled.contains(&row.1) {
+            wanted.insert(row, true);
+        }
+    }
     let stored = stored_rows_on_conn(conn)?;
     for (row, restored) in &stored {
         let id = row.1.as_str();
@@ -215,14 +266,21 @@ pub(super) fn follow_on_conn(
         .filter(|id| !still.contains(id))
         .collect();
     let restrictions = store.restriction_journal();
-    for deny_id in ended {
+    for deny_id in ended.iter().copied().chain(
+        carried_ids
+            .iter()
+            .map(String::as_str)
+            .filter(|id| !ended.contains(id)),
+    ) {
         if decided.group_changed {
             // Recorded as rules of this computer first, so that no moment is left in which a
             // restored store has neither.
             bring_back_on_conn(conn, deny_id, restrictions.as_deref(), decided.now)?;
         }
         conn.execute("DELETE FROM fleet_deny_origins WHERE deny_id=?1", [deny_id])?;
-        entries.insert(deny_id.to_owned(), None);
+        if ended.contains(deny_id) {
+            entries.insert(deny_id.to_owned(), None);
+        }
     }
     let Some(path) = store.shared_deny_journal() else {
         return Ok(());

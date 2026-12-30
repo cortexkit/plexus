@@ -383,6 +383,14 @@ impl InstalledPlugin {
         self.review_unasked(unasked, false) == Review::Known
     }
 
+    pub(crate) fn reach(&self) -> Option<&str> {
+        self.own.as_deref()
+    }
+
+    pub(crate) fn accepts_reach(&self, digest: &str) -> bool {
+        self.accepted.contains(digest)
+    }
+
     /// The ids of all actions of this plugin, sorted like those of a signed row.
     pub(crate) fn action_ids(&self) -> BTreeSet<&'static str> {
         plugin_actions(&self.unasked)

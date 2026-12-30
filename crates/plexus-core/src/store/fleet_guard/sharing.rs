@@ -143,6 +143,47 @@ fn says_the_same(row: &DenyRow, wanted: &DenyRowInput) -> bool {
         && ids(row.actions()) == ids(wanted.actions.as_deref())
 }
 
+/// A record can forbid more than the local rules folded into it. If any row has no local rule
+/// to bring back, keep the full record rather than lose that refusal.
+pub(in crate::storage) fn fully_local_on_conn(
+    conn: &Connection,
+    deny: &SharedDeny,
+) -> rusqlite::Result<bool> {
+    let origins = conn
+        .prepare_cached("SELECT owner, rule_id FROM fleet_deny_origins WHERE deny_id=?1")?
+        .query_map([&deny.deny_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if origins.is_empty() {
+        return Ok(false);
+    }
+    let packages = fleet_denies::packages_on_conn(conn, OWNER, None)?;
+    let mut local = Vec::new();
+    for (owner, id) in origins {
+        if let Some(rule) = target_rules::deny_origin_on_conn(conn, &owner, &id)? {
+            if let Some(row) = packages
+                .get(&rule.connection_id)
+                .and_then(|package| row_of_rule(&rule.rule, package))
+            {
+                local.push(row);
+            }
+        } else if let Some(rule) = email_rules::deny_origin_on_conn(conn, &owner, &id)? {
+            if let Some(row) = packages
+                .get(&rule.connection_id)
+                .and_then(|package| row_of_block(&rule, package))
+            {
+                local.push(row);
+            }
+        }
+    }
+    Ok(deny
+        .payload
+        .rows()
+        .iter()
+        .all(|row| local.iter().any(|origin| says_the_same(row, origin))))
+}
+
 /// The row for all computers that forbids this already.
 fn same_in_force<'a>(
     in_force: &'a [SharedDeny],

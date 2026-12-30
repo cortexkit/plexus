@@ -54,6 +54,7 @@ impl PlexusStore {
     ) -> Result<AllowRemoved, StoreError> {
         let moment = FleetMoment::at(now);
         self.fleet_write(|conn| {
+            moving::forget_allow_on_conn(conn, row_id)?;
             let not_found = AllowRemoved {
                 outcome: DurableRevokeOutcome::NotFound,
                 pair_changes: Vec::new(),

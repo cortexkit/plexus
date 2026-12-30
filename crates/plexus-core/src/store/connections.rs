@@ -181,6 +181,7 @@ pub(super) fn revoke_connection_on_conn(
         rusqlite::params![now, principal, connection_id],
     )?;
     if changed != 0 {
+        super::fleet_guard::moving::forget_connection_on_conn(conn, principal, connection_id)?;
         conn.execute(
             "UPDATE reservations SET status = 'invalidated'
              WHERE principal = ?1 AND connection_id = ?2 AND status = 'reserved'",
@@ -1307,6 +1308,7 @@ impl PlexusStore {
                 rows,
             });
         }
+        super::fleet_guard::moving::forget_connection_on_conn(conn, principal, connection_id)?;
         conn.execute(
             "DELETE FROM connections WHERE principal = ?1 AND connection_id = ?2",
             (principal, connection_id),

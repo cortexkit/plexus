@@ -46,10 +46,10 @@ mod keeping;
 pub(super) use keeping::{missing_on_conn, wait_for_records_on_conn};
 pub use keeping::{KeepAnswer, KeepCard, KeepDraft, KeepItem, KeepList};
 #[path = "fleet_guard/moving.rs"]
-mod moving;
+pub(super) mod moving;
 pub(super) use moving::count_new_local_tools;
 #[path = "fleet_guard/sharing.rs"]
-mod sharing;
+pub(super) mod sharing;
 pub use sharing::PlaceForDenies;
 pub(super) use sharing::SharedRows;
 #[path = "fleet_guard/unsent.rs"]
@@ -176,6 +176,14 @@ pub struct FleetMoment<'a> {
     pub now_ms: i64,
 }
 
+/// What Connected Devices and the vault could answer for a possible move.
+#[derive(Clone, Copy, Default)]
+pub struct FleetMove<'a> {
+    pub account_move_asked: bool,
+    /// `None` means the vault didn't answer, unlike an empty list of accounts.
+    pub sign_ins: Option<&'a [SignIn]>,
+}
+
 impl FleetMoment<'_> {
     /// For everything that only reads the records or takes a permission away. Without keys and
     /// without the person's setting nothing new can start to count.
@@ -267,6 +275,7 @@ struct Document {
     hold: Option<String>,
     /// Whether the step that uses this document changed `fleet_id`.
     group_changed: bool,
+    carried_denies: Vec<super::fleet_denies::StoredRow>,
 }
 
 fn backend(error: impl std::fmt::Display) -> rusqlite::Error {
@@ -309,6 +318,7 @@ impl Document {
                 awaits_book: false,
                 hold: None,
                 group_changed: false,
+                carried_denies: Vec::new(),
             });
         };
         Ok(Self {
@@ -318,6 +328,7 @@ impl Document {
             awaits_book,
             hold,
             group_changed: false,
+            carried_denies: Vec::new(),
         })
     }
 
@@ -753,6 +764,24 @@ impl PlexusStore {
         moment: FleetMoment<'_>,
         place: Option<PlaceForDenies>,
     ) -> Result<Result<FleetStep, Refusal>, StoreError> {
+        self.fleet_step_with_move(
+            call,
+            moment,
+            place,
+            FleetMove {
+                sign_ins: Some(moment.sign_ins),
+                ..FleetMove::default()
+            },
+        )
+    }
+
+    pub fn fleet_step_with_move(
+        &self,
+        call: FleetCall<'_>,
+        moment: FleetMoment<'_>,
+        place: Option<PlaceForDenies>,
+        moving: FleetMove<'_>,
+    ) -> Result<Result<FleetStep, Refusal>, StoreError> {
         let mut steps = self.fleet_mark.steps.lock().expect("fleet guard lock");
         let mark = match call {
             FleetCall::Opened { .. } => {
@@ -821,6 +850,7 @@ impl PlexusStore {
             let restored = matches!(call, FleetCall::Opened { .. })
                 && (mark.is_none() || document.state.mark() != mark);
             if restored {
+                moving::forget_allows(conn)?;
                 let missing = missing_on_conn(conn, moment.now_ms)?;
                 wait_for_records_on_conn(conn, &missing)?;
             }
@@ -830,6 +860,26 @@ impl PlexusStore {
                 self.settle_keep_on_conn(conn, &mut document, delivered.as_deref(), moment)?;
             }
             let guard = Guard::new(PluginRules::new(described_plugins_on_conn(conn)?));
+            let departure = if let (Some(from), None) = (&known.0, &document.fleet_id) {
+                let mut old = Env::new(
+                    Some(from),
+                    known.1.as_deref().unwrap_or_default(),
+                    None,
+                    u64::try_from(moment.now_ms).unwrap_or_default(),
+                );
+                old.hold = held.as_deref();
+                old.tap = moment.tap;
+                Some(moving::leaving_on_conn(
+                    conn,
+                    &guard,
+                    &document.state,
+                    old,
+                    awaited,
+                    moment.now_ms,
+                )?)
+            } else {
+                None
+            };
             let opened = matches!(call, FleetCall::Opened { .. });
             let mut replayed_ends = BTreeSet::new();
             let mut save_replay = false;
@@ -887,19 +937,60 @@ impl PlexusStore {
             ended.extend(replayed_ends);
             let identity_changed = fleet_changed || known.1 != document.machine_id;
             document.group_changed = fleet_changed;
-            if fleet_changed && known.0.is_some() && document.fleet_id.is_some() {
-                self.keep_after_move_on_conn(conn, guard.rules(), moment)?;
+            let mut note = moving::Note::default();
+            let mut pending = Vec::new();
+            if let Some(to) = document.fleet_id.as_deref().filter(|_| fleet_changed) {
+                if known.0.is_some() {
+                    document.carried_denies = super::fleet_denies::foreign_on_conn(conn)?;
+                    pending = self.keep_direct_on_conn(
+                        conn,
+                        guard.rules(),
+                        moment.now_ms,
+                        moving.sign_ins,
+                    )?;
+                } else {
+                    note = moving::Note::joining_on_conn(
+                        conn,
+                        guard.rules(),
+                        to,
+                        moving.account_move_asked,
+                    )?;
+                    document.carried_denies = std::mem::take(&mut note.denies);
+                }
             }
             let metadata_changed =
                 identity_changed || awaited != document.awaits_book || held != document.hold;
-            let applied = self.apply_step_on_conn(
+            let mut carried_access = Vec::new();
+            if fleet_changed {
+                // Changing the group clears the note, even in an older binary. Save its
+                // replacement before following the step, which can write the journals.
+                if let Some(state) = step.state.take() {
+                    document.state = state;
+                }
+                document.save(conn)?;
+                if let (Some(from), Some(departure)) = (&known.0, departure) {
+                    departure.save(conn, from)?;
+                }
+                if let Some(to) = document.fleet_id.as_deref() {
+                    moving::defer_email_on_conn(conn, to, pending)?;
+                    carried_access =
+                        note.keep_on_conn(self, conn, to, moment.now_ms, moving.sign_ins)?;
+                }
+            }
+            let mut applied = self.apply_step_on_conn(
                 conn,
                 &mut document,
                 guard.rules(),
                 step,
-                metadata_changed || save_replay,
+                !fleet_changed && (metadata_changed || save_replay),
                 moment,
             )?;
+            if !fleet_changed && works_out {
+                if let (Some(to), Some(sign_ins)) = (&document.fleet_id, moving.sign_ins) {
+                    moving::retry_email_on_conn(conn, guard.rules(), to, moment.now_ms, sign_ins)?;
+                }
+            }
+            applied.1.pair_changes.extend(carried_access);
             if let (Some(mut place), FleetCall::KeyBook { .. } | FleetCall::CaughtUp { .. }) =
                 (place, &call)
             {
@@ -953,7 +1044,13 @@ impl PlexusStore {
                     group_changed: document.group_changed,
                     now: moment.now_ms,
                 };
-                super::fleet_denies::follow_on_conn(self, conn, &in_effect.denies, decided)?;
+                super::fleet_denies::follow_with_carried_on_conn(
+                    self,
+                    conn,
+                    &in_effect.denies,
+                    decided,
+                    std::mem::take(&mut document.carried_denies),
+                )?;
                 let retired = retired_on_conn(conn)?;
                 fleet_allows::follow_on_conn(
                     self,
@@ -1000,6 +1097,9 @@ impl PlexusStore {
         reach: Scope,
         now: i64,
     ) -> rusqlite::Result<Vec<PluginPairChange>> {
+        for agent in agent_ids {
+            moving::forget_on_conn(conn, Some(package), Some(agent))?;
+        }
         let moment = FleetMoment::at(now);
         let mut document = match Document::read(conn) {
             Ok(document) => document,
@@ -1036,6 +1136,7 @@ impl PlexusStore {
         package: &str,
         now: i64,
     ) -> rusqlite::Result<Vec<PluginPairChange>> {
+        moving::forget_on_conn(conn, Some(package), None)?;
         let agents = record_agents_on_conn(conn, connection_id)?;
         self.remove_from_records_on_conn(conn, &agents, package, Scope::ThisComputer, now)
     }
@@ -1054,6 +1155,7 @@ impl PlexusStore {
     ) -> Result<FleetRevokeApplied, StoreError> {
         let moment = FleetMoment::at(now);
         self.fleet_write(|conn| {
+            moving::forget_row_on_conn(conn, grant_id, row_key)?;
             let known = conn
                 .query_row(
                     "SELECT record_id, record_digest FROM fleet_revoke_requests WHERE revoke_id=?1",
@@ -1416,6 +1518,9 @@ impl PlexusStore {
         retired: bool,
     ) -> Result<bool, StoreError> {
         let changed = self.inner.with_conn_fenced(|conn| {
+            if retired {
+                moving::forget_on_conn(conn, None, Some(agent_id))?;
+            }
             conn.execute(
                 if retired {
                     "INSERT OR IGNORE INTO fleet_retired_agents (agent_id) VALUES (?1)"

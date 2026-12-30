@@ -785,6 +785,102 @@ fn another_group_gets_a_record_of_its_own() {
     assert!(rig.live_rules().is_empty());
 }
 
+fn move_foreign_deny(through_no_group: bool) {
+    let rig = Rig::new();
+    let allow = NewTargetRule {
+        holder: agent(CEDAR),
+        action: "search".into(),
+        target: RuleTarget::Action,
+        effect: RuleEffect::Allow,
+        made_by: RuleOrigin::App,
+    };
+    let allow_id = rig.say_here(&allow);
+    let deny = deny(
+        1,
+        vec![may_not(
+            Some(CEDAR),
+            GMAIL,
+            ("tool:search", "Use search"),
+            None,
+        )],
+        now() - 2_000,
+    );
+    rig.deliver(&deny);
+    assert_eq!(rig.stops("search"), no(1));
+    if through_no_group {
+        rig.key_book(None);
+        assert!(
+            rig.table().is_empty(),
+            "the departure note doesn't count at null"
+        );
+    }
+
+    rig.key_book(Some(OTHER_FLEET));
+    assert_eq!(
+        rig.stops("search"),
+        no(1),
+        "the foreign refusal survives even without the capability"
+    );
+    assert!(rig.table()[0].restored);
+    assert_eq!(rig.live_rules(), [allow_id]);
+    assert_eq!(rig.recorded(), [id(1)]);
+    assert!(
+        rig.to_sign().is_empty(),
+        "wait until catch-up to share it again"
+    );
+
+    rig.caught_up(OTHER_FLEET);
+    let [(fresh, record, _)] = rig.to_sign().try_into().unwrap();
+    assert_ne!(fresh, id(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&record).unwrap()["fleet_id"],
+        OTHER_FLEET
+    );
+    assert_eq!(rig.stops("search"), Some(format!("fleet-deny:{fresh}")));
+    assert_eq!(
+        rig.recorded(),
+        [fresh],
+        "the journal keeps the replacement, not the old record"
+    );
+}
+
+#[test]
+fn a_foreign_deny_wins_over_a_local_allow_after_a_direct_move() {
+    move_foreign_deny(false);
+}
+
+#[test]
+fn a_foreign_deny_wins_over_a_local_allow_after_a_gap() {
+    move_foreign_deny(true);
+}
+
+#[test]
+fn a_local_origin_for_one_row_does_not_lose_the_other_refusals() {
+    let rig = Rig::new();
+    let container = deny(
+        1,
+        vec![
+            may_not(None, GMAIL, ("tool:search", "Use search"), None),
+            may_not(Some(CEDAR), GMAIL, ("tool:open_page", "Open page"), None),
+        ],
+        now() - 2_000,
+    );
+    rig.deliver(&container);
+    rig.add(&may_not_use(RuleHolder::AnyLocal, "search"), place());
+    assert_eq!(rig.origins(), 1);
+    rig.key_book(Some(OTHER_FLEET));
+    assert_eq!(
+        rig.live_rules().len(),
+        1,
+        "the local origin is brought back"
+    );
+    assert_eq!(
+        rig.stops(OPEN),
+        no(1),
+        "the other refusal does not depend on that origin"
+    );
+}
+
 /// Catches a "no" that the person took back and that leaving the group brings up again.
 #[test]
 fn a_lifted_no_does_not_come_back_when_the_group_is_gone() {

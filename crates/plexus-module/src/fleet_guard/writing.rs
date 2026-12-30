@@ -265,7 +265,7 @@ pub(crate) fn take_grant(
     agent_id: &str,
     package: &str,
 ) -> Result<Result<FleetStep, GrantRefused>, StoreError> {
-    run_step(state, Some(tap(state)), |store, moment| {
+    run_step(state, Some(tap(state)), false, |store, moment, _| {
         store.fleet_take_grant(container, agent_id, package, moment)
     })
 }
@@ -279,7 +279,7 @@ pub(crate) fn take_page_allow(
     actor: AuditActor<'_>,
 ) -> Result<Result<(String, bool), PageAllowRefused>, StoreError> {
     let mut row = Default::default();
-    let step = run_step(state, Some(tap(state)), |store, moment| {
+    let step = run_step(state, Some(tap(state)), false, |store, moment, _| {
         let taken = store.fleet_take_page_allow(container, allow, actor, moment)?;
         Ok(taken.map(|taken| {
             row = (taken.row_id, taken.is_new);
@@ -294,7 +294,7 @@ pub(crate) fn take_kept(
     state: &ModuleState,
     grant_id: &str,
 ) -> Result<Result<FleetStep, GrantRefused>, StoreError> {
-    run_step(state, Some(tap(state)), |store, moment| {
+    run_step(state, Some(tap(state)), false, |store, moment, _| {
         store.fleet_take_kept(grant_id, moment)
     })
 }

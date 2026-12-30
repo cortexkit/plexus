@@ -337,6 +337,21 @@ pub(crate) fn live_rules_on_conn(
     .collect()
 }
 
+pub(super) fn deny_origin_on_conn(
+    conn: &Connection,
+    owner: &str,
+    id: &str,
+) -> rusqlite::Result<Option<EmailRule>> {
+    conn.query_row(
+        &format!(
+            "SELECT {COLUMNS} FROM email_rules WHERE owner=?1 AND rule_id=?2 AND effect='block'"
+        ),
+        (owner, id),
+        read_rule,
+    )
+    .optional()
+}
+
 /// Save the lasting rule a send card offered, inside the transaction that
 /// approves the request. The sign-ins are the current ones: a sender that
 /// changed since the card was filed refuses the answer.
