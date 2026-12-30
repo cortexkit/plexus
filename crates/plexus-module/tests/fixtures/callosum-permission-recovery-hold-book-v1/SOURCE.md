@@ -1,1 +1,1 @@
-Copied from Connected Devices (`cortexkit/callosum`), folder `permission-recovery-hold-book-v1-pretag`, 29 December 2026. `SHA256SUMS` starts with f7fdc0d0.
+Copied from Connected Devices (`cortexkit/callosum`), tag `permission-recovery-hold-vectors-v1.0` (`9b2820e40`), folder `crates/fed-module/tests/fixtures/permission-recovery-hold-book-v1`.
