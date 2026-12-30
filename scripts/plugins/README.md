@@ -64,7 +64,7 @@ and package validation at publish time.
 
 `plugins/<name>/CHANGELOG.md` tells the people who use a plugin what a new version changes. The
 apps show it when somebody looks at an update, as the publisher's words. It starts with the newest version and
-has one to ten lines for each:
+has one to ten lines for each, without an empty line below the heading:
 
 ```markdown
 ## 1.0.4
