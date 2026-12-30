@@ -561,7 +561,7 @@ fn audit_shows_a_distinct_claim_outcome_on_both_attempts_that_held_the_call() {
         .unwrap()
         .render(&InvokeAuditNames::default())
         .entries;
-    // The sending has no row of its own: both questions already say how it ended.
+    // The sending has no row of its own: the rows of both attempts say how it ended.
     let [second, first] = rows.as_slice() else {
         panic!("expected the two attempts: {rows:?}")
     };
