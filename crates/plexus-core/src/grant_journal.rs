@@ -46,6 +46,7 @@ pub(crate) fn scan(
     scan_records(path, parse_record, visit).map_err(|error| error.message)
 }
 
+#[derive(Debug)]
 pub(crate) struct ScanError {
     pub(crate) malformed_line: Option<usize>,
     pub(crate) message: String,
@@ -72,16 +73,35 @@ pub(crate) struct ScanError {
 pub(crate) fn scan_records<T>(
     path: &Path,
     parse: impl Fn(&[u8]) -> Result<T, String>,
-    mut visit: impl FnMut(T) -> Result<(), String>,
+    visit: impl FnMut(T) -> Result<(), String>,
 ) -> Result<usize, ScanError> {
+    try_scan_records(path, parse, visit).map_err(|error| match error {
+        ScanFailure::Read(error) => error,
+        ScanFailure::Visit(message) => ScanError {
+            malformed_line: None,
+            message,
+        },
+    })
+}
+
+pub(crate) enum ScanFailure<E> {
+    Read(ScanError),
+    Visit(E),
+}
+
+pub(crate) fn try_scan_records<T, E>(
+    path: &Path,
+    parse: impl Fn(&[u8]) -> Result<T, String>,
+    mut visit: impl FnMut(T) -> Result<(), E>,
+) -> Result<usize, ScanFailure<E>> {
     let file = match File::open(path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(0),
         Err(error) => {
-            return Err(ScanError {
+            return Err(ScanFailure::Read(ScanError {
                 malformed_line: None,
                 message: format!("{}: {error}", path.display()),
-            });
+            }));
         }
     };
     let mut reader = BufReader::new(file);
@@ -89,13 +109,12 @@ pub(crate) fn scan_records<T>(
     let mut count = 0;
     loop {
         line.clear();
-        if reader
-            .read_until(b'\n', &mut line)
-            .map_err(|error| ScanError {
+        if reader.read_until(b'\n', &mut line).map_err(|error| {
+            ScanFailure::Read(ScanError {
                 malformed_line: None,
                 message: error.to_string(),
-            })?
-            == 0
+            })
+        })? == 0
         {
             break;
         }
@@ -105,17 +124,14 @@ pub(crate) fn scan_records<T>(
         }
         match parse(&line) {
             Ok(entry) => {
-                visit(entry).map_err(|message| ScanError {
-                    malformed_line: None,
-                    message,
-                })?;
+                visit(entry).map_err(ScanFailure::Visit)?;
                 count += 1;
             }
             Err(error) if complete => {
-                return Err(ScanError {
+                return Err(ScanFailure::Read(ScanError {
                     malformed_line: Some(count + 1),
                     message: format!("{} line {}: {error}", path.display(), count + 1),
-                });
+                }));
             }
             Err(error) => {
                 tracing::warn!(

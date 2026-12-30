@@ -489,7 +489,7 @@ fn candidates_on_conn(
     };
     // A restored store can hold a rule that the person took back or that is shared already.
     // It stops things here, but nobody says it again to the other computers.
-    let last = LastWords::read(path).map_err(unreadable_journal)?;
+    let last = LastWords::read(path).map_err(|error| unreadable_journal(error.message))?;
     let mut said = Vec::new();
     for candidate in candidates.drain(..) {
         let lifted = match candidate.table {

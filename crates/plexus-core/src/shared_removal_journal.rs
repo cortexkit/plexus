@@ -64,7 +64,7 @@ pub(crate) fn append(path: &Path, entries: &[Entry]) -> rusqlite::Result<()> {
 
 pub(crate) type Waiting = BTreeMap<String, Value>;
 
-pub(crate) fn read(path: &Path) -> Result<Waiting, String> {
+pub(crate) fn read(path: &Path) -> Result<Waiting, crate::grant_journal::ScanError> {
     let mut waiting = Waiting::new();
     crate::grant_journal::scan_records(path, parse, |entry| {
         if let Some(record) = entry.record {
@@ -73,7 +73,6 @@ pub(crate) fn read(path: &Path) -> Result<Waiting, String> {
             waiting.remove(&entry.removal_id);
         }
         Ok(())
-    })
-    .map_err(|error| error.message)?;
+    })?;
     Ok(waiting)
 }

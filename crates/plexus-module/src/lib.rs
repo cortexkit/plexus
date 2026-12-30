@@ -238,6 +238,10 @@ pub enum ModuleError {
     RouteCapacity,
     /// A start couldn't open its connections to the daemon in time.
     DaemonUnavailable(String),
+    StartupStore {
+        phase: String,
+        error: Box<plexus_core::storage::OpenError>,
+    },
     Message(String),
     Json(serde_json::Error),
 }
@@ -249,6 +253,7 @@ impl std::fmt::Display for ModuleError {
             Self::DaemonUnavailable(message) => {
                 write!(formatter, "daemon_connection_unavailable: {message}")
             }
+            Self::StartupStore { phase, error } => write!(formatter, "{phase}: {error}"),
             Self::Message(message) => write!(formatter, "{message}"),
             Self::Json(error) => write!(formatter, "json: {error}"),
         }

@@ -121,12 +121,11 @@ pub(crate) fn append(path: &Path, entries: &[Entry]) -> rusqlite::Result<()> {
 /// The last recorded state of each refusal; `None` marks a lifted one.
 pub(crate) type LastWords = BTreeMap<Subject, Option<Refusal>>;
 
-pub(crate) fn read(path: &Path) -> Result<LastWords, String> {
+pub(crate) fn read(path: &Path) -> Result<LastWords, crate::grant_journal::ScanError> {
     let mut last = LastWords::new();
     crate::grant_journal::scan_records(path, parse, |entry| {
         last.insert(entry.subject, entry.refusal);
         Ok(())
-    })
-    .map_err(|error| error.message)?;
+    })?;
     Ok(last)
 }

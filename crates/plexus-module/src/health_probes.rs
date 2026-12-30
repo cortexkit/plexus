@@ -405,6 +405,7 @@ pub(crate) fn read_tools(
             | CatalogError::CredentialAuthRequired
             | CatalogError::Manifest
             | CatalogError::Store(_)
+            | CatalogError::DamagedStore(_)
             | CatalogError::Superseded,
         ) => Probed::NotAsked,
         // Asking the vault makes it look for the other computer, which can stay

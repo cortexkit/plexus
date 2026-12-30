@@ -138,6 +138,7 @@ Whether Fonsos on your paired computers ask you before they read or search throu
 
 `ck doctor` checks that Service Connections is installed and runs healthy, and that its files are intact: the database, the records of removed permissions, the settings and the catalog. If one of them is damaged, it says how to go on. `ck health plexus` shows the current health.
 
+- **Health says the database or a list of removed permissions is damaged:** Service Connections stays running so it can report the problem, but refuses calls. The rest of CortexKit can still be installed. Run `ck doctor` before moving any files. Service Connections checks again only when it starts.
 - **Setting up a GitHub bot is refused:** a bot is set up on the computer where its Fonso lives. If the Fonso lives on another computer, run the command there. If the Fonso is moving, or the message says Fonsos and Projects can't say where the Fonso lives, nothing was changed and you can try again in a moment.
 - **Health says "Not watching GitHub yet":** no computer is confirmed to be watching GitHub. Run `ck roles take watch.github --reason "this computer should watch"` on the computer that should. "Standing by" is normal: another computer watches GitHub.
 - **A GitHub bot request is refused with "doesn't have the permission for this yet":** you haven't given this bot the permission that the message names. When a card asks for it, allow it there. Your Fonso can then try again.

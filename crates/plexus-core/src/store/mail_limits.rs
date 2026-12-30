@@ -60,7 +60,9 @@ fn supersedes(incoming: &Record, stored: &Record) -> Result<bool, &'static str> 
     Ok(new > old || (new == old && incoming.limited && !stored.limited))
 }
 
-pub(super) fn read_journal(path: &Path) -> Result<BTreeMap<String, Record>, StoreError> {
+pub(super) fn read_journal(
+    path: &Path,
+) -> Result<BTreeMap<String, Record>, crate::grant_journal::ScanError> {
     let mut records = BTreeMap::<String, Record>::new();
     crate::grant_journal::scan_records(path, parse, |record| {
         if let Some(stored) = records.get(&record.agent_id) {
@@ -70,8 +72,7 @@ pub(super) fn read_journal(path: &Path) -> Result<BTreeMap<String, Record>, Stor
         }
         records.insert(record.agent_id.clone(), record);
         Ok(())
-    })
-    .map_err(|error| StoreError::Backend(error.message))?;
+    })?;
     Ok(records)
 }
 

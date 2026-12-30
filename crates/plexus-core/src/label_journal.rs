@@ -57,6 +57,7 @@ pub(crate) fn parse(line: &[u8]) -> Result<Narrowing, String> {
     Ok(entry)
 }
 
+#[cfg(test)]
 pub(crate) fn scan(
     path: &Path,
     visit: impl FnMut(Narrowing) -> Result<(), String>,

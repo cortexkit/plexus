@@ -331,7 +331,8 @@ pub(crate) fn prepare_database(
         let work = work.clone();
         store.set_reader_init(move |conn| work.sqlite(conn))?;
         Ok(SqliteStore::new(store))
-    })?;
+    })
+    .map_err(StoreError::from)?;
     let value = store
         .inner
         .with_conn_fenced(|conn| rest(&store, conn, backup, here))?;

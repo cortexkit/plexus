@@ -429,16 +429,21 @@ impl ModuleRuntime {
         window: Duration,
     ) -> Result<Self, ModuleError> {
         let peers = DaemonPeers::connect(connection_file, window)?;
-        Ok(Self::compose(store, connection_file, peers))
+        Self::compose(store, connection_file, peers)
     }
 
     /// The production composition for tests that run without a daemon.
     #[cfg(test)]
     pub(crate) fn production_without_daemon(store: Arc<PlexusStore>) -> Self {
         Self::compose(store, Path::new("/unavailable-route"), DaemonPeers::none())
+            .expect("test store can recover search cards")
     }
 
-    fn compose(store: Arc<PlexusStore>, connection_file: &Path, peers: DaemonPeers) -> Self {
+    fn compose(
+        store: Arc<PlexusStore>,
+        connection_file: &Path,
+        peers: DaemonPeers,
+    ) -> Result<Self, ModuleError> {
         let watch_github = Arc::new(crate::role_lease::RoleLease::production(connection_file));
         let leg_gate = watch_github.vendor_gate();
         let connect_diagnostics = plexus_core::VendorConnectDiagnostics::default();
@@ -497,9 +502,15 @@ impl ModuleRuntime {
         }
         let web_search = web_search_through(usage_peer.as_ref(), &store);
         if let Err(error) = web_search.recover_spending_cards(&store) {
+            if error.is_damaged() {
+                return Err(crate::startup::store_error(
+                    "recover unsettled search cards",
+                    error,
+                ));
+            }
             tracing::warn!(target: "wire", %error, "could not recover unsettled search cards");
         }
-        Self {
+        Ok(Self {
             catalog_consumer_connection_file: Some(connection_file.to_owned()),
             catalog_plugin_wakes,
             #[cfg(test)]
@@ -557,7 +568,7 @@ impl ModuleRuntime {
             code_search: Arc::new(plexus_core::code_search::CodeSearchService::default()),
             restores: None,
             search_declarations: None,
-        }
+        })
     }
 
     /// Explicit dev/test constructor: stub credentials + mock transport. The
