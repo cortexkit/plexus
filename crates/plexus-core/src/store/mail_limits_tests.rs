@@ -144,7 +144,8 @@ fn gmail_is_a_server_host_not_a_label_or_substring() {
     }
 }
 
-/// The hub can be away for hours, also at a start.
+/// The hub that connects a person's computers can be away for hours, also
+/// when this one starts.
 #[test]
 fn an_offline_owner_is_believed_only_in_a_group_whose_list_was_read() {
     let folder = Scratch::directory("mail-offline");

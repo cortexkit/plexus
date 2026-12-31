@@ -510,7 +510,8 @@ impl PlexusStore {
                     tracing::warn!(target: "storage", %error, "could not note that the mail limits were read");
                 }
             } else if state == OwnerState::Offline && same && unchanged {
-                // The hub may be away for hours. An address elsewhere starts
+                // The hub that connects a person's computers may be away for
+                // hours. An address on another of them starts
                 // only after this computer confirmed the limit, so without an
                 // answer from there the last limits are the ones that count.
                 self.inner.mail_limits_known.store(true, Ordering::Release);
