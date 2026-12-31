@@ -878,6 +878,20 @@ impl HealthState {
         Some(awake_now_ms.saturating_sub(self.last_panic_recovery_awake_ms.load(Ordering::Acquire)))
     }
 
+    #[cfg(test)]
+    pub(crate) fn hub_unreachable_for_test(&self, elapsed: std::time::Duration) {
+        self.github_hub_consumer.lock().unwrap().down_since =
+            Some(tokio::time::Instant::now() - elapsed);
+    }
+
+    /// Without a watch nothing comes from the hub, so its absence isn't a problem of this
+    /// module. As long as it isn't known, there may be one.
+    fn watches_anything(&self) -> bool {
+        self.store_metrics.lock().unwrap_or_else(|p| p.into_inner())
+            [crate::watching_health::WATCHES_ANYTHING]
+            != false
+    }
+
     fn findings_at(
         &self,
         now: u64,
@@ -1043,6 +1057,7 @@ impl HealthState {
             .down_since
             .map(|since| since.elapsed().as_secs())
             .filter(|seconds| *seconds >= BUS_UNREACHABLE_AFTER_SECS)
+            .filter(|_| self.watches_anything())
         {
             findings.push(Finding::degrades(
                 format!("GitHub hub event consumer has been unreachable for {seconds} s"),

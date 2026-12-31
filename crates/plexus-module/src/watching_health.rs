@@ -17,6 +17,9 @@ use plexus_core::{
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
+/// The metric that says whether the hub has anything to bring to this computer.
+pub(crate) const WATCHES_ANYTHING: &str = "watchesAnything";
+
 /// How many names a sentence lists before it only counts.
 const NAMED: usize = 5;
 
@@ -28,6 +31,13 @@ pub(crate) fn read(store: &PlexusStore, metrics: &mut Value) {
             tracing::warn!(target: "health", field = %name, %error, "watching health read failed");
         }
     };
+    put(
+        WATCHES_ANYTHING,
+        store
+            .watches_anything()
+            .map(|watches| json!(watches))
+            .map_err(|error| error.to_string()),
+    );
     put(
         "unreadableRepositories",
         store

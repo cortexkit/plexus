@@ -788,7 +788,30 @@ pub(super) fn health_report(state: &ModuleState) -> subc_protocol::session::Heal
             );
         }
     }
+    explain_degraded(&mut report, &findings);
     health::answer(report, &findings)
+}
+
+/// A degraded report always says why in words for a person. "Standing by" explains nothing then.
+fn explain_degraded(
+    report: &mut subc_protocol::session::HealthReport,
+    findings: &[health::Finding],
+) {
+    if report.status != subc_protocol::session::HealthStatus::Degraded {
+        return;
+    }
+    let mut problems = findings
+        .iter()
+        .filter(|finding| finding.priority == health::Priority::Degrades)
+        .peekable();
+    let Some(first) = problems.peek().map(|finding| finding.why.about()) else {
+        return;
+    };
+    let explained =
+        problems.any(|finding| report.summary.as_deref() == Some(finding.text.as_str()));
+    if !explained {
+        report.summary = Some(first.into());
+    }
 }
 
 pub(super) fn role_finding(

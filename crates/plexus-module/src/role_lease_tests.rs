@@ -569,9 +569,10 @@ async fn health_reports_bus_outage_while_standing_by() {
     let detail = value["detail"].as_str().unwrap();
     assert!(detail.starts_with("bus_unreachable:"), "{detail}");
     assert!(!detail.contains("github_watch_not_held"), "{detail}");
+    // "Standing by" would hide the problem.
     assert_eq!(
         value["summary"],
-        "Standing by: another computer watches GitHub."
+        "Notices from GitHub wait, because CortexKit's message service can't be reached."
     );
 }
 

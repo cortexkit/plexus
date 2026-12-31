@@ -849,6 +849,19 @@ impl PlexusStore {
         })
     }
 
+    /// Whether anything is watched, by polling or through CortexKit's GitHub app, on this computer
+    /// or on another one that shares its watches.
+    pub fn watches_anything(&self) -> Result<bool, StoreError> {
+        self.inner.with_read(|conn| {
+            conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM trigger_subscriptions WHERE status = 'active')
+                     OR EXISTS(SELECT 1 FROM github_app_watches)",
+                [],
+                |row| row.get(0),
+            )
+        })
+    }
+
     /// Count and longest cadence of subscriptions the scheduler can still act on.
     ///
     /// Suspended subscriptions remain stored so their reason and cursor can be

@@ -123,7 +123,7 @@
     {
       "code": "bus_unreachable",
       "group": "connection",
-      "about": "The shared bus can't be reached.",
+      "about": "Notices from GitHub wait, because CortexKit's message service can't be reached.",
       "values": [
         {
           "name": "for",
@@ -317,7 +317,7 @@
     {
       "code": "hub_unreachable",
       "group": "connection",
-      "about": "The GitHub event hub can't be reached.",
+      "about": "Notices from GitHub come later, because your computers can't share anything right now.",
       "values": [
         {
           "name": "for",
@@ -419,7 +419,7 @@
     {
       "code": "notices_stopped",
       "group": "defect",
-      "about": "The task that publishes notices has stopped."
+      "about": "Notices from GitHub have stopped because of a fault. Restart Service Connections."
     },
     {
       "code": "only_on_this_computer",
@@ -674,7 +674,7 @@
     {
       "code": "sign_in_broken",
       "group": "sign_in",
-      "about": "These services need a new sign-in.",
+      "about": "At least one service needs a new sign-in. Look under Sign-ins & keys.",
       "values": [
         {
           "name": "services",
@@ -790,7 +790,7 @@
     {
       "code": "watching_stalled",
       "group": "connection",
-      "about": "The watcher has active work but hasn't completed a poll for this long.",
+      "about": "Service Connections hasn't been able to read anything new from GitHub for a while.",
       "values": [
         {
           "name": "for",
@@ -801,7 +801,7 @@
     {
       "code": "watching_stopped",
       "group": "defect",
-      "about": "The task that watches subscriptions has stopped."
+      "about": "Watching GitHub has stopped because of a fault. Restart Service Connections."
     },
     {
       "code": "watching_through_app",

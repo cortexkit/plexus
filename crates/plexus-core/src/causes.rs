@@ -214,6 +214,13 @@ macro_rules! causes {
         ]);
 
         impl Why {
+            /// What happened, in one English sentence for a person.
+            pub fn about(&self) -> &'static str {
+                match self {
+                    $( $( Self::$variant { .. } => $about, )+ )+
+                }
+            }
+
             /// An unusable required value leaves no entry; an optional one is omitted.
             pub fn cause(&self) -> Option<Cause> {
                 let cause = match self {
@@ -324,17 +331,17 @@ causes! {
 
     // What the module's health reports.
     HEALTH {
-    WatchingStopped => "watching_stopped", DEFECT, "The task that watches subscriptions has stopped.";
+    WatchingStopped => "watching_stopped", DEFECT, "Watching GitHub has stopped because of a fault. Restart Service Connections.";
     WatchingStalled { elapsed_ms: u64 => "for": duration = 1_000 }
-        => "watching_stalled", CONNECTION, "The watcher has active work but hasn't completed a poll for this long.";
-    NoticesStopped => "notices_stopped", DEFECT, "The task that publishes notices has stopped.";
+        => "watching_stalled", CONNECTION, "Service Connections hasn't been able to read anything new from GitHub for a while.";
+    NoticesStopped => "notices_stopped", DEFECT, "Notices from GitHub have stopped because of a fault. Restart Service Connections.";
     NoticesFailing => "notices_failing", CONNECTION, "Service Connections can't publish notices.";
     BusUnreachable { elapsed_ms: u64 => "for": duration = 1_000 }
-        => "bus_unreachable", CONNECTION, "The shared bus can't be reached.";
+        => "bus_unreachable", CONNECTION, "Notices from GitHub wait, because CortexKit's message service can't be reached.";
     NoticesSkipped { count: u64 => "count": count = 2 }
         => "notices_skipped", DEFECT, "Service Connections skipped notices it couldn't publish.";
     SignInBroken { services: Names => "services": names = example_names() }
-        => "sign_in_broken", SIGN_IN, "These services need a new sign-in.";
+        => "sign_in_broken", SIGN_IN, "At least one service needs a new sign-in. Look under Sign-ins & keys.";
     FaultRecovered { count: u64 => "count": count = 2 }
         => "fault_recovered", DEFECT, "Service Connections recovered a connection after an internal fault.";
     RelayReplaced => "relay_replaced", OTHER, "Another computer took over the connection that receives GitHub notices.";
@@ -343,7 +350,7 @@ causes! {
     RelayNotForAccount => "relay_not_for_account", SIGN_IN, "The GitHub relay doesn't serve this account.";
     RelayUnreachable => "relay_unreachable", CONNECTION, "GitHub notices can't arrive through the CortexKit relay.";
     HubUnreachable { elapsed_ms: u64 => "for": duration = 1_000 }
-        => "hub_unreachable", CONNECTION, "The GitHub event hub can't be reached.";
+        => "hub_unreachable", CONNECTION, "Notices from GitHub come later, because your computers can't share anything right now.";
     NotWatching => "not_watching", OTHER, "No computer is watching GitHub.";
     WatchingNotAllowed => "watching_not_allowed", PERMISSION, "Agents and Projects hasn't allowed this computer to watch GitHub yet.";
     GithubAppSignIn => "github_app_sign_in", SIGN_IN, "Connect CortexKit's GitHub app again to resume watching.";

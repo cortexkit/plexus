@@ -130,3 +130,29 @@ async fn a_health_check_reports_without_probing_recoverable_connections() {
         "answering health.check must not perform the recovery probe"
     );
 }
+
+#[test]
+fn a_problem_has_a_sentence_and_a_missing_hub_is_none_without_a_watch() {
+    let health = Arc::new(health::HealthState::new());
+    let state = ModuleState {
+        health: Arc::clone(&health),
+        runtime: runtime_for_test(Arc::new(crate::test_support::open_memory_store(
+            "health-without-a-watch".to_owned(),
+        ))),
+    };
+    let report = || {
+        let answer = crate::background::health_report(&state);
+        let value = serde_json::to_value(&answer).unwrap();
+        (value["status"].clone(), value["summary"].clone())
+    };
+    health.hub_unreachable_for_test(std::time::Duration::from_secs(600));
+    *health.store_metrics.lock().unwrap() = json!({"watchesAnything": true});
+    let (status, summary) = report();
+    assert_eq!(status, "degraded");
+    assert_eq!(
+        summary,
+        "Notices from GitHub come later, because your computers can't share anything right now."
+    );
+    *health.store_metrics.lock().unwrap() = json!({"watchesAnything": false});
+    assert_eq!(report(), (json!("ok"), Value::Null));
+}

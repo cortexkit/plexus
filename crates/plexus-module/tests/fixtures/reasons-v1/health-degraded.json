@@ -15,5 +15,6 @@
   ],
   "detail": "trigger scheduler task is not running; subscriptions are not being polled; outbox drain task is not running; event notices are not being published; event notice publishing is failing; see lastPublishError",
   "op": "health.check",
-  "status": "degraded"
+  "status": "degraded",
+  "summary": "Watching GitHub has stopped because of a fault. Restart Service Connections."
 }
