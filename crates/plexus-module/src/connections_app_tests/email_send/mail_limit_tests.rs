@@ -1,5 +1,5 @@
 use super::*;
-use plexus_core::mail_limit::{Entry, OwnerSnapshot};
+use plexus_core::mail_limit::{Entry, OwnerSnapshot, OwnerState};
 use plexus_core::storage::catalog_plugins::{
     AddMcpOutcome, AddedMcpManifest, InstallPicks, McpAuth,
 };
@@ -16,7 +16,8 @@ fn snapshot(google: &Google, revision: &str, limited: bool) {
                 restriction_revision: revision.into(),
                 broad_access_restricted: limited,
             }],
-            current: true,
+            state: OwnerState::Current,
+            group: None,
             complete: true,
         })
         .unwrap();

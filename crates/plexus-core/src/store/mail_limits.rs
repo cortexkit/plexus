@@ -1,7 +1,7 @@
 //! Revisioned restrictions and their copy outside the replaceable database.
 
 use super::{now_ms, PlexusStore, SqliteStore, CATALOG_PRINCIPAL};
-use crate::mail_limit::{self, Entry, OwnerSnapshot, Refusal};
+use crate::mail_limit::{self, Entry, OwnerSnapshot, OwnerState, Refusal};
 use cortexkit_store::StoreError;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -10,6 +10,10 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 pub(crate) const JOURNAL: &str = "mail-limits.jsonl";
+/// Names the group of computers in which this one last had the owner's current
+/// list. It isn't part of a backup: a computer that a backup was brought to has
+/// to read the list first.
+pub(crate) const READ_IN: &str = "mail-limits.group";
 const FLOOR: &str = "format-floor.json";
 const FORMAT: &str = "mail-restriction";
 
@@ -106,6 +110,12 @@ fn ensure_floor(journal: &Path) -> std::io::Result<()> {
     }
     floors.insert(FORMAT.into(), json!(1));
     crate::restore::exchange::atomic_json(&path, &book)
+}
+
+fn write_mark(path: &Path, group: &str) -> std::io::Result<()> {
+    let new = path.with_extension("group.new");
+    std::fs::write(&new, group)?;
+    std::fs::rename(new, path)
 }
 
 fn row_on_conn(conn: &Connection, agent_id: &str) -> rusqlite::Result<Option<Record>> {
@@ -409,13 +419,14 @@ impl PlexusStore {
         let OwnerSnapshot::Restrictions {
             entries,
             complete,
-            current,
+            state,
+            group,
         } = snapshot
         else {
             self.inner.mail_limits_known.store(true, Ordering::Release);
             return Ok(());
         };
-        let open = complete && current;
+        let open = complete && state == OwnerState::Current;
         let journal = self
             .grant_journal
             .as_ref()
@@ -482,8 +493,30 @@ impl PlexusStore {
             // A failed local write may have left a restrictive journal record but
             // no committed row. Don't serve unrestricted calls on that evidence.
             self.inner.mail_limits_known.store(false, Ordering::Release);
+            return result;
         }
-        result
+        if let Some(mark) = self
+            .grant_journal
+            .as_ref()
+            .filter(|_| complete && state != OwnerState::Stale)
+            .map(|path| path.with_file_name(READ_IN))
+        {
+            let unchanged = self.fleet_last_group()?.as_deref() == group;
+            let group = group.unwrap_or_default();
+            let read = std::fs::read_to_string(&mark).ok();
+            let same = read.as_deref() == Some(group);
+            if state == OwnerState::Current && !same {
+                if let Err(error) = write_mark(&mark, group) {
+                    tracing::warn!(target: "storage", %error, "could not note that the mail limits were read");
+                }
+            } else if state == OwnerState::Offline && same && unchanged {
+                // The hub may be away for hours. An address elsewhere starts
+                // only after this computer confirmed the limit, so without an
+                // answer from there the last limits are the ones that count.
+                self.inner.mail_limits_known.store(true, Ordering::Release);
+            }
+        }
+        Ok(())
     }
 }
 

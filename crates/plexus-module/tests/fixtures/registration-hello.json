@@ -31,7 +31,8 @@
         "tool-views/v1",
         "doctor/v1",
         "tool-catalog-dynamic/v1",
-        "agent-data/v1"
+        "agent-data/v1",
+        "mail-source/v1"
       ],
       "requires": []
     },
@@ -2352,7 +2353,8 @@
     "module_name": "Plexus",
     "module_version": null,
     "operation_delivery": {
-      "connections.watch": "watch"
+      "connections.watch": "watch",
+      "mail.source_state_watch": "watch"
     },
     "protocol_ver": 2,
     "provenance": null,
@@ -3608,6 +3610,26 @@
             "description": "Read GitHub webhook relay connection status",
             "kind": "query",
             "name": "relay.status"
+          },
+          {
+            "kind": "query",
+            "name": "mail.source_addresses"
+          },
+          {
+            "kind": "query",
+            "name": "mail.source_state"
+          },
+          {
+            "kind": "query",
+            "name": "mail.source_state_watch"
+          },
+          {
+            "kind": "mutate",
+            "name": "mail.gap_seen"
+          },
+          {
+            "kind": "mutate",
+            "name": "mail.next_batch"
           }
         ],
         "role": "management_surface"

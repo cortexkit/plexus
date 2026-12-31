@@ -237,14 +237,14 @@ pub fn build_with_launch_nonce_source(
     build_with_mail(
         module_id,
         launch_nonce_source,
-        crate::mail::SERVES_ASSIGNED_MAIL,
+        crate::mail::OFFERS_GMAIL_ADDRESSES,
     )
 }
 
 pub(crate) fn build_with_mail(
     module_id: &str,
     launch_nonce_source: Option<LaunchNonceSource>,
-    mail_enabled: bool,
+    mail_tool: bool,
 ) -> ModuleManifest {
     // Built through the builder rather than a struct literal: the manifest is
     // non-exhaustive, so defaulted facts (protocol_ver, taken from the linked
@@ -300,13 +300,13 @@ pub(crate) fn build_with_mail(
         // Automations decides which programs may call them; this module still
         // checks every grant on each call.
     .capabilities(Some(subc_protocol::manifest::CapabilityDeclarations {
-         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_BILLED_TO_PARENT_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), crate::fleet_guard::REVOKE_CAPABILITY.to_string(), crate::fleet_guard::DENY_CAPABILITY.to_string(), crate::fleet_guard::TAP_CAPABILITY.to_string(), crate::fleet_guard::RECORD_HOLD_CAPABILITY.to_string(), crate::fleet_guard::SIGNATURE_LIST_CAPABILITY.to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string(), cortexkit_role_agent_data::PROVIDES.to_string()].into_iter().chain(mail_enabled.then(|| crate::mail::SOURCE_CAPABILITY.into())).collect(),
+         provides: vec!["flow-scopes/v1".to_string(), subc_protocol::call_mode::CALL_MODES_CAPABILITY.to_string(), cortexkit_role_tool_provider::PROVIDES.to_string(), plexus_core::permissions::CAPABILITY.to_string(), subc_protocol::scope::SCOPE_ON_BEHALF_OF_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_BILLED_TO_PARENT_CAPABILITY.to_string(), subc_protocol::scope::BIND_NO_PROJECT_CAPABILITY.to_string(), "scope-federated/v1".to_string(), crate::catalog_consumer::CAPABILITY.to_string(), crate::catalog_consumer::CHECK_REPLACES_CAPABILITY.to_string(), "web-search/v1".to_string(), subc_protocol::peer::PEER_BUILD_CAPABILITY.to_string(), subc_protocol::peer::OPERATOR_APP_CAPABILITY.to_string(), subc_protocol::scope::SCOPE_WORKDIR_CAPABILITY.to_string(), "grant-revoke/v1".to_string(), crate::fleet_guard::REVOKE_CAPABILITY.to_string(), crate::fleet_guard::DENY_CAPABILITY.to_string(), crate::fleet_guard::TAP_CAPABILITY.to_string(), crate::fleet_guard::RECORD_HOLD_CAPABILITY.to_string(), crate::fleet_guard::SIGNATURE_LIST_CAPABILITY.to_string(), cortexkit_role_tool_provider::TOOL_VIEWS_CAPABILITY.to_string(), "doctor/v1".to_string(), TOOL_CATALOG_DYNAMIC_CAPABILITY.to_string(), cortexkit_role_agent_data::PROVIDES.to_string()].into_iter().chain([crate::mail::SOURCE_CAPABILITY.into()]).chain(mail_tool.then(|| crate::mail::GMAIL_CAPABILITY.into())).collect(),
         requires: vec![],
         must_never_reach: vec![],
     }))
     .operation_delivery([(
         crate::connections_app::WATCH.into(), subc_protocol::manifest::OperationDelivery::Watch,
-     )].into_iter().chain(mail_enabled.then(|| (crate::mail::WATCH.into(), subc_protocol::manifest::OperationDelivery::Watch))).collect())
+     )].into_iter().chain([(crate::mail::WATCH.into(), subc_protocol::manifest::OperationDelivery::Watch)]).collect())
         // No self-signal declarations: plexus emits vendor-sourced trigger
         // events through its own events facade, which is an observation plane
         // for external systems — not module self-signals. The registry models
@@ -384,7 +384,7 @@ pub(crate) fn build_with_mail(
                 code_search_tool(),
             ]
             .into_iter()
-            .chain(mail_enabled.then(crate::mail::tool_declaration))
+            .chain(mail_tool.then(crate::mail::tool_declaration))
             .collect(),
             identity_scope: vec![IdentityScope::Session, IdentityScope::Project],
             concurrency: Concurrency::ModuleManaged,
@@ -585,7 +585,7 @@ pub(crate) fn build_with_mail(
                     kind: ManagementOperationKind::Query,
                     description: Some("Read GitHub webhook relay connection status".into()),
                 },
-            ].into_iter().chain(mail_enabled.then(crate::mail::operation).into_iter().flatten()).collect(),
+            ].into_iter().chain(crate::mail::operation()).collect(),
             config_schema: json!({ "type": "object" }),
             observability: Vec::new(),
             identity_scope: Vec::new(),

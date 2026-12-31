@@ -20,8 +20,22 @@ pub enum OwnerSnapshot<'a> {
     Restrictions {
         entries: &'a [Entry],
         complete: bool,
-        current: bool,
+        state: OwnerState,
+        /// This computer's group as it was before the list was asked for
+        /// (`PlexusStore::fleet_last_group`). If it changed since, the list may
+        /// still be the one of the earlier group.
+        group: Option<&'a str>,
     },
+}
+
+/// How the owner's list stands to the one that all computers share.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerState {
+    Current,
+    /// It's connected and still has changes to read.
+    Stale,
+    /// It can't reach the other computers.
+    Offline,
 }
 
 /// A tool catalog pin and the connections it must leave out.

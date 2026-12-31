@@ -211,6 +211,7 @@ impl Rig {
             move || clock.now_ms()
         }));
         mail.require_plugin = false;
+        mail.offers_gmail = true;
         mail.gmail = Arc::new({
             let gmail = gmail.clone();
             move |_| Box::new(gmail.clone())
@@ -641,7 +642,7 @@ async fn wire_refuses_mail_operations_and_tools_on_paired_routes() {
             continue;
         }
         let state = body(&rig.call(channel, source_state("7")).await);
-        assert_eq!(state["error"]["code"], "caller_forbidden");
+        assert_eq!(state["error"]["code"], "caller_not_allowed");
         let result = body(&rig.call(channel, list()).await);
         assert!(result["structuredContent"]["messages"].is_null());
         assert!(result["error"].is_object() || result["isError"] == true);
@@ -682,24 +683,25 @@ async fn wire_partial_snapshot_withholds_and_does_not_purge() {
 }
 
 #[test]
-fn disabled_manifest_and_missing_owner_do_not_open_a_mail_store() {
-    let off = serde_json::to_value(crate::manifest::build("plexus"))
-        .unwrap()
-        .to_string();
-    let on = serde_json::to_value(crate::manifest::build_with_mail("plexus", None, true))
-        .unwrap()
-        .to_string();
-    for omitted in [
+fn the_manifest_names_the_source_and_a_missing_owner_opens_no_mail_store() {
+    let build = |tool| {
+        serde_json::to_value(crate::manifest::build_with_mail("plexus", None, tool))
+            .unwrap()
+            .to_string()
+    };
+    for named in [
         "mail-source/v1",
         "mail.source_addresses",
         "mail.source_state",
         "mail.source_state_watch",
         "mail.next_batch",
         "mail.gap_seen",
-        "mail_gmail",
     ] {
-        assert!(!off.contains(omitted));
-        assert!(on.contains(omitted));
+        assert!(build(false).contains(named));
+    }
+    for only_with_gmail in ["mail_gmail", "gmail-addresses/v1"] {
+        assert!(!build(false).contains(only_with_gmail));
+        assert!(build(true).contains(only_with_gmail));
     }
     let rig = Rig::new();
     rig.owner.supports.store(false, Ordering::Release);
@@ -734,6 +736,42 @@ async fn wire_picker_stays_empty_and_removes_the_store_without_gmail() {
     rig.standard_binds().await;
     let listed = body(&rig.call(1, op("mail.source_addresses", json!({}))).await);
     assert_eq!(listed, json!({"result":{"source":"gmail","addresses":[]}}));
+    assert!(!rig
+        .scratch
+        .path()
+        .join(plexus_mail::store::FILE_NAME)
+        .exists());
+}
+
+/// What this version does on a computer that has the Gmail plugin and a
+/// sign-in: the Fonso's limit counts and is confirmed, so an address of
+/// another source can start, and nothing of Gmail is offered.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn without_gmail_addresses_a_limit_is_still_enforced_and_confirmed() {
+    let mut rig = Rig::new();
+    let runtime = &mut Arc::get_mut(&mut rig.state).unwrap().runtime;
+    Arc::get_mut(runtime.mail.as_mut().unwrap())
+        .unwrap()
+        .offers_gmail = false;
+    assert!(rig.mail().refresh_once());
+    let row = rig
+        .state
+        .store()
+        .catalog_mail_limit(AGENT)
+        .unwrap()
+        .unwrap();
+    assert_eq!((row.revision.as_str(), row.limited), ("1", true));
+    assert!(rig.owner.calls.lock().unwrap().contains(&(
+        "mail.restriction_ack".into(),
+        json!({"agent_id":AGENT,"restriction_revision":"1"})
+    )));
+    rig.standard_binds().await;
+    let listed = body(&rig.call(1, op("mail.source_addresses", json!({}))).await);
+    let row = &listed["result"]["addresses"][0];
+    assert_eq!(row["address"], ADDRESS);
+    assert_eq!(row["can_assign"], false);
+    assert_eq!(row["reason"], "not_yet");
+    assert_eq!(listed["result"]["not_yet"], true);
     assert!(!rig
         .scratch
         .path()
@@ -975,10 +1013,10 @@ fn registry_recordings_decode_current_history_and_residence() {
             .collect(),
     )));
     let registry = Registry(peer.clone());
-    let (restrictions, position) = registry.restrictions();
+    let (restrictions, position, _) = registry.restrictions();
     assert_eq!(position.as_deref(), Some("11"));
     assert_eq!(restrictions.len(), 2);
-    let (full, position) = registry.restrictions();
+    let (full, position, _) = registry.restrictions();
     assert_eq!(position.as_deref(), Some("11"));
     assert!(full
         .iter()

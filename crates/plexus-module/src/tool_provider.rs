@@ -206,7 +206,7 @@ fn tool_capability_union() -> Vec<String> {
         .iter()
         .flat_map(|(_, tags)| tags.iter().map(|tag| (*tag).to_owned()))
         .collect();
-    if crate::mail::SERVES_ASSIGNED_MAIL {
+    if crate::mail::OFFERS_GMAIL_ADDRESSES {
         tags.push(crate::mail::TOOL_CAPABILITY.to_owned());
     }
     tags.sort_unstable();

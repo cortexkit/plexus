@@ -130,7 +130,9 @@ pub(super) async fn handle_frame(
             let mail_method = method.filter(|method| mail::is_method(method));
             let mail_owner_route =
                 binding.mail_management && catalog_consumer::is_caller(Some(&binding.principal));
-            if mail_method.is_some_and(|method| !mail::admitted(method, &binding))
+            // A paired computer gets the general refusal for its callers below.
+            if (mail_method.is_some_and(|method| !mail::admitted(method, &binding))
+                && !federated_route)
                 || (mail_owner_route && mail_method.is_none())
             {
                 mail::operation_reply(writer, &frame, Err(mail::unadmitted())).await?;

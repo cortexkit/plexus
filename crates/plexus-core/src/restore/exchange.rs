@@ -239,7 +239,7 @@ impl Exchange {
         for name in self.old.iter().rev() {
             let saved = undo.join(name);
             let live = self.data.join(name);
-            if !placing && name == FLEET_MARK {
+            if !placing && MARKS.contains(&name.as_str()) {
                 // The old store hasn't seen changes from other computers made
                 // since placement. Let Connected Devices deliver them again.
                 if !file_exists(&saved)? && file_exists(&live)? {

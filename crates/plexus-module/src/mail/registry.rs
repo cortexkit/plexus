@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, sync::Arc};
 use plexus_core::{
     consent_card::{Declared, ElicitationRoute},
     github_identity::{PrefrontalRoutePeer, SubcPrefrontalRoutePeer},
-    mail_limit::Entry,
+    mail_limit::{Entry, OwnerState},
 };
 use plexus_mail::rule::{History, Rule, Version};
 use serde::{de::DeserializeOwned, Deserialize};
@@ -150,10 +150,12 @@ impl Registry {
         }
     }
 
-    pub fn restrictions(&self) -> (Vec<Entry>, Option<String>) {
+    /// The position is there only when the owner was current on every page.
+    /// The state is that of a list with all its pages, and otherwise `Stale`.
+    pub fn restrictions(&self) -> (Vec<Entry>, Option<String>, OwnerState) {
         let mut entries = Vec::new();
         let mut previous = None;
-        let position = self.pages::<Restrictions>("mail.restrictions", |page| {
+        let read = self.pages::<Restrictions>("mail.restrictions", |page| {
             for row in page.restrictions {
                 if row.agent_id.is_empty()
                     || !counter(&row.restriction_revision)
@@ -170,7 +172,11 @@ impl Registry {
             }
             true
         });
-        (entries, position)
+        match read {
+            Some((position, OwnerState::Current)) => (entries, Some(position), OwnerState::Current),
+            Some((_, state)) => (entries, None, state),
+            None => (entries, None, OwnerState::Stale),
+        }
     }
 
     pub fn access(&self, agent_id: &str) -> Option<Access> {
@@ -210,7 +216,7 @@ impl Registry {
         &self,
         op: &str,
         mut act: impl FnMut(T) -> bool,
-    ) -> Option<String> {
+    ) -> Option<(String, OwnerState)> {
         let mut position = None;
         let mut cursor = None;
         let mut cursors = BTreeSet::new();
@@ -223,14 +229,22 @@ impl Registry {
             // An active-assignment answer isn't used at all unless complete.
             if !counter(&page.log_position)
                 || !act(page.rows)
-                || page.sync_state != SyncState::Current
-                || position
-                    .as_ref()
-                    .is_some_and(|last| last != &page.log_position)
+                || page.sync_state == SyncState::Stale
             {
                 return None;
             }
-            position = Some(page.log_position);
+            let read = (
+                page.log_position,
+                if page.sync_state == SyncState::Current {
+                    OwnerState::Current
+                } else {
+                    OwnerState::Offline
+                },
+            );
+            if position.as_ref().is_some_and(|last| last != &read) {
+                return None;
+            }
+            position = Some(read);
             let Some(next) = page.next_cursor else {
                 return position;
             };

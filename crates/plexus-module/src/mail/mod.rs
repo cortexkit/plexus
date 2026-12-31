@@ -31,8 +31,17 @@ use self::{
     registry::{Assignment, Feature, Owner, Registry},
 };
 
-pub(crate) const SERVES_ASSIGNED_MAIL: bool = false;
+/// Offers Gmail addresses, and the tool that reads their mail. Off until it
+/// has been tried with a real mailbox. While it's off, the service behaves as
+/// if the Gmail plugin weren't installed: it enforces and confirms the limits
+/// on a Fonso's mail access, which an address of any other source needs from
+/// each computer with Service Connections, but it keeps no mail store. The
+/// picker lists the addresses as `not_yet`.
+pub(crate) const OFFERS_GMAIL_ADDRESSES: bool = false;
 pub(crate) const SOURCE_CAPABILITY: &str = "mail-source/v1";
+/// Tells the app that a Gmail address can be chosen here. Without it, and
+/// without another source, the app doesn't show its Mail page.
+pub(crate) const GMAIL_CAPABILITY: &str = "gmail-addresses/v1";
 pub(crate) use background::spawn;
 pub(crate) use operations::{
     admitted, is_method, operation, operation_reply, serve, unadmitted, watch_method,
@@ -73,6 +82,7 @@ pub(crate) struct Service {
     vault: Arc<dyn CkcredRoutePeer>,
     engine: FacadeEngine,
     require_plugin: bool,
+    offers_gmail: bool,
     gmail: Factory,
     lane: gmail::Lane,
     clock: Clock,
@@ -123,6 +133,7 @@ impl Service {
             gmail: gmail::governed(engine.clone()),
             engine,
             require_plugin: true,
+            offers_gmail: OFFERS_GMAIL_ADDRESSES,
             lane: gmail::Lane::default(),
             clock: Clock(Arc::new(now_ms)),
             book: Mutex::new(Book {
@@ -176,6 +187,10 @@ impl Service {
     }
 
     fn plugin_present(&self) -> Result<bool, Refusal> {
+        Ok(self.offers_gmail && self.plugin_installed()?)
+    }
+
+    fn plugin_installed(&self) -> Result<bool, Refusal> {
         if !self.require_plugin {
             return Ok(true);
         }

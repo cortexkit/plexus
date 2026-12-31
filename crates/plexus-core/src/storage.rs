@@ -466,6 +466,7 @@ pub(crate) mod assigned_mail;
 mod limits_journal;
 #[path = "store/mail_limits.rs"]
 mod mail_limits;
+pub(crate) use mail_limits::READ_IN as MAIL_LIMITS_READ_IN;
 #[path = "store/web_search_auto.rs"]
 pub mod web_search_auto;
 

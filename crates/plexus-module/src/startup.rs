@@ -200,15 +200,6 @@ pub(super) fn spawn(
                 check_cancelled()?;
                 let state = ModuleState { health, runtime };
 
-                if !crate::mail::SERVES_ASSIGNED_MAIL {
-                    // This release never acknowledges. The owner must see an
-                    // installed Gmail provider without mail-source/v1 as too
-                    // old, not absent. Limits already on disk still apply.
-                    state.runtime.engine
-                        .apply_mail_limits(plexus_core::mail_limit::OwnerSnapshot::NoFeature)
-                        .map_err(|error| ModuleError::Message(format!("mail restrictions: {error}")))?;
-                }
-
                 // Before any call can be served: a restored store may still hold
                 // permissions that were removed since.
                 crate::fleet_guard::opened(&state)
@@ -297,20 +288,24 @@ pub(super) fn spawn(
                 state.runtime.engine = state.runtime.engine.clone().with_scope_reader(Arc::new(
                     DaemonScopeReader::new(writer, PROTOCOL_VERSION, control_replies),
                 ));
-                if crate::mail::SERVES_ASSIGNED_MAIL {
-                    if let (Some(directory), Some(computer_id), Some(vault)) = (
-                        data_directory, state.runtime.machine_id.clone(), state.runtime.vault_peer.clone(),
-                    ) {
-                        let identity = crate::mail::Identity { module_id: DEFAULT_MODULE_ID.into(), computer_id };
-                        let owner = plexus_core::github_identity::SubcPrefrontalRoutePeer::connect(
-                            &connection_file, crate::mail::registry::OWNER,
-                            subc_protocol::BindIdentity::new(DEFAULT_MODULE_ID, "module"),
-                        ).map_err(|_| ModuleError::Message("could not connect to the mail assignment owner".into()))?
-                         .with_call_timeout(std::time::Duration::from_secs(3));
-                        state.runtime.mail = Some(Arc::new(crate::mail::Service::new(
-                            identity, directory, Arc::new(owner), vault, state.runtime.engine.clone(),
-                        )));
-                    }
+                if let (Some(directory), Some(computer_id), Some(vault)) = (
+                    data_directory, state.runtime.machine_id.clone(), state.runtime.vault_peer.clone(),
+                ) {
+                    let identity = crate::mail::Identity { module_id: DEFAULT_MODULE_ID.into(), computer_id };
+                    let owner = plexus_core::github_identity::SubcPrefrontalRoutePeer::connect(
+                        &connection_file, crate::mail::registry::OWNER,
+                        subc_protocol::BindIdentity::new(DEFAULT_MODULE_ID, "module"),
+                    ).map_err(|_| ModuleError::Message("could not connect to the mail assignment owner".into()))?
+                     .with_call_timeout(std::time::Duration::from_secs(3));
+                    state.runtime.mail = Some(Arc::new(crate::mail::Service::new(
+                        identity, directory, Arc::new(owner), vault, state.runtime.engine.clone(),
+                    )));
+                } else {
+                    // Nobody will read the owner's list then. Limits already
+                    // on disk still apply.
+                    state.runtime.engine
+                        .apply_mail_limits(plexus_core::mail_limit::OwnerSnapshot::NoFeature)
+                        .map_err(|error| ModuleError::Message(format!("mail restrictions: {error}")))?;
                 }
                 // Gauges remain absent until the scheduler's first eligible
                 // refresh; optional aggregate reads are not readiness work.

@@ -4,7 +4,7 @@ use std::{
     time::Duration,
 };
 
-use plexus_core::mail_limit::OwnerSnapshot;
+use plexus_core::mail_limit::{OwnerSnapshot, OwnerState};
 use plexus_mail::{
     look::{self, Clock, LookResult},
     store::MatchChange,
@@ -100,11 +100,22 @@ impl Service {
         }
         drop(book);
 
-        let sign_ins = self.sign_ins();
+        // Limits are applied and confirmed below without the plugin, too, and
+        // also when nobody can say whether it's there. Only the sign-ins
+        // aren't needed then.
+        let present = self.plugin_present();
+        let sign_ins = match present {
+            Ok(true) => self.sign_ins(),
+            Ok(false) => Ok(Vec::new()),
+            Err(why) => Err(why),
+        };
         let bound = sign_ins
             .as_ref()
             .map_err(|why| *why)
-            .and_then(|rows| self.bound_account(rows));
+            .and_then(|rows| match present {
+                Ok(true) => self.bound_account(rows),
+                _ => Ok(None),
+            });
         // A proven replacement can erase old account data even while the
         // registry is stale. An absent or failed vault answer proves nothing.
         if let Ok(Some(bound)) = &bound {
@@ -117,14 +128,21 @@ impl Service {
             }
         }
 
-        let (restrictions, position) = self.registry.restrictions();
+        let Ok(group) = self.engine.store().fleet_last_group() else {
+            self.clear_ready(generation);
+            return false;
+        };
+        let (restrictions, position, state) = self.registry.restrictions();
         let complete = position.is_some();
         if self
             .engine
             .apply_mail_limits(OwnerSnapshot::Restrictions {
                 entries: &restrictions,
-                complete,
-                current: complete,
+                // A list that isn't current has all its pages only when the
+                // owner is offline.
+                complete: complete || state == OwnerState::Offline,
+                state,
+                group: group.as_deref(),
             })
             .is_err()
         {
@@ -144,7 +162,7 @@ impl Service {
             })
             .map(|row| row.agent_id.as_str())
             .collect();
-        let Ok(present) = self.plugin_present() else {
+        let Ok(present) = present else {
             self.clear_ready(generation);
             return false;
         };

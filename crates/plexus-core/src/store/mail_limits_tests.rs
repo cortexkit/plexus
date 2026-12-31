@@ -21,7 +21,12 @@ fn apply(
     store.apply_mail_limits(OwnerSnapshot::Restrictions {
         entries: &entries,
         complete,
-        current,
+        state: if current {
+            OwnerState::Current
+        } else {
+            OwnerState::Stale
+        },
+        group: None,
     })
 }
 
@@ -137,4 +142,48 @@ fn gmail_is_a_server_host_not_a_label_or_substring() {
     ] {
         assert_eq!(mail_limit::is_gmail(url), gmail, "{url}");
     }
+}
+
+/// The hub can be away for hours, also at a start.
+#[test]
+fn an_offline_owner_is_believed_only_in_a_group_whose_list_was_read() {
+    let folder = Scratch::directory("mail-offline");
+    let path = folder.path().join("store.db");
+    let open = || {
+        PlexusStore::open(&crate::storage::plexus_store_descriptor(
+            path.to_string_lossy(),
+        ))
+        .unwrap()
+    };
+    let known = |store: &PlexusStore| store.inner.mail_limits_known.load(Ordering::Acquire);
+    let offline = |store: &PlexusStore, complete| {
+        store
+            .apply_mail_limits(OwnerSnapshot::Restrictions {
+                entries: &[],
+                complete,
+                state: OwnerState::Offline,
+                group: None,
+            })
+            .unwrap();
+    };
+    let store = open();
+    offline(&store, true);
+    assert!(!known(&store), "the list was never read here");
+    apply(&store, &[(AGENT, "9", true)], true, true).unwrap();
+    drop(store);
+
+    let store = open();
+    apply(&store, &[], true, false).unwrap();
+    assert!(!known(&store), "changes are still to be read");
+    offline(&store, false);
+    assert!(!known(&store), "a page is missing");
+    offline(&store, true);
+    assert!(known(&store));
+    assert_eq!(get(&store, AGENT), Some(("9".into(), true)));
+    drop(store);
+
+    std::fs::write(folder.path().join(READ_IN), "another-group").unwrap();
+    let store = open();
+    offline(&store, true);
+    assert!(!known(&store), "that was another group");
 }

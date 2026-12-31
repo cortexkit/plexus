@@ -23,6 +23,9 @@ mod trial;
 
 const READY: &str = "restore-ready";
 const FLEET_MARK: &str = "fleet-guard.mark";
+/// These say that this store has heard everything from the other computers.
+/// That holds for no other store, not even for the previous one put back.
+const MARKS: [&str; 2] = [FLEET_MARK, crate::storage::MAIL_LIMITS_READ_IN];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -167,7 +170,7 @@ impl Files {
         backup.extend(journals.iter().map(|name| (*name).to_owned()));
         let mut live = backup.clone();
         live.extend(["-wal", "-shm", "-journal"].map(|suffix| format!("{database}{suffix}")));
-        live.push(FLEET_MARK.into());
+        live.extend(MARKS.map(String::from));
         Ok(Self {
             database: database.into(),
             backup,

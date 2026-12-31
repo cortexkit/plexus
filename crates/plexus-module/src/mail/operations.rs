@@ -4,6 +4,7 @@ use plexus_mail::{
 };
 use serde::{de::DeserializeOwned, Deserialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use subc_protocol::{call_mode::CallMode, Frame, FrameType, Principal};
 
 use crate::{routes::RouteBinding, ModuleError, ModuleState};
@@ -224,6 +225,9 @@ impl Service {
     }
 
     fn addresses(&self) -> Result<Value, Refusal> {
+        if !self.offers_gmail {
+            return self.addresses_not_yet();
+        }
         if !self.plugin_present()? {
             return Ok(json!({"source":"gmail","addresses":[]}));
         }
@@ -248,6 +252,31 @@ impl Service {
         }).collect();
         addresses.sort_by(|a, b| a["address"].as_str().cmp(&b["address"].as_str()));
         Ok(json!({"source":"gmail","addresses":addresses}))
+    }
+
+    /// Without a mail store there's no address id to keep. Nobody can choose
+    /// such a row, so one that only stays the same is enough.
+    fn addresses_not_yet(&self) -> Result<Value, Refusal> {
+        let mut rows = std::collections::BTreeMap::new();
+        if self.plugin_installed()? {
+            for sign_in in self.sign_ins()? {
+                if let Some(account) = sign_in.account() {
+                    let id = format!(
+                        "not-yet-{:x}",
+                        Sha256::digest(account.account_id.as_bytes())
+                    );
+                    rows.entry((account.address.clone(), id.clone()))
+                        .or_insert_with(|| {
+                            json!({"address_id":id,"address":account.address,
+                            "account_name":account.address,"can_assign":false,"reason":"not_yet"})
+                        });
+                }
+            }
+        }
+        // Also without a row: the app would otherwise send a person whose
+        // Google account is in Apple Mail to a sign-in that leads nowhere yet.
+        Ok(json!({"source":"gmail","not_yet":true,
+            "addresses":rows.into_values().collect::<Vec<_>>()}))
     }
 
     fn state(&self, params: &StateParams) -> Result<Value, Value> {
