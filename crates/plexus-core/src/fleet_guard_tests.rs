@@ -352,9 +352,9 @@ fn a_long_question_is_cut_so_that_every_choice_fits() {
         .map(|picked| (picked.record, picked.payload))
         .collect();
     assert_eq!(answers(rules, &records), ["Applied -"; 7]);
-    // An answer can sign 32 records. Five such questions would need 35.
-    assert!(offer(4).is_some());
-    assert!(offer(5).is_none());
+    // An answer can sign 64 records. Ten such questions would need 70.
+    assert!(offer(9).is_some());
+    assert!(offer(10).is_none());
 }
 
 /// Signed permissions hold these two digests. If a form changes, every "Always allow" that was

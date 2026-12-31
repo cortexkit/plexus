@@ -189,7 +189,7 @@ impl Desk {
             signed: Vec::new(),
         };
         let list = params["grant"]["records"].as_array();
-        assert!(list.is_none_or(|records| (2..=64).contains(&records.len())));
+        assert!(list.is_none_or(|records| (2..=32).contains(&records.len())));
         for (record, payload) in card.drawn() {
             assert_eq!(read(&record, &payload).decision().as_str(), "keep_existing");
         }
@@ -703,16 +703,16 @@ async fn the_list_is_written_once_for_each_group() {
 
 /// Catches a "No" that also answers for what nobody has seen yet.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn at_most_64_are_on_a_card_and_the_rest_comes_after_the_answer() {
+async fn at_most_32_are_on_a_card_and_the_rest_comes_after_the_answer() {
     let mut rig = Rig::new("keep-many").await;
-    rig.list_more_tools(72);
+    rig.list_more_tools(40);
     rig.share_mail();
-    for number in 0..72 {
+    for number in 0..40 {
         rig.allow_tool(CEDAR, &format!("tool_{number:02}"));
     }
     rig.quiet();
     let first = rig.card();
-    assert_eq!(first.len(), 64);
+    assert_eq!(first.len(), 32);
     assert_eq!(first[0], "Cedar may always use tool_00 with Mail.");
     rig.quiet();
     assert_eq!(rig.filed(), 1);
@@ -720,11 +720,11 @@ async fn at_most_64_are_on_a_card_and_the_rest_comes_after_the_answer() {
     rig.quiet();
     let rest = rig.card();
     assert_eq!(rest.len(), 8);
-    assert_eq!(rest[0], "Cedar may always use tool_64 with Mail.");
+    assert_eq!(rest[0], "Cedar may always use tool_32 with Mail.");
     rig.yes();
     rig.quiet();
     assert_eq!(rig.filed(), 2);
-    assert_eq!(rig.allows(), (8, 64, 0));
+    assert_eq!(rig.allows(), (8, 32, 0));
 }
 
 /// Catches a "No" that is forgotten, and one that takes something away.
@@ -809,9 +809,9 @@ async fn a_clock_that_was_ahead_holds_no_card_back() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_answer_starts_the_two_weeks_anew() {
     let mut rig = Rig::new("keep-anew").await;
-    rig.list_more_tools(65);
+    rig.list_more_tools(33);
     rig.share_mail();
-    for number in 0..65 {
+    for number in 0..33 {
         rig.allow_tool(CEDAR, &format!("tool_{number:02}"));
     }
     rig.quiet();
@@ -824,13 +824,13 @@ async fn an_answer_starts_the_two_weeks_anew() {
     }
     rig.yes();
     rig.quiet();
-    assert_eq!(rig.card(), ["Cedar may always use tool_64 with Mail."]);
+    assert_eq!(rig.card(), ["Cedar may always use tool_32 with Mail."]);
     rig.later(DAY);
     rig.answer(|card| card.state = "expired");
     rig.pass();
     rig.later(DAY);
     rig.quiet();
-    assert_eq!(rig.card(), ["Cedar may always use tool_64 with Mail."]);
+    assert_eq!(rig.card(), ["Cedar may always use tool_32 with Mail."]);
 }
 
 /// Catches a card that goes on asking about what is gone, and one that changes at once.

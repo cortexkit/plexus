@@ -73,10 +73,24 @@ where
             offer.choices.remove(ALWAYS_EXACT);
             return;
         }
-        let signed = others
-            .place
-            .and_then(|place| self.signable_choice(approvals?, connection, offer, &place));
-        offer.reach = Some(Reach { signed });
+        let signed = match (others.place, approvals) {
+            (None, _) => Err("no_place"),
+            (_, None) => Err("approvals_away"),
+            (Some(place), Some(approvals)) => {
+                self.signable_choice(approvals, connection, offer, &place)
+            }
+        };
+        if let Err(reason) = &signed {
+            tracing::info!(
+                target: "governance",
+                connection_id = %connection.connection_id,
+                %reason,
+                "the \"Always allow\" of a card counts on this computer only"
+            );
+        }
+        offer.reach = Some(Reach {
+            signed: signed.ok(),
+        });
     }
 
     fn signable_choice(
@@ -85,13 +99,14 @@ where
         connection: &ConnectionRecord,
         offer: &RuleOffer,
         place: &PlaceForRecords,
-    ) -> Option<SignableChoice> {
+    ) -> Result<SignableChoice, &'static str> {
         // Only a plugin from the Catalog has a name that means the same on another computer.
         let package = self
             .store
             .catalog_package_of(&connection.connection_id)
-            .filter(|_| connection.principal == OWNER)?;
-        let agent_id = offer.holder.agent_id()?.to_owned();
+            .filter(|_| connection.principal == OWNER)
+            .ok_or("not_from_the_catalog")?;
+        let agent_id = offer.holder.agent_id().ok_or("no_fonso")?.to_owned();
         let plugin = self.service_label(&connection.app_key);
         let (choice, tool, what, subject, name) = match offer.email_rule() {
             Some((sender, rule, address)) => {
@@ -103,8 +118,8 @@ where
                 (ALWAYS_EXACT, &rule.action, what, subject, name)
             }
             None => {
-                let [rule] = offer.choices.get(ALWAYS_ACTION)?.as_slice() else {
-                    return None;
+                let Some([rule]) = offer.choices.get(ALWAYS_ACTION).map(Vec::as_slice) else {
+                    return Err("choice_unsupported");
                 };
                 // A "no" can have arrived since the rules were matched for this call.
                 let allow = NewTargetRule {
@@ -118,7 +133,7 @@ where
                     self.store
                         .covering_target_deny(&rule.owner, &rule.connection, &allow);
                 if !matches!(covered, Ok(None)) {
-                    return None;
+                    return Err("denied");
                 }
                 let what = What::Tool(rule.action.clone());
                 (ALWAYS_ACTION, &rule.action, what, package.clone(), plugin)
@@ -127,19 +142,20 @@ where
         // Whether the person signs with a tap or with "Verify it's you" is between Approvals and
         // the app.
         if !approvals.takes_grants() {
-            return None;
+            return Err("approvals_too_old");
         }
         let (definition_digest, reads) = self
             .store
             .definition_to_sign(&connection.connection_id, &package, tool, &what)
-            .ok()??;
+            .map_err(|_| "tool_unreadable")?
+            .ok_or("tool_unsupported")?;
         let unasked = Unasked {
             agent_id,
             package,
             what,
             definition_digest,
         };
-        let computers = self.persons_computers.as_ref()?;
+        let computers = self.persons_computers.as_ref().ok_or("no_place")?;
         let drawn = draw_always_allow(
             &self.store,
             place,
@@ -147,8 +163,9 @@ where
             reads,
             computers.now_ms(),
             &mut || computers.new_record_id(),
-        )?;
-        Some(SignableChoice {
+        )
+        .ok_or("removed_or_not_drawable")?;
+        Ok(SignableChoice {
             choice: choice.into(),
             record_b64url: drawn.record_b64url,
             payload_b64url: drawn.payload_b64url,

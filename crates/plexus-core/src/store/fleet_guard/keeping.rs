@@ -19,7 +19,7 @@ use crate::clock::due_or_now;
 use crate::email::Recipients;
 use crate::fleet_guard::unasked::{account_key, account_subject, Unasked, What};
 use crate::fleet_guard::{
-    draft_to_keep, draw_to_keep, PlaceForRecords, SignedGrant, DELIVER_WITHIN_MS, MAX_CARD_RECORDS,
+    draft_to_keep, draw_to_keep, PlaceForRecords, SignedGrant, DELIVER_WITHIN_MS, MAX_KEPT_RECORDS,
 };
 use crate::storage::catalog_plugins::{
     mail_tools_on_conn, pairs_with_access_on_conn, shared_pairs_on_conn, unreadable_on_conn, OWNER,
@@ -171,7 +171,7 @@ impl KeepList {
         });
         items
             .into_iter()
-            .take(MAX_CARD_RECORDS)
+            .take(MAX_KEPT_RECORDS)
             .map(|item| item.keep_id)
             .collect()
     }
