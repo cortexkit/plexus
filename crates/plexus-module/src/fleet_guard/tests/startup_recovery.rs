@@ -304,10 +304,10 @@ async fn permissions_list_keeps_every_shared_row_after_the_wait() {
 }
 
 #[test]
-fn record_hold_is_not_a_manifest_capability() {
+fn the_manifest_says_that_a_hold_is_obeyed() {
     let manifest = serde_json::to_value(crate::manifest::build(crate::DEFAULT_MODULE_ID)).unwrap();
     let capabilities = manifest["capabilities"]["provides"].as_array().unwrap();
-    assert!(!capabilities
+    assert!(capabilities
         .iter()
         .any(|capability| capability == RECORD_HOLD_CAPABILITY));
 }

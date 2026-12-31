@@ -50,16 +50,9 @@ pub(crate) const SIGNATURE_LIST_CAPABILITY: &str = "signature-list/v1";
 /// Has Connected Devices send the keys that sign after a tap. Without it no such key is known
 /// here, and what one signed waits for good.
 pub(crate) const TAP_CAPABILITY: &str = "fleet-guard-tap/v1";
-// Connected Devices must not start recovery with this module until the guard can
-// account for own records the carrier cannot sign. That requires fleet-guard 0.3.11.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "not advertised until recovery signing is supported"
-    )
-)]
-const RECORD_HOLD_CAPABILITY: &str = "record-hold/v1";
+/// Shared permissions stop counting while the key book has a hold, Connected Devices hears so once
+/// that is saved, and it can read what is kept here (`fleet.recovery_inventory`).
+pub(crate) const RECORD_HOLD_CAPABILITY: &str = "record-hold/v1";
 
 /// Health says this for a "Don't allow" that can't be obeyed, because nobody here can tell what
 /// it forbids.

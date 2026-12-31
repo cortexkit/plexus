@@ -26,6 +26,7 @@
         "grant-revoke-fleet/v1",
         "fleet-deny/v1",
         "fleet-guard-tap/v1",
+        "record-hold/v1",
         "signature-list/v1",
         "tool-views/v1",
         "doctor/v1",
