@@ -12,7 +12,7 @@ const OWN_CARDS_CAPABILITY: &str = "consent-own-cards/v1";
 /// What Approvals declares once the same question from another session of the Fonso, in the same
 /// project, gets the open card of a program that has ended.
 const TAKE_OVER_CAPABILITY: &str = "consent-take-over/v1";
-/// What Approvals declares once it can say on a card that the person stopped what asked. An older
+/// What Approvals declares once it can say on a card that the person stopped the program that asked. An older
 /// one refuses a withdrawal that names this reason, and the card stays open.
 const PERSON_STOPPED_CAPABILITY: &str = "withdraw-person-stopped/v1";
 

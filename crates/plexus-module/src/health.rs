@@ -885,7 +885,7 @@ impl HealthState {
     }
 
     /// Without a watch nothing comes from the hub, so its absence isn't a problem of this
-    /// module. As long as it isn't known, there may be one.
+    /// module. Until the store was read once, this assumes that there is one.
     fn watches_anything(&self) -> bool {
         self.store_metrics.lock().unwrap_or_else(|p| p.into_inner())
             [crate::watching_health::WATCHES_ANYTHING]

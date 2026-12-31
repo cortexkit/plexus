@@ -25,7 +25,7 @@ use crate::PlexusStore;
 
 /// What one record can hold: rows, so Fonsos times plugins.
 const MAX_ROWS: usize = 64;
-/// How many records the ticks of one installation can sign, over all sections of a card. Every
+/// How many records the boxes that a person ticks for one installation can sign, over all sections of a card. Every
 /// public version of the apps and of Approvals takes as many as the records allow.
 const MAX_PICKED_RECORDS: usize = cortexkit_fleet_guard::cortexkit_fleet_records::MAX_DIGESTS;
 /// How long a signed permission may take to reach the computers that it names.
