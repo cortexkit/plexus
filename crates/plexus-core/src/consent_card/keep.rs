@@ -26,6 +26,14 @@ const NAMES_CAPABILITY: &str = "grant-subject-names/v1";
 const APP_FEATURES: &str = "consent.app_features";
 /// What an app has to know to show a card with one permission, and one with several.
 const FEATURES: [&str; 2] = ["grant-card", "grant-card-batch"];
+/// What both have to know for a card with more than [`KEEP_CARD_RECORDS`] permissions. Without
+/// it Approvals refuses such a card, and on an app a person could only say no.
+const LONG_CARD_CAPABILITY: &str = "grant-card-batch-64/v1";
+const LONG_CARD_FEATURE: &str = "grant-card-batch-64";
+/// How many permissions every version can ask about on one card.
+pub const KEEP_CARD_RECORDS: usize = 32;
+/// How many a card can have where Approvals and all apps know the longer one.
+pub const LONG_KEEP_CARD_RECORDS: usize = 64;
 const DECLINE: &str = "decline";
 
 /// A card as Approvals has it.
@@ -142,9 +150,20 @@ impl ConsentCards {
     /// Whether every app of the person that looked lately can show such a card. Without an app
     /// that looked, nobody would see it.
     pub fn apps_show_keep_cards(&self) -> Result<bool, ElicitationCallError> {
+        self.apps_know(&FEATURES)
+    }
+
+    /// The same for a card with up to [`LONG_KEEP_CARD_RECORDS`] permissions, for Approvals and
+    /// the apps.
+    pub fn takes_long_keep_cards(&self) -> Result<bool, ElicitationCallError> {
+        Ok(self.approvals_now().provides(LONG_CARD_CAPABILITY)
+            && self.apps_know(&[LONG_CARD_FEATURE])?)
+    }
+
+    fn apps_know(&self, features: &[&str]) -> Result<bool, ElicitationCallError> {
         let reply = self.route.call_unscoped(
             APP_FEATURES,
-            json!({"features": FEATURES}),
+            json!({"features": features}),
             CONTROL_RPC_TIMEOUT,
         )?;
         let apps = reply["apps"]

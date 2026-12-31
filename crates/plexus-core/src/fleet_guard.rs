@@ -22,9 +22,7 @@ use crate::manifest::{ActionBaseline, AppManifest, AuthMode, Risk, TargetDeclara
 
 mod drawing;
 pub(crate) mod unasked;
-pub(crate) use drawing::{
-    draft_to_keep, draw_always_allow, draw_to_keep, DELIVER_WITHIN_MS, MAX_KEPT_RECORDS,
-};
+pub(crate) use drawing::{draft_to_keep, draw_always_allow, draw_to_keep, DELIVER_WITHIN_MS};
 pub use drawing::{
     offer_sections, prepare_always_allow, prepare_switch, AllowToSign, PageNames, PlaceForRecords,
     PluginDescription, Preparation, PreparedRecord,

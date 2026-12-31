@@ -28,9 +28,6 @@ const MAX_ROWS: usize = 64;
 /// How many records the ticks of one installation can sign, over all sections of a card. Every
 /// public version of the apps and of Approvals takes as many as the records allow.
 const MAX_PICKED_RECORDS: usize = cortexkit_fleet_guard::cortexkit_fleet_records::MAX_DIGESTS;
-/// How many records a card can have that asks about all of them at once. Alfonso up to 0.4.0
-/// shows a longer one as unreadable, so that a person could only say no.
-pub(crate) const MAX_KEPT_RECORDS: usize = 32;
 /// How long a signed permission may take to reach the computers that it names.
 pub(crate) const DELIVER_WITHIN_MS: i64 = 7 * 24 * 60 * 60 * 1_000;
 

@@ -94,6 +94,8 @@ pub(crate) struct Desk {
     up_to_date: bool,
     /// What each app that looked lately doesn't know.
     apps: Vec<Vec<&'static str>>,
+    /// Approvals and each app know a card with 64 permissions.
+    long_cards: bool,
     cards: Vec<Card>,
     /// The next filing gets no answer: it arrived, or it didn't.
     loses_reply: bool,
@@ -121,6 +123,7 @@ impl Desk {
                 "consent-get-by-key/v1",
             ]
             .contains(&capability)
+            || self.long_cards && capability == "grant-card-batch-64/v1"
     }
 
     pub(crate) fn call(
@@ -129,6 +132,10 @@ impl Desk {
         params: &Value,
     ) -> Result<Value, ElicitationCallError> {
         match operation {
+            "consent.app_features" if params["features"] == json!(["grant-card-batch-64"]) => {
+                assert!(self.long_cards, "Approvals doesn't know such a card");
+                Ok(json!({"apps": [{"kind": "phone", "lacks": []}]}))
+            }
             "consent.app_features" => {
                 assert_eq!(
                     params["features"],
@@ -189,7 +196,8 @@ impl Desk {
             signed: Vec::new(),
         };
         let list = params["grant"]["records"].as_array();
-        assert!(list.is_none_or(|records| (2..=32).contains(&records.len())));
+        let most = if self.long_cards { 64 } else { 32 };
+        assert!(list.is_none_or(|records| (2..=most).contains(&records.len())));
         for (record, payload) in card.drawn() {
             assert_eq!(read(&record, &payload).decision().as_str(), "keep_existing");
         }
@@ -725,6 +733,30 @@ async fn at_most_32_are_on_a_card_and_the_rest_comes_after_the_answer() {
     rig.quiet();
     assert_eq!(rig.filed(), 2);
     assert_eq!(rig.allows(), (8, 32, 0));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_has_up_to_64_where_all_apps_can_show_that() {
+    let mut rig = Rig::new("keep-long").await;
+    rig.desk(|desk| desk.long_cards = true);
+    rig.list_more_tools(70);
+    rig.share_mail();
+    for number in 0..70 {
+        rig.allow_tool(CEDAR, &format!("tool_{number:02}"));
+    }
+    rig.quiet();
+    assert_eq!(rig.card().len(), 64);
+    // An older app was opened meanwhile: on it, the person could only say no.
+    rig.desk(|desk| desk.long_cards = false);
+    rig.quiet();
+    assert_eq!(rig.card().len(), 32);
+    rig.yes();
+    rig.quiet();
+    assert_eq!(rig.card().len(), 32);
+    rig.yes();
+    rig.quiet();
+    assert_eq!(rig.card().len(), 6);
+    assert_eq!(rig.allows(), (64, 6, 0));
 }
 
 /// Catches a "No" that is forgotten, and one that takes something away.

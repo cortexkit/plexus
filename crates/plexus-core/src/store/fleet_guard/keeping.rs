@@ -19,7 +19,7 @@ use crate::clock::due_or_now;
 use crate::email::Recipients;
 use crate::fleet_guard::unasked::{account_key, account_subject, Unasked, What};
 use crate::fleet_guard::{
-    draft_to_keep, draw_to_keep, PlaceForRecords, SignedGrant, DELIVER_WITHIN_MS, MAX_KEPT_RECORDS,
+    draft_to_keep, draw_to_keep, PlaceForRecords, SignedGrant, DELIVER_WITHIN_MS,
 };
 use crate::storage::catalog_plugins::{
     mail_tools_on_conn, pairs_with_access_on_conn, shared_pairs_on_conn, unreadable_on_conn, OWNER,
@@ -153,8 +153,9 @@ impl KeepList {
     /// by the plugin's, then by what the Fonso may do with it.
     ///
     /// An open card only loses what can't be asked any more. The rest waits for the next one, so
-    /// that nothing new appears on a card that the person may be reading.
-    pub fn wanted(&self, names: &BTreeMap<String, String>) -> Vec<i64> {
+    /// that nothing new appears on a card that the person may be reading. `most` is how many a
+    /// card can have.
+    pub fn wanted(&self, names: &BTreeMap<String, String>, most: usize) -> Vec<i64> {
         let name = |item: &KeepItem| {
             let name = names.get(&item.agent_id).unwrap_or(&item.agent_id);
             (name.to_lowercase(), item.agent_id.clone())
@@ -171,7 +172,7 @@ impl KeepList {
         });
         items
             .into_iter()
-            .take(MAX_KEPT_RECORDS)
+            .take(most)
             .map(|item| item.keep_id)
             .collect()
     }

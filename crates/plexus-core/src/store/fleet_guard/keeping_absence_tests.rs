@@ -41,7 +41,7 @@ impl Asked {
             .store
             .keep_draft_card(
                 &place,
-                &list.wanted(&BTreeMap::new()),
+                &list.wanted(&BTreeMap::new(), 32),
                 now_ms(),
                 &mut || {
                     number += 1;

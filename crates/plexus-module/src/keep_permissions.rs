@@ -14,7 +14,9 @@ use super::*;
 use crate::card_retries::Retries;
 use crate::fleet_guard::writing::{self, Standing};
 use plexus_core::clock::wait_is_over;
-use plexus_core::consent_card::keep::{dedup_key, KeepCardState};
+use plexus_core::consent_card::keep::{
+    dedup_key, KeepCardState, KEEP_CARD_RECORDS, LONG_KEEP_CARD_RECORDS,
+};
 use plexus_core::consent_card::{ConsentCards, ElicitationCallError};
 use plexus_core::fleet_guard::PlaceForRecords;
 use plexus_core::storage::fleet_guard::{KeepAnswer, KeepCard};
@@ -37,6 +39,8 @@ pub(crate) struct Follow {
     read_at: Option<i64>,
     /// What a new card would say, and since when it would say exactly that.
     planned: Option<(String, i64)>,
+    /// The last word on whether a card may have more than [`KEEP_CARD_RECORDS`] permissions.
+    long_cards: bool,
 }
 
 fn log_store_failure(error: &cortexkit_store::StoreError) {
@@ -254,7 +258,11 @@ impl Follow {
             // It isn't known yet whether this one was filed.
             return Ok(CARD_CHECK_MS);
         }
-        let wanted = list.wanted(&cards.fonso_names(&list.agents()));
+        let names = cards.fonso_names(&list.agents());
+        let mut wanted = list.wanted(&names, LONG_KEEP_CARD_RECORDS);
+        if wanted.len() > KEEP_CARD_RECORDS && !self.can_be_long(cards) {
+            wanted = list.wanted(&names, KEEP_CARD_RECORDS);
+        }
         let content = list.content(&wanted);
         if wanted.is_empty() && open.is_none()
             || list.shown().as_ref() == Some(&content)
@@ -318,6 +326,15 @@ impl Follow {
         // that answer counts.
         self.read_at = None;
         Ok(if open.is_some() { 1 } else { CARD_CHECK_MS })
+    }
+
+    /// Whether the card may have more permissions than every version can show. When nobody can
+    /// say it now, the last answer stands, so that an open card doesn't change for it.
+    fn can_be_long(&mut self, cards: &ConsentCards) -> bool {
+        if let Ok(can_be_long) = cards.takes_long_keep_cards() {
+            self.long_cards = can_be_long;
+        }
+        self.long_cards
     }
 
     /// Whether Approvals takes such a card now, and every app that looked lately can show it.
