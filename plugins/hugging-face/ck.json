@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-hugging-face",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "kind": "plugin",
   "title": "Hugging Face",
   "summary": "Find models, datasets, and demos on Hugging Face.",
@@ -34,12 +34,12 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "c4c40ff3981ac145c70c007034f12d40ef8a16895b574190559e6083f58235dd",
+      "sha256": "23a558515842122b124a6afa41e71699d3f2c2aa0acd8218fba8023ae4cbba4b",
       "bytes": 264
     },
     {
       "path": "skills/hf-cli/SKILL.md",
-      "sha256": "954506abf66550248fe4fec383d2b16911ba843f25764f5c1b80570914bc5297",
+      "sha256": "cfe7251853b34fa7cc61210d231cc1f5ddaab4aa45ca13b3783102414f657940",
       "bytes": 9463
     },
     {
@@ -574,7 +574,7 @@
     },
     {
       "path": "upstream.json",
-      "sha256": "08f2c5f7d482d6f83c2d4ffd4cfe1d946cc71b26877f88183b35a30b3d695a21",
+      "sha256": "59964cc173007c558f9b779adc19b8ed5714521db3929097f8bbec515702d523",
       "bytes": 912
     }
   ],

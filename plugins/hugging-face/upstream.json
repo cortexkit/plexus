@@ -3,7 +3,7 @@
   "repository": "https://github.com/huggingface/skills.git",
   "subdirectory": ".",
   "manifest": "claude",
-  "commit": "a36995947892afcd42e27f168c9d9962f54ff273",
+  "commit": "a59341a672191f53d63157755606af3c3c3b2194",
   "ref": "main",
   "license": "Apache-2.0",
   "skills": [
