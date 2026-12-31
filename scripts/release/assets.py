@@ -230,8 +230,12 @@ def verify_target(args):
         # Test the extracted release bytes, including the effect of hardened
         # runtime on macOS, not just the pre-signing build in target/release.
         # macOS can hold up a fresh executable in $TMPDIR much longer than in /tmp.
+        # Windows can still hold a program open for a moment after it ended, for
+        # example for its virus check. That's no reason to refuse the package.
         with ZipFile(path) as archive, tempfile.TemporaryDirectory(
-            dir="/tmp" if sys.platform == "darwin" else None
+            dir="/tmp" if sys.platform == "darwin" else None,
+            # Only from Python 3.10 on, which the Windows runners have.
+            **({"ignore_cleanup_errors": True} if sys.platform == "win32" else {}),
         ) as scratch:
             member = archive_member(archive, args.target, binary)
             if is_macos_app(args.target, binary):
