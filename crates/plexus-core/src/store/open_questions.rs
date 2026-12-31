@@ -89,6 +89,8 @@ pub(crate) struct CardToClose {
     pub place: CardPlace,
     /// The person said yes to it, so it can only say that nothing was done.
     pub approved: bool,
+    /// The person stopped what had asked.
+    pub person_stopped: bool,
 }
 
 /// A request that the person's answer can still do something for.
@@ -700,7 +702,10 @@ impl PlexusStore {
     pub(crate) fn next_card_to_close(&self, now: i64) -> Result<Option<CardToClose>, StoreError> {
         self.inner.with_read(|conn| {
             conn.query_row(
-                "SELECT elicitation_id, scope_owner, scope_ref, scope_epoch, approved
+                "SELECT elicitation_id, scope_owner, scope_ref, scope_epoch, approved,
+                        EXISTS(SELECT 1 FROM action_requests ended
+                               WHERE ended.elicitation_id=cards_to_close.elicitation_id
+                                 AND ended.scope_outcome='not_run:person_stopped')
                  FROM cards_to_close WHERE try_at_ms<=?1 OR try_at_ms>?1+?2
                  ORDER BY try_at_ms, rowid LIMIT 1",
                 (now, CLOSE_AGAIN_MS),
@@ -711,6 +716,7 @@ impl PlexusStore {
                             scope: card_scope(row.get(1)?, row.get(2)?, row.get(3)?),
                         },
                         approved: row.get(4)?,
+                        person_stopped: row.get(5)?,
                     })
                 },
             )

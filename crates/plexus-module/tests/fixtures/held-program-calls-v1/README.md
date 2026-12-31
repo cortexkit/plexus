@@ -16,6 +16,7 @@ with the capability `late_results` in the tool list of a program's route and wit
 | `no.json` | The person said no. Nothing was sent. |
 | `expiry.json` | Nobody answered within a day. Nothing was sent. |
 | `withdrawal-before-the-claim.json` | The program took its call back in time: it never runs. |
+| `withdrawal-after-a-stop.json` | The person stopped the program. The answer is the same, and the card closes. |
 | `withdrawal-after-the-claim.json` | It came too late: the call has started, with its outcome. |
 | `acknowledgement.json` | The entries up to the cursor are deleted. |
 
@@ -30,7 +31,10 @@ What a reader can rely on:
   was out of date, the person hasn't decided, and the same call with a new key asks again.
 - `result` with `reduced: true` and an `outcome` means that Plexus sent the call, or can't rule it
   out, and lost the reply. It is never sent again.
-- After `withdrawn` the card stays open for the Fonso. A later yes sends nothing by itself.
+- After `withdrawn` the card stays open for the Fonso. A later yes sends nothing by itself. With
+  `reason: "person_stopped"` (from 0.1.24 on) the card closes, unless another program of the Fonso
+  waits for it, and a yes that nobody has used counts no more. The answer never depends on the
+  reason, and a word that Plexus doesn't know changes nothing.
 - Every entry is announced as `late_result_ready` v1 with the reader `basal`. A lost notice loses
   no entry.
 

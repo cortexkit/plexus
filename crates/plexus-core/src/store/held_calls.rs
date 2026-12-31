@@ -355,7 +355,9 @@ impl PlexusStore {
     }
 
     /// Read a held call and, when `allowed` says so, take it back if nothing was sent yet. Its
-    /// question stays: when no other call waits for it, it now belongs to the Fonso.
+    /// question stays: when no other call waits for it, it now belongs to the Fonso. A person who
+    /// stopped the program wants none of it any more. Then the question ends, too, also with a
+    /// yes that nobody has used and when the program's end arrived here first.
     ///
     /// The answer comes from the row that the claim changes as well, so a withdrawal and a yes
     /// at the same moment can't both succeed.
@@ -363,6 +365,7 @@ impl PlexusStore {
         &self,
         carrier: &str,
         call_key: &str,
+        person_stopped: bool,
         allowed: impl FnOnce(&RequestScope) -> bool,
     ) -> Result<Option<HeldWithdrawal>, StoreError> {
         self.inner.with_conn_fenced(|conn| {
@@ -392,7 +395,8 @@ impl PlexusStore {
                 "withdrawn" => HeldState::Withdrawn,
                 _ => HeldState::Ended { reason, outcome },
             };
-            if state == HeldState::Waiting && allowed(&call.scope) {
+            let is_allowed = allowed(&call.scope);
+            if state == HeldState::Waiting && is_allowed {
                 conn.execute(
                     "UPDATE held_program_calls SET state='withdrawn', ended_at_ms=?3
                      WHERE carrier=?1 AND call_key=?2",
@@ -400,6 +404,23 @@ impl PlexusStore {
                 )?;
                 leave_question_on_conn(conn, &call.principal, &call.request_id)?;
                 state = HeldState::Withdrawn;
+            }
+            let never_ran = match &state {
+                HeldState::Withdrawn => true,
+                HeldState::Ended { reason, .. } => reason.as_deref() == Some("scope_ended"),
+                _ => false,
+            };
+            if person_stopped
+                && is_allowed
+                && never_ran
+                && !is_waited_for_on_conn(conn, &call.principal, &call.request_id)?
+            {
+                super::open_questions::end_question_on_conn(
+                    conn,
+                    &call.principal,
+                    &call.request_id,
+                    "not_run:person_stopped",
+                )?;
             }
             Ok(Some(HeldWithdrawal {
                 scope: call.scope,

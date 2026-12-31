@@ -121,7 +121,10 @@ impl ElicitationRoute for Desk {
     }
 
     fn module_provides(&self, _: &str, capability: &str) -> bool {
-        matches!(capability, "consent-own-cards/v1" | "consent-take-over/v1")
+        matches!(
+            capability,
+            "consent-own-cards/v1" | "consent-take-over/v1" | "withdraw-person-stopped/v1"
+        )
     }
 
     fn call_unscoped(
@@ -397,6 +400,13 @@ async fn held_calls_are_recorded_for_automations() {
         record(HELD, name, cursor);
     }
 
+    rig.hold("program-1", "run-1/stopped", "Stopped").await;
+    let request = json!({"name": manifest::WITHDRAW_TOOL,
+        "arguments": {"call_key": "run-1/stopped", "reason": "person_stopped"}});
+    let stopped = rig.on("program-1", request).await;
+    assert_eq!(stopped["reply"], json!({"answer": "withdrawn"}));
+    record(HELD, "withdrawal-after-a-stop.json", stopped);
+
     rig.hold("program-1", "run-1/later", "Notes").await;
     let before = rig
         .on(
@@ -617,6 +627,55 @@ async fn a_fonso_that_lost_the_plugin_gets_no_send_and_the_card_closes() {
     assert_eq!(rig.desk.state(&card), "withdrawn");
     rig.desk.answer(&card, "answered", Some(OPTION_APPROVE));
     pass_for_test(&rig.state).await;
+    assert_eq!(rig.sent(), 0);
+}
+
+/// Catches a card that outlives the person's Stop: a late yes would let the same action run in a
+/// later turn. When only the program's time is over, the question stays with the Fonso.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_card_closes_when_the_person_stops_the_program() {
+    let take_back = |key: &str, reason: Option<&str>| {
+        json!({"name": manifest::WITHDRAW_TOOL,
+        "arguments": {"call_key": key, "reason": reason}})
+    };
+    let rig = rig();
+    let stopped = rig.hold("program-1", "run-1/save", "Garden plan").await;
+    let answered = rig.hold("program-1", "run-1/list", "Shopping list").await;
+    let late = rig.hold("program-1", "run-1/note", "A note").await;
+    let shared = rig.hold("program-1", "run-1/both", "Both").await;
+    assert_eq!(rig.hold("program-2", "run-2/both", "Both").await, shared);
+
+    // The yes is there, but nothing has been sent for it yet.
+    rig.desk.answer(&answered, "answered", Some(OPTION_APPROVE));
+    for (key, reason) in [
+        ("run-1/save", Some("person_stopped")),
+        ("run-1/list", Some("person_stopped")),
+        ("run-1/both", Some("person_stopped")),
+        ("run-1/note", Some("a_word_of_a_later_version")),
+    ] {
+        let reply = rig.on("program-1", take_back(key, reason)).await["reply"].take();
+        assert_eq!(reply, json!({"answer": "withdrawn"}), "{key}");
+    }
+    pass_for_test(&rig.state).await;
+    assert_eq!(rig.desk.state(&stopped), "withdrawn");
+    let told = |card: &str| {
+        let calls = rig.desk.calls.lock().unwrap();
+        let asked = calls.iter().map(|call| &call["request"]);
+        asked
+            .filter(|request| request["method"] == CONSENT_WITHDRAW)
+            .filter(|request| request["params"]["elicitation_id"] == card)
+            .map(|request| request["params"]["reason"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(told(&stopped), ["person_stopped"]);
+    assert_eq!(rig.desk.state(&shared), "pending", "another program waits");
+    assert_eq!(rig.desk.state(&late), "pending", "nobody pressed Stop");
+
+    // A later turn asks again, also where the person had said yes before the Stop.
+    let again = rig.hold("program-3", "run-3/list", "Shopping list").await;
+    assert_ne!(again, answered);
+    let again = rig.hold("program-3", "run-3/save", "Garden plan").await;
+    assert_ne!(again, stopped);
     assert_eq!(rig.sent(), 0);
 }
 

@@ -1514,8 +1514,8 @@ fn facade_tool_reply_inner(
                 object.get(CALL_KEY_FIELD),
                 arguments,
             );
-            // The question of a held call stays, and Approvals has to hear that
-            // the answer now goes to the Fonso.
+            // Approvals has to hear that the answer now goes to the Fonso, or that
+            // the person stopped the program and the card can be closed.
             state.runtime.late_calls.wake();
             answer
         }),
@@ -2711,6 +2711,9 @@ fn withdraw_response(
         call_key,
         carrier,
         scope: route_scope,
+        // Only a hint, so a word that this version doesn't know changes nothing.
+        person_stopped: arguments.get("reason").and_then(Value::as_str)
+            == Some(plexus_core::withdraw::PERSON_STOPPED),
     }) {
         Ok(answer) if engine.was_held(carrier.unwrap_or(caller), call_key) => answer.to_wire(),
         Ok(answer) => json!({"result": answer.to_wire()}),

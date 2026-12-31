@@ -12,6 +12,9 @@ const OWN_CARDS_CAPABILITY: &str = "consent-own-cards/v1";
 /// What Approvals declares once the same question from another session of the Fonso, in the same
 /// project, gets the open card of a program that has ended.
 const TAKE_OVER_CAPABILITY: &str = "consent-take-over/v1";
+/// What Approvals declares once it can say on a card that the person stopped what asked. An older
+/// one refuses a withdrawal that names this reason, and the card stays open.
+const PERSON_STOPPED_CAPABILITY: &str = "withdraw-person-stopped/v1";
 
 /// Whether Approvals doesn't know the card any more. It says "not owner" for one that it has
 /// forgotten altogether, for example after it went back to an older database.
@@ -79,7 +82,15 @@ impl ConsentCards {
     }
 
     /// Take an open card back. Answers false when Approvals has to be asked again later.
-    pub(crate) fn withdraw(&self, place: &CardPlace) -> bool {
+    pub(crate) fn withdraw(&self, place: &CardPlace, person_stopped: bool) -> bool {
+        if person_stopped && self.approvals_now().provides(PERSON_STOPPED_CAPABILITY) {
+            let params = json!({"elicitation_id": place.id,
+                "reason": crate::withdraw::PERSON_STOPPED});
+            // It can have been exchanged for an older one just now, so the plain form follows.
+            if self.reach_with(place, CONSENT_WITHDRAW, params).is_ok() {
+                return true;
+            }
+        }
         match self.reach(place, CONSENT_WITHDRAW) {
             Ok(_) => true,
             Err(error) => self.is_closed_after(place, &error),

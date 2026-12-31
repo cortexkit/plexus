@@ -95,7 +95,12 @@ pub struct WithdrawCall<'a> {
     pub carrier: Option<&'a str>,
     /// The scope stamped on the route the request arrived on.
     pub scope: Option<&'a CallScope>,
+    /// `arguments.reason` is [`PERSON_STOPPED`].
+    pub person_stopped: bool,
 }
+
+/// A person stopped the turn or the program that made the call.
+pub const PERSON_STOPPED: &str = "person_stopped";
 
 /// Check that the caller may withdraw the named call, then withdraw it.
 ///
@@ -125,7 +130,8 @@ pub fn withdraw_call(
         None => call.caller,
     };
     let permitted = |held: &RequestScope| is_same_scope(held, call.scope);
-    if let Some(found) = store.withdraw_held_call(carrier, call.call_key, permitted)? {
+    let stopped = call.person_stopped;
+    if let Some(found) = store.withdraw_held_call(carrier, call.call_key, stopped, permitted)? {
         return if permitted(&found.scope) {
             Ok(held_answer(found.state))
         } else {

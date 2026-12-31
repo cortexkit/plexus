@@ -206,6 +206,7 @@ impl Fixture {
                 call_key,
                 carrier,
                 scope: Some(&scope),
+                person_stopped: false,
             },
         )
         .expect("the caller may withdraw this call")

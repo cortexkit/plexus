@@ -1167,6 +1167,7 @@ fn a_card_hears_that_its_approved_call_was_withdrawn() {
             call_key: "call-1",
             carrier: None,
             scope: Some(&scope),
+            person_stopped: false,
         })
         .unwrap();
     assert_eq!(answer, crate::withdraw::WithdrawAnswer::Withdrawn);

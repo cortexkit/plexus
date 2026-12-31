@@ -332,6 +332,7 @@ impl Rig {
                 call_key: key,
                 carrier: None,
                 scope: Some(&session(name)),
+                person_stopped: false,
             })
             .unwrap()
     }
@@ -596,7 +597,7 @@ fn a_withdrawal_just_before_the_claim_stops_the_send() {
         // The first is the authorization, the second stands before the claim.
         if seen.fetch_add(1, Ordering::SeqCst) == 1 {
             store
-                .withdraw_held_call("direct", "k1", |_| true)
+                .withdraw_held_call("direct", "k1", false, |_| true)
                 .unwrap()
                 .unwrap();
         }

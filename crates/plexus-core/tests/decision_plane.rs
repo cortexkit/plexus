@@ -666,6 +666,7 @@ fn quorum_intents_preserve_call_key_and_attribution_only_scope() {
             call_key: "held-key",
             carrier: None,
             scope: Some(&scope),
+            person_stopped: false,
         })
         .expect("withdraw");
     assert_eq!(

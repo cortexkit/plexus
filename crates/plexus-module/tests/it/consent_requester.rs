@@ -993,6 +993,7 @@ async fn pending_recall_resumes_wait_and_can_be_withdrawn_by_its_new_key() {
             carrier: None,
             call_key: "recall",
             scope: Some(&scope),
+            person_stopped: false,
         });
     assert!(
         matches!(answer, Ok(plexus_core::withdraw::WithdrawAnswer::Withdrawn)),

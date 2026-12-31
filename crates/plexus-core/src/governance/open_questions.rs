@@ -314,7 +314,7 @@ where
         }
         if hands_over && !is_same_card {
             // Another project, or other content: Approvals filed a card of its own.
-            cards.withdraw(place);
+            cards.withdraw(place, false);
         }
         Ok(current)
     }
@@ -795,7 +795,7 @@ where
             let is_closed = if card.approved {
                 self.report_to_card(&card.place.scope, id, APPROVED_NOT_EXECUTED)
             } else {
-                cards.withdraw(&card.place)
+                cards.withdraw(&card.place, card.person_stopped)
             };
             let noted = if is_closed {
                 self.store.card_closed(id)

@@ -3413,8 +3413,9 @@ where
 
     /// Withdraw the call a `tool.withdraw` request names (see
     /// [`crate::withdraw::withdraw_call`]), and retract its consent card when
-    /// the withdrawal took effect. The card of a held program's call stays: its
-    /// Fonso can still use the answer.
+    /// the withdrawal took effect. The card of a held program's call stays, because its
+    /// Fonso can still use the answer, unless a person stopped the program. Then the
+    /// store has noted the card for [`Self::close_cards_of_ended_requests`].
     pub fn withdraw_call(
         &self,
         call: &crate::withdraw::WithdrawCall<'_>,

@@ -756,7 +756,7 @@ where
         } else if let (Some(cards), Some((place, _))) =
             (self.consent_cards.as_ref(), self.card_of(request))
         {
-            if !cards.withdraw(&place) {
+            if !cards.withdraw(&place, false) {
                 if let Err(error) = self.store.close_card_later(request) {
                     tracing::warn!(
                         target: "consent",
