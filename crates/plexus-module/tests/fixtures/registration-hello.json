@@ -3328,7 +3328,7 @@
         ]
       },
       {
-        "concurrency": "serial",
+        "concurrency": "module_managed",
         "config_schema": {
           "type": "object"
         },

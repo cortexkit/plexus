@@ -564,6 +564,28 @@ fn every_phone_operation_has_words_a_person_can_read() {
         assert!(titles.insert(row["title"].as_str().unwrap()), "{row}");
     }
 }
+/// Connected Devices leaves a watch out of what it offers to a phone or another
+/// computer if the module takes one management request at a time.
+#[test]
+fn a_watch_reaches_phones_and_other_computers() {
+    let wire = serde_json::to_value(build("plexus")).unwrap();
+    let watches = wire["operation_delivery"].as_object().unwrap();
+    let offered = wire["provider_declarations"]["callosum"]["phone_operations"]
+        .as_array()
+        .unwrap();
+    for watch in [crate::connections_app::WATCH, crate::mail::WATCH] {
+        assert_eq!(watches[watch], "watch");
+        assert!(offered.iter().any(|row| row["name"] == watch));
+    }
+    let management = wire["provides"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|role| role["role"] == "management_surface")
+        .unwrap();
+    assert_ne!(management["concurrency"], "serial");
+}
+
 /// The vault reads exactly this shape. Anything wider would hand Plexus records
 /// it has no use for, above all the private keys of the Fonsos' bots: those it
 /// only lists, to find new bots. The two exact names are the credentials of the

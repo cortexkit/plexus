@@ -392,12 +392,11 @@ pub(crate) fn build_with_mail(
             sub_supervises: false,
         },
         ProviderRole::ManagementSurface {
-            // The supervisor serializes authority-changing management calls.
-            // This surface also serves programmatic grant-inspection queries,
-            // not just operator CLI invocations. Mutations are individually
-            // fenced and the store is single-writer; concurrent admission would
-            // add write contention rather than throughput.
-            concurrency: Concurrency::Serial,
+            // Connected Devices passes a watch on to a phone or another computer
+            // only from a module that runs requests side by side. That is safe
+            // here: requests on different routes always did, each change is one
+            // transaction, and a caller that wants an order waits for the reply.
+            concurrency: Concurrency::ModuleManaged,
             operations: vec![
                 ManagementOperation { name: crate::grants_would_ask::METHOD.to_string(), kind: ManagementOperationKind::Query, description: Some("Inspect proposed flow grants and policy without reserving or prompting; reserved:prefrontal and flow-scoped reserved:basal only".to_string()) },
                 // Cingulate finds permissions/v1 providers in the daemon's
