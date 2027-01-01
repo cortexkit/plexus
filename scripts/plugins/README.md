@@ -78,7 +78,8 @@ Write what somebody notices, in plain text without links, never a count of chang
 after a package's first one needs its section. The Catalog knows which versions were published: it refuses
 a file that leaves one out after its oldest section, but earlier versions may be missing. The builder
 stops when the first heading isn't the package's version. The nightly job can't know what a change means
-for people. So it proposes an update without the new section, and its summary asks for it.
+for people. So it proposes an update without the new section, and its summary asks for it. The package test
+fails on such an update until the section is there; only the job itself skips that one check.
 
 ## Catalog icons
 

@@ -449,7 +449,9 @@ def propose(root, github, report, plugins=()):
                     continue
                 with checkout_candidate(root, candidate) as relative:
                     try:
-                        run(root, *PLUGIN_TESTS, log=True)
+                        # Whoever reviews the update writes its notes.
+                        run(root, *PLUGIN_TESTS, log=True,
+                            env=dict(os.environ, PLEXUS_PLUGIN_NOTES_FOLLOW=plugin))
                     except (OSError, ValueError) as error:
                         block(github, record, str(error))
                         continue

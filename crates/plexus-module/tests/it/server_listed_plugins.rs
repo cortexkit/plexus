@@ -295,7 +295,11 @@ fn shipped_plugins_pin_their_agent_plugin_files() {
             for (at, section) in notes.trim_end().split("\n\n").enumerate() {
                 let (heading, changes) = section.split_once('\n').unwrap_or((section, ""));
                 assert!(heading.starts_with("## "), "{}: {heading}", dir.display());
-                if at == 0 {
+                // The nightly job proposes an update before somebody has
+                // written what it changes for people.
+                let notes_follow = std::env::var("PLEXUS_PLUGIN_NOTES_FOLLOW")
+                    .is_ok_and(|plugin| dir.ends_with(plugin));
+                if at == 0 && !notes_follow {
                     assert_eq!(heading[3..], ck["version"], "{}", dir.display());
                 }
                 let changes: Vec<_> = changes.lines().collect();
