@@ -44,8 +44,8 @@ pub(crate) const SOURCE_CAPABILITY: &str = "mail-source/v1";
 pub(crate) const GMAIL_CAPABILITY: &str = "gmail-addresses/v1";
 pub(crate) use background::spawn;
 pub(crate) use operations::{
-    admitted, is_method, operation, operation_reply, serve, unadmitted, watch_method,
-    watch_request, WATCH,
+    admitted, is_method, operation, operation_reply, phone_serves, serve, unadmitted, watch_method,
+    watch_request, ADDRESSES, GAP, STATE, WATCH,
 };
 pub(crate) use tool::{call_tool, offer, tool_declaration, GUIDE, TOOL, TOOL_CAPABILITY};
 

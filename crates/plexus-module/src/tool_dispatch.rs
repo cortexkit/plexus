@@ -160,6 +160,7 @@ pub(super) async fn handle_frame(
                         plugin_access::paired_app_serves(&binding, method)
                     } else if binding.phone_route {
                         plugin_access::phone_serves(&binding, method)
+                            || mail::phone_serves(&binding, method)
                     } else {
                         federated::serves(object, binding.federated_caller.as_ref())
                     }

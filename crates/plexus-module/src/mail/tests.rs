@@ -650,6 +650,49 @@ async fn wire_refuses_mail_operations_and_tools_on_paired_routes() {
     assert!(rig.gmail.mailbox.lock().unwrap().calls().is_empty());
 }
 
+/// The person's own phone reads the page and puts a warning away, and that's
+/// all: no mail, no batch for Automations.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wire_serves_the_mail_page_of_a_proven_phone() {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../tests/fixtures/provider-route-binds-v1/cases.json"
+    ))
+    .unwrap();
+    let mut rig = Rig::new();
+    rig.assign();
+    let mut bind = vectors["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|candidate| candidate["case"] == "phone_production")
+        .unwrap()["binds"][0]
+        .clone();
+    bind["target"] = json!({"kind":"management_surface","module_id":"plexus"});
+    assert_eq!(rig.call(0, bind).await.header.ty, FrameType::Response);
+
+    let listed = body(&rig.call(1, op("mail.source_addresses", json!({}))).await);
+    assert_eq!(listed["result"]["addresses"][0]["address"], ADDRESS);
+    let state = body(&rig.call(1, source_state("7")).await);
+    assert_eq!(state["result"]["state"]["code"], "starting");
+    let gap = op(
+        "mail.gap_seen",
+        json!({"assignment_id":ASSIGNMENT,"expected_revision":"7","gap_id":"gap-1"}),
+    );
+    assert_eq!(
+        body(&rig.call(1, gap).await)["error"]["code"],
+        "changed_since_review",
+        "no such warning, but the phone may ask"
+    );
+    let corr = rig.ask(1, op("mail.source_state_watch", json!({}))).await;
+    assert_eq!(rig.receive(corr).await.header.ty, FrameType::StreamData);
+
+    for refused in [batch("7", Value::Null), list()] {
+        let reply = body(&rig.call(1, refused).await);
+        assert_eq!(reply["error"]["code"], "caller_not_allowed", "{reply}");
+    }
+    assert!(rig.gmail.mailbox.lock().unwrap().calls().is_empty());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn wire_partial_snapshot_withholds_and_does_not_purge() {
     let mut rig = Rig::new();

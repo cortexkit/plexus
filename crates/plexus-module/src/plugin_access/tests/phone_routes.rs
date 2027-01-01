@@ -311,6 +311,10 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         crate::app_ops::Method::ApproveTools.name(),
         crate::app_ops::Method::SetTool.name(),
         crate::app_ops::Method::SetAskForAccess.name(),
+        crate::mail::ADDRESSES,
+        crate::mail::GAP,
+        crate::mail::STATE,
+        crate::mail::WATCH,
     ];
     approved.sort_unstable();
     assert_eq!(declared_phone, approved);
@@ -341,6 +345,13 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         crate::app_ops::Method::AcceptMcpChange,
         crate::app_ops::Method::SetAskForAccess,
     ];
+    let mail_methods = [
+        crate::mail::ADDRESSES,
+        crate::mail::GAP,
+        crate::mail::STATE,
+        crate::mail::WATCH,
+        "mail.next_batch",
+    ];
     let mut admitted_by_case: Vec<(String, Vec<&str>)> = Vec::new();
     for case in ["phone_production", "phone_no_proof"] {
         let sample = samples()
@@ -365,6 +376,11 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
                 .into_iter()
                 .filter(|method| method.admitted(&binding))
                 .map(|method| method.name()),
+        );
+        admitted.extend(
+            mail_methods
+                .into_iter()
+                .filter(|method| crate::mail::admitted(method, &binding)),
         );
         admitted.sort_unstable();
         admitted_by_case.push((case.to_owned(), admitted));

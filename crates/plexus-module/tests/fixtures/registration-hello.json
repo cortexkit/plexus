@@ -2507,6 +2507,42 @@
             "name": "connections.ask_for_access.set",
             "surface": "management",
             "title": "Choose whether Fonsos may ask for more access"
+          },
+          {
+            "audience": [
+              "phone"
+            ],
+            "description": "The addresses that you can give to a Fonso. No mail is read.",
+            "name": "mail.source_addresses",
+            "surface": "management",
+            "title": "See the addresses in Gmail"
+          },
+          {
+            "audience": [
+              "phone"
+            ],
+            "description": "When the address was last checked, and what is wrong with it.",
+            "name": "mail.source_state",
+            "surface": "management",
+            "title": "See whether assigned Gmail is checked"
+          },
+          {
+            "audience": [
+              "phone"
+            ],
+            "description": "Says only that something on that page has changed, not what.",
+            "name": "mail.source_state_watch",
+            "surface": "management",
+            "title": "Keep the Mail page up to date"
+          },
+          {
+            "audience": [
+              "phone"
+            ],
+            "description": "Only the warning that you have read.",
+            "name": "mail.gap_seen",
+            "surface": "management",
+            "title": "Dismiss a warning about missed mail"
           }
         ],
         "version": 1

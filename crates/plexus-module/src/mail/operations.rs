@@ -12,9 +12,9 @@ use crate::{routes::RouteBinding, ModuleError, ModuleState};
 use super::{registry, tool::ToolError, Binding, Refusal, Service};
 
 pub(crate) const ADDRESSES: &str = "mail.source_addresses";
-const STATE: &str = "mail.source_state";
+pub(crate) const STATE: &str = "mail.source_state";
 pub(crate) const WATCH: &str = "mail.source_state_watch";
-const GAP: &str = "mail.gap_seen";
+pub(crate) const GAP: &str = "mail.gap_seen";
 const BATCH: &str = "mail.next_batch";
 
 pub(crate) fn is_method(method: &str) -> bool {
@@ -45,12 +45,22 @@ pub(crate) fn operation() -> impl Iterator<Item = subc_protocol::manifest::Manag
     })
 }
 
+/// What a person's own phone may call for its Mail page: reading, and putting a
+/// read warning away. A phone without the proof of a production build isn't
+/// let in, because the list names the person's mailboxes.
+pub(crate) fn phone_serves(binding: &RouteBinding, method: Option<&str>) -> bool {
+    crate::plugin_access::phone_has_production_proof(binding)
+        && matches!(method, Some(ADDRESSES | STATE | WATCH | GAP))
+}
+
 pub(crate) fn admitted(method: &str, binding: &RouteBinding) -> bool {
+    if binding.phone_route {
+        return phone_serves(binding, Some(method));
+    }
     if !binding.mail_management
         || binding.mode != CallMode::Classic
         || binding.scope.is_some()
         || binding.federated_caller.is_some()
-        || binding.phone_route
     {
         return false;
     }

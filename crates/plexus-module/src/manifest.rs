@@ -760,6 +760,30 @@ fn phone_operations() -> Vec<serde_json::Value> {
             "Choose whether Fonsos may ask for more access",
             "Off means what \"Don't ask again\" on such a card means.",
         ),
+        (
+            crate::mail::ADDRESSES,
+            &["phone"],
+            "See the addresses in Gmail",
+            "The addresses that you can give to a Fonso. No mail is read.",
+        ),
+        (
+            crate::mail::STATE,
+            &["phone"],
+            "See whether assigned Gmail is checked",
+            "When the address was last checked, and what is wrong with it.",
+        ),
+        (
+            crate::mail::WATCH,
+            &["phone"],
+            "Keep the Mail page up to date",
+            "Says only that something on that page has changed, not what.",
+        ),
+        (
+            crate::mail::GAP,
+            &["phone"],
+            "Dismiss a warning about missed mail",
+            "Only the warning that you have read.",
+        ),
     ]
     .into_iter()
     .map(|(name, audience, title, description)| {
