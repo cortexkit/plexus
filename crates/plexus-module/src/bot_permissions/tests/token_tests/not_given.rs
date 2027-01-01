@@ -107,6 +107,35 @@ async fn a_write_says_which_permission_is_missing_and_goes_through_once_it_is_gi
     }
 }
 
+pub(super) fn paused_sentence(action: &str) -> String {
+    format!(
+        "Your GitHub bot's permissions are paused until this computer has caught up with the \
+         person's other computers ({action} on org/repo). It goes on by itself once one of them is on."
+    )
+}
+
+/// The pause ends without the person, so the same nonce may try again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_says_that_the_permissions_are_paused() {
+    let f = run_fixture();
+    f.vault.set_token_reply(json!({"result":{"error":{
+        "code":"grant_paused", "class":"transient", "mode":"grants"}}}));
+    let reply = f.write("paused", run("run cancel")).await;
+    let result = &reply["result"];
+    assert_eq!(
+        result["refusal_code"], "handle_credential_unresolvable{class: transient}",
+        "{reply}"
+    );
+    let message = &result["detail"]["message"];
+    assert_eq!(message, &paused_sentence("github.actions.run.cancel"));
+    assert_eq!(result["retry_same_nonce"], true);
+    assert!(f.transport.requests().is_empty());
+
+    f.vault.set_token_reply(granted("issue_none_kind"));
+    let reply = f.write("paused", run("run cancel")).await;
+    assert_eq!(reply["result"]["status"], "completed", "{reply}");
+}
+
 /// The read before the write can have its key while the write has none.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_write_refused_after_its_read_was_not_sent() {

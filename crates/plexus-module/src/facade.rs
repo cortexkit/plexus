@@ -2612,7 +2612,7 @@ pub(super) fn github_read_failure(
             if code == plexus_core::github::vocabulary::UNSUPPORTED {
                 return plexus_core::github::vocabulary::refusal();
             }
-            if code == plexus_core::github::credential::PERMISSION_NOT_GIVEN {
+            if plexus_core::github::credential::says_why(&code, &message) {
                 said = message;
             } else if let Some(problem) =
                 plexus_core::connect_problem::ConnectProblem::from_text(&message)

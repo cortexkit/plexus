@@ -705,6 +705,16 @@ where
                     reason, app_slug, action, repository,
                 ))
             }
+            BotCredentialDenial::Transient
+                if failure
+                    .vault_refusal
+                    .as_ref()
+                    .is_some_and(|refusal| refusal.code.as_deref() == Some("grant_paused")) =>
+            {
+                Some(crate::github::credential::permissions_paused(
+                    action, repository,
+                ))
+            }
             _ => None,
         };
         let outcome = match message {

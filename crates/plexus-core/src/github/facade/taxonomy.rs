@@ -89,17 +89,17 @@ pub(super) fn dispatch(outcome: TransportOutcome) -> Result<Value, String> {
             let status = code.strip_prefix("http_").unwrap_or(&code);
             Err(format!("vendor_rejected{{status: {status}}}"))
         }
+        TransportOutcome::NotSent { code, message }
+            if crate::github::credential::says_why(&code, &message) =>
+        {
+            Err(json!({"code":code, "detail":{"message":message}}).to_string())
+        }
         // A handle credential refusal already carries its failure class and
         // is the caller-facing spelling.
         TransportOutcome::NotSent { code, .. }
             if code.starts_with("handle_credential_unresolvable{") =>
         {
             Err(code)
-        }
-        TransportOutcome::NotSent { code, message }
-            if code == crate::github::credential::PERMISSION_NOT_GIVEN =>
-        {
-            Err(json!({"code":code, "detail":{"message":message}}).to_string())
         }
         TransportOutcome::NotSent { code, .. }
             if code == crate::github::receipt::DELETION_LIMIT_REACHED =>

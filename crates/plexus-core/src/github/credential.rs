@@ -33,6 +33,23 @@ pub(crate) fn permission_not_given(action: &str, repository: &str) -> String {
     )
 }
 
+const PAUSED: &str = "Your GitHub bot's permissions are paused";
+
+/// Whether a refusal before sending brings a sentence that the Fonso is to
+/// read. Every other one keeps the general words of its code.
+pub fn says_why(code: &str, message: &str) -> bool {
+    code == PERMISSION_NOT_GIVEN || message.starts_with(PAUSED)
+}
+
+/// What the Fonso reads when the vault answers `grant_paused`. The vault goes on
+/// by itself once it has every removal that the person's other computers made.
+pub(crate) fn permissions_paused(action: &str, repository: &str) -> String {
+    format!(
+        "{PAUSED} until this computer has caught up with the person's other computers \
+         ({action} on {repository}). It goes on by itself once one of them is on."
+    )
+}
+
 /// The way out when the repository belongs to another owner now. A bot's app is
 /// private, and GitHub installs such an app only on the account that owns it.
 /// It says no more than GitHub's own pages, read 26 December 2026:

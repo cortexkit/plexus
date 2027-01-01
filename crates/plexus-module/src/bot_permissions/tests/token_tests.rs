@@ -1591,7 +1591,18 @@ async fn grants_paused_is_a_retryable_bot_read() {
     f.vault.set_token_reply(json!({"result":{"error":{
         "code":"grant_paused", "class":"transient", "mode":"grants"
     }}}));
-    assert_transient_code_read_refusal(f.read_root("issues/42").await, true);
+    let reply = f.read_root("issues/42").await;
+    let outcome = &reply["error"]["outcome"];
+    assert_eq!(
+        outcome["message"],
+        not_given::paused_sentence("github.issue.get")
+    );
+    assert_eq!(
+        outcome["code"],
+        "handle_credential_unresolvable{class: transient}"
+    );
+    assert_eq!(reply["error"]["retryable"], true);
+    assert_eq!(reply["error"]["transmission"], "not_sent");
     assert_eq!(f.vault.calls(), [narrowed("github.issue.get")]);
     assert!(f.transport.requests().is_empty());
 }
