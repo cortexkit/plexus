@@ -73,7 +73,7 @@ alone is the normal way there; relay keys are used as soon as they exist. Such a
 computer also stays eligible without a connection that the person removed.
 
 A computer without the key can ask as well when it has the sign-in for the events
-of CortexKit's GitHub app (`relay:github`), and then needs no connections or poll
+of CortexKit's GitHub app (`relay-own:github`, or the shared `relay:github`), and then needs no connections or poll
 grants. It asks only while no active watch, in the shared list or its own, needs a
 key, because it couldn't go on with that watch. A watch made for a key that this
 computer saw leave the vault doesn't count: it ends when somebody holds the role.

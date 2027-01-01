@@ -280,9 +280,127 @@ fn a_refused_sign_in_waits_for_another_one() {
     assert_eq!(rig.store().github_app_sign_in(), Some(AppSignIn::Connected));
 
     // The relay can also refuse it when it is used for the events.
-    rig.app().sign_in_refused(b"ckwr_second");
+    let second = relay_key::read(rig.credentials.as_ref(), SignIn::PublicApp, |_| false);
+    rig.app().sign_in_refused(second.ok().unwrap().mark());
     rig.quiet(now + 3 * RECHECK_MS);
     assert_eq!(rig.store().github_app_sign_in(), needs);
+
+    // The person switched GitHub off at the relay and on again. The same key
+    // then works, which shows only when it's tried.
+    rig.app().requests().refused[0].1 -= REFUSED_KEY_RETRY;
+    rig.answered(now + 4 * RECHECK_MS, list(&["org/mine"]));
+    assert_eq!(rig.store().github_app_sign_in(), Some(AppSignIn::Connected));
+}
+
+/// The relay no longer takes this computer's own key. The vault hears it, and
+/// the shared key reads the list in the same round.
+#[test]
+fn an_ended_own_key_is_reported_and_the_shared_one_reads_the_list() {
+    let own = SignIn::PublicApp.own();
+    let mut rig = Rig::new();
+    rig.credentials
+        .set_success(own.as_bytes(), b"ckwr_own".to_vec(), None, 5);
+    let (url, server) = FixedRequestServer::start(2, "relay list", |_, request| {
+        if request.contains("ckwr_own") {
+            http("401 Unauthorized", "", "{}")
+        } else {
+            list(&["org/mine"])
+        }
+    });
+    rig.schedule.round(&rig.state, &url, NOW);
+    server.join().unwrap();
+    assert_eq!(rig.numbers(), (1, 1));
+    assert_eq!(rig.error(), None);
+    assert_eq!(rig.store().github_app_sign_in(), Some(AppSignIn::Connected));
+    let reports = rig.credentials.auth_failure_reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!((reports[0].1, reports[0].2), (401, 5));
+}
+
+/// Both keys are one sign-in. The own one takes over once, and deleting the
+/// shared one afterwards changes nothing.
+#[test]
+fn the_list_follows_the_key_in_use() {
+    let rig = Rig::new();
+    let own = |state: &str| {
+        let mut row = row(state, 1);
+        row["id"] = json!(SignIn::PublicApp.own());
+        row["incarnation"] = json!("own");
+        row
+    };
+    let news = rig.app().sign_in_news(SignIn::PublicApp);
+    let replaced = |rows: Value| {
+        rig.app().observe_vault_list(&vault(rows));
+        news.borrow().replaced
+    };
+    assert_eq!(replaced(json!([row("active", 1)])), 0);
+    assert_eq!(replaced(json!([row("active", 1), own("active")])), 1);
+    assert_eq!(
+        replaced(json!([own("active")])),
+        1,
+        "the shared one is gone"
+    );
+    assert_eq!(replaced(json!([own("needs_reauth")])), 2);
+    let requests = || rig.app().requests().listed[0].clone();
+    assert_eq!(requests(), Listed::Refused);
+    assert_eq!(replaced(json!([])), 3);
+    assert_eq!(requests(), Listed::Absent, "GitHub is disconnected");
+}
+
+/// The vault's own answers while a person switches GitHub off at the relay and
+/// on again. Both keys disappear together, and the own one comes back with the
+/// same secret and a new version, which is a new try after a refusal.
+#[test]
+fn the_vaults_recorded_switch_off_and_on() {
+    let rig = Rig::new();
+    let mut refused = None;
+    let mut versions = Vec::new();
+    for line in include_str!("../tests/fixtures/relay-own-key-v1/scoped.jsonl").lines() {
+        let recorded: Value = serde_json::from_str(line).unwrap();
+        let Some(list) = recorded["list"].as_str() else {
+            assert_eq!(recorded["name"], "report");
+            continue;
+        };
+        let list: Value = serde_json::from_str(list).unwrap();
+        rig.app().observe_vault_list(&json!({ "result": list }));
+        for (id, read) in [
+            (SignIn::PublicApp.own(), "own_read"),
+            (SignIn::PublicApp.shared(), "shared_read"),
+        ] {
+            let read: Value = serde_json::from_str(recorded[read].as_str().unwrap()).unwrap();
+            match read["record_version"].as_u64() {
+                Some(version) => {
+                    let secret: Vec<u8> = serde_json::from_value(read["payload"].clone()).unwrap();
+                    rig.credentials
+                        .set_success(id.as_bytes(), secret, None, version);
+                }
+                None => {
+                    assert_eq!(read["error"]["code"], "not_found");
+                    rig.credentials.set_error(
+                        id.as_bytes(),
+                        CredentialError::Permanent(PermanentCredentialError::NotFound),
+                    );
+                }
+            }
+        }
+        let listed = rig.app().requests().listed[0].clone();
+        let key = relay_key::read(rig.credentials.as_ref(), SignIn::PublicApp, |key| {
+            refused.as_ref() == Some(key)
+        });
+        if recorded["name"] == "off" {
+            assert_eq!(listed, Listed::Absent);
+            assert!(key.is_err());
+            continue;
+        }
+        let key = key.ok().unwrap();
+        assert!(key.is_own());
+        assert!(matches!(listed, Listed::Active { record_version, .. }
+            if record_version == versions.len() as u64 + 1));
+        versions.push(key.secret().to_vec());
+        refused = Some(key.mark());
+    }
+    assert_eq!(versions.len(), 2);
+    assert_eq!(versions[0], versions[1], "the same secret");
 }
 
 /// The vault says at once that a sign-in is new, replaced or gone.

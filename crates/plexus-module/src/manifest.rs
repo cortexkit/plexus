@@ -617,11 +617,12 @@ pub(crate) fn build_with_mail(
     // The claustrum entry names the vault groups Plexus needs: `connector`
     // holds the sign-ins of plugins and MCP servers, which it also lists to
     // find an installed plugin's key, and `web-search` holds the search keys.
-    // The two exact records are the sign-ins for CortexKit's webhook relay:
-    // `relay:github` brings the events of its public GitHub app, and
-    // `relay:github-apps` those of the Fonsos' own bots. Every computer needs
-    // them, because the vault syncs the records and any computer can take over
-    // the GitHub watching.
+    // The exact records are the keys for CortexKit's webhook relay: `github` for
+    // the events of its public GitHub app, `github-apps` for those of the
+    // Fonsos' own bots. Every computer needs them, because any computer can take
+    // over the GitHub watching. The vault makes a computer its own keys
+    // (`relay-own`) only if they're declared here. The `relay` ones are the keys
+    // that the person's computers share, from before that.
     // `github-app-native` holds the private keys of the GitHub bots. Plexus lists
     // them, because that list is how it finds a new bot: a row names the App and
     // the agent it belongs to. It must never read them: it uses only the
@@ -636,6 +637,8 @@ pub(crate) fn build_with_mail(
                     {"category": "connector", "operation": "list"},
                     {"category": "web-search", "operation": "read"},
                     {"category": "github-app-native", "operation": "list"},
+                    {"exact": "relay-own:github", "operation": "read"},
+                    {"exact": "relay-own:github-apps", "operation": "read"},
                     {"exact": "relay:github", "operation": "read"},
                     {"exact": "relay:github-apps", "operation": "read"},
                 ],

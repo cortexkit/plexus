@@ -2566,6 +2566,14 @@
             "operation": "list"
           },
           {
+            "exact": "relay-own:github",
+            "operation": "read"
+          },
+          {
+            "exact": "relay-own:github-apps",
+            "operation": "read"
+          },
+          {
             "exact": "relay:github",
             "operation": "read"
           },

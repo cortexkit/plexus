@@ -17,14 +17,12 @@ use plexus_core::storage::github_app::AppSignIn;
 use serde_json::Value;
 use tokio::sync::{mpsc, watch, Notify};
 use tokio::time::Instant;
-use zeroize::Zeroizing;
 
+use crate::relay_key::{self, KeyMark, SignIn};
 use crate::web_search_auto::retry_delay_ms;
 use crate::ModuleState;
 
 const URL: &str = "https://hooks.cortexkit.io/v1/relay/github/repositories";
-/// The sign-ins of the relay's two streams, in the order of [`SignIn`].
-const CREDENTIALS: [&str; 2] = ["relay:github", "relay:github-apps"];
 
 const HOUR_MS: i64 = 3_600_000;
 /// The person's computers were often started together. Up to this much more
@@ -35,18 +33,11 @@ const PAUSE_MS: i64 = 10_000;
 /// How often to look in the vault while nothing says that a sign-in came or
 /// changed. An older vault doesn't list these records.
 const RECHECK_MS: i64 = 300_000;
+const REFUSED_KEY_RETRY: Duration = Duration::from_secs(3600);
 /// How long after a takeover events of an unknown repository are left at the
 /// relay. While one waits, every later event waits behind it, so a list that
 /// can't be read or matched for longer mustn't stop them all.
 const UNPLACED_BOUND: Duration = Duration::from_secs(10 * 60);
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum SignIn {
-    /// For the events of CortexKit's public app.
-    PublicApp,
-    /// For the events of the Fonsos' own bots.
-    Bots,
-}
 
 /// What the vault's list says about one of the sign-ins.
 #[derive(Clone, Default, Debug, PartialEq, Eq)]
@@ -103,6 +94,19 @@ fn listed(reply: &Value, id: &str) -> Listed {
     }
 }
 
+/// What the list says about the key that [`relay_key::read`] finds. While the
+/// computer's own key works, it doesn't matter when the shared one is deleted.
+fn listed_key(reply: &Value, sign_in: SignIn) -> Listed {
+    let own = listed(reply, sign_in.own());
+    if matches!(own, Listed::Active { .. }) {
+        return own;
+    }
+    match listed(reply, sign_in.shared()) {
+        Listed::Absent if own == Listed::Refused => own,
+        shared => shared,
+    }
+}
+
 /// Counts what the vault's list told about a sign-in.
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(crate) struct SignInNews {
@@ -144,8 +148,28 @@ struct Requests {
     /// did last.
     takeovers: u64,
     taken_over_at: Option<Instant>,
-    /// The sign-in that the relay refused. It isn't used again.
-    refused: Option<Zeroizing<Vec<u8>>>,
+    /// The keys that the relay refused last, one of this computer's own and the
+    /// shared one. They are tried once more after an hour, because the person
+    /// can switch GitHub on again at the relay.
+    refused: Vec<(KeyMark, Instant)>,
+}
+
+impl Requests {
+    fn refuse(&mut self, key: KeyMark) {
+        self.accepted(&key);
+        self.refused.truncate(1);
+        self.refused.insert(0, (key, Instant::now()));
+    }
+
+    fn accepted(&mut self, key: &KeyMark) {
+        self.refused.retain(|(refused, _)| refused != key);
+    }
+
+    fn is_refused(&self, key: &KeyMark) -> bool {
+        self.refused
+            .iter()
+            .any(|(refused, at)| refused == key && at.elapsed() < REFUSED_KEY_RETRY)
+    }
 }
 
 #[derive(Default)]
@@ -178,14 +202,15 @@ impl GithubApp {
 
     /// Follow the vault's list of what this module may use.
     pub(crate) fn observe_vault_list(&self, reply: &Value) {
-        for (index, id) in CREDENTIALS.into_iter().enumerate() {
-            let now = listed(reply, id);
+        for sign_in in SignIn::ALL {
+            let index = sign_in as usize;
+            let now = listed_key(reply, sign_in);
             let before = {
                 let mut requests = self.requests();
                 if now == Listed::Unknown || now == requests.listed[index] {
                     continue;
                 }
-                if index == SignIn::PublicApp as usize {
+                if sign_in == SignIn::PublicApp {
                     requests.read_list = true;
                 }
                 std::mem::replace(&mut requests.listed[index], now)
@@ -248,10 +273,10 @@ impl GithubApp {
     }
 
     /// The relay refused this sign-in when it was used for the events.
-    pub(crate) fn sign_in_refused(&self, credential: &[u8]) {
+    pub(crate) fn sign_in_refused(&self, key: KeyMark) {
         {
             let mut requests = self.requests();
-            requests.refused = Some(Zeroizing::new(credential.to_vec()));
+            requests.refuse(key);
             requests.read_list = true;
         }
         self.wake.notify_one();
@@ -339,6 +364,7 @@ impl Schedule {
         let listed = app.requests().listed[SignIn::PublicApp as usize].clone();
         // Another sign-in doesn't end a pause that the relay asked for.
         self.next_read = now.saturating_add(RECHECK_MS).max(self.earliest_read);
+        let credentials = state.runtime.credential_source();
         let credential = match &listed {
             Listed::Absent => {
                 self.signed_out(state);
@@ -348,10 +374,11 @@ impl Schedule {
                 store.set_github_app_sign_in(Some(AppSignIn::NeedsSignIn));
                 return false;
             }
-            Listed::Active { .. } | Listed::Unknown => state
-                .runtime
-                .credential_source()
-                .get_by_id(CREDENTIALS[SignIn::PublicApp as usize]),
+            Listed::Active { .. } | Listed::Unknown => {
+                relay_key::read(credentials.as_ref(), SignIn::PublicApp, |key| {
+                    app.requests().is_refused(key)
+                })
+            }
         };
         let credential = match credential {
             Ok(credential) => credential,
@@ -379,23 +406,19 @@ impl Schedule {
                 return false;
             }
         };
-        let refused = app
-            .requests()
-            .refused
-            .as_ref()
-            .is_some_and(|refused| refused.as_slice() == credential.payload());
-        if refused {
+        if app.requests().is_refused(&credential.mark()) {
             store.set_github_app_sign_in(Some(AppSignIn::NeedsSignIn));
             return false;
         }
         store.set_github_app_sign_in(Some(AppSignIn::Connected));
         self.earliest_read = now.saturating_add(PAUSE_MS);
-        match github_app_list::read(url, credential.payload()) {
+        match github_app_list::read(url, credential.secret()) {
             Ok(github_app_list::AppRepositoryList {
                 repositories: listed,
                 ended,
                 held,
             }) => {
+                app.requests().accepted(&credential.mark());
                 self.read_delay = None;
                 self.next_read = now.saturating_add(HOUR_MS + self.spread_ms);
                 match store.replace_github_app_list(&listed, &ended, &held, now) {
@@ -422,11 +445,14 @@ impl Schedule {
                 }
             }
             Err(AppListError::Refused) => {
-                // As with the events: it is no failure of a vendor's token, so
-                // the vault isn't told, and another sign-in ends it.
-                app.requests().refused = Some(Zeroizing::new(credential.payload().to_vec()));
-                store.set_github_app_sign_in(Some(AppSignIn::NeedsSignIn));
+                app.requests().refuse(credential.mark());
                 self.failed(state, "unauthorized", RECHECK_MS, now);
+                credential.report_ended(credentials.as_ref());
+                if credential.is_own() {
+                    // The shared key may still work.
+                    return self.read(state, url, now, takeovers);
+                }
+                store.set_github_app_sign_in(Some(AppSignIn::NeedsSignIn));
                 false
             }
             Err(AppListError::RateLimited(after)) => {
@@ -474,7 +500,7 @@ impl Schedule {
             );
             return;
         }
-        state.health.relay.app().requests().refused = None;
+        state.health.relay.app().requests().refused.clear();
         store.set_github_app_sign_in(None);
     }
 

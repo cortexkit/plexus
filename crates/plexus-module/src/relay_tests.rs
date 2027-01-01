@@ -1516,11 +1516,11 @@ async fn wait_state(status: &Status, expected: State) {
 }
 
 #[tokio::test]
-async fn revoked_4001_never_reports_vault_auth_failure_or_retries_same_bytes() {
+async fn a_revoked_shared_key_is_neither_reported_nor_used_again_at_once() {
     let (_scratch, store, _) = fixture("relay-revoked");
-    let credentials = Arc::new(StubCredentialSource::with_default_success(
-        b"relay-secret".to_vec(),
-    ));
+    let credentials = Arc::new(StubCredentialSource::default());
+    let shared = SignIn::PublicApp.shared().as_bytes();
+    credentials.set_success(shared, b"relay-secret".to_vec(), None, 1);
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}/v1/relay/github/ws", listener.local_addr().unwrap());
     let status = Arc::new(Status::default());
@@ -1551,7 +1551,7 @@ async fn revoked_4001_never_reports_vault_auth_failure_or_retries_same_bytes() {
     wait_state(&status, State::CredentialRejected).await;
     assert!(
         credentials.auth_failure_reports().is_empty(),
-        "relay 4001 must never report a vault auth failure"
+        "the vault can't renew the shared key"
     );
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(300)).await;
@@ -2294,7 +2294,7 @@ async fn rejected_credential_is_reread_and_new_bytes_reconnect_before_the_hour()
     tokio::time::pause();
     tokio::time::advance(Duration::from_secs(1)).await;
     credentials.set_success(
-        CREDENTIAL.as_bytes(),
+        SignIn::PublicApp.shared().as_bytes(),
         b"replacement-bytes".to_vec(),
         None,
         1,

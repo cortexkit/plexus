@@ -578,6 +578,8 @@ fn declares_only_the_vault_groups_plexus_reads() {
             {"category":"connector","operation":"list"},
             {"category":"web-search","operation":"read"},
             {"category":"github-app-native","operation":"list"},
+            {"exact":"relay-own:github","operation":"read"},
+            {"exact":"relay-own:github-apps","operation":"read"},
             {"exact":"relay:github","operation":"read"},
             {"exact":"relay:github-apps","operation":"read"}
         ]})

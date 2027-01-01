@@ -388,7 +388,10 @@ impl CredentialSource for TrackingCredentials {
         id: &str,
     ) -> Result<plexus_core::ResolvedCredential, plexus_core::CredentialError> {
         let result = self.provider.get_by_id(id);
-        let _ = self.reads.send(id.into());
+        // Every lookup asks for the computer's own key first.
+        if result.is_ok() || !id.starts_with("relay-own:") {
+            let _ = self.reads.send(id.into());
+        }
         result
     }
 }
@@ -408,9 +411,12 @@ async fn absent_apps_credential_never_dials_and_health_is_disabled() {
         provider: StubCredentialSource::default(),
         reads,
     });
-    provider
-        .provider
-        .set_success(CREDENTIAL.as_bytes(), b"github-token".to_vec(), None, 1);
+    provider.provider.set_success(
+        SignIn::PublicApp.shared().as_bytes(),
+        b"github-token".to_vec(),
+        None,
+        1,
+    );
     let health = Arc::new(crate::health::HealthState::new());
     let (stop, rx) = mpsc::channel(1);
     let task = tokio::spawn({
@@ -465,6 +471,72 @@ async fn absent_apps_credential_never_dials_and_health_is_disabled() {
     bounded(task).await.unwrap();
 }
 
+/// This computer's own key ends. The vault hears it, the shared key takes over,
+/// and the own key is used again as soon as the vault lists a new version. Its
+/// secret can be the same, when the relay had only been switched off.
+#[tokio::test]
+async fn an_ended_own_key_gives_way_to_the_shared_one_until_there_is_another() {
+    let (_scratch, store, _) = fixture("relay-own-key");
+    let relay = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}/v1/relay/github/ws", relay.local_addr().unwrap());
+    let (own, shared) = (SignIn::PublicApp.own(), SignIn::PublicApp.shared());
+    let credentials = Arc::new(StubCredentialSource::default());
+    credentials.set_success(own.as_bytes(), b"own-1".to_vec(), None, 3);
+    credentials.set_success(shared.as_bytes(), b"shared".to_vec(), None, 1);
+    let list = |state: &str, version: u64| {
+        json!({"result": {"credentials": [
+            {"id": own, "state": state, "incarnation": "own", "record_version": version},
+            {"id": shared, "state": "active", "incarnation": "shared", "record_version": 1},
+        ], "grant_tuples": []}})
+    };
+    let status = Arc::new(Status::default());
+    status.app().observe_vault_list(&list("active", 3));
+    let (stop, rx) = mpsc::channel(1);
+    let task = tokio::spawn({
+        let (status, credentials) = (status.clone(), credentials.clone());
+        async move {
+            let role = Arc::new(RoleLease::test_admitted());
+            run_sources(&url, None, store, credentials, role, &status, rx).await
+        }
+    });
+    let connected = |bearer: &'static [u8]| {
+        let (relay, status) = (&relay, &status);
+        async move {
+            let (tcp, _) = bounded(relay.accept()).await.unwrap();
+            let mut socket = bounded(tokio_tungstenite::accept_hdr_async(
+                tcp,
+                ExpectedAuthorization(bearer),
+            ))
+            .await
+            .unwrap();
+            socket.send(Message::Text(hello().into())).await.unwrap();
+            wait_state(status, State::Connected).await;
+            socket
+        }
+    };
+
+    let mut first = connected(b"Bearer own-1").await;
+    let ended = CloseFrame {
+        code: CloseCode::Library(4001),
+        reason: "revoked".into(),
+    };
+    first.send(Message::Close(Some(ended))).await.unwrap();
+    wait_state(&status, State::CredentialRejected).await;
+    let reports = credentials.auth_failure_reports();
+    assert_eq!(reports.len(), 1);
+    assert_eq!((reports[0].1, reports[0].2), (401, 3));
+
+    status.app().observe_vault_list(&list("needs_reauth", 3));
+    let _second = connected(b"Bearer shared").await;
+
+    credentials.set_success(own.as_bytes(), b"own-1".to_vec(), None, 4);
+    status.app().observe_vault_list(&list("active", 4));
+    let _third = connected(b"Bearer own-1").await;
+    assert_eq!(credentials.auth_failure_reports().len(), 1);
+    stop.send(()).await.unwrap();
+    bounded(task).await.unwrap();
+}
+
 #[tokio::test]
 async fn provisioned_apps_socket_uses_its_own_credential_and_rejection_backoff() {
     let (_scratch, store, _) = fixture("apps-revocation");
@@ -480,12 +552,18 @@ async fn provisioned_apps_socket_uses_its_own_credential_and_rejection_backoff()
         provider: StubCredentialSource::default(),
         reads,
     });
-    provider
-        .provider
-        .set_success(CREDENTIAL.as_bytes(), b"github-token".to_vec(), None, 1);
-    provider
-        .provider
-        .set_success(APPS_CREDENTIAL.as_bytes(), b"apps-token".to_vec(), None, 1);
+    provider.provider.set_success(
+        SignIn::PublicApp.shared().as_bytes(),
+        b"github-token".to_vec(),
+        None,
+        1,
+    );
+    provider.provider.set_success(
+        SignIn::Bots.shared().as_bytes(),
+        b"apps-token".to_vec(),
+        None,
+        1,
+    );
     let status = Arc::new(Status::default());
     let (stop, rx) = mpsc::channel(1);
     let task = tokio::spawn({
@@ -558,7 +636,7 @@ async fn provisioned_apps_socket_uses_its_own_credential_and_rejection_backoff()
     tokio::time::pause();
     tokio::time::advance(INITIAL_CREDENTIAL_RECHECK + Duration::from_secs(1)).await;
     tokio::time::resume();
-    assert_eq!(bounded(read.recv()).await.unwrap(), APPS_CREDENTIAL);
+    assert_eq!(bounded(read.recv()).await.unwrap(), SignIn::Bots.shared());
     assert!(
         tokio::time::timeout(Duration::from_millis(50), apps.accept())
             .await

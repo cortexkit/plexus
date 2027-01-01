@@ -403,7 +403,12 @@ async fn delayed_startup_serves_warming_then_registers_before_polling() {
                         polled: polls,
                     }),
                 );
-                for id in ["relay:github", "relay:github-apps"] {
+                for id in [
+                    "relay-own:github",
+                    "relay-own:github-apps",
+                    "relay:github",
+                    "relay:github-apps",
+                ] {
                     assert!(
                         runtime.credential_source().get_by_id(id).is_err(),
                         "startup fixture must not supply a credential to the external relay"

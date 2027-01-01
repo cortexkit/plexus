@@ -1,5 +1,6 @@
 use super::{role_reply, RoleLease, GITHUB_WATCH_ROLE};
 use crate::blocking_section;
+use crate::relay_key::{self, SignIn};
 use futures_util::future::BoxFuture;
 use plexus_core::credentials::{vault_start, CredentialError, PermanentCredentialError};
 use plexus_core::PlexusStore;
@@ -86,13 +87,9 @@ fn github_keys(
         Ok(KeyState::Missing) => return Ok(GithubKeys::NoOperatorKey),
         Err(Unread) => true,
     };
-    let relay_keys: &[&str] = if relays {
-        &[RELAY_GITHUB, "relay:github-apps"]
-    } else {
-        &[]
-    };
-    for id in relay_keys {
-        match github_key(credentials, id) {
+    let relay_keys: &[SignIn] = if relays { &SignIn::ALL } else { &[] };
+    for sign_in in relay_keys {
+        match relay_key_state(credentials, *sign_in) {
             Ok(KeyState::Usable) => {}
             Ok(_) => return Ok(GithubKeys::NoRelay),
             Err(Unread) => unread = true,
@@ -127,7 +124,7 @@ fn app_alone(
             Err(_) => return Err(Ineligible::unread("watch_state_unreadable")),
         }
     }
-    match github_key(credentials, RELAY_GITHUB) {
+    match relay_key_state(credentials, SignIn::PublicApp) {
         Ok(KeyState::Usable) => Ok(()),
         Ok(_) => Err(Ineligible::definite("github_keys_unavailable")),
         Err(Unread) => Err(Ineligible::unread("github_keys_unreadable")),
@@ -302,8 +299,6 @@ impl Eligibility {
 
 /// The operator's documented GitHub credential.
 const OPERATOR_GITHUB: &str = "apikey:github";
-/// The sign-in for the events of CortexKit's public GitHub app.
-const RELAY_GITHUB: &str = "relay:github";
 
 /// The store or the vault gave no usable answer.
 #[derive(Debug, PartialEq, Eq)]
@@ -321,8 +316,19 @@ fn github_key(
     credentials: &dyn plexus_core::CredentialSource,
     id: &str,
 ) -> Result<KeyState, Unread> {
-    match credentials.get_by_id(id) {
-        Ok(_) => Ok(KeyState::Usable),
+    key_state(credentials.get_by_id(id).map(drop))
+}
+
+fn relay_key_state(
+    credentials: &dyn plexus_core::CredentialSource,
+    sign_in: SignIn,
+) -> Result<KeyState, Unread> {
+    key_state(relay_key::read(credentials, sign_in, |_| false).map(drop))
+}
+
+fn key_state(read: Result<(), CredentialError>) -> Result<KeyState, Unread> {
+    match read {
+        Ok(()) => Ok(KeyState::Usable),
         Err(CredentialError::AuthRequired) => Ok(KeyState::Refused),
         Err(CredentialError::Permanent(
             PermanentCredentialError::NotFound | PermanentCredentialError::RefreshUnsupported,

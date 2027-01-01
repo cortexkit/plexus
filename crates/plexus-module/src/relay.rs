@@ -1,7 +1,8 @@
 //! GitHub's hosted webhook stream. Polling remains the reconciliation mechanism.
 use crate::health::Finding;
 use crate::{
-    github_app::{GithubApp, SignIn, SignInUse},
+    github_app::{GithubApp, SignInUse},
+    relay_key::{self, KeyMark, RelayKey, SignIn},
     role_lease::RoleLease,
     ModuleState,
 };
@@ -44,9 +45,7 @@ use zeroize::Zeroizing;
 pub const URL: &str = "wss://hooks.cortexkit.io/v1/relay/github/ws";
 pub const STATUS_OP: &str = "relay.status";
 const SOURCE: &str = "github";
-const CREDENTIAL: &str = "relay:github";
 const APPS_URL: &str = "wss://hooks.cortexkit.io/v1/relay/github-apps/ws";
-const APPS_CREDENTIAL: &str = "relay:github-apps";
 const CREDENTIAL_RECHECK: Duration = Duration::from_secs(300);
 const REJECTED_SIGN_IN_RETRY: Duration = Duration::from_secs(3600);
 /// Backstop for rechecking admission while on standby. A published admission
@@ -130,13 +129,6 @@ impl Source {
         match self {
             Self::Github => SOURCE,
             Self::Apps => GITHUB_APPS_SOURCE,
-        }
-    }
-
-    fn credential(self) -> &'static str {
-        match self {
-            Self::Github => CREDENTIAL,
-            Self::Apps => APPS_CREDENTIAL,
         }
     }
 
@@ -815,6 +807,58 @@ enum RejectionCause {
     Http401AtConnect,
     InvalidAuthorizationHeader,
 }
+
+/// A key that the relay refused. It's tried once more every hour, because the
+/// relay can be wrong, too.
+struct Rejection {
+    key: KeyMark,
+    cause: RejectionCause,
+    retry_at: tokio::time::Instant,
+}
+
+/// The keys of one source that the relay refused last: this computer's own one
+/// and the shared one.
+#[derive(Default)]
+struct Rejections(Vec<Rejection>);
+
+impl Rejections {
+    fn of(&mut self, key: &RelayKey) -> Option<&mut Rejection> {
+        let key = key.mark();
+        self.0.iter_mut().find(|rejection| rejection.key == key)
+    }
+
+    fn holds(&mut self, key: &RelayKey) -> bool {
+        self.of(key).is_some()
+    }
+
+    fn not_to_use_now(&self) -> Vec<KeyMark> {
+        let now = tokio::time::Instant::now();
+        self.0
+            .iter()
+            .filter(|rejection| now < rejection.retry_at)
+            .map(|rejection| rejection.key.clone())
+            .collect()
+    }
+
+    fn add(&mut self, key: &RelayKey, cause: RejectionCause) {
+        self.accepted(key);
+        self.0.truncate(1);
+        self.0.insert(
+            0,
+            Rejection {
+                key: key.mark(),
+                cause,
+                retry_at: tokio::time::Instant::now() + REJECTED_SIGN_IN_RETRY,
+            },
+        );
+    }
+
+    fn accepted(&mut self, key: &RelayKey) {
+        let key = key.mark();
+        self.0.retain(|rejection| rejection.key != key);
+    }
+}
+
 impl RejectionCause {
     fn name(self) -> &'static str {
         match self {
@@ -1528,7 +1572,7 @@ async fn run_connections(
     status: &Status,
     fleet: bool,
 ) {
-    let mut rejected: Option<(Zeroizing<Vec<u8>>, RejectionCause, tokio::time::Instant)> = None;
+    let mut rejections = Rejections::default();
     let mut failures = 0u32;
     let mut delay = Duration::ZERO;
     let mut credential_recheck = INITIAL_CREDENTIAL_RECHECK;
@@ -1556,8 +1600,13 @@ async fn run_connections(
         sign_in.borrow_and_update();
         let sign_in_use = status.app().sign_in_use(source.sign_in());
         let provider = credentials.clone();
-        let credential =
-            tokio::task::spawn_blocking(move || provider.get_by_id(source.credential())).await;
+        let not_now = rejections.not_to_use_now();
+        let credential = tokio::task::spawn_blocking(move || {
+            relay_key::read(provider.as_ref(), source.sign_in(), |key| {
+                not_now.contains(key)
+            })
+        })
+        .await;
         let credential = match credential {
             Ok(Ok(credential)) => credential,
             Ok(Err(error)) => {
@@ -1599,21 +1648,17 @@ async fn run_connections(
                 continue;
             }
         };
-        if rejected
-            .as_ref()
-            .is_some_and(|(old, _, _)| old.as_slice() != credential.payload())
-        {
-            rejected = None;
-        }
+        let rejected = rejections.of(&credential);
         let retrying_rejection = rejected.is_some();
-        if let Some((_, cause, retry_at)) = &mut rejected {
-            status.transition(source, State::CredentialRejected, Some(*cause));
+        if let Some(rejection) = rejected {
+            status.transition(source, State::CredentialRejected, Some(rejection.cause));
             let now = tokio::time::Instant::now();
-            if now < *retry_at {
-                delay = credential_recheck_delay(&mut credential_recheck).min(*retry_at - now);
+            if now < rejection.retry_at {
+                delay =
+                    credential_recheck_delay(&mut credential_recheck).min(rejection.retry_at - now);
                 continue;
             }
-            *retry_at = now + REJECTED_SIGN_IN_RETRY;
+            rejection.retry_at = now + REJECTED_SIGN_IN_RETRY;
         }
         credential_recheck = INITIAL_CREDENTIAL_RECHECK;
         // A periodic retry of a source the relay does not serve keeps that
@@ -1623,7 +1668,7 @@ async fn run_connections(
         }
         let failure = async {
             let socket =
-                tokio::time::timeout(CONNECT_BOUND, dial(url, credential.payload(), &watcher))
+                tokio::time::timeout(CONNECT_BOUND, dial(url, credential.secret(), &watcher))
                     .await
                     .map_err(|_| Failure::Reconnecting)??;
             Ok::<_, Failure>(
@@ -1643,19 +1688,17 @@ async fn run_connections(
         .unwrap_or_else(|failure| failure);
         status.reset_connection_backoff(source, failure, &mut failures);
         if status.state(source) == State::Connected && failure != Failure::Superseded {
-            rejected = None;
+            rejections.accepted(&credential);
             credential_recheck = INITIAL_CREDENTIAL_RECHECK;
         }
         match failure {
             Failure::Rejected(cause) => {
-                // Relay revocation is not a vendor token failure; never report it to the vault.
-                rejected = Some((
-                    Zeroizing::new(credential.payload().to_vec()),
-                    cause,
-                    tokio::time::Instant::now() + REJECTED_SIGN_IN_RETRY,
-                ));
+                rejections.add(&credential, cause);
+                if cause != RejectionCause::InvalidAuthorizationHeader {
+                    credential.report_ended(credentials.as_ref());
+                }
                 if source == Source::Github {
-                    status.app().sign_in_refused(credential.payload());
+                    status.app().sign_in_refused(credential.mark());
                 }
                 status.transition(source, State::CredentialRejected, Some(cause));
                 delay = credential_recheck_delay(&mut credential_recheck);
@@ -1682,7 +1725,7 @@ async fn run_connections(
                 delay = NOT_HOME_RECHECK;
             }
             Failure::Reconnecting | Failure::Unreachable(_) => {
-                if rejected.is_none() {
+                if !rejections.holds(&credential) {
                     status.transition(source, State::Reconnecting, None);
                 }
                 status.source_problem(

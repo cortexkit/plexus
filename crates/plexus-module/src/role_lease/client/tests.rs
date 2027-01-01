@@ -443,10 +443,12 @@ async fn github_role_watch_requires_mirror_keys_connections_and_grants() {
     let creds = Arc::new(StubCredentialSource::with_default_success(
         b"fixture".to_vec(),
     ));
-    creds.set_error(
-        b"relay:github-apps",
-        CredentialError::Permanent(PermanentCredentialError::NotFound),
-    );
+    for id in [SignIn::Bots.own(), SignIn::Bots.shared()] {
+        creds.set_error(
+            id.as_bytes(),
+            CredentialError::Permanent(PermanentCredentialError::NotFound),
+        );
+    }
     // A store without the connections and grants, unlike the one the rig holds.
     let store = Arc::new(crate::test_support::open_memory_store("lease-eligibility"));
     let (stop, rx) = mpsc::channel(1);
@@ -566,13 +568,14 @@ struct WatchCredentials {
 impl WatchCredentials {
     fn new() -> (Arc<Self>, mpsc::UnboundedReceiver<String>) {
         let (reads, events) = mpsc::unbounded_channel();
-        (
-            Arc::new(Self {
-                source: StubCredentialSource::with_default_success(b"fixture".to_vec()),
-                reads,
-            }),
-            events,
-        )
+        let source = StubCredentialSource::with_default_success(b"fixture".to_vec());
+        for sign_in in SignIn::ALL {
+            source.set_error(
+                sign_in.own().as_bytes(),
+                CredentialError::Permanent(PermanentCredentialError::NotFound),
+            );
+        }
+        (Arc::new(Self { source, reads }), events)
     }
 
     fn lock_vault(&self) {
@@ -1520,7 +1523,12 @@ async fn a_computer_with_only_the_app_waits_while_another_one_needs_its_key() {
     }
     grant_github_polls(&key_store);
     let only_app = Arc::new(StubCredentialSource::default());
-    only_app.set_success(RELAY_GITHUB.as_bytes(), b"relay".to_vec(), None, 1);
+    only_app.set_success(
+        SignIn::PublicApp.shared().as_bytes(),
+        b"relay".to_vec(),
+        None,
+        1,
+    );
     let app_store = Arc::new(crate::test_support::open_memory_store("lease-only-app"));
     let mut key = eligibility(&with_key, &key_store);
     let mut app = eligibility(&only_app, &app_store);
@@ -1552,14 +1560,19 @@ async fn a_computer_with_only_the_app_waits_while_another_one_needs_its_key() {
     assert_eq!(refusal(&mut app, &app_store).await, None);
 
     // No answer from the vault isn't the same as no sign-in.
-    only_app.set_error(RELAY_GITHUB.as_bytes(), locked);
+    only_app.set_error(SignIn::PublicApp.shared().as_bytes(), locked);
     let unread = Some(("github_keys_unreadable", true));
     assert_eq!(refusal(&mut app, &app_store).await, unread);
-    only_app.set_error(RELAY_GITHUB.as_bytes(), missing);
+    only_app.set_error(SignIn::PublicApp.shared().as_bytes(), missing);
     assert_eq!(refusal(&mut app, &app_store).await, no_keys);
 
     // Right after a start the key may only seem to be missing.
-    only_app.set_success(RELAY_GITHUB.as_bytes(), b"relay".to_vec(), None, 1);
+    only_app.set_success(
+        SignIn::PublicApp.shared().as_bytes(),
+        b"relay".to_vec(),
+        None,
+        1,
+    );
     app.started = Instant::now();
     assert_eq!(refusal(&mut app, &app_store).await, no_keys);
 }
@@ -1579,7 +1592,7 @@ async fn the_app_goes_on_when_the_key_needs_a_new_sign_in() {
         .unwrap();
     let credentials = Arc::new(StubCredentialSource::default());
     let key = OPERATOR_GITHUB.as_bytes();
-    let relay = RELAY_GITHUB.as_bytes();
+    let relay = SignIn::PublicApp.shared().as_bytes();
     let mut computer = eligibility(&credentials, &store);
     let no_keys = Some(("github_keys_unavailable", false));
 
@@ -1605,7 +1618,12 @@ async fn a_sign_in_that_arrives_later_is_noticed_without_waiting() {
     let credentials = Arc::new(StubCredentialSource::default());
     let mut waiting = eligibility(&credentials, &store);
     assert!(waiting.check(&store).await.is_some());
-    credentials.set_success(RELAY_GITHUB.as_bytes(), b"relay".to_vec(), None, 1);
+    credentials.set_success(
+        SignIn::PublicApp.shared().as_bytes(),
+        b"relay".to_vec(),
+        None,
+        1,
+    );
     store.set_github_app_sign_in(Some(plexus_core::storage::github_app::AppSignIn::Connected));
     timeout(CHECK_CANDIDATE / 2, waiting.next_check())
         .await
