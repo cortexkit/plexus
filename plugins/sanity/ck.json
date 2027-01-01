@@ -1,7 +1,7 @@
 {
   "schema": "ck-package/v1",
   "name": "@cortexkit/plugin-sanity",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "kind": "plugin",
   "title": "Sanity",
   "summary": "Find and update content in Sanity.",
@@ -34,7 +34,7 @@
     },
     {
       "path": "plugin.json",
-      "sha256": "80f4e4a11df8a6bd86d68a39f5506c68a706a6bbadaaf06595f0b27d59ab5b84",
+      "sha256": "86c8fc22d0789f1233d06850ad549e6fae5c880d45bcb06585724ded8ecaf404",
       "bytes": 222
     },
     {
@@ -149,8 +149,8 @@
     },
     {
       "path": "skills/sanity-best-practices/SKILL.md",
-      "sha256": "242aaa66a205a04d7e6899841c84a80f62bb4abbdc3603294db77e136bd058ce",
-      "bytes": 12490
+      "sha256": "9403569587f808a58ad80f7cead40d0dd4c9e251936bff14cd47ba75364834cc",
+      "bytes": 6960
     },
     {
       "path": "skills/sanity-best-practices/references/angular.md",
@@ -169,8 +169,8 @@
     },
     {
       "path": "skills/sanity-best-practices/references/blueprints.md",
-      "sha256": "44d86b8010d762246dead750a5d72d22a11debe1944d10e73d1790956266baa5",
-      "bytes": 14665
+      "sha256": "c053b7a2399d44d18edb96b1d5b1054f5743e91bd1171a24249b1befeaf3df4c",
+      "bytes": 14861
     },
     {
       "path": "skills/sanity-best-practices/references/dashboard.md",
@@ -209,13 +209,13 @@
     },
     {
       "path": "skills/sanity-best-practices/references/migration-html-import.md",
-      "sha256": "48517bfe8b33b977c5ccfe527eb6f9ba67fdd6513aaccdbaa562006dae99f704",
-      "bytes": 7641
+      "sha256": "ccf27e28fb934c58df56572899ebc260a793b9984d16ea584a0f14c6d547bd26",
+      "bytes": 7678
     },
     {
       "path": "skills/sanity-best-practices/references/migration.md",
-      "sha256": "9f982a266d0481ab04cdfb63bbe2babe0d7d89ba3f60839f4fe32fdc9aa75abb",
-      "bytes": 2911
+      "sha256": "953584603cd6f5f0fae56baee8185520546096097eaf818062b54ff2ad180058",
+      "bytes": 2761
     },
     {
       "path": "skills/sanity-best-practices/references/nextjs.md",
@@ -249,8 +249,8 @@
     },
     {
       "path": "skills/sanity-best-practices/references/schema.md",
-      "sha256": "f0cc9a43ae81f49ef2b0d4df81b1eac7453b37b53974bc7e8b0b3c0337b1b4ad",
-      "bytes": 13483
+      "sha256": "76e20f4b46616090348daea387139a7eb53422e5bb99fb20fb5e348748eb9b9c",
+      "bytes": 13013
     },
     {
       "path": "skills/sanity-best-practices/references/security.md",
@@ -299,28 +299,28 @@
     },
     {
       "path": "skills/sanity-migration/SKILL.md",
-      "sha256": "a5789712911fcd86afb681b5da4938a744a9225edab527659dca39fa09538ffc",
-      "bytes": 5580
+      "sha256": "366c2adb34c82ca622c6bcf0d48977b40e09d537061f092a67d48c2017470ef3",
+      "bytes": 5688
     },
     {
       "path": "skills/sanity-migration/references/aem.md",
-      "sha256": "3bb6fb50631481ab2e40d5fdc0087412db74004c3e795f518c24483b6ccea5b4",
-      "bytes": 6967
+      "sha256": "4e2dd6fc757412f2defdaeaf766f2f7f5fa67827bd20918c970fed29e55e7469",
+      "bytes": 6955
     },
     {
       "path": "skills/sanity-migration/references/contentful.md",
-      "sha256": "8d4c49c566ed2e49ee6d541251ecd7dc7fb92bf9b4714e19e1b6efd01ac951c8",
-      "bytes": 9717
+      "sha256": "09d482bdc968fe1ea5893c62ed0a572bce1c3b144a49e43d8f8e9bcce994044b",
+      "bytes": 9736
     },
     {
       "path": "skills/sanity-migration/references/drupal.md",
-      "sha256": "c16b8064289e2a7f91b988b7301e90f770639f67bf379ff62dc9bdbc7f7e4636",
-      "bytes": 4485
+      "sha256": "cd987089d414891103bc553ee5d3ef5fa09c911072f292f8f4476b8207b1e6b9",
+      "bytes": 4495
     },
     {
       "path": "skills/sanity-migration/references/general.md",
-      "sha256": "699a39da2e0e4efdbc32e1d52f58bea57173a4558b31724a1ea8083e93e58d45",
-      "bytes": 13286
+      "sha256": "e3fa2845d5e732772307b825bdd964754e9833630d6e50de34b487fa2fd2a255",
+      "bytes": 14091
     },
     {
       "path": "skills/sanity-migration/references/markdown.md",
@@ -329,13 +329,13 @@
     },
     {
       "path": "skills/sanity-migration/references/payload.md",
-      "sha256": "0d4dd34259d4241fe87ae3efa9c4023adb484ea018f2b2d78233e895521aad39",
-      "bytes": 7726
+      "sha256": "65bb750468a80180e7fe4aa72e1e77a959a16c832f208198b564111065531650",
+      "bytes": 7750
     },
     {
       "path": "skills/sanity-migration/references/strapi.md",
-      "sha256": "816e92f318724cbbe1c61d9abd803545283aeb2fb35e4aaada80109428ca69f7",
-      "bytes": 6412
+      "sha256": "772f9ae2e85f6558fd0016c4b3d901cb927a82dcb69de203df23703bdbe68b05",
+      "bytes": 6400
     },
     {
       "path": "skills/sanity-migration/references/webflow.md",
@@ -474,7 +474,7 @@
     },
     {
       "path": "upstream.json",
-      "sha256": "0806671ba353ed76f8aec6f5764fada63022edd9c8c1d371997214632693a774",
+      "sha256": "2fa5528d7065b01f5e36ecbc75a8a41c3ce91eafe548a56186f3ffe7a15ffb64",
       "bytes": 725
     }
   ],
