@@ -1,0 +1,21 @@
+{
+  "caller": "reserved:cerebellum",
+  "reply": {
+    "result": {
+      "fleet_id": "0123456789abcdef0123456789abcdef",
+      "log_position": "7",
+      "restrictions": [
+        {
+          "agent_id": "agent_0123456789abcdef",
+          "broad_access_restricted": true,
+          "restriction_revision": "1"
+        }
+      ],
+      "sync_state": "offline"
+    }
+  },
+  "request": {
+    "method": "mail.restrictions",
+    "params": {}
+  }
+}

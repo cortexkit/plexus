@@ -132,7 +132,7 @@ impl Service {
             self.clear_ready(generation);
             return false;
         };
-        let (restrictions, position, state) = self.registry.restrictions();
+        let (restrictions, position, state) = self.registry.restrictions(group.as_deref());
         let complete = position.is_some();
         if self
             .engine

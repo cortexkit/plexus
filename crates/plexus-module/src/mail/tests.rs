@@ -1056,10 +1056,10 @@ fn registry_recordings_decode_current_history_and_residence() {
             .collect(),
     )));
     let registry = Registry(peer.clone());
-    let (restrictions, position, _) = registry.restrictions();
+    let (restrictions, position, _) = registry.restrictions(None);
     assert_eq!(position.as_deref(), Some("11"));
     assert_eq!(restrictions.len(), 2);
-    let (full, position, _) = registry.restrictions();
+    let (full, position, _) = registry.restrictions(None);
     assert_eq!(position.as_deref(), Some("11"));
     assert!(full
         .iter()
@@ -1076,6 +1076,42 @@ fn registry_recordings_decode_current_history_and_residence() {
     assert_eq!(here.assignments[0].history().unwrap().start_ms(), 700);
     assert_eq!(away.assignments[0].history().unwrap().revision(), "2");
     assert!(peer.0.lock().unwrap().is_empty());
+}
+
+/// Right after this computer came to another group, the register can still
+/// answer with the list of the earlier one.
+#[test]
+fn a_list_of_another_group_is_not_read() {
+    use plexus_core::mail_limit::OwnerState::{Current, Offline, Stale};
+    let peer = Arc::new(RegistryPeer::new());
+    let registry = Registry(peer.clone());
+    let recorded = "0123456789abcdef0123456789abcdef";
+    assert_eq!(
+        registry.restrictions(Some(recorded)).2,
+        Current,
+        "an older register doesn't name the group"
+    );
+    for (recording, state) in [
+        (
+            include_str!("../../tests/fixtures/mail-source-v1/registry/restrictions-shared.json"),
+            Current,
+        ),
+        (
+            include_str!("../../tests/fixtures/mail-source-v1/registry/restrictions-offline.json"),
+            Offline,
+        ),
+    ] {
+        *peer.restrictions.lock().unwrap() =
+            serde_json::from_str::<Value>(recording).unwrap()["reply"].clone();
+        for ours in [Some(recorded), None] {
+            let (rows, position, read) = registry.restrictions(ours);
+            assert_eq!((rows.len(), read), (1, state));
+            assert_eq!(position.is_some(), state == Current);
+        }
+        let (rows, position, read) = registry.restrictions(Some("another-group"));
+        assert!(rows.is_empty() && position.is_none());
+        assert_eq!(read, Stale);
+    }
 }
 
 /// The person gave this Fonso all mail again, then assigned an address anew.

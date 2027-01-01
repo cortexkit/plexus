@@ -51,6 +51,9 @@ struct Page<T> {
 
 #[derive(Deserialize)]
 struct Restrictions {
+    /// The group of computers whose list this is. Missing when there's no
+    /// group, and from a register older than this member.
+    fleet_id: Option<String>,
     restrictions: Vec<Restriction>,
 }
 
@@ -152,10 +155,21 @@ impl Registry {
 
     /// The position is there only when the owner was current on every page.
     /// The state is that of a list with all its pages, and otherwise `Stale`.
-    pub fn restrictions(&self) -> (Vec<Entry>, Option<String>, OwnerState) {
+    ///
+    /// `group` is this computer's group. Right after a change of group the
+    /// register can still hold the earlier one's list, which says nothing here.
+    pub fn restrictions(&self, group: Option<&str>) -> (Vec<Entry>, Option<String>, OwnerState) {
         let mut entries = Vec::new();
         let mut previous = None;
         let read = self.pages::<Restrictions>("mail.restrictions", |page| {
+            if page
+                .fleet_id
+                .as_deref()
+                .zip(group)
+                .is_some_and(|(theirs, ours)| theirs != ours)
+            {
+                return false;
+            }
             for row in page.restrictions {
                 if row.agent_id.is_empty()
                     || !counter(&row.restriction_revision)
