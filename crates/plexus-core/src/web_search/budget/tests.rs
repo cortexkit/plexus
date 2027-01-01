@@ -221,7 +221,7 @@ fn bare_verdict_is_not_a_valid_reply() {
 }
 
 /// The limit wasn't reached in either case. A person's no to the cost is also
-/// no reason to look for another key.
+/// no reason to try the search with another service's key.
 #[test]
 fn a_refusal_says_what_stopped_the_search_and_keeps_the_owners_reason() {
     for (reason, says) in [
