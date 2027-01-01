@@ -330,6 +330,19 @@ impl WebSearchRefusal {
                 connected.join(", "),
                 providers::searchable_titles()
             ),
+            // The limit isn't what stopped these two, so nobody says that it was reached.
+            Self::SpendLimitReached {
+                detail: Some(detail),
+            } if detail.limit.reason == Some(cortexkit_role_budget::RefuseReason::Declined) => {
+                "The person didn't allow the cost of this search, so it wasn't sent. Don't search for the same thing again unless they ask for it.".to_owned()
+            }
+            Self::SpendLimitReached {
+                detail: Some(detail),
+            } if detail.limit.reason
+                == Some(cortexkit_role_budget::RefuseReason::TotalsUnsynced) =>
+            {
+                "The spending of the person's other computers couldn't be checked against a spending limit, so this search wasn't sent.".to_owned()
+            }
             Self::WebSearchUnavailable { providers } => unavailable::text(providers, &[]),
             Self::StillPaused { providers, causes } => unavailable::text(providers, causes),
             Self::CodeLookup {

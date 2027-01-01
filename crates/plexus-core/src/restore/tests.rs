@@ -449,6 +449,27 @@ fn an_unreadable_store_is_only_replaced_when_the_person_agreed() {
     assert_eq!(label(&f.live()), "from-old-user");
 }
 
+/// A database that is gone or empty isn't "nothing here" while its log still
+/// holds data: the person is asked as for any other that can't be read.
+#[test]
+fn a_log_without_its_database_is_only_replaced_when_the_person_agreed() {
+    for empty in [false, true] {
+        let mut f = Fixture::new();
+        fs::remove_file(f.live()).unwrap();
+        if empty {
+            fs::write(f.live(), b"").unwrap();
+        }
+        fs::write(f.data.join("store.db-wal"), b"the newest data").unwrap();
+        let here = f.live_files();
+        assert!(matches!(f.apply(false, 0), Err(Error::HereUnreadable)));
+        assert_eq!(f.live_files(), here);
+        f.backup.may_replace_unreadable = true;
+        assert!(matches!(f.apply(false, 0), Ok(Outcome::Placed(_, _))));
+        assert_eq!(label(&f.live()), "from-old-user");
+        assert!(!f.data.join("store.db-wal").exists());
+    }
+}
+
 #[test]
 fn restore_can_retry_if_power_went_out_before_the_first_undo_record() {
     let f = Fixture::new();

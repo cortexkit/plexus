@@ -106,6 +106,12 @@ pub(crate) fn inspect_backup(
 /// caller has the only right to write to it, and what it has sent must be read.
 pub(crate) fn inspect_existing(path: &Path, replace: bool, work: &Work) -> Inspected {
     use crate::restore::file_exists;
+    if only_its_log_is_left(path) {
+        return Inspected {
+            unreadable: true,
+            ..Inspected::default()
+        };
+    }
     match file_exists(path) {
         Ok(true) => {}
         Ok(false) => return Inspected::default(),
@@ -146,6 +152,15 @@ pub(crate) fn inspect_existing(path: &Path, replace: bool, work: &Work) -> Inspe
             ..Inspected::default()
         },
     }
+}
+
+/// The database is gone or empty while its log still holds data. Opening it
+/// would make SQLite drop the log without a word, so that isn't "nothing here".
+fn only_its_log_is_left(path: &Path) -> bool {
+    let holds_data = |path: &Path| std::fs::metadata(path).is_ok_and(|meta| meta.len() > 0);
+    let mut log = path.as_os_str().to_os_string();
+    log.push("-wal");
+    !holds_data(path) && holds_data(Path::new(&log))
 }
 
 fn existing_mode(path: &Path) -> Option<bool> {

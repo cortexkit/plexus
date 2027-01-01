@@ -883,20 +883,17 @@ async fn half_database_reports_damage_without_replacing_database() {
     assert_only_original_database(&path, &bytes);
 }
 
+/// SQLite's own log may stay beside it, because a repair needs it.
 fn assert_only_original_database(path: &Path, original: &[u8]) {
     assert_eq!(std::fs::read(path).unwrap(), original);
-    let files = startup_files(path);
-    assert_eq!(
-        files
-            .keys()
-            .filter(|file| file
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .starts_with("store.db"))
-            .collect::<Vec<_>>(),
-        vec![path]
-    );
+    for file in startup_files(path).into_keys() {
+        let name = file.file_name().unwrap().to_string_lossy().into_owned();
+        assert!(
+            !name.starts_with("store.db")
+                || ["store.db", "store.db-wal", "store.db-shm"].contains(&name.as_str()),
+            "{name}"
+        );
+    }
 }
 
 /// Makes the first page of one table and of its indexes unreadable. The database still opens.

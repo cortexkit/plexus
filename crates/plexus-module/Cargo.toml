@@ -2,7 +2,7 @@
 # migrations, and storage queries live in plexus-core.
 [package]
 name = "plexus-module"
-version = "0.1.26"
+version = "0.1.27"
 edition = "2021"
 publish = false
 license = "MIT"
@@ -66,14 +66,14 @@ cortexkit-causes = { workspace = true }
 cortexkit-cli-output = "=0.1.1"
 cortexkit-doctor = "=0.7.9"
 cortexkit-log = { workspace = true }
-cortexkit-restore = "=0.1.20"
+cortexkit-restore = "=0.1.22"
 # `tokio` opens the relay's connection, through the computer's proxy where one is set.
 cortexkit-tls = { workspace = true, features = ["tokio"] }
 cortexkit-role-agent-data = "0.5.1"
 # The tool-provider role crate defines tool.catalog, capability tags, call
 # modes and the tool-result/v1 result shape. Its protocol range must include the
 # workspace's exact subc-protocol pin so the build shares one set of wire types.
-cortexkit-role-tool-provider = "=0.15.49"
+cortexkit-role-tool-provider = "=0.15.50"
 # DisplayWrite and the record validators share the provider crate's exact pin.
 cortexkit-role-tool-display = "=0.1.19"
 plexus-core = { path = "../plexus-core" }
@@ -102,7 +102,7 @@ zeroize = { workspace = true }
 cortexkit-bus-trait = "=0.3.2"
 cortexkit-bus-naming = "=0.5.41"
 cortexkit-bus-nats = "=0.5.12"
-cortexkit-bus-client = "=0.7.5"
+cortexkit-bus-client = "=0.7.6"
 # Keep the bus adapter's ring feature for local NATS; internet TLS uses the
 # explicitly installed aws-lc-rs provider even when both providers are linked.
 async-nats = { version = "0.50", default-features = false, features = ["jetstream", "kv", "nkeys", "nuid", "ring", "server_2_10"] }
@@ -139,7 +139,7 @@ cortexkit-bus-inmemory = "=0.4.2"
 cortexkit-bus-testkit = "=0.16.7"
 nkeys = "=0.4.5"
 tokio = { workspace = true, features = ["test-util"] }
-cortexkit-test-support = "=0.1.20"
+cortexkit-test-support = "=0.1.21"
 # The daemon bootstrap the conformance harness spawns in-process; only the test
 # harness reaches for it here.
 subc-daemon = { workspace = true }

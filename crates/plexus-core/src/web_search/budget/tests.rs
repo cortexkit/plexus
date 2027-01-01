@@ -220,21 +220,33 @@ fn bare_verdict_is_not_a_valid_reply() {
     assert_eq!(verdict(br#"{"decision":"allow"}"#), None);
 }
 
+/// The limit wasn't reached in either case. A person's no to the cost is also
+/// no reason to look for another key.
 #[test]
-fn relays_owner_refusal_reason_in_spend_limit_detail() {
-    let body = br#"{"result":{"decision":"refuse","limit":{
-        "scope":"overall","period":"day","limit_nanos":1000,"spent_nanos":50,
-        "resets_at_ms":1767312000000,"reason":"totals_unsynced"}}}"#;
-    let Some(Decision::Refuse(detail)) = verdict(body) else {
-        panic!("expected a refusal");
-    };
-
-    let wire = WebSearchRefusal::SpendLimitReached { detail }.to_wire();
-    assert_eq!(wire["error"]["code"], "spend_limit_reached");
-    assert_eq!(
-        wire["error"]["detail"]["limit"]["reason"],
-        "totals_unsynced"
-    );
+fn a_refusal_says_what_stopped_the_search_and_keeps_the_owners_reason() {
+    for (reason, says) in [
+        ("totals_unsynced", "other computers couldn't be checked"),
+        ("declined", "didn't allow the cost"),
+    ] {
+        let body = format!(
+            r#"{{"result":{{"decision":"refuse","limit":{{
+            "scope":"sign_in","id":"apikey:exa","period":"day","limit_nanos":1000,"spent_nanos":50,
+            "resets_at_ms":1767312000000,"reason":"{reason}"}}}}}}"#
+        );
+        let Some(Decision::Refuse(detail)) = verdict(body.as_bytes()) else {
+            panic!("expected a refusal");
+        };
+        let refusal = WebSearchRefusal::SpendLimitReached { detail };
+        assert!(!super::is_limit_of_the_key(&refusal, Some("apikey:exa")));
+        let wire = refusal.to_wire();
+        assert_eq!(wire["error"]["code"], "spend_limit_reached");
+        assert_eq!(wire["error"]["detail"]["limit"]["reason"], reason);
+        let message = wire["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains(says) && !message.contains("reached"),
+            "{message}"
+        );
+    }
 }
 
 fn cached_peer(cache: super::route::RouteCache) -> CatalogBudgetPeer {
