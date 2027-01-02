@@ -80,6 +80,9 @@ Revoke a rule with `permissions.revoke` and its `id`.
 
 `audit_list` entries retain their display text and add `verdict_code` (`allowed`,
 `held`, `refused`), `reason_code`, and `outcome_code` (null when not recorded).
+`verdict_code` only says whether the call was let through. What came of it stands in
+`outcome_code`: `completed`, `failed` (the service reported an error), `not_sent`,
+`unknown` or null. So a row counts as worked only with `completed`.
 The holder is `agent` with `agent_id`, `module`, or `paired` without identifiers.
 The existing `action_label` is joined by optional `words` and the same
 short per-action `title` as the policy rows. The sample has a call that was
