@@ -19,7 +19,6 @@ use super::super::target_rules::{
 };
 use super::*;
 use crate::email::Recipients;
-use crate::fleet_guard::tool_words;
 use crate::manifest::TargetKind;
 use crate::restriction_journal::LastWords;
 
@@ -73,6 +72,12 @@ fn subject(package: &str) -> DenySubject {
     }
 }
 
+/// What people read and sign. It's made from the tool's name and not its title, which the service
+/// writes and the library could refuse. The name itself is in the action's id.
+fn use_in_words(tool: &str) -> String {
+    format!("Use “{}”", crate::governance::name_in_words(tool))
+}
+
 /// `None` for a rule that has to stay on this computer.
 fn row_of_rule(rule: &NewTargetRule, package: &str) -> Option<DenyRowInput> {
     let holder = match &rule.holder {
@@ -94,7 +99,7 @@ fn row_of_rule(rule: &NewTargetRule, package: &str) -> Option<DenyRowInput> {
         actions: (rule.action != "*").then(|| {
             vec![DenyAction {
                 id: tool_action(&rule.action),
-                label: tool_words(&rule.action),
+                label: use_in_words(&rule.action),
             }]
         }),
     })

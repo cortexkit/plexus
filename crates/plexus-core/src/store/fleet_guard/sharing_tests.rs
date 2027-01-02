@@ -282,7 +282,7 @@ fn a_no_counts_everywhere_from_the_write_that_saves_it() {
         payload["rows"],
         json!([{"holder": {"kind": "every_agent"},
                 "subject": {"kind": "package", "id": GMAIL},
-                "actions": [{"id": "tool:search", "label": "Use search"}]}])
+                "actions": [{"id": "tool:search", "label": "Use “Search”"}]}])
     );
 }
 
@@ -482,7 +482,7 @@ fn each_kind_of_no_is_shared_as_what_it_says_or_stays() {
     let cedar = json!({"kind": "agent", "agent_id": CEDAR});
     let send = json!([{"id": "email.send", "label": "Send email"}]);
     let mut expected = vec![
-        json!({"holder": cedar, "actions": [{"id": "tool:search", "label": "Use search"}]}),
+        json!({"holder": cedar, "actions": [{"id": "tool:search", "label": "Use “Search”"}]}),
         json!({"holder": {"kind": "every_agent"}}),
         json!({"holder": cedar, "actions": send}),
         json!({"holder": cedar, "actions": send, "resource": {

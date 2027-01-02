@@ -126,7 +126,7 @@ async fn the_reply_names_the_row_on_the_pages() {
     assert_eq!(rules[0]["id"], first["rule_id"]);
     assert_eq!(
         rules[0]["scope_label"],
-        "No Fonso may use save_note with Mail"
+        "No Fonso may use “Save note” with Mail"
     );
     let again = ask(&rig.state, &desktop, no_saving(every_fonso())).await;
     assert_eq!(

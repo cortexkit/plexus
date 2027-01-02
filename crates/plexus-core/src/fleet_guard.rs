@@ -89,8 +89,7 @@ fn unasked_words(tools: &[String]) -> String {
     format!("{tools}{UNASKED_TAIL}")
 }
 
-/// What a signed "Don't allow" calls the use of this tool.
-pub(crate) fn tool_words(tool: &str) -> String {
+fn tool_words(tool: &str) -> String {
     format!("{USE}{tool}")
 }
 

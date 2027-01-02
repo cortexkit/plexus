@@ -7,7 +7,7 @@
           "fleet": {
             "computers": "fleet",
             "deny_id": "00000000000000000000000000000001",
-            "record_digest": "2aaab6763d3d0f355992a3253e46c5690cf12c851639a72d6a0e5730871e31c0",
+            "record_digest": "92f39cbe90f3a6c78728d072ba5e0dd87ba65e022865c47364171b5588a9a264",
             "row_key": "every_agent|package:@example/plugin-mail|*"
           },
           "granted_at_ms": 1800000000000,
@@ -22,8 +22,8 @@
             "name": "Mail"
           },
           "scope": "action_rule",
-          "scope_label": "No Fonso may use save_note with Mail",
-          "subject_label": "Mail: Use save_note"
+          "scope_label": "No Fonso may use “Save note” with Mail",
+          "subject_label": "Mail: Use “Save note”"
         },
         {
           "agent_id": "agent_cedar",

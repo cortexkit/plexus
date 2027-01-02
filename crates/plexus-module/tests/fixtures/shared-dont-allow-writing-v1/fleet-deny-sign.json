@@ -3,7 +3,7 @@
     {
       "method": "callosum.fleet_deny_sign",
       "params": {
-        "payload_b64url": "eyJjb21wdXRlcnMiOiJmbGVldCIsImRlbnlfaWQiOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMSIsImlzc3VlciI6InBsZXh1cyIsImtpbmQiOiJkZW55LXBheWxvYWQvdjEiLCJyb3dzIjpbeyJhY3Rpb25zIjpbeyJpZCI6InRvb2w6c2F2ZV9ub3RlIiwibGFiZWwiOiJVc2Ugc2F2ZV9ub3RlIn1dLCJob2xkZXIiOnsia2luZCI6ImV2ZXJ5X2FnZW50In0sInN1YmplY3QiOnsiaWQiOiJAZXhhbXBsZS9wbHVnaW4tbWFpbCIsImtpbmQiOiJwYWNrYWdlIn19XX0",
+        "payload_b64url": "eyJjb21wdXRlcnMiOiJmbGVldCIsImRlbnlfaWQiOiIwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMSIsImlzc3VlciI6InBsZXh1cyIsImtpbmQiOiJkZW55LXBheWxvYWQvdjEiLCJyb3dzIjpbeyJhY3Rpb25zIjpbeyJpZCI6InRvb2w6c2F2ZV9ub3RlIiwibGFiZWwiOiJVc2Ug4oCcU2F2ZSBub3Rl4oCdIn1dLCJob2xkZXIiOnsia2luZCI6ImV2ZXJ5X2FnZW50In0sInN1YmplY3QiOnsiaWQiOiJAZXhhbXBsZS9wbHVnaW4tbWFpbCIsImtpbmQiOiJwYWNrYWdlIn19XX0",
         "record": {
           "computers": "fleet",
           "fleet_id": "fleet-example",
@@ -11,7 +11,7 @@
           "issued_at_ms": 1800000000000,
           "issuer": "plexus",
           "kind": "fleet-deny/v1",
-          "payload_digest": "b6f42ece6fc074e03da714fdebcd50c6befb5d7f4d80e107794bcc27f88ac492"
+          "payload_digest": "22b5093635bf5f19caa8726a26fc8a2cff9813f3c7e92314054f93e6036e8be9"
         }
       }
     },
