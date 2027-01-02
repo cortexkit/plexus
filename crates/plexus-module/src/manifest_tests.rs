@@ -551,7 +551,7 @@ fn every_phone_operation_has_words_a_person_can_read() {
         .as_array()
         .expect("phone operations");
     let mut titles = std::collections::BTreeSet::new();
-    assert_eq!(rows.len(), 22);
+    assert_eq!(rows.len(), 21);
     for row in rows {
         // Connected Devices ignores a longer text and falls back to the name.
         for (field, limit) in [("title", 60), ("description", 120)] {

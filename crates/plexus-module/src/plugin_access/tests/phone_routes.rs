@@ -277,7 +277,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         let name = operation["name"].as_str().expect("operation has a name");
         let expected = match name {
             LIST | GRANT | PREPARE | crate::connections_app::GITHUB_BOT => json!(["phone", "app"]),
-            REVOKE | crate::connections_app::GITHUB_COVERAGE => json!(["app"]),
+            REVOKE => json!(["app"]),
             _ => json!(["phone"]),
         };
         let audience = &operation["audience"];
@@ -297,7 +297,6 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         PREPARE,
         REVOKE,
         crate::connections_app::GITHUB_BOT,
-        crate::connections_app::GITHUB_COVERAGE,
     ];
     for_paired_apps.sort_unstable();
     assert_eq!(declared_app, for_paired_apps);
