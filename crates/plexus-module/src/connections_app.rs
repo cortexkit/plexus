@@ -28,7 +28,7 @@ pub(super) fn is_method(method: &str) -> bool {
 
 pub(super) fn admitted(method: &str, binding: &RouteBinding) -> bool {
     binding.connections_app
-        || (matches!(method, OVERVIEW | SIGN_IN_SCOPES | WATCH) && binding.phone_route)
+        || (matches!(method, OVERVIEW | SIGN_IN_SCOPES | WATCH | GITHUB_BOT) && binding.phone_route)
 }
 
 #[derive(Deserialize)]

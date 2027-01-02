@@ -282,10 +282,10 @@ async fn each_state_of_a_bot_is_told_from_the_rows_of_its_setup() {
     );
 }
 
-/// The person's own desktop app reads both, on this computer or paired. Nobody
-/// else does, not even a phone that may read the overview.
+/// The person's own desktop app reads both, on this computer or paired. A phone reads only how a
+/// bot is, for the page with a Fonso's bots.
 #[tokio::test]
-async fn only_a_desktop_app_reads_a_bot_and_a_projects_coverage() {
+async fn apps_read_a_bot_and_only_a_desktop_app_a_projects_coverage() {
     let mut rig = Rig::new();
     let calls = [
         (GITHUB_BOT, json!({"agent_id":AGENT})),
@@ -305,7 +305,8 @@ async fn only_a_desktop_app_reads_a_bot_and_a_projects_coverage() {
         assert_eq!(rig.bind_wire(bind).await.header.ty, FrameType::Response);
         for (method, params) in &calls {
             let reply = rig.call(method, params.clone()).await;
-            if admitted {
+            let phone_reads = *method == GITHUB_BOT && caller.contains("phone");
+            if admitted || phone_reads {
                 assert_eq!(reply.header.ty, FrameType::Response, "{caller} {method}");
             } else {
                 refused(&reply, "caller_not_allowed");

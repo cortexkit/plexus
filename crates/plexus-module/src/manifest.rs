@@ -703,6 +703,18 @@ fn phone_operations() -> Vec<serde_json::Value> {
             "Says only that something on that page has changed, not what.",
         ),
         (
+            connections_app::GITHUB_BOT,
+            &["phone", "app"],
+            "See a Fonso's GitHub bot",
+            "Whether it works, and in which repositories. Nothing is changed.",
+        ),
+        (
+            connections_app::GITHUB_COVERAGE,
+            &["app"],
+            "See whether GitHub news arrives",
+            "For each repository of a project, and the reason if none arrives.",
+        ),
+        (
             connections_app::SIGN_IN_SCOPES,
             &["phone"],
             "See what access a sign-in asks for",

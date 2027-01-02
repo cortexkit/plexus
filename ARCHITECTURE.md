@@ -333,7 +333,7 @@ Agents and Projects, charges no read budget and writes one audit row.
 **GitHub reads for the Alfonso app.** `github.coverage` says for up to 100
 repositories of a project's page whether its Fonsos get GitHub notices, and `github.bot` says how far a Fonso's own
 bot is. Both are management queries for the desktop app, on this computer or
-paired; phones, Fonsos and flows are refused. Coverage for the app is about the
+paired; Fonsos and flows are refused. A paired phone may ask `github.bot`, for its page "Bot links". Coverage for the app is about the
 Fonsos of the projects that have the repository, so with several of them a
 covered row names those whose Fonsos hear about it in `projects`, and it has
 `no_project` where a Fonso hears `not_your_project`. Older versions gave the

@@ -276,8 +276,8 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         assert_eq!(operation["surface"], "management");
         let name = operation["name"].as_str().expect("operation has a name");
         let expected = match name {
-            LIST | GRANT | PREPARE => json!(["phone", "app"]),
-            REVOKE => json!(["app"]),
+            LIST | GRANT | PREPARE | crate::connections_app::GITHUB_BOT => json!(["phone", "app"]),
+            REVOKE | crate::connections_app::GITHUB_COVERAGE => json!(["app"]),
             _ => json!(["phone"]),
         };
         let audience = &operation["audience"];
@@ -291,7 +291,16 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         }
     }
     declared_app.sort_unstable();
-    assert_eq!(declared_app, [GRANT, LIST, PREPARE, REVOKE]);
+    let mut for_paired_apps = [
+        GRANT,
+        LIST,
+        PREPARE,
+        REVOKE,
+        crate::connections_app::GITHUB_BOT,
+        crate::connections_app::GITHUB_COVERAGE,
+    ];
+    for_paired_apps.sort_unstable();
+    assert_eq!(declared_app, for_paired_apps);
     declared_phone.sort_unstable();
     // The approved phone surface, spelled with the same constants the
     // admission functions match on so a rename cannot drift.
@@ -302,6 +311,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         crate::connections_app::OVERVIEW,
         crate::connections_app::WATCH,
         crate::connections_app::SIGN_IN_SCOPES,
+        crate::connections_app::GITHUB_BOT,
         crate::app_ops::Method::ListPolicies.name(),
         crate::app_ops::Method::ListAudit.name(),
         crate::app_ops::Method::AddRule.name(),
@@ -399,6 +409,7 @@ async fn declared_callosum_audiences_match_phone_and_paired_app_operations() {
         crate::connections_app::OVERVIEW,
         crate::connections_app::WATCH,
         crate::connections_app::SIGN_IN_SCOPES,
+        crate::connections_app::GITHUB_BOT,
         crate::app_ops::Method::ListPolicies.name(),
         crate::app_ops::Method::ListAudit.name(),
     ];

@@ -4,7 +4,8 @@ Tag: `github-bot-state-v1`.
 
 While its setup sheet is open, the Alfonso app asks `github.bot` every few seconds.
 Plexus answers from its own store, without asking GitHub, the vault or Agents and
-Projects. Only the desktop app may ask, on this computer or paired with it. Each
+Projects. The desktop app may ask, on this computer or paired with it, and from
+Service Connections 0.1.29 on a paired phone, for its page "Bot links". Each
 file has the `request` and the `reply` with its frame type. The test
 `each_state_of_a_bot_is_told_from_the_rows_of_its_setup` recorded them from the
 real handler, over what the real setup of a bot wrote. All names are synthetic.
