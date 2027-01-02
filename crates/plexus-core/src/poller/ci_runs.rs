@@ -225,6 +225,22 @@ fn page(mut body: Value, field: &str) -> Option<(u64, Vec<Value>)> {
     }
 }
 
+/// The vendor got the read but gave no usable answer, as GitHub's 502 for the jobs of one run that
+/// lasted for hours. The attempt stays open and is read again, and the others go on meanwhile.
+fn unanswered(cycle: &PollCycle) -> bool {
+    matches!(cycle, PollCycle::Inconclusive { code } if code == "outcome_unknown")
+}
+
+impl CiCursor {
+    /// Read this attempt again after the others.
+    fn put_behind(&mut self, key: &str, now: i64, position: usize) {
+        let attempt = self.open.get_mut(key).expect("open attempt");
+        if !attempt.jobs_missing() {
+            attempt.checked = now.saturating_add(position as i64 + 1);
+        }
+    }
+}
+
 fn bound_open_attempts(cursor: &mut CiCursor) -> Vec<i64> {
     let excess = cursor.open.len().saturating_sub(OPEN_ATTEMPT_LIMIT);
     if excess == 0 {
@@ -567,6 +583,10 @@ where
                     vanished += 1;
                     continue;
                 }
+                Err(ReadFailure::Cycle(cycle)) if unanswered(&cycle) => {
+                    cursor.put_behind(&key, now, position);
+                    continue;
+                }
                 Err(ReadFailure::Cycle(cycle)) => return Err(cycle),
             };
             // The per-attempt endpoint must not silently serve a newer rerun.
@@ -614,6 +634,10 @@ where
                     vanished += 1;
                     continue;
                 }
+                Err(ReadFailure::Cycle(cycle)) if unanswered(&cycle) => {
+                    cursor.put_behind(&key, now, position);
+                    continue;
+                }
                 Err(ReadFailure::Cycle(cycle)) => return Err(cycle),
             };
             let Some((count, mut jobs)) = page(first, "jobs") else {
@@ -629,7 +653,7 @@ where
                 continue;
             }
             if !oversized {
-                let mut gone = false;
+                let (mut gone, mut unread) = (false, false);
                 for number in 2..=pages {
                     args["page"] = json!(number);
                     let body = match self.ci_read(
@@ -646,6 +670,10 @@ where
                             gone = true;
                             break;
                         }
+                        Err(ReadFailure::Cycle(cycle)) if unanswered(&cycle) => {
+                            unread = true;
+                            break;
+                        }
                         Err(ReadFailure::Cycle(cycle)) => return Err(cycle),
                     };
                     let Some((page_count, next)) = page(body, "jobs") else {
@@ -659,6 +687,10 @@ where
                 if gone {
                     cursor.open.remove(&key);
                     vanished += 1;
+                    continue;
+                }
+                if unread {
+                    cursor.put_behind(&key, now, position);
                     continue;
                 }
                 if jobs.len() as u64 != count {
@@ -732,8 +764,7 @@ where
                 }
                 cursor.open.remove(&key);
             } else {
-                cursor.open.get_mut(&key).expect("open attempt").checked =
-                    now.saturating_add(position as i64 + 1);
+                cursor.put_behind(&key, now, position);
             }
         }
         *used_counter = used;
@@ -3864,6 +3895,10 @@ mod tests {
                     vec![job(501, f.now, Some("failure"))],
                     true,
                 );
+                // Only the list decides about the whole poll; see the next test.
+                if code == "local_outcome_unknown" && action != "list_workflow_runs" {
+                    continue;
+                }
                 let (id, attempt) = if action == "list_workflow_runs" {
                     (0, 0)
                 } else {
@@ -3889,6 +3924,36 @@ mod tests {
                 f.script.lock().unwrap().failures.clear();
                 assert_eq!(f.poll_checked(1), 2, "{code} on {action}");
             }
+        }
+    }
+
+    /// GitHub can answer 502 for one run's jobs for hours. The other runs are still reported, and
+    /// this one follows once it can be read.
+    #[test]
+    fn a_run_that_github_cannot_read_holds_up_no_other() {
+        for (action, page) in [(RUN_READ, 1), (JOBS_READ, 1), (JOBS_READ, 2)] {
+            let f = Fixture::new();
+            f.add(
+                run(1, 1, f.now, "completed", Some("failure")),
+                jobs(101, f.now),
+                true,
+            );
+            f.add(
+                run(2, 1, f.now, "completed", Some("failure")),
+                vec![job(900, f.now, Some("failure"))],
+                true,
+            );
+            f.fail(action, 1, 1, page, "local_outcome_unknown");
+            for tick in 0..3 {
+                // Run 2 with its job the first time, nothing new afterwards.
+                let expected = if tick == 0 { 2 } else { 0 };
+                assert_eq!(f.poll_checked(tick), expected, "{action} page {page}");
+                assert!(!f.cursor()["open"]["1:1"].is_null());
+                assert!(f.gaps().is_empty());
+            }
+            f.script.lock().unwrap().failures.clear();
+            assert_eq!(f.poll_checked(3), 102, "{action} page {page}");
+            assert!(f.cursor()["open"]["1:1"].is_null());
         }
     }
 
