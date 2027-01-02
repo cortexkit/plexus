@@ -321,9 +321,10 @@ fn fresh_plugin_write_asks_first_and_only_sends_after_allow() {
     assert_eq!(f.sent(), 1);
 }
 
-/// The same tool of the same server, once in a plugin that can send email or move money.
+/// The same tool of the same server, once in a plugin that can send email, move money or write in
+/// the person's chats.
 #[test]
-fn a_plugin_that_sends_email_or_moves_money_asks_for_every_change() {
+fn a_plugin_that_sends_messages_or_moves_money_asks_for_every_change() {
     let f = Fixture::new();
     let may_skip = |connection: &str| {
         f.store()
@@ -348,6 +349,7 @@ fn a_plugin_that_sends_email_or_moves_money_asks_for_every_change() {
     assert!(may_skip("plugin-cortexkit__calculator"));
     assert!(!may_skip("plugin-cortexkit__constant_contact"));
     assert!(!may_skip("plugin-cortexkit__stripe"));
+    assert!(!may_skip("plugin-cortexkit__slack"));
     // Somebody else's plugin of the same name is another service.
     assert!(may_skip("plugin-other__constant_contact"));
 }

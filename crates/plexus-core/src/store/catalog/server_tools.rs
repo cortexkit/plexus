@@ -72,6 +72,10 @@ const MONEY_PLUGINS: &[&str] = &[
     "whop",
 ];
 
+/// CortexKit's plugins that write in the person's name where a Fonso can have a bot of its own.
+/// A message there could pass for the person's request to another Fonso, so each one asks.
+const CHAT_PLUGINS: &[&str] = &["slack"];
+
 /// Whether every change in this plugin asks first, also with a setting that skips the question.
 fn changes_always_ask(connection_id: &str) -> bool {
     connection_id
@@ -80,6 +84,7 @@ fn changes_always_ask(connection_id: &str) -> bool {
             EMAIL_PLUGINS
                 .iter()
                 .chain(MONEY_PLUGINS)
+                .chain(CHAT_PLUGINS)
                 .any(|name| name.replace('-', "_") == key)
         })
 }
